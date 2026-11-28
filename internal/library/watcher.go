@@ -18,11 +18,11 @@ type Watcher struct {
 	debounce time.Duration
 	interval time.Duration
 
-	mu      sync.Mutex
-	fsw     *fsnotify.Watcher
-	dirLib  map[string]string
-	timers  map[string]*time.Timer
-	syncCh  chan struct{}
+	mu     sync.Mutex
+	fsw    *fsnotify.Watcher
+	dirLib map[string]string
+	timers map[string]*time.Timer
+	syncCh chan struct{}
 }
 
 // NewWatcher constructs a background library watcher.
