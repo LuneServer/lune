@@ -129,6 +129,29 @@ func TestListNextUp(t *testing.T) {
 		t.Fatalf("expected only a-s1e2 for lib1 ACL, got %+v", restricted)
 	}
 
+	// Hiding Show A removes it until one of its episodes is played again.
+	if err := s.HideSeriesFromNextUp(ctx, user.ID, lib1.ID, "show a"); err != nil {
+		t.Fatalf("HideSeriesFromNextUp: %v", err)
+	}
+	hidden, err := s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp after hide: %v", err)
+	}
+	if len(hidden) != 1 || hidden[0].Item.ID != "d-s2e1" {
+		t.Fatalf("expected only d-s2e1 after hiding Show A, got %+v", hidden)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if _, err := s.UpsertPlaybackProgress(ctx, user.ID, "a-s1e1", 1000, 1000, boolPtr(true)); err != nil {
+		t.Fatalf("replay a-s1e1: %v", err)
+	}
+	unhidden, err := s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp after replay: %v", err)
+	}
+	if len(unhidden) != 2 || unhidden[0].Item.ID != "a-s1e2" {
+		t.Fatalf("expected a-s1e2 back (first) after replay, got %+v", unhidden)
+	}
+
 	// Restricted to empty slice: empty result.
 	empty, err := s.ListNextUp(ctx, user.ID, []string{}, 20)
 	if err != nil {

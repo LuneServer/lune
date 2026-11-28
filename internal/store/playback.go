@@ -150,6 +150,18 @@ func (s *Store) DeletePlaybackProgress(ctx context.Context, userID, itemID strin
 	return err
 }
 
+// HideSeriesFromNextUp hides a series from the user's Next Up until they play
+// one of its episodes again (any progress update after now brings it back).
+func (s *Store) HideSeriesFromNextUp(ctx context.Context, userID, libraryID, seriesTitle string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO next_up_hidden (user_id, library_id, series_title, hidden_at)
+		VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+		ON CONFLICT(user_id, library_id, series_title) DO UPDATE SET
+			hidden_at = excluded.hidden_at
+	`, userID, libraryID, seriesTitle)
+	return err
+}
+
 func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit int, allowedLibraryIDs []string, restrictLibraries bool) ([]ContinueWatchingEntry, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
@@ -245,7 +257,8 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 }
 
 // ListNextUp returns the next unwatched episode for each series the user has recently watched,
-// ordered by the series's most recent playback timestamp. allowedLibraryIDs == nil means unrestricted.
+// ordered by the series's most recent playback timestamp. Series hidden with HideSeriesFromNextUp
+// are skipped until an episode is played again. allowedLibraryIDs == nil means unrestricted.
 func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs []string, limit int) ([]NextUpEntry, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
@@ -266,12 +279,21 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 	}
 
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT m.library_id, m.series_title, MAX(p.last_played_at) AS last_played
-		FROM playback_progress p
-		JOIN media_items m ON m.id = p.item_id
-		WHERE p.user_id = ? AND m.kind = 'episode' AND m.series_title != '' `+libClause+`
-		GROUP BY m.library_id, m.series_title COLLATE NOCASE
-		ORDER BY last_played DESC
+		SELECT a.library_id, a.series_title, a.last_played
+		FROM (
+			SELECT p.user_id, m.library_id, m.series_title, MAX(p.last_played_at) AS last_played
+			FROM playback_progress p
+			JOIN media_items m ON m.id = p.item_id
+			WHERE p.user_id = ? AND m.kind = 'episode' AND m.series_title != '' `+libClause+`
+			GROUP BY m.library_id, m.series_title COLLATE NOCASE
+		) a
+		WHERE NOT EXISTS (
+			SELECT 1 FROM next_up_hidden h
+			WHERE h.user_id = a.user_id AND h.library_id = a.library_id
+			  AND h.series_title = a.series_title COLLATE NOCASE
+			  AND h.hidden_at >= a.last_played
+		)
+		ORDER BY a.last_played DESC
 	`, args...)
 	if err != nil {
 		return nil, err
