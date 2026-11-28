@@ -47,6 +47,8 @@ import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
 import { LibraryFilterBar, countActiveFilters } from './components/LibraryFilterBar';
 import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
+import { BackdropCard, BACKDROP_CARD_CLASS } from './components/home/BackdropCard';
+import { HomeHero, type HeroFeature } from './components/home/HomeHero';
 import { ItemDetailPage } from './components/ItemDetailPage';
 import { SeriesDetailPage } from './components/SeriesDetailPage';
 import { TheaterPlayer } from './components/TheaterPlayer';
@@ -385,6 +387,15 @@ export function App() {
   const [showPrefs, setShowPrefs] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [consoleBadges, setConsoleBadges] = useState<ConsoleBadges>({});
+  // Home hero follows the Continue Watching card under the pointer or keyboard focus (after a short
+  // pause, like Apple TV's focus debounce) and otherwise features the first up-next entry.
+  const [heroItemId, setHeroItemId] = useState<string | null>(null);
+  const heroTimerRef = useRef<number | undefined>(undefined);
+  const featureInHero = useCallback((item: MediaItemSummary) => {
+    window.clearTimeout(heroTimerRef.current);
+    heroTimerRef.current = window.setTimeout(() => setHeroItemId(item.id), 450);
+  }, []);
+  useEffect(() => () => window.clearTimeout(heroTimerRef.current), []);
 
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
 
@@ -1135,6 +1146,24 @@ export function App() {
         ? `library:${activeNavLibId}`
         : '';
 
+  const upNextEntries: { item: MediaItemSummary; progress?: PlaybackProgress; isNextUp: boolean }[] = combineNextUp
+    ? combinedContinueEntries.map((e) => ({ item: e.item, progress: e.progress, isNextUp: !e.hasProgress }))
+    : [
+        ...continueItems.map((e) => ({ item: e.item, progress: e.progress, isNextUp: false })),
+        ...separateNextUpItems.map((e) => ({ item: e.item, isNextUp: true })),
+      ];
+  const heroFeature: HeroFeature | null = (() => {
+    const featured = heroItemId ? upNextEntries.find((e) => e.item.id === heroItemId) : undefined;
+    const entry = featured ?? upNextEntries[0];
+    if (entry) return { kind: 'item', item: entry.item, progress: entry.progress, isNextUp: entry.isNextUp };
+    for (const shelf of homeShelves) {
+      if (shelf.series[0]) return { kind: 'series', series: shelf.series[0], eyebrow: `New in ${shelf.library.name}` };
+      if (shelf.items[0]) return { kind: 'item', item: shelf.items[0], eyebrow: `New in ${shelf.library.name}` };
+    }
+    return null;
+  })();
+  const showHomeHero = view.kind === 'home' && !isSearching && heroFeature !== null;
+
   const shellNav: ShellNavProps = {
     user,
     libraries,
@@ -1274,8 +1303,23 @@ export function App() {
           )}
         </main>
       ) : (
-        /* Standard Padded Container Views */
-        <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8">
+        <>
+        {showHomeHero && heroFeature && (
+          <HomeHero
+            feature={heroFeature}
+            onPlay={(it) => startPlayback(it)}
+            onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+            onOpenSeries={(ser) =>
+              navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
+            }
+          />
+        )}
+        {/* Standard Padded Container Views */}
+        <main
+          className={`flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-12 ${
+            showHomeHero ? 'pt-2 pb-5 sm:pb-8' : 'py-5 sm:py-8'
+          }`}
+        >
           {view.kind === 'console' && user.role === 'admin' && (
             <AdminConsole
               section={view.section}
@@ -1422,13 +1466,15 @@ export function App() {
                     }
                   >
                     {combinedContinueEntries.map((entry) => (
-                      <div key={entry.item.id} className={SHELF_CARD_CLASS}>
-                        <MediaCard
+                      <div key={entry.item.id} className={BACKDROP_CARD_CLASS}>
+                        <BackdropCard
                           item={entry.item}
                           progress={entry.progress}
+                          isNextUp={!entry.hasProgress}
                           onSelect={(it) =>
                             navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
                           }
+                          onFeature={featureInHero}
                           onRemove={entry.hasProgress ? handleRemoveContinueWatching : undefined}
                           removeLabel="Remove from Continue Watching"
                         />
@@ -1448,13 +1494,14 @@ export function App() {
                       }
                     >
                       {continueItems.map((entry) => (
-                        <div key={entry.item.id} className={SHELF_CARD_CLASS}>
-                          <MediaCard
+                        <div key={entry.item.id} className={BACKDROP_CARD_CLASS}>
+                          <BackdropCard
                             item={entry.item}
                             progress={entry.progress}
                             onSelect={(it) =>
                               navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
                             }
+                            onFeature={featureInHero}
                             onRemove={handleRemoveContinueWatching}
                             removeLabel="Remove from Continue Watching"
                           />
@@ -1473,12 +1520,14 @@ export function App() {
                       }
                     >
                       {separateNextUpItems.map((entry) => (
-                        <div key={entry.item.id} className={SHELF_CARD_CLASS}>
-                          <MediaCard
+                        <div key={entry.item.id} className={BACKDROP_CARD_CLASS}>
+                          <BackdropCard
                             item={entry.item}
+                            isNextUp
                             onSelect={(it) =>
                               navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
                             }
+                            onFeature={featureInHero}
                           />
                         </div>
                       ))}
@@ -2117,6 +2166,7 @@ export function App() {
             </div>
           )}
         </main>
+        </>
       )}
       </div>
 

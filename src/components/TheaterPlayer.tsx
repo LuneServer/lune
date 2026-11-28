@@ -16,17 +16,16 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
-  Subtitles,
-  Settings,
   Maximize,
   Minimize,
   PictureInPicture2,
   Info,
   Check,
-  FastForward,
   Languages,
-  List,
   Loader2,
+  Captions,
+  ListVideo,
+  X,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -38,6 +37,7 @@ import {
   type PlaybackLaunchOptions,
   type PlaybackOptions,
   type PlaybackPlan,
+  type SeriesEpisode,
   type SubtitleStream,
   type SubtitleStyle,
   type TrickplayInfo,
@@ -48,6 +48,7 @@ import {
   NO_SKIP,
   SkipSegmentTracker,
   countdownLabel,
+  SKIP_COUNTDOWN_SECONDS,
   policyFromPreferences,
   sameSkipState,
   segmentId,
@@ -57,6 +58,7 @@ import {
 } from '../lib/skipSegments';
 import { resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
+import { episodeCode } from './home/BackdropCard';
 
 interface Props {
   itemId: string;
@@ -240,7 +242,13 @@ export function TheaterPlayer({
 
   // OSD & popovers
   const [osdVisible, setOsdVisible] = useState(true);
-  const [openMenu, setOpenMenu] = useState<'none' | 'subtitles' | 'settings' | 'chapters'>('none');
+  // Side panels: Audio & Subtitles ("playback") and Episodes / Chapters ("episodes").
+  const [openMenu, setOpenMenu] = useState<'none' | 'playback' | 'episodes'>('none');
+  const [playbackTab, setPlaybackTab] = useState<'tracks' | 'look' | 'quality'>('tracks');
+  const [episodesTab, setEpisodesTab] = useState<'chapters' | 'episodes'>('episodes');
+  const [seasonEpisodes, setSeasonEpisodes] = useState<{ key: string; episodes: SeriesEpisode[] } | null>(null);
+  // Seconds the current Up Next countdown started from (credits: longer; end of file: shorter).
+  const [upNextTotal, setUpNextTotal] = useState(5);
   const [showStats, setShowStats] = useState(false);
   const [brokenChapterThumbs, setBrokenChapterThumbs] = useState<Record<string, true>>({});
 
@@ -791,7 +799,8 @@ export function TheaterPlayer({
         !upNextDismissedRef.current &&
         userPreferencesRef.current?.autoplay_next !== false
       ) {
-        setUpNextCountdown(5);
+        setUpNextTotal(5);
+        setUpNextCountdown((c) => (c === null ? 5 : Math.min(c, 5)));
       }
     };
 
@@ -1833,6 +1842,79 @@ export function TheaterPlayer({
     : 'Loading…';
 
 
+  const isEpisode = activeItem?.kind === 'episode' && Boolean(activeItem?.series_title);
+  const upNextActive = upNextCountdown !== null && nextItem !== null;
+  const dismissUpNext = useCallback(() => {
+    setUpNextDismissed(true);
+    setUpNextCountdown(null);
+    cancelAutoSkip();
+  }, [cancelAutoSkip]);
+
+  // Up Next starts when the closing credits do: the last outro segment that runs to (nearly) the
+  // end of the file. Without one it starts when the file ends, as before.
+  const creditsStartSec = useMemo(() => {
+    if (duration <= 0) return null;
+    const outros = skipSegments
+      .filter((sg) => sg.kind === 'outro' && sg.end_ms / 1000 >= duration - 20)
+      .sort((a, b) => b.start_ms - a.start_ms);
+    return outros.length > 0 ? outros[0].start_ms / 1000 : null;
+  }, [skipSegments, duration]);
+  useEffect(() => {
+    if (creditsStartSec === null || !nextItem || upNextDismissed) return;
+    if (userPreferences?.autoplay_next === false) return;
+    const inCredits = currentTime >= creditsStartSec && currentTime < duration - 1;
+    if (inCredits && upNextCountdown === null) {
+      setUpNextTotal(UP_NEXT_CREDITS_SECONDS);
+      setUpNextCountdown(UP_NEXT_CREDITS_SECONDS);
+    } else if (!inCredits && currentTime < creditsStartSec - 1 && upNextCountdown !== null) {
+      // Seeking back out of the credits puts the episode back full screen.
+      setUpNextCountdown(null);
+    }
+  }, [creditsStartSec, currentTime, duration, nextItem, upNextDismissed, upNextCountdown, userPreferences?.autoplay_next]);
+
+  // Season episodes for the Episodes panel, fetched the first time it opens on an episode.
+  const seasonKey = isEpisode
+    ? `${activeItem?.library_id}|${activeItem?.series_title}|${activeItem?.season_number ?? ''}`
+    : '';
+  useEffect(() => {
+    if (openMenu !== 'episodes' || !isEpisode || !activeItem?.series_title) return;
+    if (seasonEpisodes?.key === seasonKey) return;
+    const controller = new AbortController();
+    api
+      .getSeriesDetail(activeItem.library_id, activeItem.series_title, controller.signal)
+      .then((d) => {
+        const season =
+          d.seasons.find((sn) => sn.season_number === activeItem.season_number) ?? d.seasons[0];
+        setSeasonEpisodes({ key: seasonKey, episodes: season?.episodes ?? [] });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [openMenu, isEpisode, activeItem, seasonKey, seasonEpisodes?.key]);
+
+  // Scrub bar split into one segment per chapter (when chapter markers are on and there are chapters).
+  const chapterSegments = useMemo(() => {
+    if (!(userPreferences?.show_chapter_markers ?? true) || duration <= 0 || chapters.length < 2) return null;
+    const sorted = [...chapters].sort((a, b) => a.start_ms - b.start_ms);
+    const segs: { key: string; title: string; start: number; end: number; skippable: boolean }[] = [];
+    if (sorted[0].start_ms / 1000 > 1) {
+      segs.push({ key: 'lead', title: '', start: 0, end: sorted[0].start_ms / 1000, skippable: false });
+    }
+    sorted.forEach((ch, i) => {
+      const start = Math.max(0, ch.start_ms / 1000);
+      const next = sorted[i + 1];
+      const end = Math.min(duration, next ? next.start_ms / 1000 : Math.max(ch.end_ms / 1000, duration));
+      if (end - start < 0.5) return;
+      segs.push({
+        key: String(ch.index),
+        title: ch.title || `Chapter ${ch.index + 1}`,
+        start,
+        end,
+        skippable: ch.kind !== 'chapter',
+      });
+    });
+    return segs.length >= 2 ? segs : null;
+  }, [chapters, duration, userPreferences?.show_chapter_markers]);
+
   // Rendered picture rectangle inside the stage, used to place positioned (sign) cues on the frame.
   const videoRect = useMemo(() => {
     const vidW = decodedResolution?.width || detail?.video_width || initialItem?.video_width || 0;
@@ -1853,6 +1935,26 @@ export function TheaterPlayer({
     stageSize.width,
     stageSize.height,
   ]);
+
+  const upNextVideoStyle = useMemo(() => {
+    const sw = stageSize.width;
+    const sh = stageSize.height;
+    if (!upNextActive || sw <= 0 || sh <= 0 || videoRect.width <= 0) {
+      return { transform: 'translate(0px, 0px) scale(1)', clipPath: 'inset(0px 0px 0px 0px round 0px)' };
+    }
+    const phone = sw < 640;
+    const margin = phone ? 16 : 32;
+    const targetW = phone ? sw * 0.55 : Math.min(440, sw * 0.36);
+    const scale = targetW / videoRect.width;
+    const tx = margin - scale * videoRect.left;
+    const ty = margin - scale * videoRect.top;
+    const right = sw - videoRect.left - videoRect.width;
+    const bottom = sh - videoRect.top - videoRect.height;
+    return {
+      transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
+      clipPath: `inset(${videoRect.top}px ${right}px ${bottom}px ${videoRect.left}px round ${14 / scale}px)`,
+    };
+  }, [upNextActive, stageSize.width, stageSize.height, videoRect]);
 
   // Keep subtitles cleanly inside the rendered video frame instead of dipping into bottom letterbox bars.
   const subtitleBottomPx = useMemo(() => {
@@ -1910,7 +2012,33 @@ export function TheaterPlayer({
         }}
         onDoubleClick={toggleFullscreen}
       >
-        <video ref={videoRef} className="w-full h-full object-contain" playsInline />
+        {/* Up Next: the next episode's backdrop fills the stage while this one plays on in a corner card */}
+        {upNextActive && nextItem && (
+          <div aria-hidden="true" className="absolute inset-0 z-0 bg-black">
+            {nextItem.backdrop_url && (
+              <img src={nextItem.backdrop_url} alt="" className="w-full h-full object-cover object-top" />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-r from-black via-black/80 via-35% to-transparent to-75%" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 via-35% to-transparent" />
+          </div>
+        )}
+        <video
+          ref={videoRef}
+          className={`w-full h-full object-contain origin-top-left transition-[transform,clip-path] duration-500 ease-out ${
+            upNextActive ? 'relative z-10 cursor-pointer' : ''
+          }`}
+          style={upNextVideoStyle}
+          onClick={
+            upNextActive
+              ? (e) => {
+                  e.stopPropagation();
+                  dismissUpNext();
+                }
+              : undefined
+          }
+          title={upNextActive ? 'Keep watching' : undefined}
+          playsInline
+        />
 
         {/* Loading / Buffering / Error State */}
         {(loading || buffering) && !error && (
@@ -1956,7 +2084,7 @@ export function TheaterPlayer({
 
         {/* Positioned cues (ASS signs, top-aligned lines). Each box is translated by its own
             position percentage, so it always stays inside the picture even when anchored at an edge. */}
-        {activeSubs.placed.length > 0 && videoRect.width > 0 && (
+        {!upNextActive && activeSubs.placed.length > 0 && videoRect.width > 0 && (
           <div
             className="absolute pointer-events-none"
             style={{ left: videoRect.left, top: videoRect.top, width: videoRect.width, height: videoRect.height }}
@@ -1974,7 +2102,7 @@ export function TheaterPlayer({
         )}
 
         {/* Custom Styled Subtitle Overlay (supports live size & sync offset) */}
-        {activeCueText && (
+        {!upNextActive && activeCueText && (
           <div
             style={{ bottom: `${subtitleBottomPx}px` }}
             className="absolute inset-x-6 pointer-events-none flex justify-center transition-[bottom] duration-200"
@@ -2096,17 +2224,20 @@ export function TheaterPlayer({
           </div>
         )}
 
-        {/* Skip Intro / Recap / Credits Floating Pill (with auto-skip countdown) */}
-        {activeSkipChapter && upNextCountdown === null && (
+        {/* Skip Intro / Recap / Credits pill. During an auto-skip countdown a ring runs down on it and
+            "Watch" cancels (so does Esc). */}
+        {activeSkipChapter && !upNextActive && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`absolute right-3 sm:right-6 flex items-center gap-2 transition-all duration-200 ${osdVisible ? 'bottom-28' : 'bottom-10'}`}
+            className={`absolute z-20 right-4 sm:right-8 flex items-center gap-2 transition-all duration-200 ${
+              osdVisible ? 'bottom-32 sm:bottom-36' : 'bottom-10'
+            } ${openMenu !== 'none' ? 'sm:right-[440px]' : ''}`}
           >
             {skipState.countdown !== null && (
               <button
                 type="button"
                 onClick={cancelAutoSkip}
-                className="inline-flex items-center rounded-xl bg-canvas/60 hover:bg-canvas/85 text-ink-secondary hover:text-ink border border-white/20 backdrop-blur-xl backdrop-saturate-150 px-3 py-2 sm:py-2.5 text-xs font-medium shadow-2xl transition-all cursor-pointer"
+                className="inline-flex items-center h-10 px-4 rounded-full bg-black/45 hover:bg-black/65 text-white/90 hover:text-white border border-white/25 backdrop-blur-xl text-sm font-medium transition-colors cursor-pointer"
               >
                 Watch
               </button>
@@ -2114,71 +2245,114 @@ export function TheaterPlayer({
             <button
               type="button"
               onClick={skipActiveChapter}
-              className="inline-flex items-center gap-2 rounded-xl bg-canvas/75 hover:bg-accent text-ink hover:text-on-accent border border-white/25 hover:border-accent backdrop-blur-xl backdrop-saturate-150 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs font-semibold shadow-2xl transition-all cursor-pointer"
+              aria-keyshortcuts="S"
+              aria-label={
+                skipState.countdown !== null ? countdownLabel(activeSkipChapter, skipState.countdown) : undefined
+              }
+              className="inline-flex items-center gap-2.5 h-12 pl-3.5 pr-5 rounded-full bg-white hover:bg-white/90 text-[#09090B] text-[15px] font-semibold shadow-2xl transition-colors cursor-pointer"
             >
-              <FastForward className="w-3.5 h-3.5" />
-              <span className="tabular-nums">
-                {skipState.countdown !== null
-                  ? countdownLabel(activeSkipChapter, skipState.countdown)
-                  : skipLabel(activeSkipChapter)}
-              </span>
-              <span className="hidden sm:inline tabular-nums text-[10px] opacity-65 ml-0.5">S</span>
+              {skipState.countdown !== null ? (
+                <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+                  <circle cx="12" cy="12" r="10" fill="none" stroke="rgba(9,9,11,0.15)" strokeWidth="3" />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    fill="none"
+                    stroke="#09090B"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    strokeDasharray={`${(2 * Math.PI * 10 * skipState.countdown) / SKIP_COUNTDOWN_SECONDS} ${2 * Math.PI * 10}`}
+                    transform="rotate(-90 12 12)"
+                    style={{ transition: 'stroke-dasharray 0.9s linear' }}
+                  />
+                  <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="700" fill="#09090B">
+                    {skipState.countdown}
+                  </text>
+                </svg>
+              ) : null}
+              <span>{skipLabel(activeSkipChapter)}</span>
             </button>
           </div>
         )}
 
-        {/* Up Next Overlay */}
-        {upNextCountdown !== null && nextItem && (
-          <div
+        {/* Up Next: next episode details over its backdrop, while this one keeps playing in the corner */}
+        {upNextActive && nextItem && (
+          <section
+            aria-label="Up next"
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-24 sm:bottom-28 inset-x-3 sm:inset-x-auto sm:right-6 sm:w-80 rounded-xl bg-canvas/82 backdrop-blur-xl backdrop-saturate-150 border border-white/25 p-4 shadow-2xl"
+            className="absolute z-20 left-4 right-4 sm:left-8 sm:right-auto bottom-8 sm:bottom-14 sm:max-w-[620px] flex flex-col gap-3 sm:gap-4 text-white"
           >
-            <div className="flex items-center justify-between text-[10px] tabular-nums uppercase tracking-wider text-telemetry mb-1">
-              <span>Up Next in {upNextCountdown}s</span>
+            <div className="text-xs font-semibold uppercase tracking-[0.06em] text-white/70 tabular-nums">
+              Up next
+              {nextItem.season_number != null && nextItem.episode_number != null
+                ? ` · S${String(nextItem.season_number).padStart(2, '0')}E${String(nextItem.episode_number).padStart(2, '0')}`
+                : ''}
+            </div>
+            <h2 className="text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.04] line-clamp-2">
+              {nextItem.title}
+            </h2>
+            {nextItem.duration_ms > 0 && (
+              <div className="text-sm text-white/70 tabular-nums">{Math.round(nextItem.duration_ms / 60000)}m</div>
+            )}
+            {nextItem.overview && (
+              <p className="hidden sm:block text-base leading-relaxed text-white/80 line-clamp-3">{nextItem.overview}</p>
+            )}
+            <div className="flex flex-wrap items-center gap-2.5 mt-1">
               <button
                 type="button"
-                onClick={() => {
-                  setUpNextDismissed(true);
-                  setUpNextCountdown(null);
-                  cancelAutoSkip();
-                }}
-                className="text-ink-secondary hover:text-ink cursor-pointer"
+                onClick={() => onSelectItem(nextItem)}
+                className="relative overflow-hidden inline-flex items-center gap-2.5 h-12 pl-5 pr-6 rounded-full bg-white hover:bg-white/90 text-[#09090B] text-[15px] font-semibold transition-colors cursor-pointer"
               >
-                Cancel
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-0 bg-black/10"
+                  style={{
+                    width: `${Math.min(100, ((upNextTotal - (upNextCountdown ?? upNextTotal)) / upNextTotal) * 100)}%`,
+                    transition: 'width 0.9s linear',
+                  }}
+                />
+                <Play className="relative w-[18px] h-[18px] fill-current" aria-hidden="true" />
+                <span className="relative tabular-nums">Play next in {upNextCountdown}</span>
+              </button>
+              <button
+                type="button"
+                onClick={dismissUpNext}
+                className="inline-flex items-center h-12 px-5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[15px] font-semibold transition-colors cursor-pointer"
+              >
+                {creditsStartSec !== null && currentTime < duration - 1 ? 'Watch credits' : 'Cancel'}
               </button>
             </div>
-            <div className="text-sm font-semibold text-ink truncate">
-              S{String(nextItem.season_number ?? 0).padStart(2, '0')}E
-              {String(nextItem.episode_number ?? 0).padStart(2, '0')} · {nextItem.title}
-            </div>
-            <button
-              type="button"
-              onClick={() => onSelectItem(nextItem)}
-              className="mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs py-2 transition-colors cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              Play Now
-            </button>
-          </div>
+          </section>
         )}
 
         {/* Top OSD Bar */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute top-0 inset-x-0 px-3 sm:px-5 py-3 sm:py-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-2 sm:gap-4 transition-opacity duration-300 ${
-            osdVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          className={`absolute z-20 top-0 inset-x-0 px-3 sm:px-6 py-3 sm:py-5 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-2 sm:gap-4 transition-opacity duration-300 ${
+            osdVisible && !upNextActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-ink/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="Back"
+              className="w-11 h-11 shrink-0 rounded-full grid place-items-center bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
               title="Back (Esc)"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <span className="text-sm sm:text-base font-medium text-ink truncate">{titleText}</span>
+            {isEpisode && activeItem ? (
+              <span className="flex flex-col min-w-0 leading-tight">
+                <span className="text-[13px] text-white/75 truncate">{activeItem.series_title}</span>
+                <span className="text-base sm:text-[17px] font-semibold text-white truncate tabular-nums">
+                  {[episodeCode(activeItem), activeItem.title].filter(Boolean).join(' · ')}
+                </span>
+              </span>
+            ) : (
+              <span className="text-base sm:text-[17px] font-semibold text-white truncate">{titleText}</span>
+            )}
           </div>
 
           <button
@@ -2196,8 +2370,8 @@ export function TheaterPlayer({
         {/* Bottom OSD Control Deck */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute bottom-0 inset-x-0 px-3 sm:px-5 pb-3 sm:pb-4 pt-10 sm:pt-12 bg-gradient-to-t from-black/90 via-black/60 to-transparent transition-opacity duration-300 ${
-            osdVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          className={`absolute z-20 bottom-0 inset-x-0 px-3 sm:px-8 pb-3 sm:pb-6 pt-10 sm:pt-16 bg-gradient-to-t from-black/90 via-black/60 to-transparent transition-opacity duration-300 ${
+            osdVisible && !upNextActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
           {/* Scrubber Row */}
@@ -2282,34 +2456,42 @@ export function TheaterPlayer({
                 );
               })()}
 
-              <div className="w-full h-1 group-hover:h-1.5 transition-all rounded-full bg-white/20 overflow-hidden">
-                <div
-                  className="h-full bg-white/30 transition-all"
-                  style={{ width: `${bufferedPct}%` }}
-                />
-              </div>
-              <div
-                className="absolute left-0 h-1 group-hover:h-1.5 transition-all rounded-full bg-white"
-                style={{ width: `${progressPct}%` }}
-              />
-              {/* Subtle MKV chapter ticks (OP / ED / Chapters); hidden by the show_chapter_markers pref */}
-              {duration > 0 &&
-                (userPreferences?.show_chapter_markers ?? true) &&
-                chapters.map((ch) => {
-                  const leftPct = Math.min(99, Math.max(0, (ch.start_ms / 1000 / duration) * 100));
-                  if (leftPct <= 0.5) return null;
-                  const isSpecial = ch.kind === 'intro' || ch.kind === 'outro';
-                  return (
-                    <div
-                      key={ch.index}
-                      title={ch.title || `Chapter ${ch.index + 1}`}
-                      className={`absolute w-0.5 h-2 rounded-full pointer-events-none ${
-                        isSpecial ? 'bg-white/80' : 'bg-white/40'
-                      }`}
-                      style={{ left: `${leftPct}%` }}
-                    />
-                  );
-                })}
+              {chapterSegments ? (
+                // One segment per chapter, with a small gap between them; intro/credits/recap/preview
+                // segments are dimmer, and the one under the pointer grows.
+                <div className="absolute inset-x-0 flex items-center gap-[3px] pointer-events-none">
+                  {chapterSegments.map((seg) => {
+                    const span = seg.end - seg.start;
+                    const playedSec = (progressPct / 100) * duration;
+                    const bufferedSec = (bufferedPct / 100) * duration;
+                    const played = Math.min(100, Math.max(0, ((playedSec - seg.start) / span) * 100));
+                    const buffered = Math.min(100, Math.max(0, ((bufferedSec - seg.start) / span) * 100));
+                    const hovered = scrubPreviewSec !== null && scrubPreviewSec >= seg.start && scrubPreviewSec < seg.end;
+                    return (
+                      <div
+                        key={seg.key}
+                        className={`relative rounded-full overflow-hidden transition-[height] duration-150 ${
+                          hovered ? 'h-2' : 'h-1 group-hover:h-1.5'
+                        } ${seg.skippable ? 'bg-white/12' : 'bg-white/25'}`}
+                        style={{ flexGrow: span, flexBasis: 0 }}
+                      >
+                        <div className="absolute inset-y-0 left-0 bg-white/25" style={{ width: `${buffered}%` }} />
+                        <div className="absolute inset-y-0 left-0 bg-white" style={{ width: `${played}%` }} />
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <>
+                  <div className="w-full h-1 group-hover:h-1.5 transition-all rounded-full bg-white/20 overflow-hidden">
+                    <div className="h-full bg-white/30 transition-all" style={{ width: `${bufferedPct}%` }} />
+                  </div>
+                  <div
+                    className="absolute left-0 h-1 group-hover:h-1.5 transition-all rounded-full bg-white"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </>
+              )}
               <div
                 className="absolute w-3.5 h-3.5 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.65)] -translate-x-1/2 scale-90 group-hover:scale-110 transition-transform pointer-events-none"
                 style={{ left: `${progressPct}%` }}
@@ -2329,7 +2511,7 @@ export function TheaterPlayer({
                 type="button"
                 onClick={() => seekBy(-10)}
                 title="Back 10s (← / J)"
-                className="p-1.5 sm:p-2 rounded-lg text-ink/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -2338,16 +2520,16 @@ export function TheaterPlayer({
                 type="button"
                 onClick={togglePlay}
                 title="Play / Pause (Space / K)"
-                className="p-1.5 sm:p-2 rounded-lg text-ink hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="w-11 h-11 sm:w-12 sm:h-12 grid place-items-center rounded-full text-white hover:bg-white/10 transition-colors cursor-pointer"
               >
-                {playing ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
+                {playing ? <Pause className="w-6 h-6 fill-current" /> : <Play className="w-6 h-6 fill-current" />}
               </button>
 
               <button
                 type="button"
                 onClick={() => seekBy(30)}
                 title="Forward 30s"
-                className="p-1.5 sm:p-2 rounded-lg text-ink/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <RotateCw className="w-4 h-4" />
               </button>
@@ -2357,7 +2539,7 @@ export function TheaterPlayer({
                   type="button"
                   onClick={() => onSelectItem(nextItem)}
                   title={`Next: ${nextItem.title}`}
-                  className="p-1.5 sm:p-2 rounded-lg text-ink/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   <SkipForward className="w-4 h-4" />
                 </button>
@@ -2389,228 +2571,38 @@ export function TheaterPlayer({
                 </button>
               )}
 
-              {/* Chapters Menu Trigger */}
-              {chapters.length > 0 && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setOpenMenu(openMenu === 'chapters' ? 'none' : 'chapters')}
-                    title="Chapters"
-                    className={`p-1.5 sm:p-2 rounded-lg transition-colors cursor-pointer ${
-                      openMenu === 'chapters'
-                        ? 'text-telemetry bg-telemetry/15'
-                        : 'text-ink/85 hover:text-white hover:bg-white/10'
-                    }`}
-                  >
-                    <List className="w-4 h-4" />
-                  </button>
-
-                  {openMenu === 'chapters' && (
-                    <div className="fixed inset-x-3 bottom-24 sm:inset-x-auto sm:absolute sm:bottom-12 sm:right-0 sm:w-80 z-50 rounded-xl bg-canvas/92 backdrop-blur-xl backdrop-saturate-150 border border-white/14 p-3 shadow-2xl space-y-2 max-h-[60vh] sm:max-h-[70vh] overflow-y-auto">
-                      <div className="flex items-center justify-between px-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-secondary">
-                          Chapters
-                        </span>
-                        <span className="text-[10px] tabular-nums text-ink-muted">
-                          {chapters.length}
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        {chapters.map((ch) => {
-                          const isCurrent = activeChapterIndex === ch.index;
-                          const chTitle = ch.title || `Chapter ${ch.index + 1}`;
-                          const thumbUrl = ch.thumbnail_url;
-                          const showThumb = Boolean(thumbUrl && !brokenChapterThumbs[thumbUrl]);
-                          const kindLabel =
-                            ch.kind === 'intro'
-                              ? 'OP'
-                              : ch.kind === 'outro'
-                                ? 'ED'
-                                : ch.kind === 'recap'
-                                  ? 'RECAP'
-                                  : ch.kind === 'preview'
-                                    ? 'PREVIEW'
-                                    : null;
-                          return (
-                            <button
-                              key={ch.index}
-                              type="button"
-                              onClick={() => {
-                                seekTo(ch.start_ms / 1000, true);
-                                setOpenMenu('none');
-                              }}
-                              className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
-                                isCurrent
-                                  ? 'bg-white/12 text-ink'
-                                  : 'text-ink-secondary hover:bg-surface hover:text-ink'
-                              }`}
-                            >
-                              {hasAnyChapterThumbs && (
-                                <div className="relative w-20 aspect-video rounded-md overflow-hidden bg-surface border border-white/10 shrink-0 flex items-center justify-center">
-                                  {showThumb && thumbUrl ? (
-                                    <img
-                                      src={thumbUrl}
-                                      alt={chTitle}
-                                      loading="lazy"
-                                      decoding="async"
-                                      onError={() => markChapterThumbBroken(thumbUrl)}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <Play className="w-3 h-3 fill-current text-ink-muted opacity-70" />
-                                  )}
-                                </div>
-                              )}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-medium text-ink truncate">
-                                    {chTitle}
-                                  </span>
-                                  {kindLabel && (
-                                    <span className="px-1 py-0.2 rounded bg-telemetry/15 text-[9px] font-semibold text-telemetry shrink-0">
-                                      {kindLabel}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[11px] tabular-nums text-ink-muted">
-                                  {formatClock(ch.start_ms / 1000)}
-                                </div>
-                              </div>
-                              {isCurrent && <Check className="w-3.5 h-3.5 text-telemetry shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Subtitles Menu Trigger */}
-              <div className="relative">
+              {(chapters.length > 0 || isEpisode) && (
                 <button
                   type="button"
-                  onClick={() => setOpenMenu(openMenu === 'subtitles' ? 'none' : 'subtitles')}
-                  title="Subtitles & Appearance (C)"
-                  className={`p-1.5 sm:p-2 rounded-lg transition-colors cursor-pointer ${
-                    selectedSubIdx !== null || openMenu === 'subtitles'
-                      ? 'text-telemetry bg-telemetry/15'
-                      : 'text-ink/85 hover:text-white hover:bg-white/10'
-                  }`}
+                  onClick={() => {
+                    if (openMenu !== 'episodes') setEpisodesTab(isEpisode ? 'episodes' : 'chapters');
+                    setOpenMenu(openMenu === 'episodes' ? 'none' : 'episodes');
+                  }}
+                  aria-pressed={openMenu === 'episodes'}
+                  aria-label={isEpisode ? 'Episodes and chapters' : 'Chapters'}
+                  className={panelButtonClass(openMenu === 'episodes')}
                 >
-                  <Subtitles className="w-4 h-4" />
+                  <ListVideo className="w-[18px] h-[18px]" aria-hidden="true" />
+                  <span className="hidden md:inline">{isEpisode ? 'Episodes' : 'Chapters'}</span>
                 </button>
+              )}
 
-                {openMenu === 'subtitles' && (
-                  <div className="fixed inset-x-3 bottom-24 sm:inset-x-auto sm:absolute sm:bottom-12 sm:right-0 sm:w-76 z-50 rounded-xl bg-canvas/92 backdrop-blur-xl backdrop-saturate-150 border border-white/14 p-4 shadow-2xl space-y-4 max-h-[60vh] sm:max-h-[70vh] overflow-y-auto">
-                    <div>
-                      <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-secondary mb-2">
-                        Subtitles
-                      </div>
-                      <div className="space-y-1">
-                        <button
-                          type="button"
-                          onClick={() => handleSubtitleSelect(null)}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                            selectedSubIdx === null ? 'bg-white/12 text-ink' : 'text-ink-secondary hover:bg-surface'
-                          }`}
-                        >
-                          <span>Off</span>
-                          {selectedSubIdx === null && <Check className="w-3.5 h-3.5 text-telemetry" />}
-                        </button>
-                        {(plan?.subtitles ?? []).map((sub) => (
-                          <button
-                            key={sub.index}
-                            type="button"
-                            onClick={() => handleSubtitleSelect(sub)}
-                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                              selectedSubIdx === sub.index
-                                ? 'bg-white/12 text-ink'
-                                : 'text-ink-secondary hover:bg-surface'
-                            }`}
-                          >
-                            <span className="truncate flex items-center gap-1.5">
-                              <span className="truncate">{sub.label}</span>
-                              {sub.format && (
-                                <span className="px-1 py-0.2 rounded bg-elevated tabular-nums text-[9px] uppercase text-ink shrink-0">
-                                  {formatSubBadge(sub.format)}
-                                </span>
-                              )}
-                              {sub.requires_burn_in && (
-                                <span className="px-1 py-0.2 rounded bg-warning/15 text-[9px] text-warning shrink-0">
-                                  Burn-in
-                                </span>
-                              )}
-                            </span>
-                            {selectedSubIdx === sub.index && <Check className="w-3.5 h-3.5 text-telemetry shrink-0" />}
-                          </button>
-                        ))}
-                        {(plan?.subtitles ?? []).length === 0 && (
-                          <p className="text-[11px] text-ink-muted px-2 py-1">
-                            No embedded or sidecar subtitles found.
-                          </p>
-                        )}
-                      </div>
-                      {subStatus === 'loading' && (
-                        <div className="mt-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/80 text-[11px] text-ink-secondary">
-                          <Loader2 className="w-3 h-3 animate-spin text-telemetry shrink-0" />
-                          <span>Extracting subtitles…</span>
-                        </div>
-                      )}
-                      {subStatus === 'error' && (
-                        <div className="mt-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-warning/10 border border-warning/25 text-[11px] text-warning">
-                          <span>Subtitle extraction timed out or failed.</span>
-                          <button
-                            type="button"
-                            onClick={() => setSubRetryNonce((n) => n + 1)}
-                            className="underline hover:text-ink shrink-0 cursor-pointer"
-                          >
-                            Retry
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Subtitle Appearance (synced to user preferences) */}
-                    <div className="pt-3 border-t border-white/[0.08]">
-                      <SubtitleStyleControls value={subStyle} onChange={handleSubStyleChange} compact />
-                    </div>
-
-                    {/* Subtitle Sync Offset */}
-                    <div className="pt-3 border-t border-white/[0.08]">
-                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-widest text-ink-secondary mb-2">
-                        <span>Timing Offset</span>
-                        <span className="tabular-nums text-telemetry">
-                          {subOffsetSec >= 0 ? `+${subOffsetSec.toFixed(2)}s` : `${subOffsetSec.toFixed(2)}s`}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setSubOffsetSec((o) => Math.round((o - 0.25) * 100) / 100)}
-                          className="py-1.5 rounded-lg bg-surface hover:bg-elevated text-xs tabular-nums text-ink cursor-pointer"
-                        >
-                          -0.25s
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSubOffsetSec(0)}
-                          className="py-1.5 rounded-lg bg-surface hover:bg-elevated text-xs text-ink-secondary cursor-pointer"
-                        >
-                          Reset
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSubOffsetSec((o) => Math.round((o + 0.25) * 100) / 100)}
-                          className="py-1.5 rounded-lg bg-surface hover:bg-elevated text-xs tabular-nums text-ink cursor-pointer"
-                        >
-                          +0.25s
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'playback' ? 'none' : 'playback')}
+                aria-pressed={openMenu === 'playback'}
+                aria-label="Audio, subtitles and quality"
+                title="Audio & Subtitles (C toggles subtitles)"
+                className={panelButtonClass(openMenu === 'playback')}
+              >
+                <span className="relative">
+                  <Captions className="w-[18px] h-[18px]" aria-hidden="true" />
+                  {selectedSubIdx !== null && (
+                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-telemetry" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="hidden md:inline">Audio &amp; Subtitles</span>
+              </button>
 
               {/* Volume */}
               <div className="flex items-center gap-1.5">
@@ -2618,7 +2610,7 @@ export function TheaterPlayer({
                   type="button"
                   onClick={toggleMute}
                   title="Mute (M)"
-                  className="p-1.5 sm:p-2 rounded-lg text-ink/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
@@ -2633,121 +2625,12 @@ export function TheaterPlayer({
                 />
               </div>
 
-              {/* Playback Settings Menu Trigger */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu(openMenu === 'settings' ? 'none' : 'settings')}
-                  title="Playback Quality, Audio & Speed"
-                  className={`p-1.5 sm:p-2 rounded-lg transition-colors cursor-pointer ${
-                    openMenu === 'settings'
-                      ? 'text-telemetry bg-telemetry/15'
-                      : 'text-ink/85 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
-
-                {openMenu === 'settings' && (
-                  <div className="fixed inset-x-3 bottom-24 sm:inset-x-auto sm:absolute sm:bottom-12 sm:right-0 sm:w-72 z-50 rounded-xl bg-canvas/92 backdrop-blur-xl backdrop-saturate-150 border border-white/14 p-4 shadow-2xl space-y-4 max-h-[60vh] sm:max-h-[70vh] overflow-y-auto">
-                    {/* Quality */}
-                    <div>
-                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-widest text-ink-secondary mb-2">
-                        <span>Quality</span>
-                        {plan && !plan.transcode_enabled && (
-                          <span className="tabular-nums text-ink-muted normal-case">Direct only</span>
-                        )}
-                      </div>
-                      <div className="space-y-1">
-                        {availablePresets.map((preset) => {
-                          const disabled = Boolean(preset.forceTranscode && plan && !plan.transcode_enabled);
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              disabled={disabled}
-                              onClick={() => handleQualityChange(preset)}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
-                                disabled
-                                  ? 'text-ink-muted/50 cursor-not-allowed'
-                                  : qualityId === preset.id
-                                    ? 'bg-white/12 text-ink cursor-pointer'
-                                    : 'text-ink-secondary hover:bg-surface cursor-pointer'
-                              }`}
-                            >
-                              <span>{preset.label}</span>
-                              {qualityId === preset.id && <Check className="w-3.5 h-3.5 text-telemetry" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Audio Track Selector */}
-                    {(plan?.audio_tracks ?? []).length > 0 && (
-                      <div className="pt-3 border-t border-white/[0.08]">
-                        <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-secondary mb-2">
-                          Audio Track
-                        </div>
-                        <div className="space-y-1">
-                          {(plan?.audio_tracks ?? []).map((tr) => {
-                            const active =
-                              selectedAudioIdx === tr.index ||
-                              (selectedAudioIdx === undefined && tr.default);
-                            return (
-                              <button
-                                key={tr.index}
-                                type="button"
-                                onClick={() => handleAudioChange(tr.index)}
-                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                                  active ? 'bg-white/12 text-ink' : 'text-ink-secondary hover:bg-surface'
-                                }`}
-                              >
-                                <span className="truncate">
-                                  {(tr.language || 'Track').toUpperCase()} · {tr.codec.toUpperCase()}
-                                  {tr.channels ? ` ${tr.channels}ch` : ''}
-                                  {tr.title ? ` (${tr.title})` : ''}
-                                </span>
-                                {active && <Check className="w-3.5 h-3.5 text-telemetry shrink-0" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Playback Speed */}
-                    <div className="pt-3 border-t border-white/[0.08]">
-                      <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-secondary mb-2">
-                        Playback Speed
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {SPEEDS.map((spd) => (
-                          <button
-                            key={spd}
-                            type="button"
-                            onClick={() => handleSpeedChange(spd)}
-                            className={`py-1.5 rounded-lg text-xs tabular-nums cursor-pointer ${
-                              playbackRate === spd
-                                ? 'bg-accent text-on-accent font-semibold'
-                                : 'bg-surface text-ink-secondary hover:text-ink'
-                            }`}
-                          >
-                            {spd}×
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
               {/* Picture-in-Picture */}
               <button
                 type="button"
                 onClick={togglePiP}
                 title="Picture in Picture"
-                className="hidden sm:inline-flex p-2 rounded-lg text-ink/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="hidden sm:grid w-11 h-11 place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <PictureInPicture2 className="w-4 h-4" />
               </button>
@@ -2757,15 +2640,412 @@ export function TheaterPlayer({
                 type="button"
                 onClick={toggleFullscreen}
                 title="Fullscreen (F)"
-                className="p-1.5 sm:p-2 rounded-lg text-ink/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
               >
                 {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
               </button>
             </div>
           </div>
         </div>
+        {/* Audio & Subtitles panel */}
+        {openMenu === 'playback' && (
+          <PlayerPanel title="Playback" onClose={() => setOpenMenu('none')}>
+            <PanelTabs
+              tabs={[
+                { id: 'tracks', label: 'Tracks' },
+                { id: 'look', label: 'Subtitle look' },
+                { id: 'quality', label: 'Quality & speed' },
+              ]}
+              active={playbackTab}
+              onChange={(id) => setPlaybackTab(id as typeof playbackTab)}
+            />
+            <div className="flex-1 overflow-y-auto px-2.5 pb-5 pt-1">
+              {playbackTab === 'tracks' && (
+                <>
+                  {(plan?.audio_tracks ?? []).length > 0 && (
+                    <>
+                      <PanelHeading>Audio</PanelHeading>
+                      {(plan?.audio_tracks ?? []).map((tr) => {
+                        const active =
+                          selectedAudioIdx === tr.index || (selectedAudioIdx === undefined && Boolean(tr.default));
+                        return (
+                          <PanelOption
+                            key={tr.index}
+                            active={active}
+                            onClick={() => handleAudioChange(tr.index)}
+                            label={tr.title || (tr.language || 'Track').toUpperCase()}
+                            detail={[
+                              tr.title ? (tr.language || '').toUpperCase() : '',
+                              tr.codec.toUpperCase(),
+                              tr.channels ? `${tr.channels}ch` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          />
+                        );
+                      })}
+                    </>
+                  )}
+                  <PanelHeading>Subtitles</PanelHeading>
+                  <PanelOption active={selectedSubIdx === null} onClick={() => handleSubtitleSelect(null)} label="Off" />
+                  {(plan?.subtitles ?? []).map((sub) => (
+                    <PanelOption
+                      key={sub.index}
+                      active={selectedSubIdx === sub.index}
+                      onClick={() => handleSubtitleSelect(sub)}
+                      label={sub.label}
+                      detail={[
+                        sub.format ? formatSubBadge(sub.format) : '',
+                        sub.requires_burn_in ? 'Burned in when picked' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    />
+                  ))}
+                  {(plan?.subtitles ?? []).length === 0 && (
+                    <p className="px-3 py-2 text-[13px] text-white/60">No subtitles in this file.</p>
+                  )}
+                  {subStatus === 'loading' && (
+                    <div className="mx-3 mt-2 flex items-center gap-2 text-[13px] text-white/70">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-telemetry shrink-0" />
+                      Extracting subtitles…
+                    </div>
+                  )}
+                  {subStatus === 'error' && (
+                    <div className="mx-3 mt-2 flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-warning/10 border border-warning/25 text-[13px] text-warning">
+                      <span>Couldn’t load these subtitles.</span>
+                      <button
+                        type="button"
+                        onClick={() => setSubRetryNonce((n) => n + 1)}
+                        className="underline hover:text-white shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {playbackTab === 'look' && (
+                <div className="px-3 pt-3 space-y-6">
+                  <SubtitleStyleControls value={subStyle} onChange={handleSubStyleChange} compact />
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-sm font-medium text-white">Timing</span>
+                      <span className="text-xs text-white/60">Nudge if subtitles are early or late</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="Show subtitles earlier"
+                        onClick={() => setSubOffsetSec((o) => Math.round((o - 0.25) * 100) / 100)}
+                        className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-lg cursor-pointer"
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        title="Reset timing"
+                        onClick={() => setSubOffsetSec(0)}
+                        className="min-w-[64px] h-9 rounded-full text-sm font-semibold tabular-nums text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        {subOffsetSec >= 0 ? `+${subOffsetSec.toFixed(2)}` : subOffsetSec.toFixed(2)} s
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Show subtitles later"
+                        onClick={() => setSubOffsetSec((o) => Math.round((o + 0.25) * 100) / 100)}
+                        className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-lg cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-white/55">Size and colour sync to your other devices.</p>
+                </div>
+              )}
+
+              {playbackTab === 'quality' && (
+                <>
+                  <PanelHeading>
+                    Quality
+                    {plan && !plan.transcode_enabled ? ' · this server only plays the original' : ''}
+                  </PanelHeading>
+                  {availablePresets.map((preset) => (
+                    <PanelOption
+                      key={preset.id}
+                      active={qualityId === preset.id}
+                      disabled={Boolean(preset.forceTranscode && plan && !plan.transcode_enabled)}
+                      onClick={() => handleQualityChange(preset)}
+                      label={preset.label}
+                      detail={qualityId === preset.id && modeBadgeLabel ? modeBadgeLabel : undefined}
+                    />
+                  ))}
+                  <PanelHeading>Speed</PanelHeading>
+                  <div role="group" aria-label="Playback speed" className="mx-3 flex gap-1 p-[3px] rounded-xl bg-white/[0.06]">
+                    {SPEEDS.map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        aria-pressed={playbackRate === spd}
+                        onClick={() => handleSpeedChange(spd)}
+                        className={`flex-1 h-9 rounded-[9px] text-[13px] font-semibold tabular-nums cursor-pointer ${
+                          playbackRate === spd ? 'bg-white text-[#09090B]' : 'text-white/80 hover:text-white'
+                        }`}
+                      >
+                        {spd}×
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </PlayerPanel>
+        )}
+
+        {/* Episodes / Chapters panel */}
+        {openMenu === 'episodes' && (
+          <PlayerPanel
+            title={
+              isEpisode && activeItem?.season_number != null
+                ? activeItem.season_number === 0
+                  ? 'Specials'
+                  : `Season ${activeItem.season_number}`
+                : 'Chapters'
+            }
+            onClose={() => setOpenMenu('none')}
+          >
+            {isEpisode && chapters.length > 0 && (
+              <PanelTabs
+                tabs={[
+                  { id: 'chapters', label: 'Chapters' },
+                  { id: 'episodes', label: 'Episodes' },
+                ]}
+                active={episodesTab}
+                onChange={(id) => setEpisodesTab(id as typeof episodesTab)}
+              />
+            )}
+            <div className="flex-1 overflow-y-auto px-2.5 pb-5 pt-1 flex flex-col gap-0.5">
+              {(episodesTab === 'chapters' || !isEpisode) &&
+                chapters.map((ch) => {
+                  const isCurrent = activeChapterIndex === ch.index;
+                  const chTitle = ch.title || `Chapter ${ch.index + 1}`;
+                  const thumbUrl = ch.thumbnail_url;
+                  const showThumb = Boolean(thumbUrl && !brokenChapterThumbs[thumbUrl]);
+                  return (
+                    <PanelMediaRow
+                      key={ch.index}
+                      current={isCurrent}
+                      onClick={() => {
+                        seekTo(ch.start_ms / 1000, true);
+                        setOpenMenu('none');
+                      }}
+                      thumb={
+                        hasAnyChapterThumbs ? (
+                          showThumb && thumbUrl ? (
+                            <img
+                              src={thumbUrl}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              onError={() => markChapterThumbBroken(thumbUrl)}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : null
+                        ) : undefined
+                      }
+                      title={chTitle}
+                      detail={`${formatClock(ch.start_ms / 1000)}${isCurrent ? ' · Now' : ''}${
+                        ch.kind !== 'chapter' ? ` · ${ch.kind === 'intro' ? 'Intro' : ch.kind === 'outro' ? 'Credits' : ch.kind === 'recap' ? 'Recap' : 'Preview'}` : ''
+                      }`}
+                    />
+                  );
+                })}
+              {isEpisode && episodesTab === 'episodes' && (
+                <>
+                  {seasonEpisodes?.key !== seasonKey && (
+                    <div className="px-3 py-6 text-center text-[13px] text-white/60">Loading episodes…</div>
+                  )}
+                  {seasonEpisodes?.key === seasonKey &&
+                    seasonEpisodes.episodes.map(({ item: ep, progress }) => {
+                      const isCurrent = ep.id === itemId;
+                      const watched = Boolean(progress?.completed);
+                      const pct =
+                        progress && progress.duration_ms > 0 && !watched
+                          ? Math.min(100, (progress.position_ms / progress.duration_ms) * 100)
+                          : 0;
+                      return (
+                        <PanelMediaRow
+                          key={ep.id}
+                          current={isCurrent}
+                          onClick={() => {
+                            setOpenMenu('none');
+                            if (!isCurrent) onSelectItem(ep);
+                          }}
+                          thumb={ep.backdrop_url ? <img src={ep.backdrop_url} alt="" loading="lazy" className="w-full h-full object-cover" /> : null}
+                          progressPct={isCurrent ? progressPct : watched ? 100 : pct}
+                          title={ep.episode_number != null ? `${ep.episode_number}. ${ep.title}` : ep.title}
+                          detail={
+                            isCurrent
+                              ? 'Now playing'
+                              : [ep.duration_ms > 0 ? `${Math.round(ep.duration_ms / 60000)}m` : '', watched ? 'Watched' : '']
+                                  .filter(Boolean)
+                                  .join(' · ')
+                          }
+                        />
+                      );
+                    })}
+                </>
+              )}
+            </div>
+          </PlayerPanel>
+        )}
       </div>
     </div>
+  );
+}
+
+/** Seconds the Up Next countdown runs when it starts at the closing credits. */
+const UP_NEXT_CREDITS_SECONDS = 10;
+
+function panelButtonClass(active: boolean): string {
+  return `inline-flex items-center gap-2 h-10 px-2.5 md:px-3.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+    active ? 'bg-white/20 text-white' : 'text-white/90 hover:text-white hover:bg-white/10'
+  }`;
+}
+
+/** Frosted side panel inside the player (bottom sheet on phones). Clicks inside never reach the stage. */
+function PlayerPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <aside
+      aria-label={title}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      className="absolute z-30 inset-x-0 bottom-0 max-h-[78%] sm:inset-x-auto sm:top-4 sm:right-4 sm:bottom-[120px] sm:max-h-none sm:w-[400px] flex flex-col overflow-hidden rounded-t-[20px] sm:rounded-[20px] bg-[rgba(20,20,23,0.9)] backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-2xl text-white"
+    >
+      <div className="flex items-center justify-between pl-5 pr-3 pt-4 pb-3">
+        <h2 className="text-[17px] font-semibold">{title}</h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="w-9 h-9 rounded-full grid place-items-center bg-white/[0.08] hover:bg-white/15 cursor-pointer"
+        >
+          <X className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+      {children}
+    </aside>
+  );
+}
+
+function PanelTabs({
+  tabs,
+  active,
+  onChange,
+}: {
+  tabs: { id: string; label: string }[];
+  active: string;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <div role="tablist" className="mx-4 mb-2 flex gap-1 p-[3px] rounded-full bg-white/[0.06]">
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={active === t.id}
+          onClick={() => onChange(t.id)}
+          className={`flex-1 h-[34px] rounded-full text-[13px] font-semibold whitespace-nowrap cursor-pointer ${
+            active === t.id ? 'bg-white text-[#09090B]' : 'text-white/75 hover:text-white'
+          }`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PanelHeading({ children }: { children: ReactNode }) {
+  return (
+    <div className="px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">{children}</div>
+  );
+}
+
+function PanelOption({
+  active,
+  onClick,
+  label,
+  detail,
+  disabled = false,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  detail?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className="w-full flex items-center gap-3 min-h-12 px-3 py-1.5 rounded-xl text-left hover:bg-white/[0.06] disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+    >
+      <span className={`w-5 shrink-0 grid place-items-center ${active ? 'opacity-100' : 'opacity-0'}`} aria-hidden="true">
+        <Check className="w-4 h-4" strokeWidth={3} />
+      </span>
+      <span className="flex flex-col gap-0.5 min-w-0">
+        <span className="text-sm font-medium text-white truncate">{label}</span>
+        {detail && <span className="text-xs text-white/60 tabular-nums truncate">{detail}</span>}
+      </span>
+    </button>
+  );
+}
+
+function PanelMediaRow({
+  current,
+  onClick,
+  thumb,
+  title,
+  detail,
+  progressPct = 0,
+}: {
+  current: boolean;
+  onClick: () => void;
+  /** Image element, null for an empty frame, undefined for no thumbnail column at all. */
+  thumb?: ReactNode;
+  title: string;
+  detail?: string;
+  progressPct?: number;
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={current ? 'true' : undefined}
+      onClick={onClick}
+      className={`w-full flex items-center gap-3.5 p-2 rounded-[14px] text-left border cursor-pointer transition-colors ${
+        current ? 'bg-white/[0.07] border-white/20' : 'border-transparent hover:bg-white/[0.06]'
+      }`}
+    >
+      {thumb !== undefined && (
+        <span className="relative w-32 shrink-0 aspect-video rounded-lg overflow-hidden bg-white/[0.06]">
+          {thumb}
+          {progressPct > 0 && (
+            <span className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
+              <span className="block h-full bg-white" style={{ width: `${progressPct}%` }} />
+            </span>
+          )}
+        </span>
+      )}
+      <span className="flex flex-col gap-0.5 min-w-0">
+        <span className="text-sm font-semibold text-white truncate">{title}</span>
+        {detail && <span className="text-xs text-white/60 tabular-nums truncate">{detail}</span>}
+      </span>
+    </button>
   );
 }
 

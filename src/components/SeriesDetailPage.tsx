@@ -312,22 +312,22 @@ export function SeriesDetailPage({
   return (
     <div className="relative">
       {/* Full-bleed Atmospheric Series Backdrop */}
-      <div className="relative h-[34vh] min-h-[240px] sm:h-[46vh] sm:min-h-[360px] sm:max-h-[540px] w-full overflow-hidden">
+      <div className="relative h-[42vh] min-h-[280px] sm:h-[64vh] sm:min-h-[440px] sm:max-h-[660px] w-full overflow-hidden">
         {backdropURL ? (
           <img
             src={backdropURL}
             alt=""
-            className="w-full h-full object-cover object-[50%_20%] opacity-55"
+            className="w-full h-full object-cover object-[50%_20%]"
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-elevated/60 via-surface/40 to-canvas" />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-canvas from-5% via-canvas/60 via-40% to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-canvas from-5% via-canvas/50 via-40% to-transparent to-70%" />
         <div className="absolute inset-0 bg-gradient-to-b from-canvas/45 via-transparent via-25% to-transparent" />
         {/* Fades fully to the canvas at the sidebar edge so its hairline reads the same in light and dark. */}
-        <div className="absolute inset-0 bg-gradient-to-r from-canvas via-transparent via-45% to-canvas/30" />
+        <div className="absolute inset-0 bg-gradient-to-r from-canvas from-0% via-canvas/75 via-30% to-transparent to-70%" />
 
-        <div className="absolute top-4 sm:top-6 inset-x-0 max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="absolute top-4 sm:top-6 inset-x-0 max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12">
           <button
             type="button"
             onClick={onBack}
@@ -340,9 +340,9 @@ export function SeriesDetailPage({
       </div>
 
       {/* Main Content */}
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 -mt-28 sm:-mt-52 pb-16 space-y-8 sm:space-y-10">
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-28 sm:-mt-72 pb-16 space-y-8 sm:space-y-10">
         <div className="flex flex-col sm:flex-row gap-5 sm:gap-8 items-start">
-          <div className="w-36 sm:w-48 lg:w-52 shrink-0 aspect-[2/3] rounded-2xl overflow-hidden bg-surface border border-tone/12 shadow-[0_20px_50px_rgba(0,0,0,0.35)] flex items-center justify-center">
+          <div className="sm:hidden w-36 shrink-0 aspect-[2/3] rounded-2xl overflow-hidden bg-surface border border-tone/12 shadow-[0_20px_50px_rgba(0,0,0,0.35)] flex items-center justify-center">
             {posterURL ? (
               <img src={posterURL} alt={displayTitle} className="w-full h-full object-cover" />
             ) : (
@@ -350,7 +350,7 @@ export function SeriesDetailPage({
             )}
           </div>
 
-          <div className="flex-1 pt-2 sm:pt-12 space-y-4 min-w-0">
+          <div className="flex-1 pt-2 sm:pt-0 space-y-4 min-w-0">
             <div>
               <div
                 className={`inline-flex items-center gap-1.5 text-xs tabular-nums font-medium uppercase tracking-[0.12em] mb-1 ${
@@ -360,7 +360,7 @@ export function SeriesDetailPage({
                 {isAnime && <Sparkles className="w-3.5 h-3.5" />}
                 {isAnime ? 'Anime Series' : 'Series'}
               </div>
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-semibold text-ink tracking-tight break-words">
+              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold text-ink tracking-[-0.03em] leading-[1.04] break-words">
                 {displayTitle}
               </h1>
               {originalTitle && originalTitle !== displayTitle && (
@@ -468,7 +468,7 @@ export function SeriesDetailPage({
                 <button
                   type="button"
                   onClick={() => onPlayEpisode(detail.next_up!)}
-                  className="inline-flex items-center gap-2 max-w-full rounded-xl bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-5 sm:px-6 py-3 shadow-md transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 max-w-full rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current shrink-0" />
                   <span className="truncate">Play Next Up · {nextUpLabel}</span>
@@ -481,7 +481,7 @@ export function SeriesDetailPage({
                     type="button"
                     disabled={togglingMark === 'watchlist'}
                     onClick={() => handleToggleSeriesMark('watchlist')}
-                    className={`inline-flex items-center gap-2 rounded-xl border text-xs font-medium px-3.5 py-3 transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-2 rounded-full border text-sm font-medium px-4 h-12 transition-colors cursor-pointer ${
                       detail.in_watchlist
                         ? 'bg-tone/12 border-tone/35 text-ink'
                         : 'bg-surface border-hairline hover:border-tone/30 text-ink'
@@ -500,7 +500,7 @@ export function SeriesDetailPage({
                     disabled={togglingMark === 'favorite'}
                     onClick={() => handleToggleSeriesMark('favorite')}
                     title={detail.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    className={`inline-flex items-center gap-2 rounded-xl border text-xs font-medium px-3.5 py-3 transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-2 rounded-full border text-sm font-medium px-4 h-12 transition-colors cursor-pointer ${
                       detail.is_favorite
                         ? 'bg-danger/15 border-danger/50 text-danger'
                         : 'bg-surface border-hairline hover:border-danger/50 text-ink'
@@ -515,7 +515,7 @@ export function SeriesDetailPage({
                     disabled={togglingMark === 'series-watched'}
                     onClick={() => handleBulkWatched(!allWatched)}
                     title={allWatched ? 'Mark entire series unwatched' : 'Mark entire series watched'}
-                    className={`inline-flex items-center justify-center w-10 h-10 rounded-xl border transition-colors cursor-pointer ${
+                    className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
                       allWatched
                         ? 'bg-telemetry/15 border-telemetry/45 text-telemetry'
                         : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
@@ -534,7 +534,7 @@ export function SeriesDetailPage({
                     aria-expanded={showAdminMenu}
                     title="Admin options"
                     onClick={() => setShowAdminMenu((v) => !v)}
-                    className={`inline-flex items-center justify-center w-10 h-10 rounded-xl border transition-colors cursor-pointer ${
+                    className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
                       showAdminMenu || showRematch
                         ? 'bg-tone/12 border-tone/30 text-ink'
                         : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
@@ -544,7 +544,7 @@ export function SeriesDetailPage({
                   </button>
 
                   {showAdminMenu && (
-                    <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-12 z-50 sm:z-30 sm:w-56 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5 space-y-0.5">
+                    <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-14 z-50 sm:z-30 sm:w-56 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5 space-y-0.5">
                       <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
                         Admin Options
                       </div>
@@ -605,6 +605,45 @@ export function SeriesDetailPage({
               </div>
             )}
           </div>
+
+          {/* Your progress + next episode (lg+) */}
+          {detail && episodeCount > 0 && (watchedCount > 0 || detail.next_up) && (
+            <div className="hidden lg:flex flex-col gap-3 w-[300px] shrink-0 self-end p-[18px] rounded-2xl bg-surface/80 backdrop-blur-xl border border-tone/10">
+              <div className="flex items-center justify-between text-[13px] tabular-nums">
+                <span className="text-ink-secondary">Your progress</span>
+                <span className="font-semibold text-ink">
+                  {watchedCount} of {episodeCount}
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Episodes watched"
+                aria-valuemin={0}
+                aria-valuemax={episodeCount}
+                aria-valuenow={watchedCount}
+                className="h-1 rounded-full bg-tone/15 overflow-hidden"
+              >
+                <div className="h-full rounded-full bg-accent" style={{ width: `${(watchedCount / episodeCount) * 100}%` }} />
+              </div>
+              {detail.next_up && (
+                <button
+                  type="button"
+                  onClick={() => onSelectEpisode(detail.next_up!)}
+                  className="flex items-center gap-3 text-left rounded-xl -m-1.5 p-1.5 hover:bg-tone/[0.06] transition-colors cursor-pointer"
+                >
+                  <span className="w-24 shrink-0 aspect-video rounded-lg overflow-hidden bg-elevated">
+                    {detail.next_up.backdrop_url && (
+                      <img src={detail.next_up.backdrop_url} alt="" loading="lazy" className="w-full h-full object-cover" />
+                    )}
+                  </span>
+                  <span className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-xs text-ink-secondary tabular-nums">Up next · {nextUpLabel.split(' · ')[0]}</span>
+                    <span className="text-sm font-semibold text-ink truncate">{detail.next_up.title}</span>
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Seasons & Rich Episode Cards */}
@@ -614,16 +653,21 @@ export function SeriesDetailPage({
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full pb-0.5">
+                <div
+                  role="group"
+                  aria-label="Season"
+                  className="inline-flex items-center p-[3px] rounded-full bg-surface border border-tone/[0.08] overflow-x-auto no-scrollbar max-w-full"
+                >
                   {detail.seasons.map((s) => (
                     <button
                       key={s.season_number}
                       type="button"
+                      aria-pressed={activeSeason?.season_number === s.season_number}
                       onClick={() => setSelectedSeason(s.season_number)}
-                      className={`px-3.5 sm:px-4 py-2 rounded-full text-xs font-medium whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                      className={`h-9 px-4 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         activeSeason?.season_number === s.season_number
-                          ? 'bg-tone/12 border-tone/35 text-ink'
-                          : 'bg-surface border-tone/[0.08] text-ink-secondary hover:text-ink'
+                          ? 'bg-accent text-on-accent'
+                          : 'text-ink-secondary hover:text-ink'
                       }`}
                     >
                       {s.season_number === 0
@@ -641,7 +685,7 @@ export function SeriesDetailPage({
                     type="button"
                     disabled={togglingMark === 'season-watched'}
                     onClick={() => handleBulkWatched(!activeSeasonAllWatched, activeSeason.season_number)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface hover:bg-elevated border border-tone/10 text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full border border-tone/12 hover:border-tone/25 text-[13px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <Check className="w-3.5 h-3.5" />
                     {activeSeasonAllWatched ? 'Mark Season Unwatched' : 'Mark Season Watched'}
@@ -652,6 +696,7 @@ export function SeriesDetailPage({
               <div className="space-y-3">
                 {activeSeason?.episodes.map(({ item: ep, progress }) => {
                   const watched = Boolean(progress?.completed);
+                  const isNext = detail.next_up?.id === ep.id;
                   const pct =
                     progress && progress.duration_ms > 0
                       ? Math.min(100, Math.round((progress.position_ms / progress.duration_ms) * 100))
@@ -679,10 +724,14 @@ export function SeriesDetailPage({
                           onSelectEpisode(ep);
                         }
                       }}
-                      className="group rounded-2xl bg-surface/75 hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 transition-all overflow-hidden flex flex-col sm:flex-row items-stretch cursor-pointer"
+                      className={`group rounded-2xl border transition-colors flex flex-col sm:flex-row items-stretch sm:items-center gap-1 sm:gap-2 p-2 sm:p-2.5 -mx-2 sm:-mx-2.5 cursor-pointer ${
+                        isNext
+                          ? 'bg-tone/[0.04] border-tone/15'
+                          : 'border-transparent hover:bg-tone/[0.04] hover:border-tone/[0.08]'
+                      }`}
                     >
                       {/* 16:9 Episode Still Thumbnail */}
-                      <div className="relative sm:w-64 md:w-72 shrink-0 aspect-video bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden">
+                      <div className="relative sm:w-60 md:w-64 shrink-0 aspect-video rounded-xl bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden">
                         {ep.backdrop_url ? (
                           <img
                             src={ep.backdrop_url}
@@ -730,12 +779,12 @@ export function SeriesDetailPage({
                       </div>
 
                       {/* Middle Episode Metadata & Synopsis */}
-                      <div className="flex-1 p-4 sm:p-5 flex flex-col justify-center gap-2 min-w-0">
+                      <div className="flex-1 px-2 py-2 sm:px-3 flex flex-col justify-center gap-1.5 min-w-0">
                         <div className="text-base font-semibold text-ink truncate">
                           {epTitle}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-ink-secondary">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] tabular-nums text-ink-secondary">
                           {runtimeMin > 0 && <span>{runtimeMin}m</span>}
                           {ep.absolute_episode_number != null &&
                             ep.absolute_episode_number !== ep.episode_number && (
@@ -765,7 +814,7 @@ export function SeriesDetailPage({
                         </div>
 
                         {ep.overview ? (
-                          <p className="text-xs sm:text-[13px] text-ink-secondary leading-relaxed line-clamp-3">
+                          <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2 max-w-3xl">
                             {ep.overview}
                           </p>
                         ) : (
@@ -776,7 +825,7 @@ export function SeriesDetailPage({
                       </div>
 
                       {/* Right Quick Actions */}
-                      <div className="px-4 pb-4 sm:py-4 sm:pr-5 flex sm:flex-row items-center justify-end gap-1.5 shrink-0">
+                      <div className="px-2 pb-1 sm:p-0 sm:pr-1 flex sm:flex-row items-center justify-end gap-1 shrink-0">
                         <button
                           type="button"
                           title="Episode Details"

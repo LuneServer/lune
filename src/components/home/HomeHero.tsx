@@ -1,0 +1,202 @@
+import { useEffect, useState } from 'react';
+import { Info, Play } from 'lucide-react';
+import {
+  formatDuration,
+  formatResolution,
+  type MediaItemSummary,
+  type PlaybackProgress,
+  type SeriesSummary,
+} from '../../lib/api';
+import { AppLink, itemPath, seriesPath } from '../AppLink';
+import { episodeCode, timeLabelFor } from './BackdropCard';
+
+/** What the Home hero features: an up-next entry, or a recently added title when there is none. */
+export type HeroFeature =
+  | { kind: 'item'; item: MediaItemSummary; progress?: PlaybackProgress; isNextUp?: boolean; eyebrow?: string }
+  | { kind: 'series'; series: SeriesSummary; eyebrow?: string };
+
+interface Props {
+  feature: HeroFeature;
+  onPlay: (item: MediaItemSummary) => void;
+  onOpenItem: (item: MediaItemSummary) => void;
+  onOpenSeries: (series: SeriesSummary) => void;
+}
+
+interface HeroContent {
+  key: string;
+  eyebrow: string;
+  title: string;
+  meta: string[];
+  pills: string[];
+  dualAudio: boolean;
+  overview?: string;
+  backdrop?: string;
+  primaryLabel: string;
+  progress: number;
+}
+
+function hdrLabel(hdr?: string): string {
+  if (!hdr || hdr === 'sdr') return '';
+  if (hdr === 'dolby_vision' || hdr === 'dv') return 'Dolby Vision';
+  return hdr.toUpperCase();
+}
+
+function contentFor(feature: HeroFeature): HeroContent {
+  if (feature.kind === 'series') {
+    const s = feature.series;
+    const meta = [
+      s.year ? String(s.year) : '',
+      s.season_count > 0 ? (s.season_count === 1 ? '1 season' : `${s.season_count} seasons`) : '',
+      s.content_rating ?? '',
+    ].filter(Boolean);
+    return {
+      key: `series:${s.library_id}:${s.title}`,
+      eyebrow: feature.eyebrow ?? 'Recently added',
+      title: s.title,
+      meta,
+      pills: [formatResolution(s.video_width, s.video_height), hdrLabel(s.video_hdr)].filter(Boolean),
+      dualAudio: Boolean(s.dual_audio),
+      overview: s.overview,
+      backdrop: s.backdrop_url || s.poster_url,
+      primaryLabel: 'View series',
+      progress: 0,
+    };
+  }
+  const { item, progress } = feature;
+  const isEpisode = item.kind === 'episode';
+  const title = isEpisode ? item.series_title || item.title : item.title;
+  const code = isEpisode ? episodeCode(item) : '';
+  const resuming = Boolean(progress && progress.position_ms > 0 && !progress.completed);
+  const total = progress && progress.duration_ms > 0 ? progress.duration_ms : item.duration_ms;
+  const meta = [
+    code,
+    isEpisode && item.title !== title ? item.title : '',
+    !isEpisode && item.year ? String(item.year) : '',
+    resuming ? timeLabelFor(item, progress) : item.duration_ms > 0 ? formatDuration(item.duration_ms) : '',
+    item.content_rating ?? '',
+  ].filter(Boolean);
+  return {
+    key: `item:${item.id}`,
+    eyebrow: feature.eyebrow ?? (feature.isNextUp ? 'Next up' : resuming ? 'Continue watching' : 'Recently added'),
+    title,
+    meta,
+    pills: [formatResolution(item.video_width, item.video_height), hdrLabel(item.video_hdr)].filter(Boolean),
+    dualAudio: Boolean(item.dual_audio),
+    overview: item.overview,
+    backdrop: item.backdrop_url || item.poster_url,
+    primaryLabel: resuming ? 'Resume' : 'Play',
+    progress: resuming && total > 0 ? Math.min(1, (progress?.position_ms ?? 0) / total) : 0,
+  };
+}
+
+/**
+ * Full-width Home backdrop with the featured title, the web twin of Apple TV's `HeroBannerView`.
+ * The backdrop cross-fades when the feature changes; it fades to the page colour on the left and
+ * at the bottom so the sidebar edge and the shelves below sit on plain canvas in both themes.
+ */
+export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
+  const c = contentFor(feature);
+
+  // Keep the previous backdrop underneath while the new one loads, then fade it in.
+  const [layers, setLayers] = useState<{ key: string; src?: string; ready: boolean }[]>(() => [
+    { key: c.key, src: c.backdrop, ready: true },
+  ]);
+  useEffect(() => {
+    setLayers((prev) => {
+      if (prev[prev.length - 1]?.key === c.key) return prev;
+      return [...prev.slice(-1), { key: c.key, src: c.backdrop, ready: !c.backdrop }];
+    });
+  }, [c.key, c.backdrop]);
+
+  const detailsHref = feature.kind === 'series' ? seriesPath(feature.series.library_id, feature.series.title) : itemPath(feature.item.id);
+  const openDetails = () => (feature.kind === 'series' ? onOpenSeries(feature.series) : onOpenItem(feature.item));
+  const primary = () => (feature.kind === 'series' ? onOpenSeries(feature.series) : onPlay(feature.item));
+
+  return (
+    <section aria-label="Featured" className="relative w-full h-[min(62vh,560px)] min-h-[380px] sm:min-h-[440px] overflow-hidden">
+      {layers.map((layer, i) => (
+        <div
+          key={layer.key}
+          aria-hidden="true"
+          className={`absolute inset-0 transition-opacity duration-500 ${layer.ready ? 'opacity-100' : 'opacity-0'}`}
+          style={{ zIndex: i }}
+        >
+          {layer.src ? (
+            <img
+              src={layer.src}
+              alt=""
+              decoding="async"
+              onLoad={() =>
+                setLayers((prev) => prev.map((l) => (l.key === layer.key ? { ...l, ready: true } : l)))
+              }
+              className="w-full h-full object-cover object-top"
+            />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-elevated via-surface to-canvas" />
+          )}
+        </div>
+      ))}
+      <div aria-hidden="true" className="absolute inset-0 z-10 bg-gradient-to-r from-canvas from-0% via-canvas/80 via-30% to-transparent to-70%" />
+      <div aria-hidden="true" className="absolute inset-0 z-10 bg-gradient-to-t from-canvas via-canvas/30 via-35% to-transparent to-60%" />
+
+      <div className="relative z-20 h-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pb-10 sm:pb-14 flex flex-col justify-end">
+        <div className="max-w-[640px] flex flex-col gap-3 sm:gap-4">
+          <div className="text-xs font-semibold uppercase tracking-[0.06em] text-ink-secondary">{c.eyebrow}</div>
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em] leading-[1.02] text-ink line-clamp-2">
+            {c.title}
+          </h1>
+          {(c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-secondary tabular-nums">
+              {c.meta.map((m, i) => (
+                <span key={`${m}-${i}`} className="inline-flex items-center gap-2">
+                  {i > 0 && <span aria-hidden="true">·</span>}
+                  {m}
+                </span>
+              ))}
+              {c.pills.map((p) => (
+                <span key={p} className="px-1.5 py-0.5 rounded-md border border-tone/25 text-[11px] font-semibold text-ink">
+                  {p}
+                </span>
+              ))}
+              {c.dualAudio && (
+                <span className="px-1.5 py-0.5 rounded-md border border-telemetry/40 text-[11px] font-semibold text-telemetry">
+                  DUAL
+                </span>
+              )}
+            </div>
+          )}
+          {c.overview && (
+            <p className="hidden sm:block text-base leading-relaxed text-ink-secondary line-clamp-3 max-w-[560px]">
+              {c.overview}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2.5 mt-1">
+            <button
+              type="button"
+              onClick={primary}
+              className="relative overflow-hidden inline-flex items-center gap-2.5 h-12 pl-5 pr-6 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-[15px] font-semibold transition-colors cursor-pointer"
+            >
+              <Play className="w-[18px] h-[18px] fill-current" aria-hidden="true" />
+              {c.primaryLabel}
+              {c.progress > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 bottom-0 h-[3px] bg-on-accent/35"
+                  style={{ width: `${c.progress * 100}%` }}
+                />
+              )}
+            </button>
+            <AppLink
+              href={detailsHref}
+              onNavigate={openDetails}
+              className="inline-flex items-center gap-2 h-12 px-5 rounded-full bg-tone/[0.12] hover:bg-tone/[0.18] text-ink text-[15px] font-semibold transition-colors"
+            >
+              <Info className="w-[18px] h-[18px]" aria-hidden="true" />
+              Details
+            </AppLink>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
