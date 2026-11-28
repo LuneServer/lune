@@ -306,6 +306,24 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, streamSvc *stream.Servic
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID:   "hide-next-up",
+		Method:        http.MethodDelete,
+		Path:          "/api/v1/playback/next-up/{id}",
+		Summary:       "Hide an episode's series from Next Up until the user plays one of its episodes again",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"Playback"},
+	}, func(ctx context.Context, in *ItemIDInput) (*struct{}, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if err := streamSvc.HideFromNextUp(ctx, user, in.ID); err != nil {
+			return nil, mapStreamError(err)
+		}
+		return nil, nil
+	})
+
+	huma.Register(api, huma.Operation{
 		OperationID:   "stop-playback-session",
 		Method:        http.MethodDelete,
 		Path:          "/api/v1/playback/sessions/{id}",
