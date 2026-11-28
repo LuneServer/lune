@@ -27,6 +27,8 @@ interface HeroContent {
   eyebrow: string;
   title: string;
   meta: string[];
+  /** Age rating, shown boxed first like the detail pages. */
+  rating?: string;
   pills: string[];
   dualAudio: boolean;
   overview?: string;
@@ -47,13 +49,13 @@ function contentFor(feature: HeroFeature): HeroContent {
     const meta = [
       s.year ? String(s.year) : '',
       s.season_count > 0 ? (s.season_count === 1 ? '1 season' : `${s.season_count} seasons`) : '',
-      s.content_rating ?? '',
     ].filter(Boolean);
     return {
       key: `series:${s.library_id}:${s.title}`,
       eyebrow: feature.eyebrow ?? 'Recently added',
       title: s.title,
       meta,
+      rating: s.content_rating,
       pills: [formatResolution(s.video_width, s.video_height), hdrLabel(s.video_hdr)].filter(Boolean),
       dualAudio: Boolean(s.dual_audio),
       overview: s.overview,
@@ -73,13 +75,13 @@ function contentFor(feature: HeroFeature): HeroContent {
     isEpisode && item.title !== title ? item.title : '',
     !isEpisode && item.year ? String(item.year) : '',
     resuming ? timeLabelFor(item, progress) : item.duration_ms > 0 ? formatDuration(item.duration_ms) : '',
-    item.content_rating ?? '',
   ].filter(Boolean);
   return {
     key: `item:${item.id}`,
     eyebrow: feature.eyebrow ?? (feature.isNextUp ? 'Next up' : resuming ? 'Continue watching' : 'Recently added'),
     title,
     meta,
+    rating: item.content_rating,
     pills: [formatResolution(item.video_width, item.video_height), hdrLabel(item.video_hdr)].filter(Boolean),
     dualAudio: Boolean(item.dual_audio),
     overview: item.overview,
@@ -145,8 +147,13 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em] leading-[1.08] pb-[0.06em] text-ink line-clamp-2">
             {c.title}
           </h1>
-          {(c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
+          {(c.rating || c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-secondary tabular-nums">
+              {c.rating && (
+                <span className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[11px] font-semibold text-ink tracking-wide">
+                  {c.rating}
+                </span>
+              )}
               {c.meta.map((m, i) => (
                 <span key={`${m}-${i}`} className="inline-flex items-center gap-2">
                   {i > 0 && <span aria-hidden="true">·</span>}
