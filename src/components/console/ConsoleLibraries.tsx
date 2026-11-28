@@ -118,7 +118,7 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
     <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink">Media Libraries</h2>
-        <p className="text-xs text-ink-secondary mt-0.5">
+        <p className="text-sm text-ink-secondary mt-0.5">
           Mounted directories are watched automatically for new files and rescanned periodically.
         </p>
       </div>
@@ -170,14 +170,14 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
       </form>
 
       {formErr && (
-        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger">
+        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
           {formErr}
         </div>
       )}
 
       <div className="divide-y divide-tone/[0.08]">
         {libraries.length === 0 ? (
-          <p className="text-xs text-ink-muted py-4">No libraries configured yet.</p>
+          <p className="text-sm text-ink-muted py-4">No libraries configured yet.</p>
         ) : (
           libraries.map((lib) => {
             const scanning = !!lib.scan?.running;
@@ -187,12 +187,12 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-medium text-sm text-ink">{lib.name}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-elevated text-[10px] font-medium uppercase tracking-wide text-ink">
+                  <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium uppercase tracking-wide text-ink">
                     {lib.kind}
                   </span>
-                  <span className="text-xs tabular-nums text-ink-secondary">{lib.item_count} items</span>
+                  <span className="text-sm tabular-nums text-ink-secondary">{lib.item_count} items</span>
                   {lib.scan?.running && (
-                    <span className="px-2 py-0.5 rounded-full bg-telemetry/15 text-[10px] font-medium tabular-nums text-telemetry">
+                    <span className="px-2 py-0.5 rounded-full bg-telemetry/15 text-xs font-medium tabular-nums text-telemetry">
                       {pct === null ? 'scanning' : `scanning ${pct}%`}
                     </span>
                   )}
@@ -201,19 +201,19 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
                       type="button"
                       title="Show scan error details"
                       onClick={() => toggleErrors(lib.id)}
-                      className="px-2 py-0.5 rounded-full bg-warning/15 hover:bg-warning/25 text-[10px] font-medium tabular-nums text-warning transition-colors cursor-pointer"
+                      className="px-2 py-0.5 rounded-full bg-warning/15 hover:bg-warning/25 text-xs font-medium tabular-nums text-warning transition-colors cursor-pointer"
                     >
                       {lib.scan.errors} {lib.scan.errors === 1 ? 'error' : 'errors'}
                       {expandedErrors.has(lib.id) ? ' ▴' : ' ▾'}
                     </button>
                   )}
                 </div>
-                <div className="text-xs font-mono text-ink-muted truncate mt-0.5">{lib.root_path}</div>
+                <div className="text-sm font-mono text-ink-muted truncate mt-0.5">{lib.root_path}</div>
                 {lib.scan && lib.scan.errors > 0 && lib.scan.last_error && !expandedErrors.has(lib.id) && (
                   <button
                     type="button"
                     onClick={() => toggleErrors(lib.id)}
-                    className="mt-1 block max-w-full text-left text-[11px] font-mono text-danger hover:underline truncate cursor-pointer"
+                    className="mt-1 block max-w-full text-left text-[13px] font-mono text-danger hover:underline truncate cursor-pointer"
                   >
                     {lib.scan.last_error}
                   </button>
@@ -224,7 +224,7 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
                   type="button"
                   disabled={busyID === lib.id || scanning}
                   onClick={() => handleScan(lib.id, false)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-xs font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${busyID === lib.id || scanning ? 'animate-spin' : ''}`}
@@ -236,7 +236,7 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
                   title="Re-probe and refresh metadata for all items in this library"
                   disabled={busyID === lib.id || scanning}
                   onClick={() => handleScan(lib.id, true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-xs font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   Refresh Metadata
                 </button>
@@ -270,27 +270,27 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
 
               {lib.scan && lib.scan.errors > 0 && expandedErrors.has(lib.id) && (
                 <div className="basis-full rounded-lg bg-canvas border border-warning/25 p-3 space-y-2">
-                  <div className="text-xs font-medium text-warning">
+                  <div className="text-sm font-medium text-warning">
                     {lib.scan.errors} {lib.scan.errors === 1 ? 'file' : 'files'} failed to probe or index during the last scan
                   </div>
                   {lib.scan.error_samples && lib.scan.error_samples.length > 0 ? (
                     <ul className="space-y-1.5">
                       {lib.scan.error_samples.map((e, i) => (
-                        <li key={i} className="text-[11px] font-mono leading-relaxed">
+                        <li key={i} className="text-[13px] font-mono leading-relaxed">
                           {e.path && <div className="text-ink-secondary break-all">{e.path}</div>}
                           <div className="text-danger break-words">{e.message}</div>
                         </li>
                       ))}
                     </ul>
                   ) : lib.scan.last_error ? (
-                    <div className="text-[11px] font-mono text-danger break-words">{lib.scan.last_error}</div>
+                    <div className="text-[13px] font-mono text-danger break-words">{lib.scan.last_error}</div>
                   ) : (
-                    <div className="text-[11px] text-ink-secondary">
+                    <div className="text-[13px] text-ink-secondary">
                       No error details were recorded (the scan ran on an older server build). Run Scan again to capture them.
                     </div>
                   )}
                   {lib.scan.error_samples && lib.scan.errors > lib.scan.error_samples.length && (
-                    <div className="text-[11px] text-ink-muted">
+                    <div className="text-[13px] text-ink-muted">
                       Showing first {lib.scan.error_samples.length} of {lib.scan.errors}. See server logs for the rest.
                     </div>
                   )}

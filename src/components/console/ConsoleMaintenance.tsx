@@ -343,7 +343,7 @@ export function ConsoleMaintenance() {
 
   if (loading) {
     return (
-      <div className="rounded-xl bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-xs text-ink-secondary">
+      <div className="rounded-xl bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-sm text-ink-secondary">
         <Loader2 className="w-4 h-4 animate-spin" />
         Loading maintenance settings…
       </div>
@@ -355,13 +355,13 @@ export function ConsoleMaintenance() {
       <div className="rounded-xl bg-surface border border-danger/30 p-6 flex flex-col items-center justify-center gap-3 text-center">
         <AlertTriangle className="w-5 h-5 text-danger" />
         <div className="space-y-1">
-          <div className="text-sm font-semibold text-ink">Unable to load maintenance settings</div>
-          <p className="text-xs text-danger">{loadErr || 'Please check server connectivity and try again.'}</p>
+          <div className="text-base font-semibold text-ink">Unable to load maintenance settings</div>
+          <p className="text-sm text-danger">{loadErr || 'Please check server connectivity and try again.'}</p>
         </div>
         <button
           type="button"
           onClick={() => void loadInitial()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-xs font-semibold px-3.5 py-2 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold px-3.5 py-2 transition-colors cursor-pointer"
         >
           Retry
         </button>
@@ -380,8 +380,8 @@ export function ConsoleMaintenance() {
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-sm font-semibold text-ink">Housekeeping Status</h2>
-            <p className="text-xs text-ink-secondary mt-0.5">
+            <h2 className="text-base font-semibold text-ink">Housekeeping Status</h2>
+            <p className="text-sm text-ink-secondary mt-0.5">
               Lightweight background maintenance keeps cached artwork, transcode leftovers, audit
               logs, and SQLite tidy without interrupting playback.
             </p>
@@ -391,7 +391,7 @@ export function ConsoleMaintenance() {
             type="button"
             disabled={runningNow || status?.running}
             onClick={() => void handleRunNow()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-xs font-semibold px-3.5 py-2 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold px-3.5 py-2 transition-colors cursor-pointer shrink-0"
           >
             {runningNow || status?.running ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -404,10 +404,10 @@ export function ConsoleMaintenance() {
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="rounded-lg bg-canvas/70 border border-tone/[0.06] px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
               Schedule
             </div>
-            <div className="mt-1 text-xs font-semibold text-ink tabular-nums">
+            <div className="mt-1 text-base font-semibold text-ink tabular-nums">
               {status?.config.enabled
                 ? status.config.schedule_time
                   ? `Every ${status.config.interval_hours}h at ${status.config.schedule_time}`
@@ -417,20 +417,20 @@ export function ConsoleMaintenance() {
           </div>
 
           <div className="rounded-lg bg-canvas/70 border border-tone/[0.06] px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
               Next Scheduled Run
             </div>
-            <div className="mt-1 text-xs font-semibold text-ink tabular-nums flex items-center gap-1.5">
+            <div className="mt-1 text-base font-semibold text-ink tabular-nums flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-ink-muted shrink-0" />
               {status?.config.enabled ? formatTimestamp(status.next_run_at) : 'Disabled'}
             </div>
           </div>
 
           <div className="rounded-lg bg-canvas/70 border border-tone/[0.06] px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
               Last Run
             </div>
-            <div className="mt-1 text-xs font-semibold text-ink tabular-nums">
+            <div className="mt-1 text-base font-semibold text-ink tabular-nums">
               {lastRun
                 ? `${formatTimestamp(lastRun.finished_at)} (${lastRun.duration_ms}ms)`
                 : 'Never run'}
@@ -440,27 +440,27 @@ export function ConsoleMaintenance() {
 
         {(status?.running || runningNow) && (
           <div className="rounded-lg bg-canvas/70 border border-tone/[0.1] p-3.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <div className="flex items-center gap-2 min-w-0">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-telemetry shrink-0" />
                 <span className="font-medium text-ink truncate">
                   {status?.progress?.label ?? 'Running housekeeping pass…'}
                 </span>
                 {status?.progress && status.progress.total_steps > 0 && (
-                  <span className="text-[11px] text-ink-muted tabular-nums shrink-0">
+                  <span className="text-[13px] text-ink-muted tabular-nums shrink-0">
                     Step {status.progress.step} of {status.progress.total_steps}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-2.5 shrink-0">
-                <span className="text-xs font-semibold text-ink tabular-nums">
+                <span className="text-base font-semibold text-ink tabular-nums">
                   {status?.progress ? `${status.progress.percent}%` : '…'}
                 </span>
                 <button
                   type="button"
                   disabled={canceling}
                   onClick={handleCancelRun}
-                  className="inline-flex items-center gap-1 rounded-md bg-danger/15 hover:bg-danger/25 border border-danger/30 disabled:opacity-50 text-danger text-[11px] font-semibold px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-danger/15 hover:bg-danger/25 border border-danger/30 disabled:opacity-50 text-danger text-[13px] font-semibold px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
                   {canceling ? 'Canceling…' : 'Cancel'}
@@ -474,7 +474,7 @@ export function ConsoleMaintenance() {
               />
             </div>
             {status?.progress?.detail && (
-              <div className="text-[11px] text-ink-muted truncate tabular-nums">
+              <div className="text-[13px] text-ink-muted truncate tabular-nums">
                 {status.progress.detail}
               </div>
             )}
@@ -483,7 +483,7 @@ export function ConsoleMaintenance() {
 
         {lastRun && (
           <div className="rounded-lg bg-canvas/50 border border-tone/[0.06] p-3.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-secondary">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-secondary">
               <span className="font-medium text-ink">
                 Last Pass Summary ({lastRun.trigger === 'manual'
                   ? 'Manual'
@@ -536,9 +536,9 @@ export function ConsoleMaintenance() {
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs tabular-nums">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-sm tabular-nums">
               <div>
-                <span className="text-ink-muted block text-[10px]">Orphaned Artwork</span>
+                <span className="text-ink-muted block text-xs">Orphaned Artwork</span>
                 <span className="text-ink font-medium">
                   {lastRun.artwork_files_removed} files
                   {lastRun.artwork_bytes_freed > 0
@@ -547,7 +547,7 @@ export function ConsoleMaintenance() {
                 </span>
               </div>
               <div>
-                <span className="text-ink-muted block text-[10px]">Transcode &amp; Sub Cache</span>
+                <span className="text-ink-muted block text-xs">Transcode &amp; Sub Cache</span>
                 <span className="text-ink font-medium">
                   {lastRun.transcode_items_removed} items
                   {lastRun.transcode_bytes_freed > 0
@@ -556,11 +556,11 @@ export function ConsoleMaintenance() {
                 </span>
               </div>
               <div>
-                <span className="text-ink-muted block text-[10px]">Audit Events Pruned</span>
+                <span className="text-ink-muted block text-xs">Audit Events Pruned</span>
                 <span className="text-ink font-medium">{lastRun.audit_events_pruned}</span>
               </div>
               <div>
-                <span className="text-ink-muted block text-[10px]">Chapter Stills</span>
+                <span className="text-ink-muted block text-xs">Chapter Stills</span>
                 <span className="text-ink font-medium">
                   {(() => {
                     const gen = lastRun.chapter_thumbnails_generated ?? 0;
@@ -580,7 +580,7 @@ export function ConsoleMaintenance() {
                 {((lastRun.chapter_thumbnails_generated ?? 0) > 0 ||
                   (lastRun.chapter_thumbnails_missing_files ?? 0) > 0) && (
                   <span
-                    className={`block text-[10px] ${
+                    className={`block text-xs ${
                       (lastRun.chapter_thumbnails_missing_files ?? 0) > 0
                         ? 'text-warning'
                         : 'text-ink-muted'
@@ -600,7 +600,7 @@ export function ConsoleMaintenance() {
                 )}
                 {(lastRun.chapter_thumbnails_failed ?? 0) > 0 && (
                   <span
-                    className="block text-[10px] text-ink-muted"
+                    className="block text-xs text-ink-muted"
                     title="FFmpeg could not read a frame at these chapters. They are skipped until the file changes."
                   >
                     {lastRun.chapter_thumbnails_failed} unreadable
@@ -608,14 +608,14 @@ export function ConsoleMaintenance() {
                 )}
               </div>
               <div>
-                <span className="text-ink-muted block text-[10px]">SQLite Optimize</span>
+                <span className="text-ink-muted block text-xs">SQLite Optimize</span>
                 <span className="text-ink font-medium">
                   {lastRun.database_optimized ? 'Completed' : 'Skipped'}
                 </span>
               </div>
             </div>
             {lastRun.errors && lastRun.errors.length > 0 && (
-              <div className="pt-1.5 border-t border-tone/[0.06] flex items-start gap-1.5 text-[11px] text-warning">
+              <div className="pt-1.5 border-t border-tone/[0.06] flex items-start gap-1.5 text-[13px] text-warning">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{lastRun.errors.join(' · ')}</span>
               </div>
@@ -628,8 +628,8 @@ export function ConsoleMaintenance() {
       <form onSubmit={handleSave} className="space-y-6">
         <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
           <div>
-            <h2 className="text-sm font-semibold text-ink">Schedule &amp; Tasks</h2>
-            <p className="text-xs text-ink-secondary mt-0.5">
+            <h2 className="text-base font-semibold text-ink">Schedule &amp; Tasks</h2>
+            <p className="text-sm text-ink-secondary mt-0.5">
               Enable or disable individual housekeeping tasks and customize retention windows.
             </p>
           </div>
@@ -638,8 +638,8 @@ export function ConsoleMaintenance() {
             {/* Master Automatic Schedule */}
             <div className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-xs font-medium text-ink">Automatic Housekeeping</div>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">Automatic Housekeeping</div>
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Run enabled tasks automatically in the background. You can always trigger a pass
                   manually even when the schedule is paused.
                 </p>
@@ -662,11 +662,11 @@ export function ConsoleMaintenance() {
               <div className="space-y-1 max-w-lg">
                 <label
                   htmlFor="lune-maint-interval"
-                  className="block text-xs font-medium text-ink"
+                  className="block text-sm font-medium text-ink"
                 >
                   Run Frequency (Hours)
                 </label>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   How often automatic housekeeping runs (1–720 hours). Default: 24 hours (daily).
                 </p>
               </div>
@@ -683,7 +683,7 @@ export function ConsoleMaintenance() {
                           setIntervalInput(String(p.hours));
                           clearFeedback();
                         }}
-                        className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        className={`px-2 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer ${
                           active ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
                         }`}
                       >
@@ -705,9 +705,9 @@ export function ConsoleMaintenance() {
                     setIntervalInput(e.target.value);
                     clearFeedback();
                   }}
-                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-xs tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
+                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
                 />
-                <span className="text-xs text-ink-muted">hrs</span>
+                <span className="text-sm text-ink-muted">hrs</span>
               </div>
             </div>
 
@@ -716,11 +716,11 @@ export function ConsoleMaintenance() {
               <div className="space-y-1 max-w-lg">
                 <label
                   htmlFor="lune-maint-time"
-                  className="block text-xs font-medium text-ink"
+                  className="block text-sm font-medium text-ink"
                 >
                   Preferred Run Time
                 </label>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Pin automatic housekeeping to an off-peak local time so it doesn&apos;t drift with
                   container restarts
                   {status?.server_timezone ? ` (server time: ${status.server_timezone})` : ''}.
@@ -742,7 +742,7 @@ export function ConsoleMaintenance() {
                       if (!scheduleTimeInput) setScheduleTimeInput('03:00');
                       clearFeedback();
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                    className={`px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                       useFixedTime ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
@@ -756,7 +756,7 @@ export function ConsoleMaintenance() {
                       setUseFixedTime(false);
                       clearFeedback();
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                    className={`px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                       !useFixedTime ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
@@ -774,7 +774,7 @@ export function ConsoleMaintenance() {
                       setScheduleTimeInput(e.target.value);
                       clearFeedback();
                     }}
-                    className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-xs tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
+                    className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
                   />
                 )}
               </div>
@@ -785,11 +785,11 @@ export function ConsoleMaintenance() {
               <div className="space-y-1 max-w-lg">
                 <label
                   htmlFor="lune-maint-artwork-grace"
-                  className="block text-xs font-medium text-ink"
+                  className="block text-sm font-medium text-ink"
                 >
                   Orphaned Artwork Cleanup
                 </label>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Removes cached posters, backdrops, and cast portraits no longer referenced by any
                   library item. Skips automatically if a library scan is running or if a file is
                   newer than the grace window.
@@ -799,7 +799,7 @@ export function ConsoleMaintenance() {
               <div className="flex items-center gap-3 shrink-0">
                 {cfg.cleanup_orphaned_artwork && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-ink-muted">Grace</span>
+                    <span className="text-[13px] text-ink-muted">Grace</span>
                     <input
                       id="lune-maint-artwork-grace"
                       type="number"
@@ -812,9 +812,9 @@ export function ConsoleMaintenance() {
                         setGraceInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-16 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-xs tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-16 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                     />
-                    <span className="text-xs text-ink-muted">hrs</span>
+                    <span className="text-sm text-ink-muted">hrs</span>
                   </div>
                 )}
                 <TogglePill
@@ -829,7 +829,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('artwork')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[11px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   {runningTask === 'artwork' || status?.progress?.stage === 'artwork' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -846,11 +846,11 @@ export function ConsoleMaintenance() {
               <div className="space-y-1 max-w-lg">
                 <label
                   htmlFor="lune-maint-sub-days"
-                  className="block text-xs font-medium text-ink"
+                  className="block text-sm font-medium text-ink"
                 >
                   Transcode &amp; Subtitle Cache Cleanup
                 </label>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Removes abandoned transcode folders (never touching active streams) and extracted
                   embedded `.vtt` subtitle caches older than the retention window.
                 </p>
@@ -859,7 +859,7 @@ export function ConsoleMaintenance() {
               <div className="flex items-center gap-3 shrink-0">
                 {cfg.cleanup_transcode_cache && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-ink-muted">Sub cache</span>
+                    <span className="text-[13px] text-ink-muted">Sub cache</span>
                     <input
                       id="lune-maint-sub-days"
                       type="number"
@@ -872,9 +872,9 @@ export function ConsoleMaintenance() {
                         setSubDaysInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-16 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-xs tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-16 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                     />
-                    <span className="text-xs text-ink-muted">days</span>
+                    <span className="text-sm text-ink-muted">days</span>
                   </div>
                 )}
                 <TogglePill
@@ -889,7 +889,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('transcode_cache')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[11px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   {runningTask === 'transcode_cache' || status?.progress?.stage === 'transcode_cache' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -906,11 +906,11 @@ export function ConsoleMaintenance() {
               <div className="space-y-1 max-w-lg">
                 <label
                   htmlFor="lune-maint-audit-days"
-                  className="block text-xs font-medium text-ink"
+                  className="block text-sm font-medium text-ink"
                 >
                   Audit Log Retention
                 </label>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Prunes security and activity audit events older than the retention window (7–3650
                   days) to keep the database compact.
                 </p>
@@ -919,7 +919,7 @@ export function ConsoleMaintenance() {
               <div className="flex items-center gap-3 shrink-0">
                 {cfg.prune_audit_logs && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-ink-muted">Keep</span>
+                    <span className="text-[13px] text-ink-muted">Keep</span>
                     <input
                       id="lune-maint-audit-days"
                       type="number"
@@ -932,9 +932,9 @@ export function ConsoleMaintenance() {
                         setAuditDaysInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-20 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-xs tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-20 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                     />
-                    <span className="text-xs text-ink-muted">days</span>
+                    <span className="text-sm text-ink-muted">days</span>
                   </div>
                 )}
                 <TogglePill
@@ -949,7 +949,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('audit')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[11px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   {runningTask === 'audit' || status?.progress?.stage === 'audit' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -964,8 +964,8 @@ export function ConsoleMaintenance() {
             {/* Generate Chapter Stills */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-xs font-medium text-ink">Generate Chapter Stills</div>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">Generate Chapter Stills</div>
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Extracts 480p JPEG stills at chapter keyframes during off-peak maintenance.
                   Automatically pauses during active streams or library scans.
                 </p>
@@ -984,7 +984,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('chapter_thumbnails')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[11px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   {runningTask === 'chapter_thumbnails' || status?.progress?.stage === 'chapter_thumbnails' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -999,8 +999,8 @@ export function ConsoleMaintenance() {
             {/* Scrubbing Previews (Trickplay) */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-xs font-medium text-ink">Generate Scrubbing Previews</div>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">Generate Scrubbing Previews</div>
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Builds timeline preview thumbnails shown while scrubbing. Built to stay small
                   and cheap: decodes keyframes only, single-threaded at background priority, and
                   paused whenever someone is streaming or a library scan runs. Thumbnails are packed
@@ -1010,7 +1010,7 @@ export function ConsoleMaintenance() {
                 </p>
                 {cfg.generate_trickplay && (
                   <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                    <label className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+                    <label className="flex items-center gap-1.5 text-[13px] text-ink-muted">
                       Every
                       <select
                         value={cfg.trickplay_interval_seconds ?? 10}
@@ -1018,7 +1018,7 @@ export function ConsoleMaintenance() {
                           setCfg((prev) => ({ ...prev, trickplay_interval_seconds: Number(e.target.value) }));
                           clearFeedback();
                         }}
-                        className="rounded-lg bg-canvas border border-hairline px-2 py-1 text-base sm:text-xs tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                        className="rounded-lg bg-canvas border border-hairline px-2 py-1 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                       >
                         {TRICKPLAY_INTERVALS.map((sec) => (
                           <option key={sec} value={sec}>
@@ -1027,7 +1027,7 @@ export function ConsoleMaintenance() {
                         ))}
                       </select>
                     </label>
-                    <label className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+                    <label className="flex items-center gap-1.5 text-[13px] text-ink-muted">
                       Size
                       <select
                         value={cfg.trickplay_width ?? 320}
@@ -1035,7 +1035,7 @@ export function ConsoleMaintenance() {
                           setCfg((prev) => ({ ...prev, trickplay_width: Number(e.target.value) }));
                           clearFeedback();
                         }}
-                        className="rounded-lg bg-canvas border border-hairline px-2 py-1 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                        className="rounded-lg bg-canvas border border-hairline px-2 py-1 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                       >
                         {TRICKPLAY_WIDTHS.map((w) => (
                           <option key={w.px} value={w.px}>
@@ -1044,7 +1044,7 @@ export function ConsoleMaintenance() {
                         ))}
                       </select>
                     </label>
-                    <span className="text-[10px] text-ink-muted">Changing these rebuilds every title.</span>
+                    <span className="text-xs text-ink-muted">Changing these rebuilds every title.</span>
                   </div>
                 )}
               </div>
@@ -1062,7 +1062,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('trickplay')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[11px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   {runningTask === 'trickplay' || status?.progress?.stage === 'trickplay' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1077,8 +1077,8 @@ export function ConsoleMaintenance() {
             {/* SQLite Optimization */}
             <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-xs font-medium text-ink">SQLite Optimization</div>
-                <p className="text-[11px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">SQLite Optimization</div>
+                <p className="text-[13px] leading-relaxed text-ink-muted">
                   Runs non-blocking query planner statistics updates (<code>PRAGMA optimize</code>)
                   and a passive WAL checkpoint without locking active readers or writers.
                 </p>
@@ -1097,7 +1097,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('optimize_db')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[11px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   {runningTask === 'optimize_db' || status?.progress?.stage === 'optimize_db' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1111,7 +1111,7 @@ export function ConsoleMaintenance() {
           </div>
 
           {err && (
-            <div className="rounded-lg bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-xs text-danger">
+            <div className="rounded-lg bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
               {err}
             </div>
           )}
@@ -1121,8 +1121,8 @@ export function ConsoleMaintenance() {
               role="status"
               className={
                 feedbackWarn
-                  ? 'rounded-lg bg-warning/10 border border-warning/25 px-3.5 py-2.5 text-xs text-warning flex items-center gap-2'
-                  : 'rounded-lg bg-healthy/10 border border-healthy/25 px-3.5 py-2.5 text-xs text-healthy flex items-center gap-2'
+                  ? 'rounded-lg bg-warning/10 border border-warning/25 px-3.5 py-2.5 text-sm text-warning flex items-center gap-2'
+                  : 'rounded-lg bg-healthy/10 border border-healthy/25 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2'
               }
             >
               {feedbackWarn ? (
@@ -1135,14 +1135,14 @@ export function ConsoleMaintenance() {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-tone/[0.08]">
-            <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+            <div className="flex items-center gap-1.5 text-[13px] text-ink-muted">
               <Info className="w-3.5 h-3.5 shrink-0" />
               Changes take effect immediately without restarting the server.
             </div>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-xs font-semibold px-4 py-2 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold px-4 py-2 transition-colors cursor-pointer"
             >
               {saving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

@@ -96,7 +96,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
       <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
         <div>
           <h2 className="text-base font-semibold text-ink">Create Invite Link</h2>
-          <p className="text-xs text-ink-secondary mt-0.5">
+          <p className="text-sm text-ink-secondary mt-0.5">
             Generate a time-limited onboarding link so new users can choose their own username and password.
           </p>
         </div>
@@ -118,7 +118,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
               <option value="member">Member</option>
               <option value="admin">Admin</option>
             </select>
-            <label className="md:col-span-2 flex items-center gap-2 rounded-lg bg-canvas border border-hairline px-3 py-2 text-xs text-ink-secondary">
+            <label className="md:col-span-2 flex items-center gap-2 rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink-secondary">
               <span>Uses</span>
               <input
                 type="number"
@@ -148,7 +148,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
             </button>
           </div>
 
-          <div className="rounded-lg bg-canvas/60 border border-tone/[0.08] px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs">
+          <div className="rounded-lg bg-canvas/60 border border-tone/[0.08] px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2.5 text-sm">
             <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
               <input
                 type="checkbox"
@@ -195,7 +195,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
 
         {createdLink && (
           <div className="rounded-lg bg-healthy/10 border border-healthy/30 p-3.5 space-y-2">
-            <div className="text-xs font-medium text-healthy">
+            <div className="text-sm font-medium text-healthy">
               Invite created — copy this link now (the full token is only shown once)
             </div>
             <div className="flex items-center gap-2">
@@ -203,12 +203,12 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
                 type="text"
                 readOnly
                 value={createdLink}
-                className="flex-1 rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-xs font-mono text-ink"
+                className="flex-1 rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-sm font-mono text-ink"
               />
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-xs font-medium text-ink px-3 py-1.5 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-sm font-medium text-ink px-3 py-1.5 cursor-pointer"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-healthy" /> : <Copy className="w-3.5 h-3.5" />}
                 {copied ? 'Copied' : 'Copy'}
@@ -218,7 +218,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
         )}
 
         {err && (
-          <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger">
+          <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
             {err}
           </div>
         )}
@@ -227,13 +227,13 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
       {/* Invite History */}
       <div className="rounded-xl bg-surface border border-tone/[0.08] p-5">
         <div className="flex items-center justify-between gap-3 mb-3">
-          <h3 className="text-sm font-semibold text-ink">Invitations ({invites.length})</h3>
+          <h3 className="text-base font-semibold text-ink">Invitations ({invites.length})</h3>
           {inactiveCount > 0 && (
             <button
               type="button"
               disabled={clearing}
               onClick={handleClearInactive}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-canvas border border-hairline hover:border-tone/35 hover:text-ink text-xs text-ink-secondary px-2.5 py-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-canvas border border-hairline hover:border-tone/35 hover:text-ink text-sm text-ink-secondary px-2.5 py-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Trash2 className="w-3.5 h-3.5" />
               {clearing ? 'Clearing…' : `Clear inactive (${inactiveCount})`}
@@ -241,7 +241,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
           )}
         </div>
         {invites.length === 0 ? (
-          <p className="text-xs text-ink-muted py-4">No invite links created yet.</p>
+          <p className="text-sm text-ink-muted py-4">No invite links created yet.</p>
         ) : (
           <div className="divide-y divide-tone/[0.08]">
             {invites.map((inv) => {
@@ -260,19 +260,19 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
                       <span className="text-sm font-medium text-ink">
                         {inv.label || `Invite ${inv.token_prefix}…`}
                       </span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide ${statusClass}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium uppercase tracking-wide ${statusClass}`}>
                         {inv.status}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-elevated text-[10px] font-medium uppercase tracking-wide text-ink">
+                      <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium uppercase tracking-wide text-ink">
                         {inv.role}
                       </span>
                       {inv.require_totp && (
-                        <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-[10px] font-medium uppercase tracking-wide text-healthy">
+                        <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium uppercase tracking-wide text-healthy">
                           2FA required
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] tabular-nums text-ink-secondary mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                    <div className="text-[13px] tabular-nums text-ink-secondary mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                       <span>token {inv.token_prefix}…</span>
                       <span>
                         uses {inv.use_count}/{inv.max_uses}
@@ -291,7 +291,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
                     <button
                       type="button"
                       onClick={() => handleRevoke(inv.id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-danger/60 hover:text-danger text-xs text-ink-secondary px-2.5 py-1.5 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-danger/60 hover:text-danger text-sm text-ink-secondary px-2.5 py-1.5 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Revoke

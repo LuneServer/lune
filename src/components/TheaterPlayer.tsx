@@ -1891,9 +1891,9 @@ export function TheaterPlayer({
       ref={containerRef}
       data-theme="dark"
       onMouseMove={wakeOSD}
-      className={`fixed inset-x-0 bottom-0 z-40 bg-black flex flex-col select-none ${
-        isFullscreen ? 'top-0' : 'top-14 sm:top-16'
-      } ${!osdVisible && playing ? 'cursor-none' : ''}`}
+      className={`fixed inset-0 z-40 bg-black flex flex-col select-none ${
+        !osdVisible && playing ? 'cursor-none' : ''
+      }`}
     >
       {/* Video Stage */}
       <div

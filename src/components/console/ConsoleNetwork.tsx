@@ -218,7 +218,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
 
   if (loading) {
     return (
-      <div className="rounded-xl bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-xs text-ink-secondary">
+      <div className="rounded-xl bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-sm text-ink-secondary">
         <Loader2 className="w-4 h-4 animate-spin" />
         Loading network configuration…
       </div>
@@ -231,7 +231,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
     <form onSubmit={handleSave} className="space-y-6">
       {/* Pending restart notice on load (before user clicks Save again) */}
       {cfg.restart_required && saveState === 'none' && (
-        <div className="rounded-xl bg-warning/10 border border-warning/30 px-4 py-3 text-xs text-warning flex items-start gap-2.5">
+        <div className="rounded-xl bg-warning/10 border border-warning/30 px-4 py-3 text-sm text-warning flex items-start gap-2.5">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
             <span className="font-semibold">Restart pending:</span> Lune is currently running in{' '}
@@ -244,8 +244,8 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       {/* Access Mode Selection Cards */}
       <div className="space-y-3">
         <div>
-          <h2 className="text-sm font-semibold text-ink">Access Mode</h2>
-          <p className="text-xs text-ink-secondary mt-0.5">
+          <h2 className="text-base font-semibold text-ink">Access Mode</h2>
+          <p className="text-sm text-ink-secondary mt-0.5">
             Choose how clients reach this Lune server and how TLS and forwarded headers are handled.
           </p>
         </div>
@@ -282,14 +282,14 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-semibold text-ink">{card.title}</span>
+                        <span className="text-base font-semibold text-ink">{card.title}</span>
                         {isRunning && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-healthy/15 text-healthy text-[10px] font-medium">
+                          <span className="px-1.5 py-0.5 rounded-full bg-healthy/15 text-healthy text-xs font-medium">
                             Active
                           </span>
                         )}
                       </div>
-                      <span className="text-[11px] font-mono text-ink-muted">{card.badge}</span>
+                      <span className="text-[13px] font-mono text-ink-muted">{card.badge}</span>
                     </div>
                   </div>
 
@@ -304,7 +304,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   </span>
                 </div>
 
-                <p className="text-xs leading-relaxed text-ink-secondary">{card.description}</p>
+                <p className="text-sm leading-relaxed text-ink-secondary">{card.description}</p>
               </button>
             );
           })}
@@ -316,8 +316,8 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         {cfg.edge_mode === 'acme' && (
           <>
             <div>
-              <h3 className="text-sm font-semibold text-ink">Lune Built-in HTTPS (ACME)</h3>
-              <p className="text-xs text-ink-secondary mt-0.5">
+              <h3 className="text-base font-semibold text-ink">Lune Built-in HTTPS (ACME)</h3>
+              <p className="text-sm text-ink-secondary mt-0.5">
                 Lune provisions and renews Let&apos;s Encrypt TLS certificates automatically.
               </p>
             </div>
@@ -326,7 +326,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               <div>
                 <label
                   htmlFor="lune-net-domain"
-                  className="block text-[11px] font-medium text-ink-secondary mb-1"
+                  className="block text-[13px] font-medium text-ink-secondary mb-1"
                 >
                   Domain <span className="text-danger">*</span>
                 </label>
@@ -337,14 +337,14 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   value={cfg.domain}
                   onChange={(e) => updateField('domain', e.target.value)}
                   placeholder="lune.example.com"
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="lune-net-acme-email"
-                  className="block text-[11px] font-medium text-ink-secondary mb-1"
+                  className="block text-[13px] font-medium text-ink-secondary mb-1"
                 >
                   ACME Email <span className="text-ink-muted">(optional)</span>
                 </label>
@@ -354,9 +354,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   value={cfg.acme_email}
                   onChange={(e) => updateField('acme_email', e.target.value)}
                   placeholder="admin@example.com"
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                 />
-                <p className="text-[11px] text-ink-muted mt-1">
+                <p className="text-[13px] text-ink-muted mt-1">
                   Used by Let&apos;s Encrypt for certificate renewal notices.
                 </p>
               </div>
@@ -366,7 +366,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               <div>
                 <label
                   htmlFor="lune-net-dns-provider"
-                  className="block text-[11px] font-medium text-ink-secondary mb-1"
+                  className="block text-[13px] font-medium text-ink-secondary mb-1"
                 >
                   Challenge Method
                 </label>
@@ -376,7 +376,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   onChange={(e) =>
                     updateField('acme_dns_provider', e.target.value as '' | 'cloudflare')
                   }
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                 >
                   <option value="">HTTP-01 / ALPN-01 (default)</option>
                   <option value="cloudflare">Cloudflare DNS-01 (no port 80 needed)</option>
@@ -387,7 +387,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 <div>
                   <label
                     htmlFor="lune-net-cf-token"
-                    className="block text-[11px] font-medium text-ink-secondary mb-1"
+                    className="block text-[13px] font-medium text-ink-secondary mb-1"
                   >
                     Cloudflare API Token
                   </label>
@@ -400,13 +400,13 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                     placeholder={
                       cfg.has_cf_api_token ? 'Saved (leave blank to keep)' : 'Zone:DNS:Edit token'
                     }
-                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                   />
                 </div>
               )}
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={cfg.acme_staging}
@@ -417,7 +417,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               <span className="text-ink-muted">(for testing without rate limits)</span>
             </label>
 
-            <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-xs text-ink-secondary flex items-start gap-2.5">
+            <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
               <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
               <span>
                 Ensure host ports <span className="font-mono text-ink">443</span> (and{' '}
@@ -431,8 +431,8 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         {cfg.edge_mode === 'proxy' && (
           <>
             <div>
-              <h3 className="text-sm font-semibold text-ink">Reverse Proxy Configuration</h3>
-              <p className="text-xs text-ink-secondary mt-0.5">
+              <h3 className="text-base font-semibold text-ink">Reverse Proxy Configuration</h3>
+              <p className="text-sm text-ink-secondary mt-0.5">
                 Lune listens on HTTP port <span className="font-mono text-ink">5863</span> and
                 honors <span className="font-mono text-ink">X-Forwarded-For</span> /{' '}
                 <span className="font-mono text-ink">X-Forwarded-Proto</span> from trusted proxies.
@@ -443,7 +443,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               <div>
                 <label
                   htmlFor="lune-net-proxy-url"
-                  className="block text-[11px] font-medium text-ink-secondary mb-1"
+                  className="block text-[13px] font-medium text-ink-secondary mb-1"
                 >
                   Public URL
                 </label>
@@ -453,9 +453,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   value={cfg.public_url}
                   onChange={(e) => updateField('public_url', e.target.value)}
                   placeholder="https://lune.example.com"
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                 />
-                <p className="text-[11px] text-ink-muted mt-1">
+                <p className="text-[13px] text-ink-muted mt-1">
                   Used for invite links and secure cookie settings when served over HTTPS.
                 </p>
               </div>
@@ -463,7 +463,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               <div>
                 <label
                   htmlFor="lune-net-trusted-proxies"
-                  className="block text-[11px] font-medium text-ink-secondary mb-1"
+                  className="block text-[13px] font-medium text-ink-secondary mb-1"
                 >
                   Trusted Reverse Proxies <span className="text-ink-muted">(optional CIDRs)</span>
                 </label>
@@ -473,9 +473,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   value={cfg.trusted_proxies}
                   onChange={(e) => updateField('trusted_proxies', e.target.value)}
                   placeholder="10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16"
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                 />
-                <p className="text-[11px] text-ink-muted mt-1">
+                <p className="text-[13px] text-ink-muted mt-1">
                   Leave blank to trust standard Docker/LAN subnets (
                   <span className="font-mono">10.0.0.0/8</span>,{' '}
                   <span className="font-mono">172.16.0.0/12</span>,{' '}
@@ -489,8 +489,8 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         {cfg.edge_mode === 'tailscale' && (
           <>
             <div>
-              <h3 className="text-sm font-semibold text-ink">Tailscale Configuration</h3>
-              <p className="text-xs text-ink-secondary mt-0.5">
+              <h3 className="text-base font-semibold text-ink">Tailscale Configuration</h3>
+              <p className="text-sm text-ink-secondary mt-0.5">
                 Serve Lune privately over your tailnet with automatic HTTPS and zero open firewall
                 ports.
               </p>
@@ -499,7 +499,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             <div>
               <label
                 htmlFor="lune-net-ts-url"
-                className="block text-[11px] font-medium text-ink-secondary mb-1"
+                className="block text-[13px] font-medium text-ink-secondary mb-1"
               >
                 Public URL
               </label>
@@ -509,14 +509,14 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 value={cfg.public_url}
                 onChange={(e) => updateField('public_url', e.target.value)}
                 placeholder="https://lune.your-tailnet.ts.net"
-                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
               />
-              <p className="text-[11px] text-ink-muted mt-1">
+              <p className="text-[13px] text-ink-muted mt-1">
                 Used for invite links and secure cookies across your tailnet.
               </p>
             </div>
 
-            <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-xs text-ink-secondary flex items-start gap-2.5">
+            <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
               <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
               <span>
                 Run{' '}
@@ -533,10 +533,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         )}
 
         {cfg.edge_mode === 'local' && (
-          <div className="flex items-start gap-2.5 text-xs text-ink-secondary">
+          <div className="flex items-start gap-2.5 text-sm text-ink-secondary">
             <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <div className="text-sm font-semibold text-ink">Entirely Local Mode</div>
+              <div className="text-base font-semibold text-ink">Entirely Local Mode</div>
               <p className="leading-relaxed">
                 Lune serves plain HTTP directly on port{' '}
                 <span className="font-mono text-ink">:5863</span> for local network access.
@@ -552,11 +552,11 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') && (
         <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
+            <h3 className="text-base font-semibold text-ink flex items-center gap-2">
               <Lock className="w-4 h-4 text-telemetry" />
               Edge Security &amp; Access Control
             </h3>
-            <p className="text-xs text-ink-secondary mt-0.5">
+            <p className="text-sm text-ink-secondary mt-0.5">
               Hardening rules applied live at Lune&apos;s edge without restarting. Media streams and
               static assets remain unthrottled for maximum speed.
             </p>
@@ -564,10 +564,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
 
           <label className="flex items-start justify-between gap-4 rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 cursor-pointer">
             <div>
-              <div className="text-xs font-semibold text-ink">
+              <div className="text-base font-semibold text-ink">
                 Restrict Admin Console to LAN / VPN Only
               </div>
-              <div className="text-[11px] text-ink-muted mt-0.5 leading-relaxed">
+              <div className="text-[13px] text-ink-muted mt-0.5 leading-relaxed">
                 Block all <span className="font-mono">/api/v1/admin/*</span> requests from public IPs
                 while keeping media streaming accessible over the internet. Loopback, RFC1918 LAN,
                 Tailscale (<span className="font-mono">100.64.0.0/10</span>), and allowlisted CIDRs
@@ -586,7 +586,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             <div>
               <label
                 htmlFor="lune-net-ip-allowlist"
-                className="block text-[11px] font-medium text-ink-secondary mb-1"
+                className="block text-[13px] font-medium text-ink-secondary mb-1"
               >
                 IP Allowlist <span className="text-ink-muted">(optional CIDRs)</span>
               </label>
@@ -596,9 +596,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 value={cfg.ip_allowlist ?? ''}
                 onChange={(e) => updateField('ip_allowlist', e.target.value)}
                 placeholder="203.0.113.5, 198.51.100.0/24"
-                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
               />
-              <p className="text-[11px] text-ink-muted mt-1">
+              <p className="text-[13px] text-ink-muted mt-1">
                 Never rate-limited or auto-banned; also permitted when LAN-only Admin Console is on.
               </p>
             </div>
@@ -606,7 +606,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             <div>
               <label
                 htmlFor="lune-net-ip-blocklist"
-                className="block text-[11px] font-medium text-ink-secondary mb-1"
+                className="block text-[13px] font-medium text-ink-secondary mb-1"
               >
                 IP Blocklist <span className="text-ink-muted">(optional CIDRs)</span>
               </label>
@@ -616,9 +616,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 value={cfg.ip_blocklist ?? ''}
                 onChange={(e) => updateField('ip_blocklist', e.target.value)}
                 placeholder="192.0.2.0/24"
-                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
               />
-              <p className="text-[11px] text-ink-muted mt-1">
+              <p className="text-[13px] text-ink-muted mt-1">
                 Immediately rejected with HTTP 403 at the edge.
               </p>
             </div>
@@ -628,13 +628,13 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
 
       {/* Feedback Banners */}
       {err && (
-        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
+        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
           {err}
         </div>
       )}
 
       {saveState === 'restart' && (
-        <div className="rounded-lg bg-warning/10 border border-warning/30 px-3.5 py-2.5 text-xs text-warning flex items-center gap-2">
+        <div className="rounded-lg bg-warning/10 border border-warning/30 px-3.5 py-2.5 text-sm text-warning flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           Settings saved — restart your Lune container (with the required ports mapped) to activate
           this mode.
@@ -642,7 +642,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       )}
 
       {saveState === 'live' && (
-        <div className="rounded-lg bg-healthy/10 border border-healthy/30 px-3.5 py-2.5 text-xs text-healthy flex items-center gap-2">
+        <div className="rounded-lg bg-healthy/10 border border-healthy/30 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           Settings saved and applied live — no restart required.
         </div>
@@ -653,7 +653,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-4 py-2 transition-colors cursor-pointer"
         >
           {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
           Save Network Settings
@@ -664,11 +664,11 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy' || bans.length > 0) && (
         <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
         <div>
-          <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
+          <h3 className="text-base font-semibold text-ink flex items-center gap-2">
             <Ban className="w-4 h-4 text-danger" />
             Active IP Bans
           </h3>
-          <p className="text-xs text-ink-secondary mt-0.5">
+          <p className="text-sm text-ink-secondary mt-0.5">
             Lune automatically bans IPs that repeatedly fail login lockouts, forge stream tokens, or
             probe API endpoints. You can also ban or unban IPs manually below.
           </p>
@@ -680,19 +680,19 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             value={banIP}
             onChange={(e) => setBanIP(e.target.value)}
             placeholder="IP address (e.g. 203.0.113.42)"
-            className="sm:col-span-4 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+            className="sm:col-span-4 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
           />
           <input
             type="text"
             value={banReason}
             onChange={(e) => setBanReason(e.target.value)}
             placeholder="Reason (optional)"
-            className="sm:col-span-4 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+            className="sm:col-span-4 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
           />
           <select
             value={banMinutes}
             onChange={(e) => setBanMinutes(e.target.value)}
-            className="sm:col-span-2 rounded-lg bg-canvas border border-hairline px-2.5 py-2 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+            className="sm:col-span-2 rounded-lg bg-canvas border border-hairline px-2.5 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
           >
             <option value="15">15 min</option>
             <option value="60">1 hour</option>
@@ -703,20 +703,20 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             type="button"
             disabled={banBusy || !banIP.trim()}
             onClick={handleManualBan}
-            className="sm:col-span-2 rounded-lg bg-danger/15 hover:bg-danger/25 border border-danger/30 text-danger font-semibold text-xs px-3 py-2 disabled:opacity-50 transition-colors cursor-pointer"
+            className="sm:col-span-2 rounded-lg bg-danger/15 hover:bg-danger/25 border border-danger/30 text-danger font-semibold text-sm px-3 py-2 disabled:opacity-50 transition-colors cursor-pointer"
           >
             {banBusy ? 'Banning…' : 'Ban IP'}
           </button>
         </div>
 
         {banErr && (
-          <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger">
+          <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
             {banErr}
           </div>
         )}
 
         {bans.length === 0 ? (
-          <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-5 text-center text-xs text-ink-muted">
+          <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-5 text-center text-sm text-ink-muted">
             No active IP bans.
           </div>
         ) : (
@@ -724,16 +724,16 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             {bans.map((b) => (
               <div
                 key={b.ip}
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-canvas/60 text-xs"
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-canvas/60 text-sm"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono font-semibold text-ink">{b.ip}</span>
-                    <span className="px-1.5 py-0.5 rounded bg-danger/15 text-danger text-[10px] font-medium">
+                    <span className="px-1.5 py-0.5 rounded bg-danger/15 text-danger text-xs font-medium">
                       {b.permanent ? 'Permanent' : 'Temporary'}
                     </span>
                   </div>
-                  <div className="text-[11px] text-ink-muted mt-0.5 truncate">
+                  <div className="text-[13px] text-ink-muted mt-0.5 truncate">
                     {b.reason}
                     {b.expires_at ? ` · expires ${new Date(b.expires_at).toLocaleString()}` : ''}
                   </div>
@@ -741,7 +741,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 <button
                   type="button"
                   onClick={() => handleUnban(b.ip)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-hairline text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-hairline text-sm text-ink-secondary hover:text-ink transition-colors cursor-pointer shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Unban

@@ -77,7 +77,7 @@ export function ConsoleOverview({
       {/* Server & Library Stats Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="rounded-xl bg-surface border border-tone/[0.08] p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-ink-secondary mb-2">
+          <div className="flex items-center justify-between text-[13px] uppercase tracking-wider text-ink-secondary mb-2">
             <span>Server &amp; Edge</span>
             <Activity
               className={`w-3.5 h-3.5 ${health?.status === 'ok' ? 'text-healthy' : 'text-danger'}`}
@@ -89,12 +89,12 @@ export function ConsoleOverview({
                 {health ? (health.status === 'ok' ? 'Healthy' : 'Degraded') : '…'}
               </span>
               {health && (
-                <span className="text-[11px] font-medium tabular-nums text-healthy">
+                <span className="text-[13px] font-medium tabular-nums text-healthy">
                   up {formatUptime(health.uptime_seconds)}
                 </span>
               )}
             </div>
-            <div className="text-xs tabular-nums text-telemetry mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="text-sm tabular-nums text-telemetry mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
               {health ? (
                 <>
                   <span>edge: {health.edge_mode}</span>
@@ -122,18 +122,18 @@ export function ConsoleOverview({
           onClick={() => onNavigate('libraries')}
           className="text-left rounded-xl bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-accent/40 p-4 flex flex-col justify-between transition-colors cursor-pointer"
         >
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-ink-secondary mb-2">
+          <div className="flex items-center justify-between text-[13px] uppercase tracking-wider text-ink-secondary mb-2">
             <span>Catalog &amp; Libraries</span>
             <HardDrive className="w-3.5 h-3.5 text-ink" />
           </div>
           <div>
             <div className="flex items-baseline gap-2">
               <span className="text-lg font-semibold text-ink">{totalItems.toLocaleString()}</span>
-              <span className="text-xs text-ink-secondary">
+              <span className="text-sm text-ink-secondary">
                 items in {libraries.length} {libraries.length === 1 ? 'library' : 'libraries'}
               </span>
             </div>
-            <div className="text-xs tabular-nums text-ink-secondary mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <div className="text-sm tabular-nums text-ink-secondary mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
               {scanningLibs.length > 0 ? (
                 <span className="text-telemetry">
                   Scanning {scanningLibs[0].name}
@@ -176,7 +176,7 @@ export function ConsoleOverview({
         </button>
 
         <div className="rounded-xl bg-surface border border-tone/[0.08] p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-ink-secondary mb-2">
+          <div className="flex items-center justify-between text-[13px] uppercase tracking-wider text-ink-secondary mb-2">
             <span>Active Playbacks</span>
             <Radio
               className={`w-3.5 h-3.5 ${streams.length > 0 ? 'text-healthy animate-pulse' : 'text-telemetry'}`}
@@ -185,9 +185,9 @@ export function ConsoleOverview({
           <div>
             <div className="flex items-baseline gap-2">
               <span className="text-lg font-semibold text-ink">{streams.length}</span>
-              <span className="text-xs text-ink-secondary">{streams.length === 1 ? 'stream' : 'streams'}</span>
+              <span className="text-sm text-ink-secondary">{streams.length === 1 ? 'stream' : 'streams'}</span>
             </div>
-            <div className="text-xs tabular-nums text-ink-secondary mt-1.5">
+            <div className="text-sm tabular-nums text-ink-secondary mt-1.5">
               {streams.length > 0
                 ? `${streams.filter((s) => s.mode === 'direct').length} direct · ${streams.filter((s) => s.mode !== 'direct').length} transcoded`
                 : 'Idle · ready for Direct Play'}
@@ -200,16 +200,16 @@ export function ConsoleOverview({
           onClick={() => onNavigate('users')}
           className="text-left rounded-xl bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-accent/40 p-4 flex flex-col justify-between transition-colors cursor-pointer"
         >
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-ink-secondary mb-2">
+          <div className="flex items-center justify-between text-[13px] uppercase tracking-wider text-ink-secondary mb-2">
             <span>Accounts &amp; Sessions</span>
             <Users className="w-3.5 h-3.5 text-ink" />
           </div>
           <div>
             <div className="flex items-baseline gap-2">
               <span className="text-lg font-semibold text-ink">{users.length}</span>
-              <span className="text-xs text-ink-secondary">{users.length === 1 ? 'user' : 'users'}</span>
+              <span className="text-sm text-ink-secondary">{users.length === 1 ? 'user' : 'users'}</span>
             </div>
-            <div className="text-xs tabular-nums text-ink-secondary mt-1.5">
+            <div className="text-sm tabular-nums text-ink-secondary mt-1.5">
               {activeSessions} active {activeSessions === 1 ? 'session' : 'sessions'}
               {activeInvites > 0 ? ` · ${activeInvites} open ${activeInvites === 1 ? 'invite' : 'invites'}` : ''}
             </div>
@@ -226,20 +226,20 @@ export function ConsoleOverview({
             ) : (
               <CheckCircle2 className="w-4 h-4 text-healthy" />
             )}
-            <h2 className="text-sm font-semibold text-ink">System Alerts</h2>
+            <h2 className="text-base font-semibold text-ink">System Alerts</h2>
           </div>
           <div className="flex items-center gap-2.5">
             {alerts.length > 0 && (
               <button
                 type="button"
                 onClick={() => onDismissAlerts(alerts.map((a) => a.id))}
-                className="text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                className="text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
               >
                 Clear all
               </button>
             )}
             <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide ${
+              className={`px-2 py-0.5 rounded-full text-xs font-medium uppercase tracking-wide ${
                 alerts.length > 0
                   ? 'bg-warning/15 text-warning'
                   : 'bg-healthy/15 text-healthy'
@@ -251,7 +251,7 @@ export function ConsoleOverview({
         </div>
 
         {alerts.length === 0 ? (
-          <p className="text-xs text-ink-secondary">
+          <p className="text-sm text-ink-secondary">
             All services, library scanners, and security monitors are operating normally.
           </p>
         ) : (
@@ -267,20 +267,20 @@ export function ConsoleOverview({
               >
                 <div className="min-w-0 flex-1">
                   <div
-                    className={`text-xs font-medium ${
+                    className={`text-sm font-medium ${
                       al.severity === 'error' ? 'text-danger' : 'text-warning'
                     }`}
                   >
                     {al.title}
                   </div>
-                  <div className="text-xs text-ink-secondary mt-0.5 truncate">{al.detail}</div>
+                  <div className="text-sm text-ink-secondary mt-0.5 truncate">{al.detail}</div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {al.actionSection && al.actionLabel && (
                     <button
                       type="button"
                       onClick={() => onNavigate(al.actionSection!)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-ink hover:text-ink cursor-pointer"
+                      className="inline-flex items-center gap-1 text-sm font-medium text-ink hover:text-ink cursor-pointer"
                     >
                       {al.actionLabel}
                       <ArrowRight className="w-3 h-3" />
@@ -299,7 +299,7 @@ export function ConsoleOverview({
               </div>
             ))}
             {alerts.length > visibleAlerts.length && (
-              <div className="text-[11px] text-ink-secondary pt-1 flex items-center justify-between">
+              <div className="text-[13px] text-ink-secondary pt-1 flex items-center justify-between">
                 <span>+{alerts.length - visibleAlerts.length} more alert(s)</span>
                 <button
                   type="button"
@@ -319,13 +319,13 @@ export function ConsoleOverview({
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Radio className="w-4 h-4 text-telemetry" />
-            <h2 className="text-sm font-semibold text-ink">Active Playbacks</h2>
+            <h2 className="text-base font-semibold text-ink">Active Playbacks</h2>
           </div>
-          <span className="text-[11px] tabular-nums text-ink-muted">Auto-refreshes every 15s</span>
+          <span className="text-[13px] tabular-nums text-ink-muted">Auto-refreshes every 15s</span>
         </div>
 
         {streams.length === 0 ? (
-          <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-6 text-center text-xs text-ink-secondary">
+          <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-6 text-center text-sm text-ink-secondary">
             No active streams right now. Active Direct Play, Direct Stream, and transcoded sessions will appear here.
           </div>
         ) : (
@@ -348,11 +348,11 @@ export function ConsoleOverview({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-medium text-ink truncate">{st.item_title}</span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide ${modeBadge}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium uppercase tracking-wide ${modeBadge}`}>
                         {modeLabel}
                       </span>
                     </div>
-                    <div className="text-xs tabular-nums text-ink-secondary mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                    <div className="text-sm tabular-nums text-ink-secondary mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                       <span className="text-ink">@{st.username}</span>
                       <span>{st.client_name}</span>
                       <span className="text-ink-muted">{st.client_ip || 'local'}</span>
@@ -365,7 +365,7 @@ export function ConsoleOverview({
                     type="button"
                     disabled={stoppingStreamId === st.session_id}
                     onClick={() => onStopStream(st.session_id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-canvas border border-hairline hover:border-danger/60 hover:text-danger text-xs font-medium text-ink-secondary px-3 py-1.5 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-canvas border border-hairline hover:border-danger/60 hover:text-danger text-sm font-medium text-ink-secondary px-3 py-1.5 transition-colors cursor-pointer"
                   >
                     <Square className="w-3 h-3 fill-current" />
                     Stop
@@ -382,12 +382,12 @@ export function ConsoleOverview({
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-ink" />
-            <h2 className="text-sm font-semibold text-ink">Recent Activity</h2>
+            <h2 className="text-base font-semibold text-ink">Recent Activity</h2>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('activity')}
-            className="inline-flex items-center gap-1 text-xs font-medium text-ink hover:text-ink cursor-pointer"
+            className="inline-flex items-center gap-1 text-sm font-medium text-ink hover:text-ink cursor-pointer"
           >
             Full activity log
             <ArrowRight className="w-3.5 h-3.5" />
@@ -395,10 +395,10 @@ export function ConsoleOverview({
         </div>
 
         {recentEvents.length === 0 ? (
-          <p className="text-xs text-ink-muted py-4">No activity recorded yet.</p>
+          <p className="text-sm text-ink-muted py-4">No activity recorded yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs tabular-nums">
+            <table className="w-full text-left text-sm tabular-nums">
               <thead>
                 <tr className="border-b border-tone/[0.08] text-ink-muted">
                   <th className="py-2 pr-4 font-medium whitespace-nowrap">Event</th>
@@ -413,7 +413,7 @@ export function ConsoleOverview({
                   return (
                     <tr key={ev.id}>
                       <td className="py-2 pr-4 whitespace-nowrap">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] ${meta.badgeClass}`}>
+                        <span className={`px-2 py-0.5 rounded-full text-xs ${meta.badgeClass}`}>
                           {ev.event_type}
                         </span>
                       </td>

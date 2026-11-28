@@ -199,7 +199,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
       <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
         <div>
           <h2 className="text-base font-semibold text-ink">Create User</h2>
-          <p className="text-xs text-ink-secondary mt-0.5">
+          <p className="text-sm text-ink-secondary mt-0.5">
             Add family or member accounts with separate watch progress, preferences, and library permissions.
           </p>
         </div>
@@ -247,7 +247,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
             </button>
           </div>
 
-          <div className="rounded-lg bg-canvas/60 border border-tone/[0.08] px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs">
+          <div className="rounded-lg bg-canvas/60 border border-tone/[0.08] px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2.5 text-sm">
             <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
               <input
                 type="checkbox"
@@ -293,7 +293,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
         </form>
 
         {userErr && (
-          <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger">
+          <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
             {userErr}
           </div>
         )}
@@ -301,7 +301,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
 
       {/* Existing Accounts */}
       <div className="rounded-xl bg-surface border border-tone/[0.08] p-5">
-        <h3 className="text-sm font-semibold text-ink mb-3">
+        <h3 className="text-base font-semibold text-ink mb-3">
           Accounts ({users.length})
         </h3>
 
@@ -322,38 +322,38 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         className="w-8 h-8 rounded-full object-cover border border-tone/14 shrink-0"
                       />
                     ) : (
-                      <div className="w-8 h-8 rounded-full bg-elevated border border-tone/10 flex items-center justify-center text-xs font-semibold text-ink shrink-0">
+                      <div className="w-8 h-8 rounded-full bg-elevated border border-tone/10 flex items-center justify-center text-base font-semibold text-ink shrink-0">
                         {u.display_name.slice(0, 1).toUpperCase()}
                       </div>
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-sm text-ink">{u.display_name}</span>
-                        <span className="text-xs text-ink-muted">@{u.username}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-elevated text-[10px] font-medium uppercase tracking-wide text-ink">
+                        <span className="text-sm text-ink-muted">@{u.username}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium uppercase tracking-wide text-ink">
                           {u.role}
                         </span>
                         {u.totp_enabled && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-[10px] font-medium uppercase tracking-wide text-healthy">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium uppercase tracking-wide text-healthy">
                             <ShieldCheck className="w-3 h-3" />
                             2FA
                           </span>
                         )}
                         {u.totp_required && !u.totp_enabled && (
-                          <span className="px-2 py-0.5 rounded-full bg-warning/15 text-[10px] font-medium uppercase tracking-wide text-warning">
+                          <span className="px-2 py-0.5 rounded-full bg-warning/15 text-xs font-medium uppercase tracking-wide text-warning">
                             2FA required
                           </span>
                         )}
                         {u.disabled && (
-                          <span className="px-2 py-0.5 rounded-full bg-danger/15 text-[10px] font-medium uppercase tracking-wide text-danger">
+                          <span className="px-2 py-0.5 rounded-full bg-danger/15 text-xs font-medium uppercase tracking-wide text-danger">
                             disabled
                           </span>
                         )}
                         {isSelf && (
-                          <span className="text-[10px] font-medium text-telemetry">(you)</span>
+                          <span className="text-xs font-medium text-telemetry">(you)</span>
                         )}
                       </div>
-                      <div className="text-[11px] tabular-nums text-ink-secondary mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <div className="text-[13px] tabular-nums text-ink-secondary mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                         <span>{libSummary}</span>
                         <span>
                           {u.active_sessions} active {u.active_sessions === 1 ? 'session' : 'sessions'}
@@ -377,7 +377,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                     <button
                       type="button"
                       onClick={() => openEdit(u)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-xs text-ink px-2.5 py-1.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                       Edit
@@ -385,7 +385,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                     <button
                       type="button"
                       onClick={() => openSessions(u)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-xs text-ink px-2.5 py-1.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
                     >
                       <Laptop className="w-3.5 h-3.5" />
                       Sessions
@@ -398,7 +398,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         setResetUserId(resetUserId === u.id ? '' : u.id);
                         setResetPassword('');
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-xs text-ink px-2.5 py-1.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       Reset PW
@@ -408,7 +408,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         type="button"
                         onClick={() => handleResetTOTP(u)}
                         title="Disable 2FA for this account (recovery)"
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-xs text-ink px-2.5 py-1.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
                       >
                         <ShieldOff className="w-3.5 h-3.5 text-warning" />
                         Reset 2FA
@@ -419,7 +419,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         <button
                           type="button"
                           onClick={() => handleToggleDisabled(u)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-elevated hover:bg-hairline text-xs text-ink px-2.5 py-1.5 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-elevated hover:bg-hairline text-sm text-ink px-2.5 py-1.5 cursor-pointer"
                         >
                           {u.disabled ? (
                             <>
@@ -451,22 +451,22 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-[11px] text-ink-secondary mb-1">Display Name</label>
+                        <label className="block text-[13px] text-ink-secondary mb-1">Display Name</label>
                         <input
                           type="text"
                           required
                           value={editDisplay}
                           onChange={(e) => setEditDisplay(e.target.value)}
-                          className="w-full rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                          className="w-full rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-ink-secondary mb-1">Role</label>
+                        <label className="block text-[13px] text-ink-secondary mb-1">Role</label>
                         <select
                           disabled={isSelf}
                           value={editRole}
                           onChange={(e) => setEditRole(e.target.value as 'member' | 'admin')}
-                          className="w-full rounded-lg bg-canvas border border-hairline disabled:opacity-60 px-3 py-1.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                          className="w-full rounded-lg bg-canvas border border-hairline disabled:opacity-60 px-3 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                         >
                           <option value="member">Member</option>
                           <option value="admin">Admin</option>
@@ -475,21 +475,21 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                       <div className="flex items-end gap-2">
                         <button
                           type="submit"
-                          className="rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs px-3.5 py-1.5 cursor-pointer"
+                          className="rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-3.5 py-1.5 cursor-pointer"
                         >
                           Save Changes
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditUserId('')}
-                          className="rounded-lg bg-elevated text-xs text-ink-secondary hover:text-ink px-3 py-1.5 cursor-pointer"
+                          className="rounded-lg bg-elevated text-sm text-ink-secondary hover:text-ink px-3 py-1.5 cursor-pointer"
                         >
                           Cancel
                         </button>
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                    <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                       <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
                         <input
                           type="checkbox"
@@ -502,7 +502,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                     </div>
 
                     {editRole === 'member' && (
-                      <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                      <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                         <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
                           <input
                             type="checkbox"
@@ -534,7 +534,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                     )}
 
                     {editRole === 'member' && libraries.length > 0 && (
-                      <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-3 text-xs">
+                      <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-3 text-sm">
                         <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
                           <input
                             type="checkbox"
@@ -571,35 +571,35 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                 {sessionsUserId === u.id && (
                   <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-ink">
+                      <span className="text-sm font-medium text-ink">
                         Active Sessions for @{u.username}
                       </span>
                       {userSessions.length > 0 && (
                         <button
                           type="button"
                           onClick={() => handleRevokeAllSessions(u)}
-                          className="text-xs font-medium text-danger hover:underline cursor-pointer"
+                          className="text-sm font-medium text-danger hover:underline cursor-pointer"
                         >
                           Revoke all sessions
                         </button>
                       )}
                     </div>
                     {loadingSessions ? (
-                      <p className="text-xs text-ink-secondary">Loading sessions…</p>
+                      <p className="text-sm text-ink-secondary">Loading sessions…</p>
                     ) : userSessions.length === 0 ? (
-                      <p className="text-xs text-ink-muted">No active sessions.</p>
+                      <p className="text-sm text-ink-muted">No active sessions.</p>
                     ) : (
                       <div className="space-y-1.5">
                         {userSessions.map((s) => (
                           <div
                             key={s.id}
-                            className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-ink-secondary bg-surface/80 rounded-md px-3 py-1.5"
+                            className="flex flex-wrap items-center justify-between gap-2 text-sm tabular-nums text-ink-secondary bg-surface/80 rounded-md px-3 py-1.5"
                           >
                             <div>
                               <span className="text-ink">{s.client_name || s.client_kind}</span>
                               {s.current && <span className="ml-2 text-healthy">(current)</span>}
                             </div>
-                            <div className="flex items-center gap-3 text-[11px] text-ink-muted">
+                            <div className="flex items-center gap-3 text-[13px] text-ink-muted">
                               <span>{s.ip_address || 'local'}</span>
                               <span>seen {new Date(s.last_seen_at).toLocaleString()}</span>
                             </div>
@@ -620,11 +620,11 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                       value={resetPassword}
                       onChange={(e) => setResetPassword(e.target.value)}
                       placeholder="New password (min 8 chars)"
-                      className="flex-1 max-w-xs rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                      className="flex-1 max-w-xs rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                     />
                     <button
                       type="submit"
-                      className="rounded-lg bg-accent text-on-accent font-semibold text-xs px-3 py-1.5 cursor-pointer"
+                      className="rounded-lg bg-accent text-on-accent font-semibold text-sm px-3 py-1.5 cursor-pointer"
                     >
                       Save Password
                     </button>
