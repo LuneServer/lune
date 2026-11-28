@@ -67,11 +67,13 @@ export function MediaShelf({ header, children, itemCount }: Props) {
         )}
       </div>
 
-      <div className="relative group/shelf">
+      {/* A horizontal scroller clips on every side, so the track extends into the page margin and
+          the gaps above/below the shelf to leave room for card lift and hover shadows. */}
+      <div className="relative group/shelf -mx-4 -mt-3 -mb-7">
         <div
           ref={trackRef}
           onScroll={updateScrollState}
-          className="flex gap-3 sm:gap-4 lg:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-proximity py-1.5 -my-1.5"
+          className="flex gap-3 sm:gap-4 lg:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-proximity scroll-px-4 px-4 pt-3 pb-7"
         >
           {children}
         </div>
