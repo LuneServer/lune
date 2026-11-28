@@ -142,7 +142,7 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
       <div className="relative z-20 h-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pb-10 sm:pb-14 flex flex-col justify-end">
         <div className="max-w-[640px] flex flex-col gap-3 sm:gap-4">
           <div className="text-xs font-semibold uppercase tracking-[0.06em] text-ink-secondary">{c.eyebrow}</div>
-          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em] leading-[1.02] text-ink line-clamp-2">
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em] leading-[1.08] pb-[0.06em] text-ink line-clamp-2">
             {c.title}
           </h1>
           {(c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (

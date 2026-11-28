@@ -2289,7 +2289,7 @@ export function TheaterPlayer({
                 ? ` · S${String(nextItem.season_number).padStart(2, '0')}E${String(nextItem.episode_number).padStart(2, '0')}`
                 : ''}
             </div>
-            <h2 className="text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.04] line-clamp-2">
+            <h2 className="text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.1] pb-[0.06em] line-clamp-2">
               {nextItem.title}
             </h2>
             {nextItem.duration_ms > 0 && (
