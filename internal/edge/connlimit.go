@@ -19,9 +19,9 @@ type connLimitListener struct {
 	maxGlobal int
 	maxPerIP  int
 
-	mu     sync.Mutex
-	total  int
-	perIP  map[string]int
+	mu    sync.Mutex
+	total int
+	perIP map[string]int
 }
 
 func newConnLimitListener(inner net.Listener, maxGlobal, maxPerIP int) *connLimitListener {

@@ -282,7 +282,7 @@ func (s *Store) FindLocalMediaByTMDB(ctx context.Context, tmdbIDs []int, allowed
 }
 
 // FindLocalMediaByTMDBAndType returns existing local catalog items matching tmdbIDs and an optional
-// mediaType ('movie' -> kind='movie', 'tv' -> kind='episode', '' -> any).
+// mediaType ("movie" -> kind='movie', "tv" -> kind='episode', empty -> any).
 func (s *Store) FindLocalMediaByTMDBAndType(ctx context.Context, mediaType string, tmdbIDs []int, allowedLibraryIDs []string, restrictLibraries bool) (map[int]LocalMediaMatch, error) {
 	out := make(map[int]LocalMediaMatch)
 	if len(tmdbIDs) == 0 {

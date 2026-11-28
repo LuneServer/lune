@@ -14,16 +14,16 @@ import (
 )
 
 const (
-	guardShards       = 64
-	guardMaxPerShard  = 256 // 64 * 256 = 16,384 tracked IPs max
-	strikeWindow      = 10 * time.Minute
-	strikeBanLimit    = 15
-	baseAutoBanTTL    = 15 * time.Minute
-	maxAutoBanTTL     = 24 * time.Hour
-	publicRatePerSec  = 15.0
-	publicBurst       = 30.0
-	authedRatePerSec  = 60.0
-	authedBurst       = 150.0
+	guardShards      = 64
+	guardMaxPerShard = 256 // 64 * 256 = 16,384 tracked IPs max
+	strikeWindow     = 10 * time.Minute
+	strikeBanLimit   = 15
+	baseAutoBanTTL   = 15 * time.Minute
+	maxAutoBanTTL    = 24 * time.Hour
+	publicRatePerSec = 15.0
+	publicBurst      = 30.0
+	authedRatePerSec = 60.0
+	authedBurst      = 150.0
 )
 
 // IPBan describes an active automatic or manual IP ban.
@@ -37,16 +37,16 @@ type IPBan struct {
 }
 
 type ipEntry struct {
-	tokens     float64
-	lastRefill time.Time
-	strikes    int
+	tokens      float64
+	lastRefill  time.Time
+	strikes     int
 	firstStrike time.Time
-	banCount   int
-	bannedAt   time.Time
-	bannedTill time.Time
-	permanent  bool
-	banReason  string
-	lastSeen   time.Time
+	banCount    int
+	bannedAt    time.Time
+	bannedTill  time.Time
+	permanent   bool
+	banReason   string
+	lastSeen    time.Time
 }
 
 type guardShard struct {
