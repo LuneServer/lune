@@ -353,8 +353,8 @@ export function SeriesDetailPage({
           <div className="flex-1 pt-2 sm:pt-0 space-y-4 min-w-0">
             <div>
               <div
-                className={`inline-flex items-center gap-1.5 text-xs tabular-nums font-medium uppercase tracking-[0.12em] mb-1 ${
-                  isAnime ? 'text-ink-secondary' : 'text-telemetry'
+                className={`inline-flex items-center gap-1.5 text-xs tabular-nums font-semibold uppercase tracking-[0.06em] mb-2 ${
+                  'text-ink-secondary'
                 }`}
               >
                 {isAnime && <Sparkles className="w-3.5 h-3.5" />}
@@ -372,7 +372,7 @@ export function SeriesDetailPage({
                   metaParts.push(
                     <span
                       key="cert"
-                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[11px] font-semibold text-ink tracking-wide"
+                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[13px] font-semibold text-ink tracking-wide"
                     >
                       {detail.content_rating}
                     </span>,
@@ -395,7 +395,7 @@ export function SeriesDetailPage({
                 }
                 if (watchedCount > 0 && episodeCount > 0) {
                   metaParts.push(
-                    <span key="watched" className="text-telemetry">
+                    <span key="watched">
                       {watchedCount}/{episodeCount} Watched
                     </span>,
                   );
@@ -423,7 +423,7 @@ export function SeriesDetailPage({
                 }
                 if (metaParts.length === 0 && !isDualAudio) return null;
                 return (
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-2.5 text-xs tabular-nums text-ink-secondary">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-2.5 text-sm tabular-nums text-ink-secondary">
                     {metaParts.map((part, i) => (
                       <span key={i} className="inline-flex items-center gap-2.5">
                         {part}
@@ -431,7 +431,7 @@ export function SeriesDetailPage({
                       </span>
                     ))}
                     {isDualAudio && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/12 border border-telemetry/30 text-[11px] font-medium text-telemetry">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/12 border border-telemetry/30 text-[13px] font-medium text-telemetry">
                         <Languages className="w-3 h-3" />
                         Dual Audio
                       </span>
@@ -447,7 +447,7 @@ export function SeriesDetailPage({
                       key={g}
                       type="button"
                       onClick={() => onDiscover({ kind: 'genre', value: g })}
-                      className="px-2.5 py-0.5 rounded-full bg-surface hover:bg-elevated border border-tone/10 hover:border-tone/25 text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                      className="px-2.5 py-0.5 rounded-full bg-surface hover:bg-elevated border border-tone/10 hover:border-tone/25 text-sm text-ink-secondary hover:text-ink transition-colors cursor-pointer"
                     >
                       {g}
                     </button>
@@ -457,7 +457,7 @@ export function SeriesDetailPage({
             </div>
 
             {detail?.overview && (
-              <p className="text-sm text-ink-secondary leading-relaxed max-w-3xl">
+              <p className="text-base text-ink-secondary leading-relaxed max-w-3xl">
                 {detail.overview}
               </p>
             )}
@@ -517,7 +517,7 @@ export function SeriesDetailPage({
                     title={allWatched ? 'Mark entire series unwatched' : 'Mark entire series watched'}
                     className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
                       allWatched
-                        ? 'bg-telemetry/15 border-telemetry/45 text-telemetry'
+                        ? 'bg-tone/12 border-tone/35 text-ink'
                         : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
                     }`}
                   >
@@ -545,7 +545,7 @@ export function SeriesDetailPage({
 
                   {showAdminMenu && (
                     <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-14 z-50 sm:z-30 sm:w-56 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5 space-y-0.5">
-                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                      <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
                         Admin Options
                       </div>
                       <button
@@ -554,7 +554,7 @@ export function SeriesDetailPage({
                         onClick={() => {
                           handleRefreshSeries().catch(() => {});
                         }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 text-ink-secondary ${refreshing ? 'animate-spin' : ''}`} />
                         Refresh Series Metadata
@@ -565,7 +565,7 @@ export function SeriesDetailPage({
                           setShowAdminMenu(false);
                           setShowRematch((v) => !v);
                         }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
                       >
                         <Search className="w-3.5 h-3.5 text-ink-secondary" />
                         Re-Match Series
@@ -580,7 +580,7 @@ export function SeriesDetailPage({
                   href={`https://www.imdb.com/title/${detail.imdb_id}/`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[11px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
+                  className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
                 >
                   IMDb
                   <ExternalLink className="w-3 h-3 opacity-70" />
@@ -591,7 +591,7 @@ export function SeriesDetailPage({
                   href={`https://www.themoviedb.org/tv/${detail.tmdb_id}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[11px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
+                  className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
                 >
                   TMDB
                   <ExternalLink className="w-3 h-3 opacity-70" />
@@ -600,7 +600,7 @@ export function SeriesDetailPage({
             </div>
 
             {error && (
-              <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
+              <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
                 {error}
               </div>
             )}
@@ -637,7 +637,7 @@ export function SeriesDetailPage({
                     )}
                   </span>
                   <span className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-xs text-ink-secondary tabular-nums">Up next · {nextUpLabel.split(' · ')[0]}</span>
+                    <span className="text-sm text-ink-secondary tabular-nums">Up next · {nextUpLabel.split(' · ')[0]}</span>
                     <span className="text-sm font-semibold text-ink truncate">{detail.next_up.title}</span>
                   </span>
                 </button>
@@ -649,7 +649,7 @@ export function SeriesDetailPage({
         {/* Seasons & Rich Episode Cards */}
         <section className="space-y-5">
           {loading || !detail ? (
-            <div className="text-xs text-ink-secondary py-10 text-center">Loading episodes…</div>
+            <div className="text-sm text-ink-secondary py-10 text-center">Loading episodes…</div>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -675,7 +675,7 @@ export function SeriesDetailPage({
                           ? 'Specials & OVAs'
                           : 'Specials'
                         : `Season ${s.season_number}`}
-                      <span className="tabular-nums text-[10px] opacity-60 ml-1.5">{s.episodes.length}</span>
+                      <span className="tabular-nums text-[11px] opacity-60 ml-1.5">{s.episodes.length}</span>
                     </button>
                   ))}
                 </div>
@@ -702,13 +702,6 @@ export function SeriesDetailPage({
                       ? Math.min(100, Math.round((progress.position_ms / progress.duration_ms) * 100))
                       : 0;
                   const runtimeMin = ep.duration_ms > 0 ? Math.round(ep.duration_ms / 60_000) : 0;
-                  const endsAt =
-                    ep.duration_ms > 0
-                      ? new Date(
-                          Date.now() +
-                            Math.max(0, ep.duration_ms - (watched ? 0 : progress?.position_ms ?? 0)),
-                        ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                      : '';
                   const epTitle =
                     ep.episode_number != null ? `${ep.episode_number}. ${ep.title}` : ep.title;
 
@@ -762,12 +755,13 @@ export function SeriesDetailPage({
 
                         {/* Top-right Watched checkmark badge */}
                         {watched && (
-                          <div
+                          <span
                             title="Watched"
-                            className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-telemetry text-[#09090B] flex items-center justify-center shadow-md"
+                            className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 border border-white/20 text-[13px] font-semibold text-white backdrop-blur-md"
                           >
-                            <Check className="w-3.5 h-3.5 stroke-[3]" />
-                          </div>
+                            <Check className="w-3 h-3" strokeWidth={3} aria-hidden="true" />
+                            Watched
+                          </span>
                         )}
 
                         {/* Bottom resume progress bar */}
@@ -796,36 +790,22 @@ export function SeriesDetailPage({
                               {ep.rating.toFixed(1)}
                             </span>
                           ) : null}
-                          {endsAt && <span>Ends at {endsAt}</span>}
-                          {ep.release_group && (
-                            <span className="px-1.5 py-0.2 rounded bg-canvas/70 border border-tone/10 text-[10px] text-ink">
-                              {ep.release_group}
-                            </span>
-                          )}
+
                           {ep.dual_audio && (
-                            <span className="text-[10px] font-medium text-telemetry">DUAL AUDIO</span>
+                            <span className="text-[11px] font-medium text-telemetry">DUAL AUDIO</span>
                           )}
-                          {ep.container && (
-                            <span className="text-ink-muted">
-                              {ep.container.toUpperCase()}
-                              {ep.video_codec ? ` · ${ep.video_codec.toUpperCase()}` : ''}
-                            </span>
-                          )}
+
                         </div>
 
                         {ep.overview ? (
                           <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2 max-w-3xl">
                             {ep.overview}
                           </p>
-                        ) : (
-                          <p className="text-xs text-ink-muted italic">
-                            No episode synopsis indexed yet.
-                          </p>
-                        )}
+                        ) : null}
                       </div>
 
                       {/* Right Quick Actions */}
-                      <div className="px-2 pb-1 sm:p-0 sm:pr-1 flex sm:flex-row items-center justify-end gap-1 shrink-0">
+                      <div className="px-2 pb-1 sm:p-0 sm:pr-1 flex sm:flex-row items-center justify-end gap-1 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                         <button
                           type="button"
                           title="Episode Details"
@@ -847,7 +827,7 @@ export function SeriesDetailPage({
                           }}
                           className={`p-2 rounded-lg transition-colors cursor-pointer ${
                             watched
-                              ? 'text-telemetry hover:bg-telemetry/15'
+                              ? 'text-ink hover:bg-tone/10'
                               : 'text-ink-secondary hover:text-ink hover:bg-elevated'
                           }`}
                         >
@@ -874,7 +854,7 @@ export function SeriesDetailPage({
           <MediaShelf
             itemCount={similarSeries.length + similarItems.length}
             header={
-              <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">More Like This</h2>
+              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">More Like This</h2>
             }
           >
             {similarSeries.map((s) => (
