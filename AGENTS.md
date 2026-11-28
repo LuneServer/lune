@@ -99,7 +99,7 @@ lune/
 ├── deploy/
 │   ├── docker-compose.yml       # Single-container deployment (PUID/PGID/UMASK, ports 80/443 or 5863, /data, /media:ro, optional /dev/dri)
 │   └── docker-entrypoint.sh     # PUID/PGID/UMASK privilege-drop entrypoint (gosu, /data ownership sync, /dev/dri group + GID 0 permission handling, non-root --user passthrough with DRI access warning)
-├── .github/workflows/           # ci.yml (vet, race test, static build) & release.yml (validated workflow_dispatch release, GitHub Release & multi-arch GHCR; `web_only` allows a release with no new server commits to rebundle lune-web at `web_ref`)
+├── .github/workflows/           # ci.yml (gofmt, vet, race test, static build) & release.yml (validated workflow_dispatch release, GitHub Release & multi-arch GHCR; `web_only` allows a release with no new server commits to rebundle lune-web at `web_ref`)
 └── Dockerfile                   # Multi-stage static Go build + Debian trixie-slim + FFmpeg/VA-API/Vulkan runtime
 ```
 
@@ -197,6 +197,7 @@ All configuration is environment-driven:
 Run these before concluding any backend change (matches `.github/workflows/ci.yml`):
 
 ```bash
+gofmt -l $(git ls-files '*.go')   # must print nothing; fix with gofmt -w
 go vet ./...
 go test -race -count=1 ./...
 CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune
