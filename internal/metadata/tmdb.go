@@ -61,6 +61,9 @@ type MetadataSearchResult struct {
 	Overview      string  `json:"overview,omitempty"`
 	PosterURL     string  `json:"poster_url,omitempty"`
 	Rating        float64 `json:"rating,omitempty"`
+	// IDMatch marks the title found by looking up the TMDB or IMDb ID typed
+	// in the search box, as opposed to a title-search result.
+	IDMatch bool `json:"id_match,omitempty"`
 }
 
 // SearchEnricher is an optional Enricher extension supporting interactive search and direct TMDB ID binding.
@@ -916,7 +919,18 @@ func (c *TMDBClient) SearchMetadata(ctx context.Context, kind, query string, yea
 		return []MetadataSearchResult{}, nil
 	}
 
-	isTV := strings.EqualFold(kind, "tv") || strings.EqualFold(kind, "series") || strings.EqualFold(kind, "episode")
+	isTV := isTVSearchKind(kind)
+	idq := ParseIDQuery(query)
+	switch idq.Type {
+	case IDQueryTMDB, IDQueryIMDb:
+		return c.lookupByID(ctx, isTV, idq)
+	case IDQueryNumber:
+		return c.searchNumber(ctx, isTV, query, year, idq.ID)
+	}
+	return c.searchTitle(ctx, isTV, query, year)
+}
+
+func (c *TMDBClient) searchTitle(ctx context.Context, isTV bool, query string, year *int) ([]MetadataSearchResult, error) {
 	endpoint := "/search/movie"
 	yearParam := "year"
 	resultKind := "movie"
@@ -1429,6 +1443,9 @@ func (c *TMDBClient) getJSON(ctx context.Context, endpoint string, q url.Values,
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: tmdb %s returned status %d", errTMDBNotFound, endpoint, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("tmdb %s returned status %d", endpoint, resp.StatusCode)
 	}
