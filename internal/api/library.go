@@ -198,6 +198,7 @@ type SearchMetadataInput struct {
 type SearchMetadataResponse struct {
 	Body struct {
 		Configured bool                            `json:"configured"`
+		QueryType  string                          `json:"query_type" enum:"title,tmdb_id,imdb_id,number" doc:"How q was read: a title search, an explicit TMDB ID or themoviedb.org link, an IMDb ID or imdb.com link, or a bare number (searched both as a TMDB ID and as a title)"`
 		Results    []metadata.MetadataSearchResult `json:"results"`
 	}
 }
@@ -512,6 +513,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 		Method:      http.MethodGet,
 		Path:        "/api/v1/metadata/search",
 		Summary:     "Search TMDB for movie or TV metadata candidates before re-matching (admin only)",
+		Description: "q is a title, a TMDB ID (`603`, `tmdb:603`, `{tmdbid-603}`, a themoviedb.org link) or an IMDb ID (`tt0133093`, an imdb.com link). Explicit IDs return at most the one title, marked `id_match`, and ignore year; a bare number is searched as both a TMDB ID and a title. An ID for the other kind of title (a TV show while identifying a movie) is a 422.",
 		Tags:        []string{"Media"},
 	}, func(ctx context.Context, in *SearchMetadataInput) (*SearchMetadataResponse, error) {
 		user, _, ok := currentPrincipal(ctx)
@@ -528,10 +530,14 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 		}
 		results, configured, err := libSvc.SearchMetadata(ctx, in.Kind, in.Query, yr)
 		if err != nil {
+			if errors.Is(err, metadata.ErrIDKindMismatch) {
+				return nil, huma.Error422UnprocessableEntity(strings.TrimPrefix(err.Error(), metadata.ErrIDKindMismatch.Error()+": "))
+			}
 			return nil, huma.Error502BadGateway("metadata provider search failed", err)
 		}
 		out := &SearchMetadataResponse{}
 		out.Body.Configured = configured
+		out.Body.QueryType = string(metadata.ParseIDQuery(in.Query).Type)
 		out.Body.Results = results
 		return out, nil
 	})

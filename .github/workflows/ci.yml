@@ -14,6 +14,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Format
+        run: |
+          unformatted="$(gofmt -l $(git ls-files '*.go'))"
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files need gofmt -w:"
+            echo "$unformatted"
+            exit 1
+          fi
       - name: Vet
         run: go vet ./...
       - name: Test (race)
