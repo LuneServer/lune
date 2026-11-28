@@ -65,7 +65,7 @@ export function MediaCard({
       <AppLink
         href={itemPath(item.id)}
         onNavigate={() => onSelect(item)}
-        className="group w-full text-left flex flex-col rounded-xl bg-surface border border-tone/[0.08] hover:border-tone/25 overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(0,0,0,0.22)] cursor-pointer"
+        className="group w-full text-left flex flex-col rounded-xl bg-surface border border-tone/[0.08] hover:border-tone/25 overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.28)] cursor-pointer"
       >
         <div className="relative aspect-[2/3] w-full bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden">
           {item.poster_url ? (
