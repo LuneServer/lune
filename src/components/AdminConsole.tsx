@@ -1,16 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  FolderOpen,
-  Globe,
-  Inbox,
-  LayoutDashboard,
-  Link2,
-  RefreshCw,
-  ShieldAlert,
-  SlidersHorizontal,
-  Users,
-  Wrench,
-} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import {
   api,
   type ActiveStream,
@@ -32,6 +21,9 @@ import { ConsoleNetwork } from './console/ConsoleNetwork';
 import { ConsoleMaintenance } from './console/ConsoleMaintenance';
 import { buildConsoleAlerts } from './console/auditUtils';
 import { AppLink, consolePath } from './AppLink';
+import { CONSOLE_SECTIONS, type ConsoleBadges, type ConsoleSection } from './console/sections';
+
+export type { ConsoleSection } from './console/sections';
 
 const DISMISSED_ALERTS_STORAGE_KEY = 'lune_dismissed_alerts';
 
@@ -55,17 +47,6 @@ function saveLocalDismissed(ids: Set<string>) {
   }
 }
 
-export type ConsoleSection =
-  | 'overview'
-  | 'libraries'
-  | 'requests'
-  | 'users'
-  | 'invites'
-  | 'playback'
-  | 'network'
-  | 'maintenance'
-  | 'activity';
-
 interface Props {
   section: ConsoleSection;
   onSectionChange: (section: ConsoleSection) => void;
@@ -75,6 +56,8 @@ interface Props {
   onLibrariesChanged: () => void;
   onRequestsConfigChange?: (enabled: boolean) => void;
   onNetworkConfigChange?: (cfg: NetworkConfig) => void;
+  /** Section badges (live streams, pending requests, alerts…) for the app sidebar, which lists the sections on md+. */
+  onBadgesChange?: (badges: ConsoleBadges) => void;
 }
 
 const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> = {
@@ -125,6 +108,7 @@ export function AdminConsole({
   onLibrariesChanged,
   onRequestsConfigChange,
   onNetworkConfigChange,
+  onBadgesChange,
 }: Props) {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [streams, setStreams] = useState<ActiveStream[]>([]);
@@ -135,6 +119,15 @@ export function AdminConsole({
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set(loadLocalDismissed()));
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingStreamId, setStoppingStreamId] = useState('');
+  const sectionStripRef = useRef<HTMLElement>(null);
+
+  // Phones: keep the current section visible in the horizontal strip.
+  useEffect(() => {
+    const strip = sectionStripRef.current;
+    const current = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!strip || !current || strip.offsetParent === null) return;
+    strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2;
+  }, [section]);
 
   const refreshTelemetry = useCallback(async () => {
     setRefreshing(true);
@@ -207,82 +200,29 @@ export function AdminConsole({
   const alerts = buildConsoleAlerts({ health, libraries, events, dismissedIds });
   const alertCount = alerts.length;
 
-  const navItems: {
-    id: ConsoleSection;
-    label: string;
-    icon: typeof LayoutDashboard;
-    badge?: string;
-    badgeTone?: 'default' | 'warn';
-  }[] = [
-    {
-      id: 'overview',
-      label: 'Overview',
-      icon: LayoutDashboard,
-      badge: streams.length > 0 ? `${streams.length} live` : undefined,
-    },
-    {
-      id: 'libraries',
-      label: 'Libraries',
-      icon: FolderOpen,
-      badge: String(libraries.length),
-    },
-    {
-      id: 'requests',
-      label: 'Requests',
-      icon: Inbox,
-      badge: pendingRequestsCount > 0 ? String(pendingRequestsCount) : undefined,
-      badgeTone: pendingRequestsCount > 0 ? 'warn' : 'default',
-    },
-    {
-      id: 'users',
-      label: 'Users',
-      icon: Users,
-      badge: String(users.length),
-    },
-    {
-      id: 'invites',
-      label: 'Invites',
-      icon: Link2,
-      badge: activeInvitesCount > 0 ? String(activeInvitesCount) : undefined,
-    },
-    {
-      id: 'playback',
-      label: 'Playback',
-      icon: SlidersHorizontal,
-    },
-    {
-      id: 'network',
-      label: 'Network',
-      icon: Globe,
-    },
-    {
-      id: 'maintenance',
-      label: 'Maintenance',
-      icon: Wrench,
-    },
-    {
-      id: 'activity',
-      label: 'Activity & Security',
-      icon: ShieldAlert,
-      badge: alertCount > 0 ? String(alertCount) : undefined,
-      badgeTone: alertCount > 0 ? 'warn' : 'default',
-    },
-  ];
+  const badges: ConsoleBadges = {};
+  if (streams.length > 0) badges.overview = { text: `${streams.length} live`, tone: 'default' };
+  badges.libraries = { text: String(libraries.length), tone: 'default' };
+  if (pendingRequestsCount > 0) badges.requests = { text: String(pendingRequestsCount), tone: 'warn' };
+  badges.users = { text: String(users.length), tone: 'default' };
+  if (activeInvitesCount > 0) badges.invites = { text: String(activeInvitesCount), tone: 'default' };
+  if (alertCount > 0) badges.activity = { text: String(alertCount), tone: 'warn' };
+  const badgesKey = JSON.stringify(badges);
+
+  useEffect(() => {
+    onBadgesChange?.(JSON.parse(badgesKey) as ConsoleBadges);
+  }, [badgesKey, onBadgesChange]);
 
   const meta = SECTION_META[section];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-w-[1200px]">
       {/* Console Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-secondary">
-            Admin Console
-          </div>
-          <h1 className="text-xl font-semibold text-ink tracking-tight mt-0.5">
-            {meta.title}
-          </h1>
-          <p className="text-xs text-ink-secondary mt-0.5">{meta.subtitle}</p>
+          <div className="md:hidden text-[13px] font-medium text-ink-secondary">Console</div>
+          <h1 className="text-2xl font-semibold text-ink tracking-tight">{meta.title}</h1>
+          <p className="text-sm text-ink-secondary mt-1">{meta.subtitle}</p>
         </div>
 
         <button
@@ -292,7 +232,7 @@ export function AdminConsole({
             onLibrariesChanged();
             refreshTelemetry();
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline text-xs font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           Refresh
@@ -300,21 +240,25 @@ export function AdminConsole({
       </div>
 
       {/* Category Sidebar + Active Panel */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <aside className="lg:col-span-3 min-w-0">
+      <div className="flex flex-col gap-6">
+        {/* Phones: horizontal section strip. md+ lists the sections in the app sidebar instead. */}
+        <aside className="md:hidden min-w-0 -mx-4 px-4">
           <nav
-            aria-label="Console categories"
-            className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar rounded-xl bg-surface/80 backdrop-blur-md border border-tone/[0.08] p-1.5"
+            ref={sectionStripRef}
+            aria-label="Console sections"
+            className="relative flex gap-1 overflow-x-auto no-scrollbar rounded-xl bg-surface/80 border border-tone/[0.08] p-1.5"
           >
-            {navItems.map((item) => {
+            {CONSOLE_SECTIONS.map((item) => {
               const Icon = item.icon;
               const isActive = section === item.id;
+              const badge = badges[item.id];
               return (
                 <AppLink
                   key={item.id}
                   href={consolePath(item.id)}
                   onNavigate={() => onSectionChange(item.id)}
-                  className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex items-center justify-between gap-2.5 px-3 h-10 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink hover:bg-canvas/50'
@@ -328,17 +272,17 @@ export function AdminConsole({
                     />
                     {item.label}
                   </span>
-                  {item.badge && (
+                  {badge && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium tabular-nums ${
-                        item.badgeTone === 'warn'
+                      className={`px-1.5 py-0.5 rounded-full text-sm font-medium tabular-nums ${
+                        badge.tone === 'warn'
                           ? 'bg-warning/15 text-warning'
                           : isActive
                             ? 'bg-tone/12 text-ink'
                             : 'bg-canvas/80 text-ink-muted'
                       }`}
                     >
-                      {item.badge}
+                      {badge.text}
                     </span>
                   )}
                 </AppLink>
@@ -347,7 +291,7 @@ export function AdminConsole({
           </nav>
         </aside>
 
-        <div className="lg:col-span-9 min-w-0">
+        <div className="min-w-0">
           {section === 'overview' && (
             <ConsoleOverview
               health={health}
@@ -413,7 +357,7 @@ export function AdminConsole({
           {section === 'activity' && <ConsoleActivity events={events} />}
 
           <footer className="mt-8 pt-5 border-t border-tone/[0.08] text-center">
-            <p className="max-w-2xl mx-auto text-[11px] leading-relaxed text-ink-muted">
+            <p className="max-w-2xl mx-auto text-[13px] leading-relaxed text-ink-muted">
               Metadata and artwork may be provided by TMDB. Lune uses the TMDB API but is not endorsed or certified by TMDB.
             </p>
           </footer>

@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  LogOut,
-  Search,
-  Home,
-  Film,
-  Tv,
-  Sparkles,
-  Music,
   FolderOpen,
-  Settings2,
+  Home,
   Smartphone,
   ChevronRight,
   ArrowLeft,
@@ -18,13 +11,16 @@ import {
   Inbox,
   LayoutGrid,
   List,
-  Menu,
-  X,
+  Server,
 } from 'lucide-react';
 import { useTheme } from './lib/theme';
 import { LuneMark } from './components/LuneMark';
-import { AppLink, libraryPath } from './components/AppLink';
-import { ThemeSwitcher } from './components/ThemeSwitcher';
+import { AppLink } from './components/AppLink';
+import { AppSidebar } from './components/shell/AppSidebar';
+import { CommandPalette, type PaletteCommand } from './components/shell/CommandPalette';
+import { MobileTabBar, MobileTopBar, MOBILE_TAB_BAR_PADDING } from './components/shell/MobileNav';
+import { LibraryIcon, type ShellNavProps, type ShellTarget } from './components/shell/nav';
+import { CONSOLE_SECTIONS, type ConsoleBadges } from './components/console/sections';
 import {
   api,
   type ContinueWatchingItem,
@@ -176,21 +172,6 @@ function pathToView(pathname: string): View {
     return { kind: 'watch', itemId: decodeURIComponent(parts[1]) };
   }
   return { kind: 'home' };
-}
-
-function LibraryIcon({ kind, className = 'w-3.5 h-3.5' }: { kind: Library['kind']; className?: string }) {
-  switch (kind) {
-    case 'movies':
-      return <Film className={className} />;
-    case 'shows':
-      return <Tv className={className} />;
-    case 'anime':
-      return <Sparkles className={className} />;
-    case 'music':
-      return <Music className={className} />;
-    default:
-      return <FolderOpen className={className} />;
-  }
 }
 
 type ViewMode = 'poster' | 'list';
@@ -402,36 +383,31 @@ export function App() {
   const [animeFilter, setAnimeFilter] = useState<'all' | 'series' | 'movies'>('all');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const mobileMenuRef = useRef<HTMLDivElement>(null);
-  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [consoleBadges, setConsoleBadges] = useState<ConsoleBadges>({});
 
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
 
+  // ⌘K / Ctrl+K anywhere, or "/" outside text fields, opens the command palette (not in the player).
+  const isWatchRoute = view.kind === 'watch';
   useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
-        setMobileMenuOpen(false);
+    if (isWatchRoute || !user) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const t = e.target as HTMLElement | null;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+        e.preventDefault();
+        setPaletteOpen(true);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [mobileMenuOpen]);
-
-  useEffect(() => {
-    if (mobileSearchOpen) {
-      mobileSearchInputRef.current?.focus();
-    }
-  }, [mobileSearchOpen]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isWatchRoute, user]);
 
   // Per-history-entry scroll position map for instant Back/Forward restoration
   const scrollPositionsRef = useRef<Map<number, number>>(new Map());
@@ -472,8 +448,7 @@ export function App() {
       setHistoryDepth((d) => d + 1);
     }
     setSearch('');
-    setMobileSearchOpen(false);
-    setMobileMenuOpen(false);
+    setPaletteOpen(false);
     setAnimeFilter('all');
     setFavoritesOnly(false);
     setFilters({});
@@ -1149,306 +1124,110 @@ export function App() {
   const requestsEnabled = Boolean(systemInfo.requests_enabled);
   const canAccessRequests = requestsEnabled && (user.role === 'admin' || user.can_request !== false);
 
-  const canSearchView = view.kind === 'home' || view.kind === 'library';
-  const showMobileSearchBar = canSearchView && (mobileSearchOpen || search.trim() !== '');
+  const activeShellKey: string =
+    view.kind === 'home' ||
+    view.kind === 'mylist' ||
+    view.kind === 'requests' ||
+    view.kind === 'pair' ||
+    view.kind === 'console'
+      ? view.kind
+      : activeNavLibId
+        ? `library:${activeNavLibId}`
+        : '';
 
-  const navLinks = (
-    <>
-      <AppLink
-        href="/"
-        onNavigate={() => navigateTo({ kind: 'home' })}
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-          view.kind === 'home'
-            ? 'bg-tone/12 text-ink'
-            : 'text-ink-secondary hover:text-ink'
-        }`}
-      >
-        <Home className="w-3.5 h-3.5" />
-        Home
-      </AppLink>
+  const shellNav: ShellNavProps = {
+    user,
+    libraries,
+    activeKey: activeShellKey,
+    canAccessRequests,
+    hrefFor: (t: ShellTarget) => viewToPath(t),
+    onNavigate: (t: ShellTarget) => navigateTo(t),
+    onOpenSearch: () => setPaletteOpen(true),
+    onOpenPreferences: () => setShowPrefs(true),
+    onSignOut: handleLogout,
+    consoleNav:
+      view.kind === 'console' && user.role === 'admin'
+        ? { section: view.section, badges: consoleBadges }
+        : undefined,
+  };
 
-      <AppLink
-        href="/my-list"
-        onNavigate={() => navigateTo({ kind: 'mylist', tab: 'watchlist' })}
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-          view.kind === 'mylist'
-            ? 'bg-tone/12 text-ink'
-            : 'text-ink-secondary hover:text-ink'
-        }`}
-      >
-        <Bookmark className="w-3.5 h-3.5" />
-        My List
-      </AppLink>
-
-      {libraries.map((lib) => {
-        const isActive = activeNavLibId === lib.id;
-        return (
-          <AppLink
-            key={lib.id}
-            href={libraryPath(lib.id)}
-            onNavigate={() => navigateTo({ kind: 'library', libraryId: lib.id })}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-              isActive
-                ? 'bg-tone/12 text-ink'
-                : 'text-ink-secondary hover:text-ink'
-            }`}
-          >
-            <LibraryIcon kind={lib.kind} />
-            {lib.name}
-          </AppLink>
-        );
-      })}
-
-      {canAccessRequests && (
-        <AppLink
-          href="/requests"
-          onNavigate={() => navigateTo({ kind: 'requests' })}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-            view.kind === 'requests'
-              ? 'bg-tone/12 text-ink'
-              : 'text-ink-secondary hover:text-ink'
-          }`}
-        >
-          <Inbox className="w-3.5 h-3.5" />
-          Requests
-        </AppLink>
-      )}
-    </>
-  );
+  const iconClass = 'w-4 h-4';
+  const paletteCommands: PaletteCommand[] = [
+    { id: 'home', label: 'Home', icon: <Home className={iconClass} />, run: () => navigateTo({ kind: 'home' }) },
+    {
+      id: 'watchlist',
+      label: 'My List',
+      detail: 'Watchlist',
+      icon: <Bookmark className={iconClass} />,
+      run: () => navigateTo({ kind: 'mylist', tab: 'watchlist' }),
+    },
+    {
+      id: 'favorites',
+      label: 'Favorites',
+      detail: 'My List',
+      icon: <Heart className={iconClass} />,
+      run: () => navigateTo({ kind: 'mylist', tab: 'favorites' }),
+    },
+    ...libraries.map(
+      (lib): PaletteCommand => ({
+        id: `library:${lib.id}`,
+        label: lib.name,
+        detail: 'Library',
+        keywords: lib.kind,
+        icon: <LibraryIcon kind={lib.kind} className={iconClass} />,
+        run: () => navigateTo({ kind: 'library', libraryId: lib.id }),
+      }),
+    ),
+    ...(canAccessRequests
+      ? [
+          {
+            id: 'requests',
+            label: 'Requests',
+            detail: 'Find and request something new',
+            keywords: 'discover tmdb',
+            icon: <Inbox className={iconClass} />,
+            run: () => navigateTo({ kind: 'requests' }),
+          },
+        ]
+      : []),
+    {
+      id: 'settings',
+      label: 'Settings',
+      detail: 'Playback, audio & subtitles, appearance, account',
+      keywords: 'preferences subtitle audio anime sub dub skip intro theme password 2fa totp',
+      icon: <SlidersHorizontal className={iconClass} />,
+      run: () => setShowPrefs(true),
+    },
+    {
+      id: 'pair',
+      label: 'Pair a device',
+      detail: 'Enter the code shown on your TV or phone',
+      keywords: 'tv apple device code',
+      icon: <Smartphone className={iconClass} />,
+      run: () => navigateTo({ kind: 'pair' }),
+    },
+    ...(user.role === 'admin'
+      ? CONSOLE_SECTIONS.map(
+          ({ id: section, label, keywords }): PaletteCommand => ({
+            id: `console:${section}`,
+            label: section === 'overview' ? 'Console' : label,
+            detail: section === 'overview' ? 'Server overview' : `Console › ${label}`,
+            keywords: `console admin ${keywords}`,
+            tag: 'Admin',
+            icon: <Server className={iconClass} />,
+            run: () => navigateTo({ kind: 'console', section }),
+          }),
+        )
+      : []),
+  ];
 
   return (
     <PosterBadgesContext.Provider value={user.preferences?.poster_badges ?? []}>
-    <div className="lune-backdrop min-h-dvh flex flex-col">
-      {/* Top Navigation — stays visible above both detail pages and the enlarged theater player */}
-      <header className="sticky top-0 z-50 bg-canvas/80 backdrop-blur-xl backdrop-saturate-150 border-b border-tone/[0.08]">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-4">
-          <div className="flex items-center gap-4 lg:gap-5 min-w-0">
-            <AppLink
-              href="/"
-              onNavigate={() => navigateTo({ kind: 'home' })}
-              className="flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer"
-            >
-              <LuneMark alt="Lune" className="w-7 h-7" />
-              <span className="text-base sm:text-lg font-semibold tracking-tight text-ink">Lune</span>
-            </AppLink>
+    <div className="lune-backdrop min-h-dvh flex">
+      {!isWatchView && <AppSidebar {...shellNav} />}
 
-            <nav className="hidden md:flex items-center gap-1 overflow-x-auto no-scrollbar">
-              {navLinks}
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {canSearchView && (
-              <>
-                <div className="relative hidden md:block">
-                  <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={activeLibrary ? `Search ${activeLibrary.name}…` : 'Search everything…'}
-                    className="w-44 lg:w-56 xl:w-64 rounded-full bg-surface border border-tone/10 pl-8 pr-3 py-1.5 text-base sm:text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/35 transition-colors"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  aria-label={showMobileSearchBar ? 'Close search' : 'Search library'}
-                  aria-expanded={showMobileSearchBar}
-                  onClick={() => {
-                    if (showMobileSearchBar) {
-                      setSearch('');
-                      setMobileSearchOpen(false);
-                    } else {
-                      setMobileMenuOpen(false);
-                      setMobileSearchOpen(true);
-                    }
-                  }}
-                  className={`md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors cursor-pointer ${
-                    showMobileSearchBar
-                      ? 'bg-tone/12 text-ink'
-                      : 'text-ink-secondary hover:text-ink hover:bg-surface'
-                  }`}
-                >
-                  {showMobileSearchBar ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
-                </button>
-              </>
-            )}
-
-            {/* Desktop & Tablet Utility Controls (sm+) */}
-            <AppLink
-              href="/pair"
-              title="Pair TV or Mobile Device"
-              onNavigate={() => navigateTo({ kind: 'pair' })}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                view.kind === 'pair'
-                  ? 'bg-tone/12 text-ink'
-                  : 'text-ink-secondary hover:text-ink hover:bg-surface'
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Pair</span>
-            </AppLink>
-
-            {user.role === 'admin' && (
-              <AppLink
-                href="/console"
-                title="Admin Console"
-                onNavigate={() => navigateTo({ kind: 'console', section: 'overview' })}
-                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                  view.kind === 'console'
-                    ? 'bg-tone/12 text-ink'
-                    : 'text-ink-secondary hover:text-ink hover:bg-surface'
-                }`}
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Console</span>
-              </AppLink>
-            )}
-
-            <div className="hidden sm:flex items-center gap-1.5 pl-2 border-l border-tone/[0.08]">
-              <ThemeSwitcher variant="compact" />
-              <button
-                type="button"
-                title="Playback Preferences (Audio, Subtitles, Anime Sub/Dub)"
-                onClick={() => setShowPrefs(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">{user.display_name}</span>
-              </button>
-              <button
-                type="button"
-                title="Sign out"
-                onClick={handleLogout}
-                className="p-1.5 rounded-full text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Mobile Overflow / Account Menu (< sm) */}
-            <div ref={mobileMenuRef} className="relative sm:hidden">
-              <button
-                type="button"
-                aria-label="Open menu"
-                aria-expanded={mobileMenuOpen}
-                onClick={() => setMobileMenuOpen((v) => !v)}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors cursor-pointer ${
-                  mobileMenuOpen
-                    ? 'bg-tone/12 text-ink'
-                    : 'text-ink-secondary hover:text-ink hover:bg-surface'
-                }`}
-              >
-                {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-              </button>
-
-              {mobileMenuOpen && (
-                <div className="absolute right-0 top-11 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-2xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-2 space-y-1">
-                  <div className="px-2.5 py-1.5 border-b border-tone/[0.08] mb-1">
-                    <div className="text-xs font-semibold text-ink truncate">{user.display_name}</div>
-                    <div className="text-[11px] text-ink-muted truncate">@{user.username}</div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setShowPrefs(true);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-4 h-4 text-ink-secondary" />
-                    Preferences
-                  </button>
-
-                  <AppLink
-                    href="/pair"
-                    onNavigate={() => navigateTo({ kind: 'pair' })}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                      view.kind === 'pair'
-                        ? 'bg-tone/12 text-ink'
-                        : 'text-ink hover:bg-tone/10'
-                    }`}
-                  >
-                    <Smartphone className="w-4 h-4 text-ink-secondary" />
-                    Pair Device
-                  </AppLink>
-
-                  {user.role === 'admin' && (
-                    <AppLink
-                      href="/console"
-                      onNavigate={() => navigateTo({ kind: 'console', section: 'overview' })}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                        view.kind === 'console'
-                          ? 'bg-tone/12 text-ink'
-                          : 'text-ink hover:bg-tone/10'
-                      }`}
-                    >
-                      <Settings2 className="w-4 h-4 text-ink-secondary" />
-                      Admin Console
-                    </AppLink>
-                  )}
-
-                  <div className="px-2.5 py-2 border-y border-tone/[0.08] my-1 space-y-2">
-                    <div className="text-[11px] font-medium text-ink-secondary">Theme</div>
-                    <ThemeSwitcher variant="labeled" fullWidth />
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      handleLogout();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    Sign out
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Expandable Mobile Search Bar (< md) */}
-        {showMobileSearchBar && (
-          <div className="md:hidden px-4 pb-3">
-            <div className="relative">
-              <Search className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                ref={mobileSearchInputRef}
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={activeLibrary ? `Search ${activeLibrary.name}…` : 'Search everything…'}
-                className="w-full rounded-xl bg-surface border border-tone/12 pl-10 pr-9 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40 transition-colors"
-              />
-              {search && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-ink-muted hover:text-ink cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Mobile Scrollable Primary Navigation Bar (< md, hidden during playback) */}
-        {!isWatchView && (
-          <nav
-            aria-label="Primary navigation"
-            className="md:hidden border-t border-tone/[0.06] px-4 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
-          >
-            {navLinks}
-          </nav>
-        )}
-      </header>
+      <div className={`flex-1 min-w-0 flex flex-col ${isWatchView ? '' : MOBILE_TAB_BAR_PADDING}`}>
+      {!isWatchView && <MobileTopBar {...shellNav} />}
 
       {/* Full-Bleed Detail Pages (Item / Series) */}
       {isFullBleedPage ? (
@@ -1501,6 +1280,7 @@ export function App() {
             <AdminConsole
               section={view.section}
               onSectionChange={(sec) => navigateTo({ kind: 'console', section: sec })}
+              onBadgesChange={setConsoleBadges}
               currentUserId={user.id}
               libraries={libraries}
               publicUrl={systemInfo.public_url}
@@ -2338,6 +2118,31 @@ export function App() {
           )}
         </main>
       )}
+      </div>
+
+      {!isWatchView && <MobileTabBar {...shellNav} />}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        libraries={libraries}
+        activeLibrary={activeLibrary}
+        commands={paletteCommands}
+        onSelectSeries={(ser) =>
+          navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
+        }
+        onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+        onShowAllResults={(q, libraryId) => {
+          if (libraryId) {
+            if (view.kind !== 'library' || view.libraryId !== libraryId) {
+              navigateTo({ kind: 'library', libraryId });
+            }
+          } else if (view.kind !== 'home') {
+            navigateTo({ kind: 'home' });
+          }
+          setSearch(q);
+        }}
+      />
 
       {view.kind === 'watch' && (
         <TheaterPlayer

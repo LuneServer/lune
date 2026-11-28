@@ -169,7 +169,7 @@ export function ConsolePlayback() {
 
   if (loading) {
     return (
-      <div className="rounded-xl bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-xs text-ink-secondary">
+      <div className="rounded-xl bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-sm text-ink-secondary">
         <Loader2 className="w-4 h-4 animate-spin" />
         Loading playback settings…
       </div>
@@ -189,15 +189,15 @@ export function ConsolePlayback() {
             <div className="flex items-start gap-2.5">
               <Cpu className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-sm font-semibold text-ink">Transcoding Engine & Hardware Acceleration</h2>
-                <p className="text-xs text-ink-secondary mt-0.5">
+                <h2 className="text-base font-semibold text-ink">Transcoding Engine & Hardware Acceleration</h2>
+                <p className="text-sm text-ink-secondary mt-0.5">
                   Detected FFmpeg encoder capabilities and HDR tone-mapping support on this server.
                 </p>
               </div>
             </div>
 
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 self-start sm:self-auto ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[13px] font-semibold shrink-0 self-start sm:self-auto ${
                 !transcoder.ffmpeg_available
                   ? 'bg-danger/15 border border-danger/30 text-danger'
                   : hwActive
@@ -220,23 +220,23 @@ export function ConsolePlayback() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-sm">
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3 py-2.5">
-              <div className="text-[10px] uppercase tracking-wider text-ink-muted">Backend</div>
+              <div className="text-xs uppercase tracking-wider text-ink-muted">Backend</div>
               <div className="text-ink font-medium mt-0.5">
                 {transcoder.ffmpeg_available ? formatHWAccelBackend(transcoder.hw_accel) : 'Disabled'}
               </div>
             </div>
 
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3 py-2.5">
-              <div className="text-[10px] uppercase tracking-wider text-ink-muted">Render Device</div>
-              <div className="text-ink font-mono text-[11px] mt-0.5 truncate">
+              <div className="text-xs uppercase tracking-wider text-ink-muted">Render Device</div>
+              <div className="text-ink font-mono text-[13px] mt-0.5 truncate">
                 {transcoder.vaapi_device || '—'}
               </div>
             </div>
 
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3 py-2.5">
-              <div className="text-[10px] uppercase tracking-wider text-ink-muted">HDR Tone-Mapping</div>
+              <div className="text-xs uppercase tracking-wider text-ink-muted">HDR Tone-Mapping</div>
               <div className="text-ink font-medium mt-0.5">
                 {transcoder.tonemap_vaapi
                   ? 'GPU (VA-API)'
@@ -247,7 +247,7 @@ export function ConsolePlayback() {
             </div>
 
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3 py-2.5">
-              <div className="text-[10px] uppercase tracking-wider text-ink-muted">Dolby Vision</div>
+              <div className="text-xs uppercase tracking-wider text-ink-muted">Dolby Vision</div>
               <div className="text-ink font-medium mt-0.5">
                 {transcoder.libplacebo ? 'libplacebo' : transcoder.tonemap_vaapi || transcoder.hdr_tonemap ? 'HDR Fallback' : 'Unavailable'}
               </div>
@@ -256,10 +256,10 @@ export function ConsolePlayback() {
 
           {transcoder.probe_notes && transcoder.probe_notes.length > 0 && (
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 space-y-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+              <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                 Hardware Probe Diagnostics
               </div>
-              <ul className="space-y-1 font-mono text-[11px] text-ink-secondary">
+              <ul className="space-y-1 font-mono text-[13px] text-ink-secondary">
                 {transcoder.probe_notes.map((note, idx) => (
                   <li key={idx} className="break-all">
                     {note}
@@ -274,8 +274,8 @@ export function ConsolePlayback() {
       {/* Transcoding Limits Card */}
       <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
         <div>
-          <h2 className="text-sm font-semibold text-ink">Transcoding Limits</h2>
-          <p className="text-xs text-ink-secondary mt-0.5">
+          <h2 className="text-base font-semibold text-ink">Transcoding Limits</h2>
+          <p className="text-sm text-ink-secondary mt-0.5">
             Control concurrent FFmpeg transcode sessions and idle cleanup. Direct Play streams are
             unaffected.
           </p>
@@ -287,11 +287,11 @@ export function ConsolePlayback() {
             <div className="space-y-1 max-w-lg">
               <label
                 htmlFor="lune-playback-global-limit"
-                className="block text-xs font-medium text-ink"
+                className="block text-sm font-medium text-ink"
               >
                 Server-Wide Concurrent Transcodes
               </label>
-              <p className="text-[11px] leading-relaxed text-ink-muted">
+              <p className="text-[13px] leading-relaxed text-ink-muted">
                 Default: Unlimited (0). Set a cap to protect server CPU/GPU under heavy multi-user
                 load.
               </p>
@@ -310,7 +310,7 @@ export function ConsolePlayback() {
                     setGlobalUnlimited(true);
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     globalUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -328,7 +328,7 @@ export function ConsolePlayback() {
                     }
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     !globalUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -351,7 +351,7 @@ export function ConsolePlayback() {
                     clearFeedback();
                   }}
                   aria-label="Maximum server-wide concurrent transcodes"
-                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-xs tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                 />
               )}
             </div>
@@ -362,11 +362,11 @@ export function ConsolePlayback() {
             <div className="space-y-1 max-w-lg">
               <label
                 htmlFor="lune-playback-user-limit"
-                className="block text-xs font-medium text-ink"
+                className="block text-sm font-medium text-ink"
               >
                 Per-User Concurrent Transcodes
               </label>
-              <p className="text-[11px] leading-relaxed text-ink-muted">
+              <p className="text-[13px] leading-relaxed text-ink-muted">
                 Limits how many simultaneous transcodes a single account can run at once.
               </p>
             </div>
@@ -384,7 +384,7 @@ export function ConsolePlayback() {
                     setUserUnlimited(true);
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     userUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -402,7 +402,7 @@ export function ConsolePlayback() {
                     }
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     !userUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -425,7 +425,7 @@ export function ConsolePlayback() {
                     clearFeedback();
                   }}
                   aria-label="Maximum per-user concurrent transcodes"
-                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-xs tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                 />
               )}
             </div>
@@ -436,11 +436,11 @@ export function ConsolePlayback() {
             <div className="space-y-1 max-w-lg">
               <label
                 htmlFor="lune-playback-idle-timeout"
-                className="block text-xs font-medium text-ink"
+                className="block text-sm font-medium text-ink"
               >
                 Idle Transcode Timeout (minutes)
               </label>
-              <p className="text-[11px] leading-relaxed text-ink-muted">
+              <p className="text-[13px] leading-relaxed text-ink-muted">
                 Automatically stops abandoned transcode sessions and frees scratch disk space after
                 this many minutes of inactivity.
               </p>
@@ -460,17 +460,17 @@ export function ConsolePlayback() {
                   setIdleTimeoutInput(e.target.value);
                   clearFeedback();
                 }}
-                className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-xs tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
               />
-              <span className="text-xs text-ink-muted tabular-nums">min</span>
+              <span className="text-sm text-ink-muted tabular-nums">min</span>
             </div>
           </div>
 
           {/* IntroDB skip segments */}
           <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="space-y-1 max-w-lg">
-              <div className="text-xs font-medium text-ink">Skip Intro &amp; Credits from IntroDB</div>
-              <p className="text-[11px] leading-relaxed text-ink-muted">
+              <div className="text-sm font-medium text-ink">Skip Intro &amp; Credits from IntroDB</div>
+              <p className="text-[13px] leading-relaxed text-ink-muted">
                 Looks up intro, recap and credits timestamps on introdb.app for titles whose files have no
                 chapter markers. Only the title&apos;s IMDb ID and season/episode numbers are sent; results are
                 cached. Chapter markers in the file always work.
@@ -498,7 +498,7 @@ export function ConsolePlayback() {
           </div>
         </div>
 
-        <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-xs text-ink-secondary flex items-start gap-2.5">
+        <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
           <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
           <span>
             Changes apply immediately to new transcode sessions. Active streams continue uninterrupted
@@ -509,13 +509,13 @@ export function ConsolePlayback() {
 
       {/* Feedback Banners */}
       {err && (
-        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
+        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
           {err}
         </div>
       )}
 
       {savedLive && (
-        <div className="rounded-lg bg-healthy/10 border border-healthy/30 px-3.5 py-2.5 text-xs text-healthy flex items-center gap-2">
+        <div className="rounded-lg bg-healthy/10 border border-healthy/30 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           Settings saved and applied live — no restart required.
         </div>
@@ -526,7 +526,7 @@ export function ConsolePlayback() {
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-4 py-2 transition-colors cursor-pointer"
         >
           {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
           Save Playback Settings

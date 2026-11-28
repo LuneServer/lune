@@ -103,42 +103,42 @@ function StatusBadge({ status }: { status: RequestStatus }) {
   switch (status) {
     case 'available':
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-healthy text-[10px] font-medium">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-healthy text-xs font-medium">
           <CheckCircle2 className="w-3 h-3" />
           Available
         </span>
       );
     case 'approved':
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/15 text-telemetry text-[10px] font-medium">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/15 text-telemetry text-xs font-medium">
           <Check className="w-3 h-3" />
           Approved
         </span>
       );
     case 'processing':
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/15 text-telemetry text-[10px] font-medium">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/15 text-telemetry text-xs font-medium">
           <Loader2 className="w-3 h-3 animate-spin" />
           Processing
         </span>
       );
     case 'pending':
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning/15 text-warning text-[10px] font-medium">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning/15 text-warning text-xs font-medium">
           <Clock className="w-3 h-3" />
           Pending
         </span>
       );
     case 'declined':
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-danger/15 text-danger text-[10px] font-medium">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-danger/15 text-danger text-xs font-medium">
           <XCircle className="w-3 h-3" />
           Declined
         </span>
       );
     case 'failed':
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-danger/15 text-danger text-[10px] font-medium">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-danger/15 text-danger text-xs font-medium">
           <AlertTriangle className="w-3 h-3" />
           Failed
         </span>
@@ -394,7 +394,7 @@ export function ConsoleRequests({
         <div
           role="tablist"
           aria-label="Requests management tabs"
-          className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5 text-xs"
+          className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5 text-sm"
         >
           <button
             type="button"
@@ -409,7 +409,7 @@ export function ConsoleRequests({
           >
             Queue
             {pendingCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-warning/15 text-warning text-[10px] font-semibold tabular-nums">
+              <span className="px-1.5 py-0.5 rounded-full bg-warning/15 text-warning text-xs font-semibold tabular-nums">
                 {pendingCount}
               </span>
             )}
@@ -432,7 +432,7 @@ export function ConsoleRequests({
 
         {!configLoading && (
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[13px] font-medium ${
               config.enabled
                 ? 'bg-healthy/15 text-healthy'
                 : 'bg-elevated text-ink-muted'
@@ -460,7 +460,7 @@ export function ConsoleRequests({
                   key={f.id}
                   type="button"
                   onClick={() => setStatusFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                  className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer border ${
                     active
                       ? 'bg-tone/12 text-ink border-tone/25'
                       : 'bg-surface border-hairline text-ink-secondary hover:text-ink'
@@ -473,20 +473,20 @@ export function ConsoleRequests({
           </div>
 
           {queueErr && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
+            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
               {queueErr}
             </div>
           )}
 
           {queueLoading ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-xs text-ink-secondary">
+            <div className="py-12 flex items-center justify-center gap-2 text-sm text-ink-secondary">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading requests…
             </div>
           ) : requests.length === 0 ? (
             <div className="rounded-xl bg-surface border border-tone/[0.08] p-10 text-center space-y-1">
               <div className="text-sm font-medium text-ink">No matching requests</div>
-              <p className="text-xs text-ink-secondary">
+              <p className="text-sm text-ink-secondary">
                 {statusFilter === 'all'
                   ? 'User media requests will appear here once submitted.'
                   : `There are currently no ${statusFilter} requests.`}
@@ -521,15 +521,15 @@ export function ConsoleRequests({
                               {req.title}
                             </span>
                             {req.year && (
-                              <span className="text-xs tabular-nums text-ink-muted">{req.year}</span>
+                              <span className="text-sm tabular-nums text-ink-muted">{req.year}</span>
                             )}
-                            <span className="px-2 py-0.5 rounded-full bg-elevated text-[10px] font-medium text-ink-secondary">
+                            <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium text-ink-secondary">
                               {req.is_anime ? 'Anime' : req.media_type === 'movie' ? 'Movie' : 'Series'}
                             </span>
                             <StatusBadge status={req.status} />
                           </div>
 
-                          <div className="text-[11px] text-ink-secondary mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+                          <div className="text-[13px] text-ink-secondary mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
                             <span>
                               by <span className="text-ink">{req.display_name || req.username}</span>{' '}
                               <span className="text-ink-muted">(@{req.username})</span>
@@ -538,7 +538,7 @@ export function ConsoleRequests({
                               {new Date(req.created_at).toLocaleString()}
                             </span>
                             {req.external_service && (
-                              <span className="text-ink-muted font-mono text-[10px]">
+                              <span className="text-ink-muted font-mono text-xs">
                                 {req.external_service}
                                 {req.external_id ? ` #${req.external_id}` : ''}
                               </span>
@@ -546,7 +546,7 @@ export function ConsoleRequests({
                           </div>
 
                           {req.status_note && (
-                            <p className="text-xs text-ink-secondary mt-1.5 bg-canvas/70 border border-tone/[0.06] rounded-md px-2.5 py-1.5">
+                            <p className="text-sm text-ink-secondary mt-1.5 bg-canvas/70 border border-tone/[0.06] rounded-md px-2.5 py-1.5">
                               {req.status_note}
                             </p>
                           )}
@@ -560,7 +560,7 @@ export function ConsoleRequests({
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleApproveOrRetry(req)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-2.5 py-1.5 transition-colors cursor-pointer"
                             >
                               {isBusy ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -576,7 +576,7 @@ export function ConsoleRequests({
                                 setDecliningId(isDeclining ? null : req.id);
                                 setDeclineNote('');
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-danger/50 text-xs text-ink-secondary hover:text-danger px-2.5 py-1.5 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-danger/50 text-sm text-ink-secondary hover:text-danger px-2.5 py-1.5 transition-colors cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" />
                               Decline
@@ -590,7 +590,7 @@ export function ConsoleRequests({
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleApproveOrRetry(req)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-xs px-2.5 py-1.5 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-2.5 py-1.5 transition-colors cursor-pointer"
                           >
                             {isBusy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -624,13 +624,13 @@ export function ConsoleRequests({
                           value={declineNote}
                           onChange={(e) => setDeclineNote(e.target.value)}
                           placeholder="Optional decline note shown to the requester…"
-                          className="flex-1 min-w-[200px] rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40"
+                          className="flex-1 min-w-[200px] rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40"
                         />
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleDecline(req)}
-                          className="rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs px-3 py-1.5 cursor-pointer disabled:opacity-50"
+                          className="rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-sm px-3 py-1.5 cursor-pointer disabled:opacity-50"
                         >
                           Confirm Decline
                         </button>
@@ -640,7 +640,7 @@ export function ConsoleRequests({
                             setDecliningId(null);
                             setDeclineNote('');
                           }}
-                          className="rounded-lg bg-elevated text-xs text-ink-secondary hover:text-ink px-3 py-1.5 cursor-pointer"
+                          className="rounded-lg bg-elevated text-sm text-ink-secondary hover:text-ink px-3 py-1.5 cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -658,7 +658,7 @@ export function ConsoleRequests({
       {subTab === 'settings' && (
         <div className="space-y-5">
           {configLoading ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-xs text-ink-secondary">
+            <div className="py-12 flex items-center justify-center gap-2 text-sm text-ink-secondary">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading configuration…
             </div>
@@ -669,7 +669,7 @@ export function ConsoleRequests({
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold text-ink">Enable Media Requests</h2>
-                    <p className="text-xs text-ink-secondary mt-0.5">
+                    <p className="text-sm text-ink-secondary mt-0.5">
                       Allow permitted users to browse TMDB and request movies, TV shows, and anime from the top navigation bar.
                     </p>
                   </div>
@@ -683,14 +683,14 @@ export function ConsoleRequests({
                       }}
                       className="w-4 h-4 accent-accent cursor-pointer"
                     />
-                    <span className="text-xs font-medium text-ink">
+                    <span className="text-sm font-medium text-ink">
                       {config.enabled ? 'Enabled' : 'Disabled'}
                     </span>
                   </label>
                 </div>
 
                 {config.tmdb_configured === false && (
-                  <div className="rounded-lg bg-warning/10 border border-warning/30 px-3.5 py-2.5 text-xs text-warning flex items-start gap-2">
+                  <div className="rounded-lg bg-warning/10 border border-warning/30 px-3.5 py-2.5 text-sm text-warning flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
                       TMDB is not configured on this server. Set{' '}
@@ -730,18 +730,18 @@ export function ConsoleRequests({
                         )}
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-ink">{title}</span>
+                            <span className="text-base font-semibold text-ink">{title}</span>
                             {inst.enabled && (
-                              <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-healthy text-[10px] font-medium">
+                              <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-healthy text-xs font-medium">
                                 Active
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-ink-secondary mt-0.5">{description}</p>
+                          <p className="text-sm text-ink-secondary mt-0.5">{description}</p>
                         </div>
                       </button>
 
-                      <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer select-none">
+                      <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={inst.enabled}
@@ -762,7 +762,7 @@ export function ConsoleRequests({
                       <div className="px-5 pb-5 pt-2 border-t border-tone/[0.06] space-y-4">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                           <div>
-                            <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+                            <label className="block text-[13px] font-medium text-ink-secondary mb-1">
                               Server URL
                             </label>
                             <input
@@ -774,12 +774,12 @@ export function ConsoleRequests({
                                   ? 'http://radarr:7878'
                                   : 'http://sonarr:8989'
                               }
-                              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+                            <label className="block text-[13px] font-medium text-ink-secondary mb-1">
                               API Key
                             </label>
                             <input
@@ -791,7 +791,7 @@ export function ConsoleRequests({
                                   ? 'Saved (leave blank to keep)'
                                   : 'Paste API key'
                               }
-                              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                             />
                           </div>
                         </div>
@@ -802,7 +802,7 @@ export function ConsoleRequests({
                             type="button"
                             disabled={isTesting || !inst.url.trim()}
                             onClick={() => handleTestConnection(slot, service)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated border border-hairline disabled:opacity-50 text-xs font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated border border-hairline disabled:opacity-50 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
                           >
                             {isTesting ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -814,7 +814,7 @@ export function ConsoleRequests({
 
                           {testRes && (
                             <span
-                              className={`text-xs flex items-center gap-1.5 ${
+                              className={`text-sm flex items-center gap-1.5 ${
                                 testRes.ok ? 'text-healthy' : 'text-danger'
                               }`}
                             >
@@ -837,7 +837,7 @@ export function ConsoleRequests({
                         {/* Quality Profile & Root Folder */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                           <div>
-                            <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+                            <label className="block text-[13px] font-medium text-ink-secondary mb-1">
                               Quality Profile
                             </label>
                             {profiles.length > 0 ? (
@@ -846,7 +846,7 @@ export function ConsoleRequests({
                                 onChange={(e) =>
                                   updateSlot(slot, { quality_profile_id: Number(e.target.value) })
                                 }
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                               >
                                 <option value={0}>Select a quality profile…</option>
                                 {profiles.map((p) => (
@@ -866,20 +866,20 @@ export function ConsoleRequests({
                                   })
                                 }
                                 placeholder="Click Test & Load Profiles or enter ID"
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                               />
                             )}
                           </div>
 
                           <div>
-                            <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+                            <label className="block text-[13px] font-medium text-ink-secondary mb-1">
                               Root Folder
                             </label>
                             {folders.length > 0 ? (
                               <select
                                 value={inst.root_folder}
                                 onChange={(e) => updateSlot(slot, { root_folder: e.target.value })}
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink focus:outline-none focus:border-tone/50"
                               >
                                 <option value="">Select a root folder…</option>
                                 {folders.map((f) => (
@@ -897,7 +897,7 @@ export function ConsoleRequests({
                                 placeholder={
                                   service === 'radarr' ? '/movies' : '/tv'
                                 }
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                               />
                             )}
                           </div>
@@ -908,10 +908,10 @@ export function ConsoleRequests({
                           (slot === 'radarr' && !config.radarr_anime.enabled)) && (
                           <div className="pt-3 border-t border-tone/[0.06] space-y-2.5">
                             <div>
-                              <div className="text-[11px] font-medium text-ink">
+                              <div className="text-[13px] font-medium text-ink">
                                 Anime Overrides <span className="text-ink-muted font-normal">(Optional)</span>
                               </div>
-                              <p className="text-[11px] text-ink-muted">
+                              <p className="text-[13px] text-ink-muted">
                                 {slot === 'sonarr'
                                   ? 'Use a separate quality profile or root folder for anime requests in this Sonarr instance (automatically sets series type to Anime).'
                                   : 'Use a separate quality profile or root folder for anime film requests in this Radarr instance.'}
@@ -919,7 +919,7 @@ export function ConsoleRequests({
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                               <div>
-                                <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+                                <label className="block text-[13px] font-medium text-ink-secondary mb-1">
                                   Anime Quality Profile
                                 </label>
                                 {profiles.length > 0 ? (
@@ -930,7 +930,7 @@ export function ConsoleRequests({
                                         anime_quality_profile_id: Number(e.target.value) || 0,
                                       })
                                     }
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                                   >
                                     <option value={0}>Same as default quality profile</option>
                                     {profiles.map((p) => (
@@ -950,13 +950,13 @@ export function ConsoleRequests({
                                       })
                                     }
                                     placeholder="Same as default (or enter ID)"
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                                   />
                                 )}
                               </div>
 
                               <div>
-                                <label className="block text-[11px] font-medium text-ink-secondary mb-1">
+                                <label className="block text-[13px] font-medium text-ink-secondary mb-1">
                                   Anime Root Folder
                                 </label>
                                 {folders.length > 0 ? (
@@ -965,7 +965,7 @@ export function ConsoleRequests({
                                     onChange={(e) =>
                                       updateSlot(slot, { anime_root_folder: e.target.value })
                                     }
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink focus:outline-none focus:border-tone/50"
                                   >
                                     <option value="">Same as default root folder</option>
                                     {folders.map((f) => (
@@ -983,7 +983,7 @@ export function ConsoleRequests({
                                       updateSlot(slot, { anime_root_folder: e.target.value })
                                     }
                                     placeholder="Same as default (e.g. /anime)"
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                                   />
                                 )}
                               </div>
@@ -995,7 +995,7 @@ export function ConsoleRequests({
                         <div className="flex flex-wrap items-center gap-4 pt-1">
                           {service === 'radarr' ? (
                             <div className="flex items-center gap-2">
-                              <label className="text-xs text-ink-secondary">
+                              <label className="text-sm text-ink-secondary">
                                 Minimum Availability
                               </label>
                               <select
@@ -1003,7 +1003,7 @@ export function ConsoleRequests({
                                 onChange={(e) =>
                                   updateSlot(slot, { minimum_availability: e.target.value })
                                 }
-                                className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                                className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                               >
                                 <option value="announced">Announced</option>
                                 <option value="inCinemas">In Cinemas</option>
@@ -1013,13 +1013,13 @@ export function ConsoleRequests({
                           ) : (
                             <>
                               <div className="flex items-center gap-2">
-                                <label className="text-xs text-ink-secondary">Series Type</label>
+                                <label className="text-sm text-ink-secondary">Series Type</label>
                                 <select
                                   value={inst.series_type || (slot === 'sonarr_anime' ? 'anime' : 'standard')}
                                   onChange={(e) =>
                                     updateSlot(slot, { series_type: e.target.value })
                                   }
-                                  className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                                  className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                                 >
                                   <option value="standard">Standard</option>
                                   <option value="anime">Anime</option>
@@ -1027,7 +1027,7 @@ export function ConsoleRequests({
                                 </select>
                               </div>
 
-                              <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+                              <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={inst.season_folder ?? true}
@@ -1041,7 +1041,7 @@ export function ConsoleRequests({
                             </>
                           )}
 
-                          <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+                          <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer">
                             <input
                               type="checkbox"
                               checked={inst.search_on_add}
@@ -1060,13 +1060,13 @@ export function ConsoleRequests({
               })}
 
               {configErr && (
-                <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
+                <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
                   {configErr}
                 </div>
               )}
 
               {savedNotice && (
-                <div className="rounded-lg bg-healthy/10 border border-healthy/30 px-3.5 py-2.5 text-xs text-healthy flex items-center gap-1.5">
+                <div className="rounded-lg bg-healthy/10 border border-healthy/30 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   {savedNotice}
                 </div>
@@ -1077,7 +1077,7 @@ export function ConsoleRequests({
                   type="button"
                   disabled={savingConfig}
                   onClick={handleSaveConfig}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-4 py-2 transition-colors cursor-pointer"
                 >
                   {savingConfig ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

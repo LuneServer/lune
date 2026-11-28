@@ -48,7 +48,7 @@ export function ConsoleActivity({ events }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-ink">Activity &amp; Security Log</h2>
-          <p className="text-xs text-ink-secondary mt-0.5">
+          <p className="text-sm text-ink-secondary mt-0.5">
             Authentication events, administrative changes, invitations, and security lockouts.
           </p>
         </div>
@@ -60,7 +60,7 @@ export function ConsoleActivity({ events }: Props) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter events or IP…"
-            className="w-52 rounded-lg bg-canvas border border-hairline pl-8 pr-3 py-1.5 text-base sm:text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+            className="w-52 rounded-lg bg-canvas border border-hairline pl-8 pr-3 py-1.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
           />
         </div>
       </div>
@@ -71,7 +71,7 @@ export function ConsoleActivity({ events }: Props) {
             key={tab.id}
             type="button"
             onClick={() => setFilter(tab.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
               filter === tab.id
                 ? 'bg-elevated text-ink'
                 : 'text-ink-secondary hover:text-ink hover:bg-canvas/60'
@@ -83,10 +83,10 @@ export function ConsoleActivity({ events }: Props) {
       </div>
 
       {filtered.length === 0 ? (
-        <p className="text-xs text-ink-muted py-6 text-center">No matching activity events.</p>
+        <p className="text-sm text-ink-muted py-6 text-center">No matching activity events.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs tabular-nums">
+          <table className="w-full text-left text-sm tabular-nums">
             <thead>
               <tr className="border-b border-tone/[0.08] text-ink-muted">
                 <th className="py-2 pr-4 font-medium whitespace-nowrap">Event</th>
@@ -101,7 +101,7 @@ export function ConsoleActivity({ events }: Props) {
                 return (
                   <tr key={ev.id}>
                     <td className="py-2 pr-4 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] ${meta.badgeClass}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-xs ${meta.badgeClass}`}>
                         {ev.event_type}
                       </span>
                     </td>

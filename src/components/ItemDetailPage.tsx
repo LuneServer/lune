@@ -626,7 +626,8 @@ export function ItemDetailPage({
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-canvas from-5% via-canvas/60 via-40% to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-b from-canvas/45 via-transparent via-25% to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-r from-canvas/75 via-transparent via-45% to-canvas/30" />
+        {/* Fades fully to the canvas at the sidebar edge so its hairline reads the same in light and dark. */}
+        <div className="absolute inset-0 bg-gradient-to-r from-canvas via-transparent via-45% to-canvas/30" />
 
         <div className="absolute top-4 sm:top-6 inset-x-0 max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           <button
