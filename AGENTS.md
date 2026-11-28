@@ -50,7 +50,7 @@ lune-web/
 └── src/
     ├── main.tsx                      # React root mount
     ├── tokens.css                    # Synced from lune-brand/tokens.css (--lune-* CSS variables for dark & light themes)
-    ├── index.css                     # Tailwind v4 @import + @theme inline CSS-variable mappings + .lune-backdrop + .lune-poster-grid fluid auto-fill grid + theme mark switcher
+    ├── index.css                     # Tailwind v4 @import + @theme inline CSS-variable mappings + .lune-backdrop + .lune-poster-grid fluid auto-fill grid + .lune-scrim-left / .lune-scrim-bottom eased backdrop fades (Home hero, item & series pages; straight two-stop gradients left a hard-edged block over dark art in light mode) + theme mark switcher
     ├── lib/
     │   ├── api.ts                    # Typed fetch client (with AbortSignal support), API DTO interfaces, ApiError, codec detection, formatters (including width+height-aware formatResolution)
     │   ├── cache.ts                  # Bounded in-memory Stale-While-Revalidate cache (libraries, Home, My List, per-view grids, item/series details, similar items) with epoch-based invalidation

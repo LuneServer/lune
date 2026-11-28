@@ -66,6 +66,55 @@ body {
     var(--lune-bg-canvas);
 }
 
+/* Backdrop fades (Home hero, item & series pages). Eased ("scrim") curves instead of straight
+   two-stop gradients, which leave a hard-edged block where they meet over dark artwork,
+   most visible in light mode. Solid canvas at the edge so the sidebar hairline sits on canvas. */
+.lune-scrim-left {
+  background: linear-gradient(
+    to right,
+    var(--lune-bg-canvas) 12%,
+    var(--lune-bg-canvas) 12.0%,
+    color-mix(in srgb, var(--lune-bg-canvas) 98.7%, transparent) 17.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 95.1%, transparent) 22.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 89.6%, transparent) 26.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 82.5%, transparent) 31.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 74.1%, transparent) 35.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 64.8%, transparent) 39.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 55.0%, transparent) 43.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 45.0%, transparent) 46.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 35.2%, transparent) 50.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 25.9%, transparent) 54.7%,
+    color-mix(in srgb, var(--lune-bg-canvas) 17.5%, transparent) 58.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 10.4%, transparent) 63.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 4.9%, transparent) 67.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 1.3%, transparent) 72.7%,
+    transparent 78.0%
+  );
+}
+
+.lune-scrim-bottom {
+  background: linear-gradient(
+    to top,
+    var(--lune-bg-canvas) 6%,
+    var(--lune-bg-canvas) 6.0%,
+    color-mix(in srgb, var(--lune-bg-canvas) 98.7%, transparent) 11.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 95.1%, transparent) 16.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 89.6%, transparent) 20.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 82.5%, transparent) 25.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 74.1%, transparent) 29.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 64.8%, transparent) 33.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 55.0%, transparent) 37.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 45.0%, transparent) 40.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 35.2%, transparent) 44.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 25.9%, transparent) 48.7%,
+    color-mix(in srgb, var(--lune-bg-canvas) 17.5%, transparent) 52.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 10.4%, transparent) 57.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 4.9%, transparent) 61.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 1.3%, transparent) 66.7%,
+    transparent 72.0%
+  );
+}
+
 /* Theme-aware Horizon mark switcher */
 .lune-mark-light {
   display: none;

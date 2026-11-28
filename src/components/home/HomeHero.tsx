@@ -136,8 +136,8 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
           )}
         </div>
       ))}
-      <div aria-hidden="true" className="absolute inset-0 z-10 bg-gradient-to-r from-canvas from-0% via-canvas/80 via-30% to-transparent to-70%" />
-      <div aria-hidden="true" className="absolute inset-0 z-10 bg-gradient-to-t from-canvas via-canvas/30 via-35% to-transparent to-60%" />
+      <div aria-hidden="true" className="absolute inset-0 z-10 lune-scrim-left" />
+      <div aria-hidden="true" className="absolute inset-0 z-10 lune-scrim-bottom" />
 
       <div className="relative z-20 h-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pb-10 sm:pb-14 flex flex-col justify-end">
         <div className="max-w-[640px] flex flex-col gap-3 sm:gap-4">
