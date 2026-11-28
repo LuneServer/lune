@@ -1070,6 +1070,9 @@ export const api = {
     }),
   clearProgress: (id: string) =>
     request<void>(`/api/v1/items/${id}/progress`, { method: 'DELETE' }),
+  // Hides the episode's series from Next Up until one of its episodes is played again.
+  hideNextUp: (id: string) =>
+    request<void>(`/api/v1/playback/next-up/${id}`, { method: 'DELETE' }),
   getContinueWatching: (signal?: AbortSignal) =>
     request<{ items: ContinueWatchingItem[] }>(
       '/api/v1/playback/continue',

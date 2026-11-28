@@ -936,16 +936,29 @@ export function App() {
     }
   }, [view.kind, loadData]);
 
+  // Removes a Continue Watching / Next Up card. Clearing an episode's progress alone would
+  // bring its series straight back as Next Up, so episodes also hide the series from Next Up
+  // until the user plays one of its episodes again.
   async function handleRemoveContinueWatching(item: MediaItemSummary) {
-    setContinueItems((prev) => {
-      const next = prev.filter((e) => e.item.id !== item.id);
-      const cached = viewCache.getHome();
-      if (cached) viewCache.setHome({ ...cached, continueItems: next });
-      return next;
-    });
+    const hadProgress = continueItems.some((e) => e.item.id === item.id);
+    const seriesKey = item.kind === 'episode' ? item.series_title?.toLowerCase() : undefined;
+    const sameSeries = (other: MediaItemSummary) =>
+      !!seriesKey &&
+      other.kind === 'episode' &&
+      other.library_id === item.library_id &&
+      other.series_title?.toLowerCase() === seriesKey;
+    const nextContinue = continueItems.filter((e) => e.item.id !== item.id);
+    const nextNextUp = nextUpItems.filter((e) => e.item.id !== item.id && !sameSeries(e.item));
+    setContinueItems(nextContinue);
+    setNextUpItems(nextNextUp);
+    const cached = viewCache.getHome();
+    if (cached) viewCache.setHome({ ...cached, continueItems: nextContinue, nextUpItems: nextNextUp });
     invalidateCatalogCache();
     try {
-      await api.clearProgress(item.id);
+      await Promise.all([
+        hadProgress ? api.clearProgress(item.id) : Promise.resolve(),
+        seriesKey ? api.hideNextUp(item.id) : Promise.resolve(),
+      ]);
     } catch {
       loadData({ force: true });
     }
@@ -1475,7 +1488,7 @@ export function App() {
                             navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
                           }
                           onFeature={featureInHero}
-                          onRemove={entry.hasProgress ? handleRemoveContinueWatching : undefined}
+                          onRemove={handleRemoveContinueWatching}
                           removeLabel="Remove from Continue Watching"
                         />
                       </div>
@@ -1528,6 +1541,8 @@ export function App() {
                               navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
                             }
                             onFeature={featureInHero}
+                            onRemove={handleRemoveContinueWatching}
+                            removeLabel="Remove from Next Up"
                           />
                         </div>
                       ))}
