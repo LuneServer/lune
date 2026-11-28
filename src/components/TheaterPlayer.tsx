@@ -2545,8 +2545,31 @@ export function TheaterPlayer({
                 </button>
               )}
 
+              {/* Volume */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  title="Mute (M)"
+                  aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
+                  className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+                </button>
+                <input
+                  type="range"
+                  aria-label="Volume"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => applyVolume(Number(e.target.value))}
+                  className="hidden sm:block w-24 accent-white cursor-pointer"
+                />
+              </div>
+
               {endsAtLabel && (
-                <span className="hidden sm:inline text-xs text-ink-secondary ml-2 tabular-nums">
+                <span className="hidden sm:inline text-xs text-ink-secondary ml-3 tabular-nums">
                   {endsAtLabel}
                 </span>
               )}
@@ -2603,27 +2626,6 @@ export function TheaterPlayer({
                 </span>
                 <span className="hidden md:inline">Audio &amp; Subtitles</span>
               </button>
-
-              {/* Volume */}
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  title="Mute (M)"
-                  className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => applyVolume(Number(e.target.value))}
-                  className="hidden sm:block w-20 accent-white cursor-pointer"
-                />
-              </div>
 
               {/* Picture-in-Picture */}
               <button
