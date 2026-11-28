@@ -88,10 +88,10 @@ func TestSeriesGroupingNextUpAndSeasonBridge(t *testing.T) {
 		t.Fatalf("series detail status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	var detail struct {
-		SeasonCount  int                 `json:"season_count"`
-		EpisodeCount int                 `json:"episode_count"`
+		SeasonCount  int                  `json:"season_count"`
+		EpisodeCount int                  `json:"episode_count"`
 		NextUp       *MediaItemSummaryDTO `json:"next_up"`
-		Seasons      []SeriesSeasonDTO   `json:"seasons"`
+		Seasons      []SeriesSeasonDTO    `json:"seasons"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
 	if detail.SeasonCount != 2 || len(detail.Seasons[0].Episodes) != 2 || len(detail.Seasons[1].Episodes) != 1 {
