@@ -304,6 +304,21 @@ func TestNextUpEndpointAndPersonArtworkErrors(t *testing.T) {
 		t.Fatalf("unexpected next-up response: %+v", nextUpResp.Items)
 	}
 
+	// DELETE /api/v1/playback/next-up/{id} hides the series from Next Up.
+	rec = doJSON(t, h, http.MethodDelete, "/api/v1/playback/next-up/"+ep2ID, nil, cookie, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("hide next-up status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/next-up?limit=10", nil, cookie, "")
+	nextUpResp.Items = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &nextUpResp)
+	if len(nextUpResp.Items) != 0 {
+		t.Fatalf("expected next-up empty after hiding, got %+v", nextUpResp.Items)
+	}
+	if rec = doJSON(t, h, http.MethodDelete, "/api/v1/playback/next-up/missing", nil, cookie, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("hide next-up for unknown item status = %d, want 404", rec.Code)
+	}
+
 	// Seed an indexed cast photo so /api/v1/artwork/people/test.jpg passes the indexed-cast allowlist.
 	ep1, err := db.GetMediaItem(ctx, ep1ID)
 	if err != nil {
