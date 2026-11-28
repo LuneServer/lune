@@ -1137,6 +1137,29 @@ func (s *Service) ClearProgress(ctx context.Context, user store.User, itemID str
 	return s.store.DeletePlaybackProgress(ctx, user.ID, itemID)
 }
 
+// HideFromNextUp hides the series of an episode from the user's Next Up until
+// they play one of its episodes again. Non-episodes are a no-op.
+func (s *Service) HideFromNextUp(ctx context.Context, user store.User, itemID string) error {
+	item, err := s.store.GetMediaItem(ctx, itemID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrItemNotFound
+		}
+		return err
+	}
+	allowed, err := s.store.CanUserAccessLibrary(ctx, user, item.LibraryID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbidden
+	}
+	if item.Kind != "episode" || item.SeriesTitle == "" {
+		return nil
+	}
+	return s.store.HideSeriesFromNextUp(ctx, user.ID, item.LibraryID, item.SeriesTitle)
+}
+
 func (s *Service) ContinueWatching(ctx context.Context, user store.User, limit int) ([]store.ContinueWatchingEntry, error) {
 	allowedIDs, unrestricted, err := s.store.AccessibleLibraryIDs(ctx, user)
 	if err != nil {
