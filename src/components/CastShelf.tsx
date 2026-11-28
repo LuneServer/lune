@@ -74,11 +74,11 @@ function PersonCard({
         )}
       </div>
       <div className="px-0.5 space-y-0.5 text-left">
-        <div className="text-xs font-semibold text-ink leading-snug line-clamp-2 group-hover:underline">
+        <div className="text-[13px] font-semibold text-ink leading-snug line-clamp-2 group-hover:underline">
           {person.name}
         </div>
         {person.role && (
-          <div className="text-[11px] text-ink-secondary leading-snug line-clamp-2">{person.role}</div>
+          <div className="text-xs text-ink-secondary leading-snug line-clamp-2">{person.role}</div>
         )}
       </div>
     </>
@@ -108,7 +108,7 @@ export function CastShelf({ title = 'Cast & Crew', people, onSelectPerson }: Pro
     <MediaShelf
       itemCount={people.length}
       header={
-        <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">{title}</h2>
+        <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{title}</h2>
       }
     >
       {people.map((person, idx) => (

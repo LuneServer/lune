@@ -681,7 +681,7 @@ export function ItemDetailPage({
             {isWatched && (
               <div
                 title="Watched"
-                className="absolute top-3 right-3 w-7 h-7 rounded-full bg-telemetry text-[#09090B] flex items-center justify-center shadow-md"
+                className="absolute top-3 right-3 w-7 h-7 rounded-full bg-black/65 border border-white/25 text-white flex items-center justify-center shadow-md"
               >
                 <Check className="w-4 h-4 stroke-[3]" />
               </div>
@@ -700,7 +700,7 @@ export function ItemDetailPage({
                 <button
                   type="button"
                   onClick={() => onSelectSeries(activeItem.library_id, activeItem.series_title!)}
-                  className="inline-flex items-center gap-1 text-xs tabular-nums font-medium uppercase tracking-[0.12em] text-telemetry hover:underline mb-1 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs tabular-nums font-semibold uppercase tracking-[0.06em] text-ink-secondary hover:text-ink mb-2 cursor-pointer"
                 >
                   <span>{activeItem.series_title}</span>
                   {activeItem.season_number != null && activeItem.episode_number != null && (
@@ -727,7 +727,7 @@ export function ItemDetailPage({
                   metaParts.push(
                     <span
                       key="cert"
-                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[11px] font-semibold text-ink tracking-wide"
+                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[13px] font-semibold text-ink tracking-wide"
                     >
                       {detail.content_rating}
                     </span>,
@@ -753,7 +753,7 @@ export function ItemDetailPage({
                   metaParts.push(
                     <span
                       key="res"
-                      className="px-1.5 py-0.5 rounded bg-surface border border-tone/14 text-[10px] font-semibold text-ink"
+                      className="px-1.5 py-0.5 rounded bg-surface border border-tone/14 text-[11px] font-semibold text-ink"
                     >
                       {resLabel}
                     </span>,
@@ -771,7 +771,7 @@ export function ItemDetailPage({
                   metaParts.push(
                     <span
                       key="hdr"
-                      className="px-1.5 py-0.5 rounded bg-surface border border-tone/18 text-[10px] font-semibold text-ink"
+                      className="px-1.5 py-0.5 rounded bg-surface border border-tone/18 text-[11px] font-semibold text-ink"
                     >
                       {hdrLabel}
                     </span>,
@@ -781,7 +781,7 @@ export function ItemDetailPage({
                   metaParts.push(
                     <span
                       key="dual"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-telemetry/12 border border-telemetry/30 text-[10px] font-semibold text-telemetry"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-telemetry/12 border border-telemetry/30 text-[11px] font-semibold text-telemetry"
                     >
                       <Languages className="w-3 h-3" />
                       DUAL
@@ -790,7 +790,7 @@ export function ItemDetailPage({
                 }
                 if (metaParts.length === 0) return null;
                 return (
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-3 text-xs tabular-nums text-ink-secondary">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-3 text-sm tabular-nums text-ink-secondary">
                     {metaParts.map((part, i) => (
                       <span key={i} className="inline-flex items-center gap-2.5">
                         {part}
@@ -808,7 +808,7 @@ export function ItemDetailPage({
                       key={g}
                       type="button"
                       onClick={() => onDiscover({ kind: 'genre', value: g })}
-                      className="px-2.5 py-0.5 rounded-full bg-surface hover:bg-elevated border border-tone/10 hover:border-tone/25 text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                      className="px-2.5 py-0.5 rounded-full bg-surface hover:bg-elevated border border-tone/10 hover:border-tone/25 text-sm text-ink-secondary hover:text-ink transition-colors cursor-pointer"
                     >
                       {g}
                     </button>
@@ -816,6 +816,10 @@ export function ItemDetailPage({
                 </div>
               )}
             </div>
+
+            {activeItem.overview && (
+              <p className="text-base text-ink-secondary leading-relaxed max-w-3xl">{activeItem.overview}</p>
+            )}
 
             {/* Primary Action Row */}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -884,7 +888,7 @@ export function ItemDetailPage({
                     title={isWatched ? 'Mark as unwatched' : 'Mark as watched'}
                     className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
                       isWatched
-                        ? 'bg-telemetry/15 border-telemetry/45 text-telemetry'
+                        ? 'bg-tone/12 border-tone/35 text-ink'
                         : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
                     }`}
                   >
@@ -919,7 +923,7 @@ export function ItemDetailPage({
                             setShowMoreMenu(false);
                             setShowMediaInfo(true);
                           }}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
                         >
                           <Info className="w-3.5 h-3.5 text-ink-secondary" />
                           Media Info
@@ -928,7 +932,7 @@ export function ItemDetailPage({
                           type="button"
                           disabled={busyAction === 'download'}
                           onClick={handleDownloadOriginal}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
                         >
                           <Download className="w-3.5 h-3.5 text-ink-secondary" />
                           Download Original
@@ -937,7 +941,7 @@ export function ItemDetailPage({
                           type="button"
                           disabled={busyAction === 'copy'}
                           onClick={handleCopyStreamURL}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
                         >
                           {copiedStreamURL ? (
                             <Check className="w-3.5 h-3.5 text-healthy" />
@@ -952,7 +956,7 @@ export function ItemDetailPage({
                             <button
                               type="button"
                               onClick={handleClearResume}
-                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               Reset Watch Progress
@@ -987,14 +991,14 @@ export function ItemDetailPage({
 
                   {showAdminMenu && (
                     <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-14 z-50 sm:z-30 sm:w-52 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5 space-y-0.5">
-                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                      <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
                         Admin Options
                       </div>
                       <button
                         type="button"
                         disabled={refreshing}
                         onClick={handleQuickRefresh}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 text-ink-secondary ${refreshing ? 'animate-spin' : ''}`} />
                         Refresh Metadata
@@ -1005,7 +1009,7 @@ export function ItemDetailPage({
                           setShowAdminMenu(false);
                           setShowRematch((v) => !v);
                         }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
                       >
                         <Search className="w-3.5 h-3.5 text-ink-secondary" />
                         Re-Match Metadata
@@ -1022,7 +1026,7 @@ export function ItemDetailPage({
                       href={imdbURL}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[11px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
+                      className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
                     >
                       IMDb
                       <ExternalLink className="w-3 h-3 opacity-70" />
@@ -1033,7 +1037,7 @@ export function ItemDetailPage({
                       href={tmdbURL}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[11px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
+                      className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
                     >
                       TMDB
                       <ExternalLink className="w-3 h-3 opacity-70" />
@@ -1043,97 +1047,62 @@ export function ItemDetailPage({
               )}
             </div>
 
-            {/* Pre-Play Audio & Subtitle Track Selectors */}
-            {detail && (audioTracks.length > 0 || subtitleTracks.length > 0) && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl pt-1">
-                {audioTracks.length > 0 && (
-                  <label className="flex flex-col gap-1">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-                      <Volume2 className="w-3 h-3" />
-                      Audio
-                    </span>
-                    {audioTracks.length === 1 ? (
-                      <div className="h-9 flex items-center rounded-lg bg-surface/70 border border-tone/[0.08] px-3 text-xs text-ink-secondary tabular-nums">
-                        <span className="truncate">{formatAudioTrackLabel(audioTracks[0])}</span>
-                      </div>
-                    ) : (
-                      <div className="relative">
-                        <select
-                          value={selectedAudioIdx ?? audioTracks[0].index}
-                          onChange={(e) => setSelectedAudioIdx(Number(e.target.value))}
-                          className="appearance-none w-full h-9 rounded-lg bg-surface/70 hover:bg-surface border border-tone/12 hover:border-tone/25 pl-3 pr-8 text-base sm:text-xs text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
-                        >
-                          {audioTracks.map((tr) => (
-                            <option key={tr.index} value={tr.index}>
-                              {formatAudioTrackLabel(tr)}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown className="w-3.5 h-3.5 text-ink-muted pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
-                      </div>
-                    )}
+            {/* Pre-play audio & subtitle choice: one compact row, only when there is a choice to make */}
+            {detail && (audioTracks.length > 1 || subtitleTracks.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                {audioTracks.length > 1 && (
+                  <label className="relative inline-flex items-center">
+                    <span className="sr-only">Audio</span>
+                    <Volume2 className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
+                    <select
+                      value={selectedAudioIdx ?? audioTracks[0].index}
+                      onChange={(e) => setSelectedAudioIdx(Number(e.target.value))}
+                      className="appearance-none h-10 max-w-[18rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
+                    >
+                      {audioTracks.map((tr) => (
+                        <option key={tr.index} value={tr.index}>
+                          {formatAudioTrackLabel(tr)}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3" aria-hidden="true" />
                   </label>
                 )}
-
                 {subtitleTracks.length > 0 && (
-                  <label className="flex flex-col gap-1">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-                      <Subtitles className="w-3 h-3" />
-                      Subtitles
-                    </span>
-                    <div className="relative">
-                      <select
-                        value={selectedSubIdx === null ? '' : String(selectedSubIdx)}
-                        onChange={(e) =>
-                          setSelectedSubIdx(e.target.value === '' ? null : Number(e.target.value))
-                        }
-                        className="appearance-none w-full h-9 rounded-lg bg-surface/70 hover:bg-surface border border-tone/12 hover:border-tone/25 pl-3 pr-8 text-base sm:text-xs text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
-                      >
-                        <option value="">Off</option>
-                      {subtitleTracks.map((sub) => {
-                        const fmt = sub.format
-                          ? sub.format.toLowerCase() === 'subrip'
-                            ? 'SRT'
-                            : sub.format.toLowerCase() === 'hdmv_pgs_subtitle' || sub.format.toLowerCase() === 'pgssub'
-                              ? 'PGS'
-                              : sub.format.toLowerCase() === 'dvd_subtitle' || sub.format.toLowerCase() === 'vobsub'
-                                ? 'VOBSUB'
-                                : sub.format.toLowerCase() === 'dvb_subtitle' || sub.format.toLowerCase() === 'dvbsub'
-                                  ? 'DVB'
-                                  : sub.format.toUpperCase()
-                          : '';
-                        return (
-                          <option key={sub.index} value={String(sub.index)}>
-                            {sub.label}
-                            {fmt ? ` · ${fmt}` : ''}
-                            {sub.requires_burn_in ? ' (Burn-in)' : ''}
-                          </option>
-                        );
-                      })}
-                      </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-ink-muted pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
-                    </div>
+                  <label className="relative inline-flex items-center">
+                    <span className="sr-only">Subtitles</span>
+                    <Subtitles className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
+                    <select
+                      value={selectedSubIdx === null ? '' : String(selectedSubIdx)}
+                      onChange={(e) => setSelectedSubIdx(e.target.value === '' ? null : Number(e.target.value))}
+                      className="appearance-none h-10 max-w-[18rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
+                    >
+                      <option value="">Subtitles off</option>
+                      {subtitleTracks.map((sub) => (
+                        <option key={sub.index} value={String(sub.index)}>
+                          {sub.label}
+                          {sub.requires_burn_in ? ' (burned in)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3" aria-hidden="true" />
                   </label>
                 )}
               </div>
             )}
 
             {error && (
-              <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
+              <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
                 {error}
               </div>
             )}
 
-            {activeItem.overview && (
-              <p className="text-sm text-ink-secondary leading-relaxed max-w-3xl">{activeItem.overview}</p>
-            )}
-
             {/* Key Credits Summary (Clickable Directors, Writers, Studios, Release Date) */}
             {(directors.length > 0 || writers.length > 0 || studios.length > 0 || formattedRelease) && (
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 max-w-3xl pt-1 text-xs">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 max-w-3xl pt-1 text-sm">
                 {directors.length > 0 && (
                   <div className="flex flex-col gap-0.5">
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                       {directors.length === 1 ? 'Director' : 'Directors'}
                     </dt>
                     <dd className="text-ink/90 leading-snug flex flex-wrap gap-x-1.5 gap-y-0.5">
@@ -1156,7 +1125,7 @@ export function ItemDetailPage({
                 )}
                 {writers.length > 0 && (
                   <div className="flex flex-col gap-0.5">
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                       {writers.length === 1 ? 'Writer' : 'Writers'}
                     </dt>
                     <dd className="text-ink/90 leading-snug flex flex-wrap gap-x-1.5 gap-y-0.5">
@@ -1179,7 +1148,7 @@ export function ItemDetailPage({
                 )}
                 {studios.length > 0 && (
                   <div className="flex flex-col gap-0.5">
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                       {studios.length === 1 ? 'Studio' : 'Studios'}
                     </dt>
                     <dd className="text-ink/90 leading-snug flex flex-wrap gap-x-1.5 gap-y-0.5">
@@ -1202,7 +1171,7 @@ export function ItemDetailPage({
                 )}
                 {formattedRelease && (
                   <div className="flex flex-col gap-0.5">
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                       {activeItem.kind === 'episode' ? 'Aired' : 'Released'}
                     </dt>
                     <dd className="text-ink/90 leading-snug tabular-nums">{formattedRelease}</dd>
@@ -1217,9 +1186,9 @@ export function ItemDetailPage({
                 <button
                   type="button"
                   onClick={() => setShowMediaInfo(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-[11px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-[13px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
                 >
-                  <Info className="w-3 h-3" />
+                  <Info className="w-3.5 h-3.5" aria-hidden="true" />
                   Media Info
                 </button>
               </div>
@@ -1233,9 +1202,9 @@ export function ItemDetailPage({
             <MediaShelf
               itemCount={detail.chapters.length}
               header={
-                <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">
+                <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
                   Chapters{' '}
-                  <span className="text-xs font-normal text-ink-muted tabular-nums ml-1">
+                  <span className="text-sm font-normal text-ink-muted tabular-nums ml-1">
                     {detail.chapters.length}
                   </span>
                 </h2>
@@ -1252,9 +1221,9 @@ export function ItemDetailPage({
             </MediaShelf>
           ) : (
             <section className="space-y-3">
-              <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">
+              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
                 Chapters{' '}
-                <span className="text-xs font-normal text-ink-muted tabular-nums ml-1">
+                <span className="text-sm font-normal text-ink-muted tabular-nums ml-1">
                   {detail.chapters.length}
                 </span>
               </h2>
@@ -1264,7 +1233,7 @@ export function ItemDetailPage({
                     key={ch.index}
                     type="button"
                     onClick={() => launchPlayback(ch.start_ms)}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-xs tabular-nums transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-sm tabular-nums transition-colors cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-current text-ink-secondary" />
                     <span className="font-medium text-ink">{ch.title || `Chapter ${ch.index + 1}`}</span>
@@ -1284,7 +1253,7 @@ export function ItemDetailPage({
               <button
                 type="button"
                 onClick={() => onSelectSeries(seriesDetail.library_id, seriesDetail.title)}
-                className="group inline-flex items-center gap-1 text-base font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
+                className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
               >
                 <span>
                   More from {seriesDetail.title}{' '}
@@ -1326,17 +1295,18 @@ export function ItemDetailPage({
                       </div>
                     )}
                     {isCurrent && (
-                      <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-white text-[#09090B] text-[10px] font-semibold">
+                      <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-white text-[#09090B] text-[11px] font-semibold">
                         Viewing
                       </span>
                     )}
                     {epWatched && (
-                      <div
+                      <span
                         title="Watched"
-                        className="absolute top-2 right-2 w-5 h-5 rounded-full bg-telemetry text-[#09090B] flex items-center justify-center shadow"
+                        className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 border border-white/20 text-[13px] font-semibold text-white backdrop-blur-md"
                       >
-                        <Check className="w-3 h-3 stroke-[3]" />
-                      </div>
+                        <Check className="w-3 h-3" strokeWidth={3} aria-hidden="true" />
+                        Watched
+                      </span>
                     )}
                     {epPct > 0 && !epWatched && (
                       <div className="absolute bottom-0 inset-x-0 h-1 bg-black/65">
@@ -1345,10 +1315,10 @@ export function ItemDetailPage({
                     )}
                   </div>
                   <div className="p-2.5 space-y-0.5">
-                    <div className="text-xs font-medium text-ink truncate">
+                    <div className="text-sm font-medium text-ink truncate">
                       {ep.episode_number != null ? `${ep.episode_number}. ${ep.title}` : ep.title}
                     </div>
-                    <div className="text-[11px] text-ink-muted tabular-nums">
+                    <div className="text-[13px] text-ink-muted tabular-nums">
                       {ep.duration_ms > 0 ? formatDuration(ep.duration_ms) : ''}
                     </div>
                   </div>
@@ -1372,7 +1342,7 @@ export function ItemDetailPage({
           <MediaShelf
             itemCount={similarSeries.length + similarItems.length}
             header={
-              <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">More Like This</h2>
+              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">More Like This</h2>
             }
           >
             {similarSeries.map((s) => (
