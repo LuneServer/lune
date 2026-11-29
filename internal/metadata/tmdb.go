@@ -433,9 +433,16 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 		}
 		epEndpoint := fmt.Sprintf("/tv/%d/season/%d/episode/%d", show.id, targetSeason, targetEpisode)
 		epErr := c.getJSON(ctx, epEndpoint, nil, &epDetail)
-		// If direct lookup failed and we haven't tried absolute mapping yet, attempt fallback mapping.
-		if epErr != nil && !mapped && targetSeason == 1 && targetEpisode > 0 {
-			if ms, me, ok := mapAbsoluteToTMDBSeason(show.seasons, targetEpisode); ok && (ms != targetSeason || me != targetEpisode) {
+		// If the direct lookup failed and absolute mapping hasn't been tried yet, map an absolute
+		// number onto TMDB's seasons: the file's own absolute number when it has one (a TVDB-style
+		// "S02E08 - 020" is TMDB's S01E20 when TMDB keeps the show in one season), otherwise a
+		// season-1 episode number, which absolute-numbered releases use.
+		fallbackAbs := absoluteEpisode
+		if fallbackAbs <= 0 && targetSeason == 1 {
+			fallbackAbs = targetEpisode
+		}
+		if epErr != nil && !mapped && fallbackAbs > 0 {
+			if ms, me, ok := mapAbsoluteToTMDBSeason(show.seasons, fallbackAbs); ok && (ms != targetSeason || me != targetEpisode) {
 				targetSeason, targetEpisode = ms, me
 				mapped = true
 				epEndpoint = fmt.Sprintf("/tv/%d/season/%d/episode/%d", show.id, targetSeason, targetEpisode)

@@ -75,3 +75,29 @@ func TestPreferRemoteEpisodeTitle(t *testing.T) {
 		t.Error("titles starting with S must not be treated as generic")
 	}
 }
+
+func TestParseMediaPath_LaterSeasonAbsoluteNumber(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "media")
+	for _, kind := range []string{"anime", "shows"} {
+		got := ParseMediaPath(root, filepath.Join(root, "Boss", "Season 02", "A Wild Last Boss Appeared! - S02E08 - 020 - Some Title.mkv"), kind)
+		if got.SeasonNumber == nil || *got.SeasonNumber != 2 || got.EpisodeNumber == nil || *got.EpisodeNumber != 8 {
+			t.Errorf("%s: season/episode = %v/%v, want 2/8", kind, got.SeasonNumber, got.EpisodeNumber)
+		}
+		if got.AbsoluteEpisodeNumber == nil || *got.AbsoluteEpisodeNumber != 20 {
+			t.Errorf("%s: absolute = %v, want 20", kind, got.AbsoluteEpisodeNumber)
+		}
+		if got.Title != "Some Title" {
+			t.Errorf("%s: title = %q, want %q", kind, got.Title, "Some Title")
+		}
+	}
+}
+
+func TestAbsoluteAfterSeasonEpisode(t *testing.T) {
+	cases := map[string]int{" - 020 - Title": 20, " - 020": 20, " - 113v2 - Title": 113, " - 100 Days Later": 0, " - 2024 - Title": 0, " Title": 0}
+	for tail, want := range cases {
+		got := absoluteAfterSeasonEpisode(tail)
+		if (want == 0) != (got == nil) || (got != nil && *got != want) {
+			t.Errorf("absoluteAfterSeasonEpisode(%q) = %v, want %d", tail, got, want)
+		}
+	}
+}

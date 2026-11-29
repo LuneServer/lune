@@ -18,7 +18,11 @@ var (
 		".flac": true, ".mp3": true, ".m4a": true, ".opus": true, ".ogg": true, ".wav": true,
 	}
 
-	reSeasonEpisode       = regexp.MustCompile(`(?i)\bS(\d{1,2})E(\d{1,4})(?:v\d+)?\b`)
+	reSeasonEpisode = regexp.MustCompile(`(?i)\bS(\d{1,2})E(\d{1,4})(?:v\d+)?\b`)
+	// reAbsoluteAfterSxxEyy matches the absolute number Sonarr's anime naming puts right after
+	// SxxEyy: "Show - S02E08 - 020 - Title" or "Show - S02E08 - 020". It must stand alone
+	// between dashes, so a title such as "S01E01 - 100 Days Later" is not read as one.
+	reAbsoluteAfterSxxEyy = regexp.MustCompile(`^\s*[-–—]\s*(\d{2,4})(?:v\d+)?\s*(?:[-–—]|$)`)
 	reAltSeasonEp         = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{1,4})(?:v\d+)?\b`)
 	reDelimitedYear       = regexp.MustCompile(`[\(\[]((?:19|20)\d{2})[\)\]]`)
 	reYear                = regexp.MustCompile(`(?:\(|\[|\b)((?:19|20)\d{2})(?:\)|\]|\b)`)
@@ -152,6 +156,7 @@ func parseEpisode(rootPath, fullPath, base string) ParsedFile {
 			rawPrefix = stripYearFromTitle(rawPrefix)
 		}
 		prefix := cleanTitle(rawPrefix)
+		out.AbsoluteEpisodeNumber = absoluteAfterSeasonEpisode(stripAnimeMeta(base[m[1]:]))
 		suffix := cleanEpisodeTitle(base[m[1]:], out.EpisodeNumber)
 		if prefix != "" {
 			out.SeriesTitle = prefix
@@ -220,6 +225,7 @@ func parseAnime(rootPath, fullPath, base string) ParsedFile {
 			out.EpisodeNumber = &e
 		}
 		prefix := stripYearFromTitle(cleanWork[:m[0]])
+		out.AbsoluteEpisodeNumber = absoluteAfterSeasonEpisode(cleanWork[m[1]:])
 		suffix := cleanEpisodeTitle(cleanWork[m[1]:], out.EpisodeNumber)
 		out.SeriesTitle = cleanAnimeSeriesTitle(prefix)
 		if suffix != "" {
@@ -700,6 +706,20 @@ var releaseTailTokens = map[string]bool{
 // treated as an episode number when it is zero-padded, prefixed with #/E/Ep/Episode, or equal
 // to one of epNums, so titles such as "1000 Years Later" survive. It returns "" when nothing
 // but release metadata remains.
+// absoluteAfterSeasonEpisode returns the absolute episode number that follows SxxEyy in tail
+// (the filename after the SxxEyy token), or nil. Year-like numbers are not taken.
+func absoluteAfterSeasonEpisode(tail string) *int {
+	m := reAbsoluteAfterSxxEyy.FindStringSubmatch(tail)
+	if m == nil {
+		return nil
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n <= 0 || (n >= 1900 && n <= 2099) {
+		return nil
+	}
+	return &n
+}
+
 func cleanEpisodeTitle(raw string, epNums ...*int) string {
 	s := cleanTitle(reQualityTail.ReplaceAllString(stripAnimeMeta(raw), ""))
 	if s == "" {
