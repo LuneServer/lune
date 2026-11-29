@@ -1011,6 +1011,15 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 	}
 
 	parsed := ParseMediaPath(lib.RootPath, item.FilePath, lib.Kind)
+	// Episode numbers come from the filename, as in a scan, rather than the stored ones: those
+	// may be TMDB's remapped numbers, or from an older parser that missed some (such as the
+	// absolute number in "S02E01 - 013 - Title"), which TMDB matching needs. Matching below
+	// remaps them to TMDB's again.
+	if item.Kind == "episode" && parsed.Kind == "episode" && parsed.SeasonNumber != nil && parsed.EpisodeNumber != nil {
+		item.SeasonNumber = parsed.SeasonNumber
+		item.EpisodeNumber = parsed.EpisodeNumber
+		item.AbsoluteEpisodeNumber = parsed.AbsoluteEpisodeNumber
+	}
 	if parsed.PosterPath != "" {
 		item.PosterPath = parsed.PosterPath
 	}
