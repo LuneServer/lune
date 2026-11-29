@@ -66,6 +66,9 @@ type MediaItem struct {
 	EpisodeTMDBID         string
 	EpisodeIMDBID         string
 	MetadataVersion       int
+	// SidecarSig fingerprints the item's sidecar files (see library.sidecarSignature);
+	// empty until a scan or refresh records it.
+	SidecarSig string
 	// LockedFields lists metadata fields an admin edited and locked (see library.LockableFields).
 	// Upserts never write it; only UpdateMediaItemMetadata does.
 	LockedFields []string
@@ -82,6 +85,7 @@ type MediaFileFingerprint struct {
 	MetadataVersion int
 	TMDBID          string
 	HasLockedFields bool
+	SidecarSig      string
 }
 
 type MediaListFilter struct {
@@ -196,7 +200,7 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) error {
 
 func (s *Store) ListLibraryFingerprints(ctx context.Context, libraryID string) (map[string]MediaFileFingerprint, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT id, file_path, file_size, file_mtime, metadata_version, tmdb_id, locked_fields != '[]'
+		SELECT id, file_path, file_size, file_mtime, metadata_version, tmdb_id, locked_fields != '[]', sidecar_sig
 		FROM media_items
 		WHERE library_id = ?
 	`, libraryID)
@@ -208,7 +212,7 @@ func (s *Store) ListLibraryFingerprints(ctx context.Context, libraryID string) (
 	out := make(map[string]MediaFileFingerprint)
 	for rows.Next() {
 		var fp MediaFileFingerprint
-		if err := rows.Scan(&fp.ID, &fp.FilePath, &fp.FileSize, &fp.FileMtime, &fp.MetadataVersion, &fp.TMDBID, &fp.HasLockedFields); err != nil {
+		if err := rows.Scan(&fp.ID, &fp.FilePath, &fp.FileSize, &fp.FileMtime, &fp.MetadataVersion, &fp.TMDBID, &fp.HasLockedFields, &fp.SidecarSig); err != nil {
 			return nil, err
 		}
 		out[fp.FilePath] = fp
@@ -252,13 +256,13 @@ const upsertMediaItemSQL = `
 		poster_path, backdrop_path,
 		overview, tagline, rating, genres_json,
 		content_rating, release_date, directors_json, writers_json, studios_json, cast_json,
-		tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, probed_at
+		tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, sidecar_sig, probed_at
 	) VALUES (
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-		?, ?, ?, ?, ?, ?
+		?, ?, ?, ?, ?, ?, ?
 	)
 	ON CONFLICT(file_path) DO UPDATE SET
 		library_id              = excluded.library_id,
@@ -304,6 +308,7 @@ const upsertMediaItemSQL = `
 		episode_tmdb_id         = excluded.episode_tmdb_id,
 		episode_imdb_id         = excluded.episode_imdb_id,
 		metadata_version        = excluded.metadata_version,
+		sidecar_sig             = CASE WHEN excluded.sidecar_sig = '' THEN media_items.sidecar_sig ELSE excluded.sidecar_sig END,
 		probed_at               = excluded.probed_at,
 		updated_at              = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 `
@@ -343,7 +348,7 @@ func mediaItemUpsertArgs(item MediaItem) []any {
 		item.PosterPath, item.BackdropPath,
 		item.Overview, item.Tagline, item.Rating, genresJSON,
 		item.ContentRating, item.ReleaseDate, directorsJSON, writersJSON, studiosJSON, castJSON,
-		item.TMDBID, item.IMDBID, item.EpisodeTMDBID, item.EpisodeIMDBID, item.MetadataVersion, probedAt,
+		item.TMDBID, item.IMDBID, item.EpisodeTMDBID, item.EpisodeIMDBID, item.MetadataVersion, item.SidecarSig, probedAt,
 	}
 }
 
@@ -357,6 +362,30 @@ func defaultJSONArray(raw string) string {
 func (s *Store) UpsertMediaItem(ctx context.Context, item MediaItem) error {
 	_, err := s.db.ExecContext(ctx, upsertMediaItemSQL, mediaItemUpsertArgs(item)...)
 	return err
+}
+
+// SetSidecarSignatures records sidecar signatures (item ID -> signature) without touching
+// any other column or updated_at, in one transaction.
+func (s *Store) SetSidecarSignatures(ctx context.Context, sigs map[string]string) error {
+	if len(sigs) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, `UPDATE media_items SET sidecar_sig = ? WHERE id = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for id, sig := range sigs {
+		if _, err := stmt.ExecContext(ctx, sig, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // UpsertMediaItemsBatch persists a slice of media items in a single prepared transaction,
@@ -491,7 +520,7 @@ const mediaItemColumns = `id, library_id, kind, title, original_title, sort_titl
 		       poster_path, backdrop_path,
 		       overview, tagline, rating, genres_json,
 		       content_rating, release_date, directors_json, writers_json, studios_json, cast_json,
-		       tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, locked_fields,
+		       tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, locked_fields, sidecar_sig,
 		       probed_at, created_at, updated_at`
 
 const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title, m.sort_title, m.year,
@@ -502,7 +531,7 @@ const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title
 		       m.poster_path, m.backdrop_path,
 		       m.overview, m.tagline, m.rating, m.genres_json,
 		       m.content_rating, m.release_date, m.directors_json, m.writers_json, m.studios_json, m.cast_json,
-		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.metadata_version, m.locked_fields,
+		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.metadata_version, m.locked_fields, m.sidecar_sig,
 		       m.probed_at, m.created_at, m.updated_at`
 
 func (s *Store) GetMediaItem(ctx context.Context, id string) (MediaItem, error) {
@@ -1180,7 +1209,7 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 		&m.PosterPath, &m.BackdropPath,
 		&m.Overview, &m.Tagline, &m.Rating, &m.GenresJSON,
 		&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
-		&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON,
+		&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON, &m.SidecarSig,
 		&probedStr, &createdStr, &updatedStr,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

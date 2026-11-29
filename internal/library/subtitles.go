@@ -18,6 +18,25 @@ type SubtitleTrack struct {
 	Path     string `json:"path"`
 }
 
+// isSubtitleExt reports whether name has a sidecar subtitle extension.
+func isSubtitleExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".srt", ".vtt", ".ass", ".ssa":
+		return true
+	}
+	return false
+}
+
+// isSubtitleSidecarFor reports whether the file name is a subtitle sidecar of the media
+// file whose lower-cased stem is stemLower (Movie.srt, Movie.en.srt, Movie_forced.ass).
+func isSubtitleSidecarFor(stemLower, name string) bool {
+	if !isSubtitleExt(name) {
+		return false
+	}
+	baseLower := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
+	return baseLower == stemLower || strings.HasPrefix(baseLower, stemLower+".") || strings.HasPrefix(baseLower, stemLower+"_")
+}
+
 // DiscoverSubtitles finds sidecar .srt, .vtt, .ass, and .ssa files in the same directory matching mediaPath's stem.
 func DiscoverSubtitles(mediaPath string) []SubtitleTrack {
 	dir := filepath.Dir(mediaPath)
@@ -35,15 +54,11 @@ func DiscoverSubtitles(mediaPath string) []SubtitleTrack {
 			continue
 		}
 		name := entry.Name()
+		if !isSubtitleSidecarFor(stemLower, name) {
+			continue
+		}
 		ext := strings.ToLower(filepath.Ext(name))
-		if ext != ".srt" && ext != ".vtt" && ext != ".ass" && ext != ".ssa" {
-			continue
-		}
 		base := strings.TrimSuffix(name, filepath.Ext(name))
-		baseLower := strings.ToLower(base)
-		if baseLower != stemLower && !strings.HasPrefix(baseLower, stemLower+".") && !strings.HasPrefix(baseLower, stemLower+"_") {
-			continue
-		}
 
 		suffix := strings.TrimPrefix(base[len(stem):], ".")
 		suffix = strings.TrimPrefix(suffix, "_")
