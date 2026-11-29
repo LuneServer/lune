@@ -363,6 +363,9 @@ export interface MediaItemDetail extends MediaItemSummary {
   cast: CreditPerson[];
   tmdb_id?: string;
   imdb_id?: string;
+  sort_title?: string;
+  /** Metadata fields an admin edited and locked; scans and refreshes keep their values. */
+  locked_fields?: ItemLockableField[];
   file_path?: string;
   file_size: number;
   bitrate: number;
@@ -635,12 +638,15 @@ export interface SeriesDetail {
   overview?: string;
   tagline?: string;
   year?: number;
+  rating?: number;
   content_rating?: string;
   genres: string[];
   studios: string[];
   cast: CreditPerson[];
   tmdb_id?: string;
   imdb_id?: string;
+  /** Series fields an admin edited and locked; their values replace the episode-derived ones. */
+  locked_fields?: SeriesLockableField[];
   dual_audio?: boolean;
   poster_url?: string;
   backdrop_url?: string;
@@ -651,6 +657,136 @@ export interface SeriesDetail {
   is_favorite?: boolean;
   next_up?: MediaItemSummary;
   seasons: SeriesSeason[];
+}
+
+/** Item metadata fields `PATCH /api/v1/items/{id}/metadata` can edit and lock. */
+export const ITEM_LOCKABLE_FIELDS = [
+  'title',
+  'sort_title',
+  'original_title',
+  'year',
+  'overview',
+  'tagline',
+  'rating',
+  'content_rating',
+  'release_date',
+  'genres',
+  'studios',
+  'directors',
+  'writers',
+  'cast',
+] as const;
+/** Image locks: set and cleared only through the images endpoints (Edit Images). */
+export type ImageLockField = 'poster' | 'backdrop';
+/** Fields the metadata editor edits (everything lockable except the image locks). */
+export type ItemEditableField = (typeof ITEM_LOCKABLE_FIELDS)[number];
+export type ItemLockableField = ItemEditableField | ImageLockField;
+
+/** Series fields `PATCH /api/v1/series/metadata` can edit and lock. */
+export const SERIES_LOCKABLE_FIELDS = [
+  'title',
+  'original_title',
+  'year',
+  'overview',
+  'tagline',
+  'rating',
+  'content_rating',
+  'genres',
+  'studios',
+  'cast',
+] as const;
+export type SeriesEditableField = (typeof SERIES_LOCKABLE_FIELDS)[number];
+export type SeriesLockableField = SeriesEditableField | ImageLockField;
+
+/** Appends a cache-busting `v` parameter (artwork URLs may already carry `?v=`). */
+export function withCacheBust(url: string, bust: number | string | undefined): string {
+  if (!url || !bust) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}b=${bust}`;
+}
+
+/** True for the locks only Edit Images sets. */
+export function isImageLock(field: string): field is ImageLockField {
+  return field === 'poster' || field === 'backdrop';
+}
+
+/** One cast member in a metadata edit; headshots are kept for unchanged names. */
+export interface CastEdit {
+  name: string;
+  role?: string;
+}
+
+/** A poster or backdrop TMDB offers for a title. */
+export interface ImageCandidate {
+  kind: ImageLockField;
+  file_path: string;
+  width: number;
+  height: number;
+  /** Language of any text in the image; empty for textless art. */
+  language?: string;
+  vote_average: number;
+  vote_count: number;
+  preview_url: string;
+}
+
+export interface ImageOptions {
+  configured: boolean;
+  media_type: 'movie' | 'tv';
+  tmdb_id?: string;
+  candidates: ImageCandidate[];
+}
+
+export interface SeriesImagesResult {
+  library_id: string;
+  title: string;
+  poster_url?: string;
+  backdrop_url?: string;
+  locked_fields: SeriesLockableField[];
+}
+
+/**
+ * An item metadata edit. Omitted fields are untouched; `year: 0` clears the year and an empty
+ * `release_date` clears it. Edited fields are locked unless `locked_fields` is sent, which then
+ * replaces the lock list exactly (`[]` unlocks everything).
+ */
+export interface ItemMetadataEdit {
+  title?: string;
+  sort_title?: string;
+  original_title?: string;
+  year?: number;
+  overview?: string;
+  tagline?: string;
+  rating?: number;
+  content_rating?: string;
+  release_date?: string;
+  genres?: string[];
+  studios?: string[];
+  directors?: string[];
+  writers?: string[];
+  cast?: CastEdit[];
+  /** Replaces the lock list (image locks are kept as they are). */
+  locked_fields?: ItemLockableField[];
+}
+
+/**
+ * A series metadata edit, addressed by the series' current `library_id` + `title`. `new_title`
+ * renames it (409 when another series uses that title or one too close to it). Unlocking the
+ * title renames the series back to its pre-lock title.
+ */
+export interface SeriesMetadataEdit {
+  library_id: string;
+  title: string;
+  new_title?: string;
+  original_title?: string;
+  year?: number;
+  overview?: string;
+  tagline?: string;
+  rating?: number;
+  content_rating?: string;
+  genres?: string[];
+  studios?: string[];
+  cast?: CastEdit[];
+  /** Replaces the lock list (image locks are kept as they are). */
+  locked_fields?: SeriesLockableField[];
 }
 
 export interface SimilarMediaResponse {
@@ -968,6 +1104,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
+  updateItemMetadata: (id: string, body: ItemMetadataEdit) =>
+    request<MediaItemDetail>(`/api/v1/items/${id}/metadata`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  listItemImages: (id: string) => request<ImageOptions>(`/api/v1/items/${id}/images`),
+  chooseItemImage: (id: string, kind: ImageLockField, tmdbPath: string) =>
+    request<MediaItemDetail>(`/api/v1/items/${id}/images/${kind}`, {
+      method: 'PUT',
+      body: JSON.stringify({ tmdb_path: tmdbPath }),
+    }),
+  uploadItemImage: (id: string, kind: ImageLockField, file: File) =>
+    request<MediaItemDetail>(`/api/v1/items/${id}/images/${kind}/upload`, {
+      method: 'PUT',
+      body: file,
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
+  resetItemImage: (id: string, kind: ImageLockField) =>
+    request<MediaItemDetail>(`/api/v1/items/${id}/images/${kind}`, { method: 'DELETE' }),
   getNextEpisode: (id: string) => request<{ next_item?: MediaItemSummary }>(`/api/v1/items/${id}/next`),
   listWatchlist: (limit = 100, signal?: AbortSignal) =>
     request<{ items: MediaItemSummary[]; total: number }>(
@@ -1051,6 +1206,32 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  updateSeriesMetadata: (body: SeriesMetadataEdit) =>
+    request<{ library_id: string; title: string; locked_fields: SeriesLockableField[] }>(
+      '/api/v1/series/metadata',
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+
+  listSeriesImages: (libraryId: string, title: string) =>
+    request<ImageOptions>(
+      `/api/v1/series/images?${new URLSearchParams({ library_id: libraryId, title }).toString()}`,
+    ),
+  chooseSeriesImage: (libraryId: string, title: string, kind: ImageLockField, tmdbPath: string) =>
+    request<SeriesImagesResult>(`/api/v1/series/images/${kind}`, {
+      method: 'PUT',
+      body: JSON.stringify({ library_id: libraryId, title, tmdb_path: tmdbPath }),
+    }),
+  uploadSeriesImage: (libraryId: string, title: string, kind: ImageLockField, file: File) =>
+    request<SeriesImagesResult>(
+      `/api/v1/series/images/${kind}/upload?${new URLSearchParams({ library_id: libraryId, title }).toString()}`,
+      { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } },
+    ),
+  resetSeriesImage: (libraryId: string, title: string, kind: ImageLockField) =>
+    request<SeriesImagesResult>(
+      `/api/v1/series/images/${kind}?${new URLSearchParams({ library_id: libraryId, title }).toString()}`,
+      { method: 'DELETE' },
+    ),
 
   negotiatePlayback: (id: string, opts?: PlaybackOptions) => {
     const caps = detectBrowserCapabilities();
