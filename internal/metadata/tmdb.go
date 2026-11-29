@@ -412,6 +412,20 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 		}
 	}
 
+	// A later season can exist on TMDB and still be another part of the show: Bleach's TVDB
+	// season 2 (overall episodes 21-41) is not TMDB's season 2, Thousand-Year Blood War (367 on).
+	// When the file's absolute number is far from where TMDB's season and episode sit overall,
+	// the absolute number decides. A small gap (absoluteMismatchTolerance) keeps the season
+	// match, for TMDB seasons that count a recap or OVA TVDB does not.
+	if !mapped && targetSeason > 1 && targetEpisode > 0 && absoluteEpisode > 0 {
+		if overall, ok := tmdbOverallEpisode(show.seasons, targetSeason, targetEpisode); ok && absDiff(overall, absoluteEpisode) > absoluteMismatchTolerance {
+			if ms, me, ok := mapAbsoluteToTMDBSeason(show.seasons, absoluteEpisode); ok {
+				targetSeason, targetEpisode = ms, me
+				mapped = true
+			}
+		}
+	}
+
 	// Fetch specific episode details when season & episode numbers are known.
 	if targetSeason >= 0 && targetEpisode > 0 {
 		var epDetail struct {
@@ -724,6 +738,34 @@ func tokenDiceSimilarity(a, b map[string]struct{}) float64 {
 		}
 	}
 	return (2.0 * float64(overlap)) / float64(len(a)+len(b))
+}
+
+// absoluteMismatchTolerance is how far a file's absolute episode number may be from the
+// overall position of its TMDB season and episode before the absolute number is used instead.
+const absoluteMismatchTolerance = 2
+
+// tmdbOverallEpisode returns where TMDB's season/episode sits in the show's overall episode
+// order (specials excluded), or false when TMDB has no such season.
+func tmdbOverallEpisode(seasons []tmdbSeasonMeta, season, episode int) (int, bool) {
+	before, found := 0, false
+	for _, s := range seasons {
+		if s.SeasonNumber <= 0 {
+			continue
+		}
+		if s.SeasonNumber < season {
+			before += s.EpisodeCount
+		} else if s.SeasonNumber == season {
+			found = true
+		}
+	}
+	return before + episode, found
+}
+
+func absDiff(a, b int) int {
+	if a > b {
+		return a - b
+	}
+	return b - a
 }
 
 func mapAbsoluteToTMDBSeason(seasons []tmdbSeasonMeta, absoluteEp int) (int, int, bool) {
