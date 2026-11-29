@@ -79,6 +79,8 @@ type Service struct {
 	warnedNoFFP bool
 	// onMediaChanged runs after a scan that indexed new or modified media files.
 	onMediaChanged func(itemIDs []string)
+	// artworkDir is <DataDir>/artwork; uploaded images go to its custom/ folder.
+	artworkDir string
 }
 
 // NewService creates a library & scanning service.
@@ -357,6 +359,7 @@ type discoveredFile struct {
 	fileChanged    bool // new, or size/mtime differ from the indexed fingerprint
 	id             string
 	existingTMDBID string
+	hasLocks       bool // the indexed item has admin-locked metadata fields
 }
 
 func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) error {
@@ -426,7 +429,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 				return nil
 			}
 			toProcess = append(toProcess, discoveredFile{
-				path: path, size: info.Size(), mtime: mtime, isNew: false, id: fp.ID, existingTMDBID: fp.TMDBID,
+				path: path, size: info.Size(), mtime: mtime, isNew: false, id: fp.ID, existingTMDBID: fp.TMDBID, hasLocks: fp.HasLockedFields,
 				fileChanged: fp.FileSize != info.Size() || fp.FileMtime != mtime,
 			})
 			return nil
@@ -739,6 +742,19 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 		item.TMDBID = job.existingTMDBID
 	}
 
+	// Admin-locked fields keep their stored values. Applying them before enrichment also lets a
+	// locked title or year drive the TMDB search; applying them again afterwards undoes anything
+	// the enricher filled in or replaced.
+	var locked *store.MediaItem
+	if job.hasLocks {
+		if existing, err := s.store.GetMediaItem(ctx, job.id); err == nil && len(existing.LockedFields) > 0 {
+			locked = &existing
+			applyLockedFields(&item, existing)
+		} else if err != nil {
+			s.logger.Warn("failed to load locked metadata fields", "path", job.path, "error", err)
+		}
+	}
+
 	// 2. Optional remote enricher (TMDB) when configured.
 	if item.Kind != "movie" && item.Kind != "episode" {
 		item.MetadataVersion = CurrentMetadataVersion
@@ -854,6 +870,9 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 		}
 	}
 
+	if locked != nil {
+		applyLockedFields(&item, *locked)
+	}
 	return item, true
 }
 
@@ -912,6 +931,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 	if err != nil {
 		return store.MediaItem{}, err
 	}
+	stored := item // admin-locked fields are restored from this before saving
 	lib, err := s.GetLibrary(ctx, item.LibraryID)
 	if err != nil {
 		return store.MediaItem{}, err
@@ -1087,6 +1107,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 		}
 	}
 
+	applyLockedFields(&item, stored)
 	if err := s.store.UpsertMediaItem(ctx, item); err != nil {
 		return store.MediaItem{}, err
 	}

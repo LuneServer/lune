@@ -8,6 +8,8 @@ import (
 const (
 	DefaultMaxBodyBytes int64 = 1 << 20 // 1 MiB
 	AvatarMaxBodyBytes  int64 = 4 << 20 // 4 MiB (avatar handler enforces 2 MiB image cap)
+	// ImageUploadMaxBodyBytes covers poster/backdrop uploads (handlers enforce a 10 MiB cap).
+	ImageUploadMaxBodyBytes int64 = 11 << 20
 )
 
 // BodyLimitMiddleware caps incoming request bodies at the HTTP layer to prevent
@@ -18,6 +20,8 @@ func BodyLimitMiddleware(next http.Handler) http.Handler {
 			limit := DefaultMaxBodyBytes
 			if strings.HasSuffix(r.URL.Path, "/avatar") {
 				limit = AvatarMaxBodyBytes
+			} else if strings.HasSuffix(r.URL.Path, "/upload") && strings.Contains(r.URL.Path, "/images/") {
+				limit = ImageUploadMaxBodyBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
