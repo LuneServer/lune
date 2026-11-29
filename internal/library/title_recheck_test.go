@@ -290,3 +290,47 @@ func TestOldPendingEpisodeClearsOnRecheck(t *testing.T) {
 		t.Fatal("no re-checks once cleared")
 	}
 }
+
+func TestNumericEpisodeNames(t *testing.T) {
+	four, twenty := 4, 20
+	cases := []struct {
+		title string
+		nums  []*int
+		want  bool
+	}{
+		{"222", []*int{&four}, false},             // Squid Game S03E04
+		{"1984", []*int{&four}, false},            // a year-like name
+		{"4", []*int{&four}, true},                // the episode's own number
+		{"004", []*int{&four}, true},              // padded
+		{"20", []*int{&four, nil, &twenty}, true}, // TMDB-mapped number
+		{"222", nil, true},                        // no numbers known: old rule
+		{"Episode 4", []*int{&four}, true},
+		{"TBA", []*int{&four}, true},
+		{"Humans Are...", []*int{&four}, false},
+	}
+	for _, tc := range cases {
+		if got := isPlaceholderTitle(tc.title, tc.nums...); got != tc.want {
+			t.Errorf("isPlaceholderTitle(%q) = %v, want %v", tc.title, got, tc.want)
+		}
+	}
+	if !preferRemoteEpisodeTitle("Fansub Title", "222", false, &four) {
+		t.Error(`TMDB's "222" must replace a filename title`)
+	}
+	if preferRemoteEpisodeTitle("Fansub Title", "4", false, &four) {
+		t.Error(`TMDB's "4" for episode 4 is a placeholder`)
+	}
+}
+
+func TestNumericTMDBNameIsATitle(t *testing.T) {
+	for _, aired := range []string{"2025-06-27", time.Now().UTC().AddDate(0, 0, -2).Format("2006-01-02")} {
+		root := t.TempDir()
+		writeFileAt(t, filepath.Join(root, "Squid Game", "Season 03", "Squid Game - S03E04 - TBA.mkv"), "video", time.Now().Add(-time.Hour))
+		h := newSidecarScanHarness(t, "shows", root)
+		h.svc.SetEnricher(&namingEnricher{name: "222", aired: aired})
+		h.scan()
+		it := h.items()[0]
+		if it.Title != "222" || it.TitlePendingSince != nil {
+			t.Errorf("aired %s: title = %q pending = %v, want \"222\" and not pending", aired, it.Title, it.TitlePendingSince)
+		}
+	}
+}
