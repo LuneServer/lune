@@ -126,7 +126,7 @@ func TestResolveChaptersWinAndIntroDBFillsGaps(t *testing.T) {
 		Recap: &IntroDBSegment{StartMS: 0, EndMS: 900},              // too short: dropped
 		Outro: &IntroDBSegment{StartMS: 2700000, EndMS: 99_000_000}, // past the file: dropped
 	}}
-	r := NewResolver(newMemCache(), f, nil)
+	r := NewResolver(newMemCache(), nil, IntroDBProvider(f))
 	chapters := []metadata.ChapterInfo{{Kind: "intro", StartMS: 5000, EndMS: 65000}}
 	segs := r.Resolve(context.Background(), episode(), chapters)
 	if len(segs) != 1 || segs[0].Source != SourceChapter || segs[0].StartMS != 5000 {
@@ -137,7 +137,7 @@ func TestResolveChaptersWinAndIntroDBFillsGaps(t *testing.T) {
 		Intro: &IntroDBSegment{StartMS: 1000, EndMS: 50000},
 		Outro: &IntroDBSegment{StartMS: 2700000, EndMS: 2822000}, // within 5s slack: clamped
 	}}
-	r2 := NewResolver(newMemCache(), f2, nil)
+	r2 := NewResolver(newMemCache(), nil, IntroDBProvider(f2))
 	segs = r2.Resolve(context.Background(), episode(), nil)
 	if len(segs) != 2 {
 		t.Fatalf("segments = %+v", segs)
@@ -152,7 +152,7 @@ func TestResolveChaptersWinAndIntroDBFillsGaps(t *testing.T) {
 
 func TestResolveCachesAndDisables(t *testing.T) {
 	f := &fakeFetcher{resp: IntroDBResponse{Intro: &IntroDBSegment{StartMS: 1000, EndMS: 50000}}}
-	r := NewResolver(newMemCache(), f, nil)
+	r := NewResolver(newMemCache(), nil, IntroDBProvider(f))
 	for range 3 {
 		if segs := r.Resolve(context.Background(), episode(), nil); len(segs) != 1 {
 			t.Fatalf("segments = %+v", segs)
@@ -169,7 +169,7 @@ func TestResolveCachesAndDisables(t *testing.T) {
 
 func TestResolveSlowLookupDoesNotBlockAndIsCachedLater(t *testing.T) {
 	f := &fakeFetcher{delay: 200 * time.Millisecond, resp: IntroDBResponse{Intro: &IntroDBSegment{StartMS: 1000, EndMS: 50000}}}
-	r := NewResolver(newMemCache(), f, nil)
+	r := NewResolver(newMemCache(), nil, IntroDBProvider(f))
 	r.waitBudget = 20 * time.Millisecond
 	start := time.Now()
 	if segs := r.Resolve(context.Background(), episode(), nil); len(segs) != 0 {
@@ -190,7 +190,7 @@ func TestResolveSlowLookupDoesNotBlockAndIsCachedLater(t *testing.T) {
 
 func TestResolveBacksOffAfterError(t *testing.T) {
 	f := &fakeFetcher{err: errors.New("boom")}
-	r := NewResolver(newMemCache(), f, nil)
+	r := NewResolver(newMemCache(), nil, IntroDBProvider(f))
 	for range 3 {
 		r.Resolve(context.Background(), episode(), nil)
 	}
@@ -202,7 +202,7 @@ func TestResolveBacksOffAfterError(t *testing.T) {
 func TestResolveServesStaleWhileRefreshing(t *testing.T) {
 	cache := newMemCache()
 	f := &fakeFetcher{resp: IntroDBResponse{Intro: &IntroDBSegment{StartMS: 1000, EndMS: 50000}}}
-	r := NewResolver(cache, f, nil)
+	r := NewResolver(cache, nil, IntroDBProvider(f))
 	r.Resolve(context.Background(), episode(), nil)
 	r.now = func() time.Time { return time.Now().Add(hitTTL + time.Hour) }
 	f.resp = IntroDBResponse{Intro: &IntroDBSegment{StartMS: 2000, EndMS: 52000}}
