@@ -360,6 +360,9 @@ type discoveredFile struct {
 	id             string
 	existingTMDBID string
 	hasLocks       bool // the indexed item has admin-locked metadata fields
+	// sidecarSig is the signature of the file's sidecars now; storedSidecarSig the indexed one.
+	sidecarSig       string
+	storedSidecarSig string
 }
 
 func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) error {
@@ -394,6 +397,10 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 
 	seen := make(map[string]bool, len(existing))
 	var toProcess []discoveredFile
+	// unchanged holds indexed files whose media file is unchanged; whether their sidecars
+	// changed is only known once the walk has seen every folder.
+	var unchanged []discoveredFile
+	sidecars := newSidecarIndex()
 
 	walkErr := filepath.WalkDir(lib.RootPath, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -411,6 +418,9 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 			return nil
 		}
 		if !IsSupportedMedia(path, lib.Kind) {
+			if err := sidecars.add(path, d); err != nil {
+				s.logger.Debug("failed to stat sidecar", "path", path, "error", err)
+			}
 			return nil
 		}
 
@@ -424,14 +434,15 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 		mtime := info.ModTime().UnixNano()
 		if fp, ok := existing[path]; ok {
 			needsBackfill := s.enricher != nil && fp.MetadataVersion < CurrentMetadataVersion && isEnrichableLibraryKind(lib.Kind)
-			if !force && fp.FileSize == info.Size() && fp.FileMtime == mtime && !needsBackfill {
-				s.incScan(lib.ID, func(st *ScanStatus) { st.Skipped++; st.Scanned++ })
+			job := discoveredFile{
+				path: path, size: info.Size(), mtime: mtime, isNew: false, id: fp.ID, existingTMDBID: fp.TMDBID, hasLocks: fp.HasLockedFields,
+				fileChanged: fp.FileSize != info.Size() || fp.FileMtime != mtime, storedSidecarSig: fp.SidecarSig,
+			}
+			if !force && !job.fileChanged && !needsBackfill {
+				unchanged = append(unchanged, job)
 				return nil
 			}
-			toProcess = append(toProcess, discoveredFile{
-				path: path, size: info.Size(), mtime: mtime, isNew: false, id: fp.ID, existingTMDBID: fp.TMDBID, hasLocks: fp.HasLockedFields,
-				fileChanged: fp.FileSize != info.Size() || fp.FileMtime != mtime,
-			})
+			toProcess = append(toProcess, job)
 			return nil
 		}
 
@@ -445,10 +456,38 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 		return walkErr
 	}
 
+	// Unchanged media files are re-processed only when their sidecars changed. A missing
+	// stored signature (items indexed before signatures existed) is recorded as is, so an
+	// upgrade does not re-process the whole library.
+	for i := range toProcess {
+		toProcess[i].sidecarSig = sidecarSignature(lib.RootPath, toProcess[i].path, sidecars)
+	}
+	skipped := 0
+	recordSigs := map[string]string{}
+	for _, job := range unchanged {
+		job.sidecarSig = sidecarSignature(lib.RootPath, job.path, sidecars)
+		switch job.storedSidecarSig {
+		case job.sidecarSig:
+			skipped++
+		case "":
+			recordSigs[job.id] = job.sidecarSig
+			skipped++
+		default:
+			toProcess = append(toProcess, job)
+		}
+	}
+	if err := s.store.SetSidecarSignatures(ctx, recordSigs); err != nil {
+		s.logger.Warn("failed to record sidecar signatures", "library", lib.Name, "error", err)
+	}
+
 	// The walk is done: every candidate is now known, so progress (Scanned/Total) is computable.
-	// Unchanged files are already counted in Scanned; changed ones advance it as they finish.
+	// Skipped files count as scanned; the others advance it as they finish.
 	total := len(seen)
-	s.incScan(lib.ID, func(st *ScanStatus) { st.Total = total })
+	s.incScan(lib.ID, func(st *ScanStatus) {
+		st.Total = total
+		st.Skipped += skipped
+		st.Scanned += skipped
+	})
 
 	// Probe new or modified files with bounded concurrency and flush DB writes in batches
 	// so large scans (10k–100k files) minimize SQLite write lock hold times and fsyncs.
@@ -653,6 +692,7 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 		FilePath:              job.path,
 		FileSize:              job.size,
 		FileMtime:             job.mtime,
+		SidecarSig:            job.sidecarSig,
 		Container:             container,
 		DurationMS:            probeRes.DurationMS,
 		Bitrate:               probeRes.Bitrate,
@@ -942,6 +982,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 		item.FileSize = info.Size()
 		item.FileMtime = info.ModTime().UnixNano()
 	}
+	item.SidecarSig = sidecarSignature(lib.RootPath, item.FilePath, diskSidecars{})
 
 	if subs := DiscoverSubtitles(item.FilePath); len(subs) > 0 {
 		if b, err := json.Marshal(subs); err == nil {
