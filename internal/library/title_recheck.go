@@ -32,13 +32,13 @@ func titleRecheckDue(fp store.MediaFileFingerprint, now time.Time) bool {
 
 // markTitlePending sets item.TitlePendingSince once an enrichment attempt has settled the
 // item's title. An episode is pending while that title is still a placeholder ("TBA",
-// "S01E05", "Episode 5"), so one named by its .nfo or filename is never re-checked even when
+// "S01E05", "Episode 5", or its own number; a numeric name like "222" is a title), so one named by its .nfo or filename is never re-checked even when
 // TMDB has no name for it. It becomes pending only after a successful TMDB match; a failed
 // lookup keeps the previous state, so a TMDB outage does not end the re-checks and an
 // unmatched show never starts them. An admin-locked title is never pending, and nor is one
 // that aired over titleRecheckWindow ago (airedLongAgo). The store keeps the first pending time.
 func markTitlePending(item *store.MediaItem, lockedFields []string, enrichErr error, previous *time.Time, now time.Time) {
-	if item.Kind != "episode" || slices.Contains(lockedFields, FieldTitle) || !isGenericEpisodeTitle(item.Title) || airedLongAgo(item.ReleaseDate, now) {
+	if item.Kind != "episode" || slices.Contains(lockedFields, FieldTitle) || !isPlaceholderTitle(item.Title, item.EpisodeNumber, item.AbsoluteEpisodeNumber) || airedLongAgo(item.ReleaseDate, now) {
 		item.TitlePendingSince = nil
 		return
 	}

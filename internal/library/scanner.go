@@ -849,7 +849,8 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 			}
 			if err == nil {
 				item.MetadataVersion = CurrentMetadataVersion
-				if item.Kind == "episode" && preferRemoteEpisodeTitle(item.Title, remote.Title, titleFromNFO) {
+				if item.Kind == "episode" && preferRemoteEpisodeTitle(item.Title, remote.Title, titleFromNFO,
+					item.EpisodeNumber, item.AbsoluteEpisodeNumber, remote.MappedEpisode) {
 					item.Title = remote.Title
 				}
 				if item.OriginalTitle == "" && remote.OriginalTitle != "" {
@@ -1230,11 +1231,41 @@ func isGenericEpisodeTitle(title string) bool {
 	return t == "" || reGenericEpisodeTitle.MatchString(t) || isUnannouncedTitle(t)
 }
 
+var reBareNumberTitle = regexp.MustCompile(`^\d{1,4}$`)
+
+// isPlaceholderTitle is isGenericEpisodeTitle for the title of a known episode: a bare number is
+// a placeholder only when it is one of epNums, the episode's own numbers ("4" for episode 4).
+// Any other number is a real name, such as Squid Game S03E04 "222" or "1984". With no known
+// numbers every bare number is a placeholder, as in isGenericEpisodeTitle.
+func isPlaceholderTitle(title string, epNums ...*int) bool {
+	t := strings.TrimSpace(title)
+	if !reBareNumberTitle.MatchString(t) {
+		return isGenericEpisodeTitle(t)
+	}
+	n, err := strconv.Atoi(t)
+	if err != nil {
+		return true
+	}
+	known := false
+	for _, ep := range epNums {
+		if ep == nil {
+			continue
+		}
+		known = true
+		if *ep == n {
+			return true
+		}
+	}
+	return !known
+}
+
 // preferRemoteEpisodeTitle decides whether a matched TMDB episode name replaces the title an
 // episode got from its filename. TMDB wins over filename text, which is often release junk or
 // a fansub's own translation; an explicit .nfo <title> is kept. A placeholder TMDB name such as
-// "Episode 5" never replaces a real local title, and "TBA" never replaces any title.
-func preferRemoteEpisodeTitle(local, remote string, localFromNFO bool) bool {
+// "Episode 5" never replaces a real local title, and "TBA" never replaces any title. epNums are
+// the episode's numbers (file and TMDB-mapped), so a numeric TMDB name like "222" counts as a
+// name (isPlaceholderTitle).
+func preferRemoteEpisodeTitle(local, remote string, localFromNFO bool, epNums ...*int) bool {
 	remote = strings.TrimSpace(remote)
 	if remote == "" || isUnannouncedTitle(remote) {
 		return false
@@ -1242,7 +1273,7 @@ func preferRemoteEpisodeTitle(local, remote string, localFromNFO bool) bool {
 	if isGenericEpisodeTitle(local) {
 		return true
 	}
-	if localFromNFO || isGenericEpisodeTitle(remote) {
+	if localFromNFO || isPlaceholderTitle(remote, epNums...) {
 		return false
 	}
 	return true
