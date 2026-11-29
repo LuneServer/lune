@@ -15,6 +15,8 @@ import {
   Settings,
   RefreshCw,
   Search,
+  Pencil,
+  ImageIcon,
 } from 'lucide-react';
 import {
   api,
@@ -22,7 +24,14 @@ import {
   type MediaItemSummary,
   type MetadataSearchResult,
   type PlaybackProgress,
+  type ImageCandidate,
+  type ImageLockField,
   type SeriesDetail,
+  type SeriesEditableField,
+  type SeriesImagesResult,
+  type SeriesMetadataEdit,
+  isImageLock,
+  withCacheBust,
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
@@ -32,7 +41,79 @@ import { IdentifyModal } from './IdentifyModal';
 import { LuneMark } from './LuneMark';
 import { MediaCard } from './MediaCard';
 import { MediaShelf, SHELF_CARD_CLASS } from './MediaShelf';
+import { ImageEditorModal } from './ImageEditorModal';
+import {
+  MetadataEditorModal,
+  castFieldValue,
+  parseCastField,
+  parseListField,
+  type MetadataFieldDef,
+} from './MetadataEditorModal';
 import { SeriesCard } from './SeriesCard';
+
+const SERIES_EDITOR_FIELDS: MetadataFieldDef<SeriesEditableField>[] = [
+  {
+    key: 'title',
+    label: 'Series title',
+    kind: 'text',
+    unlockNote: 'Unlocking renames the series back to the title it had before. Releases spelled differently keep merging into it either way.',
+  },
+  { key: 'original_title', label: 'Original title', kind: 'text' },
+  { key: 'year', label: 'Year', kind: 'year' },
+  { key: 'content_rating', label: 'Content rating', kind: 'text', placeholder: 'e.g. TV-14' },
+  { key: 'rating', label: 'Rating (0–10)', kind: 'rating' },
+  { key: 'tagline', label: 'Tagline', kind: 'text' },
+  { key: 'overview', label: 'Overview', kind: 'textarea' },
+  { key: 'genres', label: 'Genres', kind: 'list' },
+  { key: 'studios', label: 'Studios', kind: 'list' },
+  { key: 'cast', label: 'Cast', kind: 'cast' },
+];
+
+function seriesEditorValues(d: SeriesDetail): Record<SeriesEditableField, string> {
+  return {
+    title: d.title ?? '',
+    original_title: d.original_title ?? '',
+    year: d.year ? String(d.year) : '',
+    content_rating: d.content_rating ?? '',
+    rating: d.rating ? String(d.rating) : '',
+    tagline: d.tagline ?? '',
+    overview: d.overview ?? '',
+    genres: d.genres.join(', '),
+    studios: d.studios.join(', '),
+    cast: castFieldValue(d.cast),
+  };
+}
+
+/** Turns the editor's changed text values into a series edit (empty numbers clear them). */
+function seriesEditFromChanges(
+  changed: Partial<Record<SeriesEditableField, string>>,
+): Omit<SeriesMetadataEdit, 'library_id' | 'title'> {
+  const edit: Omit<SeriesMetadataEdit, 'library_id' | 'title'> = {};
+  for (const [key, raw] of Object.entries(changed) as [SeriesEditableField, string][]) {
+    const v = raw.trim();
+    switch (key) {
+      case 'title':
+        edit.new_title = v;
+        break;
+      case 'year':
+        edit.year = v ? Number(v) : 0;
+        break;
+      case 'rating':
+        edit.rating = v ? Number(v) : 0;
+        break;
+      case 'genres':
+      case 'studios':
+        edit[key] = parseListField(v);
+        break;
+      case 'cast':
+        edit.cast = parseCastField(v);
+        break;
+      default:
+        edit[key] = v;
+    }
+  }
+  return edit;
+}
 
 interface Props {
   libraryId: string;
@@ -81,6 +162,20 @@ export function SeriesDetailPage({
   // Admin menu & re-match
   const [showAdminMenu, setShowAdminMenu] = useState(false);
   const [showRematch, setShowRematch] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
+  const [showImages, setShowImages] = useState(false);
+  // The library's existing genres, offered while editing so admins reuse them.
+  const [genreSuggestions, setGenreSuggestions] = useState<string[]>([]);
+  const editorLibraryId = detail?.library_id;
+  useEffect(() => {
+    if (!showEditor || !editorLibraryId) return;
+    const controller = new AbortController();
+    api
+      .getLibraryFacets(editorLibraryId, controller.signal)
+      .then((f) => setGenreSuggestions(f.genres))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [showEditor, editorLibraryId]);
   const [refreshing, setRefreshing] = useState(false);
   const [artBust, setArtBust] = useState(0);
   const adminMenuRef = useRef<HTMLDivElement>(null);
@@ -119,6 +214,8 @@ export function SeriesDetailPage({
     setError('');
     setShowAdminMenu(false);
     setShowRematch(false);
+    setShowEditor(false);
+    setShowImages(false);
 
     const controller = new AbortController();
     let active = true;
@@ -272,6 +369,44 @@ export function SeriesDetailPage({
     }
   }
 
+  async function afterSeriesImageChange(_res: SeriesImagesResult) {
+    setArtBust(Date.now());
+    onMetadataUpdated();
+    await loadSeries();
+  }
+
+  const seriesImageHandlers = detail
+    ? {
+        loadOptions: () => api.listSeriesImages(detail.library_id, detail.title),
+        onChoose: async (kind: ImageLockField, c: ImageCandidate) =>
+          afterSeriesImageChange(await api.chooseSeriesImage(detail.library_id, detail.title, kind, c.file_path)),
+        onUpload: async (kind: ImageLockField, file: File) =>
+          afterSeriesImageChange(await api.uploadSeriesImage(detail.library_id, detail.title, kind, file)),
+        onReset: async (kind: ImageLockField) =>
+          afterSeriesImageChange(await api.resetSeriesImage(detail.library_id, detail.title, kind)),
+      }
+    : null;
+
+  async function handleSaveSeriesMetadata(
+    changed: Partial<Record<SeriesEditableField, string>>,
+    locked: SeriesEditableField[],
+  ) {
+    if (!detail) return;
+    const res = await api.updateSeriesMetadata({
+      library_id: detail.library_id,
+      title: detail.title,
+      ...seriesEditFromChanges(changed),
+      locked_fields: locked,
+    });
+    onMetadataUpdated();
+    // A rename (or unlocking a renamed title) moves the series to a new title.
+    if (res.title !== detail.title) {
+      onSelectSeries(detail.library_id, res.title);
+    } else {
+      await loadSeries();
+    }
+  }
+
   async function handleSelectIdentifyCandidate(candidate: MetadataSearchResult) {
     await handleRefreshSeries(candidate.title, candidate.year, candidate.tmdb_id);
   }
@@ -283,13 +418,8 @@ export function SeriesDetailPage({
     ? `S${String(detail.next_up.season_number ?? 0).padStart(2, '0')}E${String(detail.next_up.episode_number ?? 0).padStart(2, '0')} · ${detail.next_up.title}`
     : '';
 
-  const bustSuffix = artBust ? `?v=${artBust}` : '';
-  const backdropURL = (detail?.backdrop_url || initialSeries?.backdrop_url)
-    ? `${detail?.backdrop_url || initialSeries?.backdrop_url}${bustSuffix}`
-    : '';
-  const posterURL = (detail?.poster_url || initialSeries?.poster_url)
-    ? `${detail?.poster_url || initialSeries?.poster_url}${bustSuffix}`
-    : '';
+  const backdropURL = withCacheBust(detail?.backdrop_url || initialSeries?.backdrop_url || '', artBust);
+  const posterURL = withCacheBust(detail?.poster_url || initialSeries?.poster_url || '', artBust);
   const displayTitle = detail?.title || initialSeries?.title || title;
   const originalTitle = detail?.original_title || initialSeries?.original_title;
   const displayYear = detail?.year ?? initialSeries?.year;
@@ -535,7 +665,7 @@ export function SeriesDetailPage({
                     title="Admin options"
                     onClick={() => setShowAdminMenu((v) => !v)}
                     className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
-                      showAdminMenu || showRematch
+                      showAdminMenu || showRematch || showEditor || showImages
                         ? 'bg-tone/12 border-tone/30 text-ink'
                         : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
                     }`}
@@ -569,6 +699,38 @@ export function SeriesDetailPage({
                       >
                         <Search className="w-3.5 h-3.5 text-ink-secondary" />
                         Re-Match Series
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAdminMenu(false);
+                          setShowEditor(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-ink-secondary" />
+                        Edit Series Metadata
+                        {(detail.locked_fields?.filter((f) => !isImageLock(f)).length ?? 0) > 0 && (
+                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
+                            {detail.locked_fields?.filter((f) => !isImageLock(f)).length} locked
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAdminMenu(false);
+                          setShowImages(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 text-ink-secondary" />
+                        Edit Series Images
+                        {(detail.locked_fields?.filter(isImageLock).length ?? 0) > 0 && (
+                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
+                            {detail.locked_fields?.filter(isImageLock).length} locked
+                          </span>
+                        )}
                       </button>
                     </div>
                   )}
@@ -882,8 +1044,42 @@ export function SeriesDetailPage({
           initialQuery={displayTitle}
           initialYear={displayYear}
           currentTMDBID={detail?.tmdb_id}
+          lockedFields={detail?.locked_fields}
           onSelectCandidate={handleSelectIdentifyCandidate}
           onClose={() => setShowRematch(false)}
+        />
+      )}
+
+      {showEditor && isAdmin && detail && (
+        <MetadataEditorModal
+          eyebrow="Edit Series Metadata"
+          heading={detail.title}
+          subtitle={`Applies to the series across all ${episodeCount} episodes. Locked fields replace TMDB's values and survive scans and re-matches.`}
+          fields={SERIES_EDITOR_FIELDS}
+          initial={seriesEditorValues(detail)}
+          initialLocked={(detail.locked_fields ?? []).filter((f): f is SeriesEditableField => !isImageLock(f))}
+          suggestions={{ genres: genreSuggestions }}
+          onSave={handleSaveSeriesMetadata}
+          onClose={() => setShowEditor(false)}
+          onEditImages={() => {
+            setShowEditor(false);
+            setShowImages(true);
+          }}
+        />
+      )}
+
+      {showImages && isAdmin && detail && seriesImageHandlers && (
+        <ImageEditorModal
+          heading={detail.title}
+          subtitle="Series artwork shows on the series page, in library grids and on series cards."
+          posterURL={detail.poster_url ? withCacheBust(detail.poster_url, artBust) : undefined}
+          backdropURL={detail.backdrop_url ? withCacheBust(detail.backdrop_url, artBust) : undefined}
+          locked={{
+            poster: Boolean(detail.locked_fields?.includes('poster')),
+            backdrop: Boolean(detail.locked_fields?.includes('backdrop')),
+          }}
+          {...seriesImageHandlers}
+          onClose={() => setShowImages(false)}
         />
       )}
     </div>
