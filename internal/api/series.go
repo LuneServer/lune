@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -82,6 +84,7 @@ type SeriesDetailResponse struct {
 		Overview             string               `json:"overview,omitempty"`
 		Tagline              string               `json:"tagline,omitempty"`
 		Year                 *int                 `json:"year,omitempty"`
+		Rating               float64              `json:"rating,omitempty"`
 		ContentRating        string               `json:"content_rating,omitempty"`
 		Genres               []string             `json:"genres"`
 		Studios              []string             `json:"studios"`
@@ -98,6 +101,33 @@ type SeriesDetailResponse struct {
 		IsFavorite           bool                 `json:"is_favorite"`
 		NextUp               *MediaItemSummaryDTO `json:"next_up,omitempty"`
 		Seasons              []SeriesSeasonDTO    `json:"seasons"`
+		LockedFields         []string             `json:"locked_fields" doc:"Series fields an admin edited and locked; their values replace the episode-derived ones"`
+	}
+}
+
+type UpdateSeriesMetadataInput struct {
+	Body struct {
+		LibraryID     string         `json:"library_id" minLength:"1"`
+		Title         string         `json:"title" minLength:"1" doc:"The series' current title"`
+		NewTitle      *string        `json:"new_title,omitempty" maxLength:"300" doc:"Rename the series (locks the title)"`
+		OriginalTitle *string        `json:"original_title,omitempty" maxLength:"300"`
+		Year          *int           `json:"year,omitempty" minimum:"0" maximum:"2200" doc:"0 clears the year"`
+		Overview      *string        `json:"overview,omitempty" maxLength:"10000"`
+		Tagline       *string        `json:"tagline,omitempty" maxLength:"500"`
+		Rating        *float64       `json:"rating,omitempty" minimum:"0" maximum:"10"`
+		ContentRating *string        `json:"content_rating,omitempty" maxLength:"32"`
+		Genres        *[]string      `json:"genres,omitempty" maxItems:"50"`
+		Studios       *[]string      `json:"studios,omitempty" maxItems:"50"`
+		Cast          *[]CastEditDTO `json:"cast,omitempty" maxItems:"100" doc:"Replaces the series cast in order; members keep their TMDB headshot when the name is unchanged"`
+		LockedFields  *[]string      `json:"locked_fields,omitempty" maxItems:"20" doc:"When given, replaces the series' lock list exactly ([] unlocks everything); when omitted, every field in this request is added to the existing locks"`
+	}
+}
+
+type UpdateSeriesMetadataResponse struct {
+	Body struct {
+		LibraryID    string   `json:"library_id"`
+		Title        string   `json:"title" doc:"The series' title after the edit; use it for series detail"`
+		LockedFields []string `json:"locked_fields"`
 	}
 }
 
@@ -158,7 +188,53 @@ func toSeriesSummaryDTO(ss store.SeriesSummary) SeriesSummaryDTO {
 	if ss.HasBackdrop && ss.RepresentativeItemID != "" {
 		dto.BackdropURL = "/api/v1/items/" + ss.RepresentativeItemID + "/artwork/backdrop"
 	}
+	// Locked series artwork replaces the representative episode's.
+	if ss.PosterOverrideID != "" {
+		dto.PosterURL = "/api/v1/series/artwork/" + ss.PosterOverrideID + "/poster?v=" + strconv.FormatInt(ss.ArtVersion, 36)
+	}
+	if ss.BackdropOverrideID != "" {
+		dto.BackdropURL = "/api/v1/series/artwork/" + ss.BackdropOverrideID + "/backdrop?v=" + strconv.FormatInt(ss.ArtVersion, 36)
+	}
 	return dto
+}
+
+// applySeriesOverrideToDetail replaces episode-derived series fields with locked ones.
+func applySeriesOverrideToDetail(out *SeriesDetailResponse, o store.SeriesOverride) {
+	b := &out.Body
+	b.LockedFields = lockedFieldsOrEmpty(o.LockedFields)
+	if o.Locked(library.FieldOriginalTitle) {
+		b.OriginalTitle = o.OriginalTitle
+	}
+	if o.Locked(library.FieldYear) {
+		b.Year = o.Year
+	}
+	if o.Locked(library.FieldOverview) {
+		b.Overview = o.Overview
+	}
+	if o.Locked(library.FieldTagline) {
+		b.Tagline = o.Tagline
+	}
+	if o.Locked(library.FieldRating) {
+		b.Rating = o.Rating
+	}
+	if o.Locked(library.FieldContentRating) {
+		b.ContentRating = o.ContentRating
+	}
+	if o.Locked(library.FieldGenres) {
+		b.Genres = decodeStringList(o.GenresJSON)
+	}
+	if o.Locked(library.FieldStudios) {
+		b.Studios = decodeStringList(o.StudiosJSON)
+	}
+	if o.Locked(library.FieldCast) {
+		b.Cast = decodeCreditPeople(o.CastJSON)
+	}
+	if o.Locked(library.FieldPoster) && o.PosterPath != "" {
+		b.PosterURL = seriesArtworkURL(o.ID, "poster", o.PosterPath)
+	}
+	if o.Locked(library.FieldBackdrop) && o.BackdropPath != "" {
+		b.BackdropURL = seriesArtworkURL(o.ID, "backdrop", o.BackdropPath)
+	}
 }
 
 func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.Service) {
@@ -265,6 +341,9 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 			if out.Body.Overview == "" && ep.Item.Overview != "" {
 				out.Body.Overview = ep.Item.Overview
 			}
+			if ep.Item.Rating > out.Body.Rating {
+				out.Body.Rating = ep.Item.Rating
+			}
 			if out.Body.ContentRating == "" && ep.Item.ContentRating != "" {
 				out.Body.ContentRating = ep.Item.ContentRating
 			}
@@ -350,6 +429,43 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 		out.Body.SeasonCount = len(out.Body.Seasons)
 		out.Body.WatchedCount = watchedCount
 		out.Body.NextUp = nextUp
+		out.Body.LockedFields = []string{}
+		if o, ok, oErr := libSvc.GetSeriesOverride(ctx, out.Body.LibraryID, out.Body.Title); oErr != nil {
+			return nil, huma.Error500InternalServerError("failed to load series metadata overrides", oErr)
+		} else if ok {
+			applySeriesOverrideToDetail(out, o)
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "update-series-metadata",
+		Method:      http.MethodPatch,
+		Path:        "/api/v1/series/metadata",
+		Summary:     "Edit and lock a series' metadata (admin only)",
+		Description: "Series metadata normally comes from the episodes; locked fields are stored on the series and shown instead, so scans and refreshes never change them. Edited fields are locked unless `locked_fields` is sent, which replaces the lock list as is. Renaming (`new_title`) keeps the series together across scans: differently spelled releases still merge, and its old title keeps matching. A rename onto another series' title, or one that only differs from it in case, punctuation, apostrophes or a/an/the, is a 409. Unlocking `title` renames the series back. Lockable fields: " + strings.Join(library.SeriesLockableFields, ", ") + ".",
+		Tags:        []string{"Media"},
+	}, func(ctx context.Context, in *UpdateSeriesMetadataInput) (*UpdateSeriesMetadataResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if user.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		b := in.Body
+		o, title, err := libSvc.UpdateSeriesMetadata(ctx, b.LibraryID, b.Title, library.SeriesMetadataEdit{
+			Title: b.NewTitle, OriginalTitle: b.OriginalTitle, Year: b.Year, Overview: b.Overview,
+			Tagline: b.Tagline, Rating: b.Rating, ContentRating: b.ContentRating, Genres: b.Genres,
+			Studios: b.Studios, Cast: toCastEdits(b.Cast), LockedFields: b.LockedFields,
+		})
+		if err != nil {
+			return nil, mapLibraryError(err)
+		}
+		out := &UpdateSeriesMetadataResponse{}
+		out.Body.LibraryID = b.LibraryID
+		out.Body.Title = title
+		out.Body.LockedFields = lockedFieldsOrEmpty(o.LockedFields)
 		return out, nil
 	})
 
