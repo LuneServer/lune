@@ -69,6 +69,10 @@ type MediaItem struct {
 	// SidecarSig fingerprints the item's sidecar files (see library.sidecarSignature);
 	// empty until a scan or refresh records it.
 	SidecarSig string
+	// TitlePendingSince is when an episode was first matched on TMDB without a real name
+	// ("TBA"); scans re-check TMDB for it until it gets one (see library.titleRecheckDue). Nil
+	// means not pending. An upsert keeps the stored time while the item stays pending.
+	TitlePendingSince *time.Time
 	// LockedFields lists metadata fields an admin edited and locked (see library.LockableFields).
 	// Upserts never write it; only UpdateMediaItemMetadata does.
 	LockedFields []string
@@ -86,6 +90,9 @@ type MediaFileFingerprint struct {
 	TMDBID          string
 	HasLockedFields bool
 	SidecarSig      string
+	// TitlePendingSince is zero unless the item is waiting for TMDB to name it.
+	TitlePendingSince time.Time
+	UpdatedAt         time.Time
 }
 
 type MediaListFilter struct {
@@ -200,7 +207,8 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) error {
 
 func (s *Store) ListLibraryFingerprints(ctx context.Context, libraryID string) (map[string]MediaFileFingerprint, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT id, file_path, file_size, file_mtime, metadata_version, tmdb_id, locked_fields != '[]', sidecar_sig
+		SELECT id, file_path, file_size, file_mtime, metadata_version, tmdb_id, locked_fields != '[]', sidecar_sig,
+		       title_pending_since, updated_at
 		FROM media_items
 		WHERE library_id = ?
 	`, libraryID)
@@ -212,9 +220,15 @@ func (s *Store) ListLibraryFingerprints(ctx context.Context, libraryID string) (
 	out := make(map[string]MediaFileFingerprint)
 	for rows.Next() {
 		var fp MediaFileFingerprint
-		if err := rows.Scan(&fp.ID, &fp.FilePath, &fp.FileSize, &fp.FileMtime, &fp.MetadataVersion, &fp.TMDBID, &fp.HasLockedFields, &fp.SidecarSig); err != nil {
+		var pendingStr, updatedStr string
+		if err := rows.Scan(&fp.ID, &fp.FilePath, &fp.FileSize, &fp.FileMtime, &fp.MetadataVersion, &fp.TMDBID, &fp.HasLockedFields, &fp.SidecarSig,
+			&pendingStr, &updatedStr); err != nil {
 			return nil, err
 		}
+		if pendingStr != "" {
+			fp.TitlePendingSince = parseTime(pendingStr)
+		}
+		fp.UpdatedAt = parseTime(updatedStr)
 		out[fp.FilePath] = fp
 	}
 	return out, rows.Err()
@@ -256,13 +270,14 @@ const upsertMediaItemSQL = `
 		poster_path, backdrop_path,
 		overview, tagline, rating, genres_json,
 		content_rating, release_date, directors_json, writers_json, studios_json, cast_json,
-		tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, sidecar_sig, probed_at
+		tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, sidecar_sig, probed_at,
+		title_pending_since
 	) VALUES (
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-		?, ?, ?, ?, ?, ?, ?
+		?, ?, ?, ?, ?, ?, ?, ?
 	)
 	ON CONFLICT(file_path) DO UPDATE SET
 		library_id              = excluded.library_id,
@@ -310,6 +325,10 @@ const upsertMediaItemSQL = `
 		metadata_version        = excluded.metadata_version,
 		sidecar_sig             = CASE WHEN excluded.sidecar_sig = '' THEN media_items.sidecar_sig ELSE excluded.sidecar_sig END,
 		probed_at               = excluded.probed_at,
+		title_pending_since     = CASE
+			WHEN excluded.title_pending_since = '' THEN ''
+			WHEN media_items.title_pending_since != '' THEN media_items.title_pending_since
+			ELSE excluded.title_pending_since END,
 		updated_at              = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 `
 
@@ -326,6 +345,10 @@ func mediaItemUpsertArgs(item MediaItem) []any {
 	}
 	if item.AbsoluteEpisodeNumber != nil {
 		absEpisode = sql.NullInt64{Int64: int64(*item.AbsoluteEpisodeNumber), Valid: true}
+	}
+	pendingSince := ""
+	if item.TitlePendingSince != nil {
+		pendingSince = formatTime(*item.TitlePendingSince)
 	}
 	var probedAt sql.NullString
 	if item.ProbedAt != nil {
@@ -349,6 +372,7 @@ func mediaItemUpsertArgs(item MediaItem) []any {
 		item.Overview, item.Tagline, item.Rating, genresJSON,
 		item.ContentRating, item.ReleaseDate, directorsJSON, writersJSON, studiosJSON, castJSON,
 		item.TMDBID, item.IMDBID, item.EpisodeTMDBID, item.EpisodeIMDBID, item.MetadataVersion, item.SidecarSig, probedAt,
+		pendingSince,
 	}
 }
 
@@ -521,7 +545,7 @@ const mediaItemColumns = `id, library_id, kind, title, original_title, sort_titl
 		       overview, tagline, rating, genres_json,
 		       content_rating, release_date, directors_json, writers_json, studios_json, cast_json,
 		       tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, locked_fields, sidecar_sig,
-		       probed_at, created_at, updated_at`
+		       title_pending_since, probed_at, created_at, updated_at`
 
 const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title, m.sort_title, m.year,
 		       m.series_title, m.season_number, m.episode_number, m.absolute_episode_number, m.release_group,
@@ -532,7 +556,7 @@ const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title
 		       m.overview, m.tagline, m.rating, m.genres_json,
 		       m.content_rating, m.release_date, m.directors_json, m.writers_json, m.studios_json, m.cast_json,
 		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.metadata_version, m.locked_fields, m.sidecar_sig,
-		       m.probed_at, m.created_at, m.updated_at`
+		       m.title_pending_since, m.probed_at, m.created_at, m.updated_at`
 
 func (s *Store) GetMediaItem(ctx context.Context, id string) (MediaItem, error) {
 	row := s.reader.QueryRowContext(ctx, `
@@ -1199,7 +1223,7 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 	var m MediaItem
 	var year, season, episode, absEpisode sql.NullInt64
 	var probedStr sql.NullString
-	var createdStr, updatedStr, lockedJSON string
+	var createdStr, updatedStr, lockedJSON, pendingStr string
 	if err := row.Scan(
 		&m.ID, &m.LibraryID, &m.Kind, &m.Title, &m.OriginalTitle, &m.SortTitle, &year,
 		&m.SeriesTitle, &season, &episode, &absEpisode, &m.ReleaseGroup,
@@ -1210,7 +1234,7 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 		&m.Overview, &m.Tagline, &m.Rating, &m.GenresJSON,
 		&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
 		&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON, &m.SidecarSig,
-		&probedStr, &createdStr, &updatedStr,
+		&pendingStr, &probedStr, &createdStr, &updatedStr,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return MediaItem{}, ErrNotFound
@@ -1238,6 +1262,10 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 		m.ProbedAt = &t
 	}
 	m.LockedFields = decodeLockedFields(lockedJSON)
+	if pendingStr != "" {
+		t := parseTime(pendingStr)
+		m.TitlePendingSince = &t
+	}
 	m.CreatedAt = parseTime(createdStr)
 	m.UpdatedAt = parseTime(updatedStr)
 	return m, nil

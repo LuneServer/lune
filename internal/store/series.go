@@ -301,7 +301,7 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 		var m MediaItem
 		var year, season, episode, absEpisode sql.NullInt64
 		var probedStr sql.NullString
-		var createdStr, updatedStr, lockedJSON string
+		var createdStr, updatedStr, lockedJSON, pendingStr string
 		var posMS, durMS, completed, playCount sql.NullInt64
 		var lastPlayed sql.NullString
 
@@ -315,7 +315,7 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 			&m.Overview, &m.Tagline, &m.Rating, &m.GenresJSON,
 			&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
 			&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON, &m.SidecarSig,
-			&probedStr, &createdStr, &updatedStr,
+			&pendingStr, &probedStr, &createdStr, &updatedStr,
 			&posMS, &durMS, &completed, &playCount, &lastPlayed,
 		); err != nil {
 			return nil, err
@@ -341,6 +341,10 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 			m.ProbedAt = &t
 		}
 		m.LockedFields = decodeLockedFields(lockedJSON)
+		if pendingStr != "" {
+			t := parseTime(pendingStr)
+			m.TitlePendingSince = &t
+		}
 		m.CreatedAt = parseTime(createdStr)
 		m.UpdatedAt = parseTime(updatedStr)
 
