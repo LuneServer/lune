@@ -847,11 +847,6 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 					remote, err = s.enricher.EnrichEpisode(ctx, item.ID, item.SeriesTitle, season, episode, item.Year)
 				}
 			}
-			var lockedFields []string
-			if locked != nil {
-				lockedFields = locked.LockedFields
-			}
-			markTitlePending(&item, lockedFields, remote, err, job.titlePendingSince, s.clock())
 			if err == nil {
 				item.MetadataVersion = CurrentMetadataVersion
 				if item.Kind == "episode" && preferRemoteEpisodeTitle(item.Title, remote.Title, titleFromNFO) {
@@ -922,6 +917,11 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 			} else {
 				s.logger.Warn("remote metadata enrichment failed", "title", item.Title, "error", err)
 			}
+			var lockedFields []string
+			if locked != nil {
+				lockedFields = locked.LockedFields
+			}
+			markTitlePending(&item, lockedFields, err, job.titlePendingSince, s.clock())
 		} else {
 			item.MetadataVersion = CurrentMetadataVersion
 		}
@@ -1093,7 +1093,6 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 				remote, eErr = s.enricher.EnrichMovie(ctx, item.ID, queryTitle, queryYear)
 			}
 		}
-		markTitlePending(&item, stored.LockedFields, remote, eErr, stored.TitlePendingSince, s.clock())
 		if eErr == nil {
 			item.MetadataVersion = CurrentMetadataVersion
 			if item.Kind == "episode" && tmdbOverride != "" && remote.SeriesTitle != "" {
@@ -1169,6 +1168,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 				item.BackdropPath = remote.BackdropPath
 			}
 		}
+		markTitlePending(&item, stored.LockedFields, eErr, stored.TitlePendingSince, s.clock())
 	}
 
 	applyLockedFields(&item, stored)

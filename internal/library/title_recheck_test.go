@@ -166,3 +166,67 @@ func TestRefreshItemDropsTBATitle(t *testing.T) {
 		t.Fatalf("title = %q pending = %v, want the TMDB name and not pending", refreshed.Title, refreshed.TitlePendingSince)
 	}
 }
+
+func TestNamedEpisodesAreNotPendingWithoutTMDBName(t *testing.T) {
+	root := t.TempDir()
+	mtime := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	season := filepath.Join(root, "Boss", "Season 02")
+	// Named by its .nfo (Sonarr's TVDB name) while TMDB has no such season.
+	writeFileAt(t, filepath.Join(season, "Boss - S02E10.mkv"), "video", mtime)
+	writeFileAt(t, filepath.Join(season, "Boss - S02E10.nfo"), `<episodedetails><title>The Goddess Pawn Appeared!</title></episodedetails>`, mtime)
+	// Named by its filename.
+	writeFileAt(t, filepath.Join(season, "Boss - S02E11 - A Name From The Filename.mkv"), "video", mtime)
+	// No name anywhere: the only one that waits for TMDB.
+	writeFileAt(t, filepath.Join(season, "Boss - S02E12 - TBA.mkv"), "video", mtime)
+
+	h := newSidecarScanHarness(t, "shows", root)
+	enricher := &namingEnricher{name: ""}
+	h.svc.SetEnricher(enricher)
+	now := time.Now().UTC()
+	h.svc.now = func() time.Time { return now }
+	h.scan()
+
+	pending := map[string]bool{}
+	for _, it := range h.items() {
+		pending[it.Title] = it.TitlePendingSince != nil
+	}
+	want := map[string]bool{"The Goddess Pawn Appeared!": false, "A Name From The Filename": false, "S02E12": true}
+	for title, wantPending := range want {
+		got, ok := pending[title]
+		if !ok {
+			t.Fatalf("no item titled %q in %v", title, pending)
+		}
+		if got != wantPending {
+			t.Errorf("%q pending = %v, want %v", title, got, wantPending)
+		}
+	}
+
+	// Only the unnamed episode is re-checked.
+	calls := enricher.callCount()
+	now = now.Add(titleRecheckInterval + time.Minute)
+	h.scan()
+	if got := enricher.callCount() - calls; got != 1 {
+		t.Fatalf("TMDB calls on re-check = %d, want 1", got)
+	}
+}
+
+func TestPendingClearsWhenSidecarNamesEpisode(t *testing.T) {
+	root := t.TempDir()
+	mtime := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	video := filepath.Join(root, "Show", "Season 01", "Show - S01E09.mkv")
+	writeFileAt(t, video, "video", mtime)
+
+	h := newSidecarScanHarness(t, "shows", root)
+	h.svc.SetEnricher(&namingEnricher{name: "TBA"})
+	h.scan()
+	if h.items()[0].TitlePendingSince == nil {
+		t.Fatal("unnamed episode must be pending")
+	}
+
+	writeFileAt(t, filepath.Join(root, "Show", "Season 01", "Show - S01E09.nfo"), `<episodedetails><title>Named By Sonarr</title></episodedetails>`, mtime.Add(time.Hour))
+	h.scan()
+	it := h.items()[0]
+	if it.Title != "Named By Sonarr" || it.TitlePendingSince != nil {
+		t.Fatalf("title = %q pending = %v, want the .nfo name and not pending", it.Title, it.TitlePendingSince)
+	}
+}
