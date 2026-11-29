@@ -2,7 +2,6 @@ package segments
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"regexp"
@@ -26,8 +25,9 @@ const (
 
 // Segment sources.
 const (
-	SourceChapter = "chapter"
-	SourceIntroDB = "introdb"
+	SourceChapter    = "chapter"
+	SourceIntroDB    = "introdb"
+	SourceTheIntroDB = "theintrodb"
 )
 
 // Segment is a skippable span of playback returned in PlaybackPlan.segments.
@@ -35,21 +35,22 @@ type Segment struct {
 	Kind    string `json:"kind" enum:"intro,recap,outro,preview" doc:"intro, recap, outro (end credits) or preview (next-episode preview)"`
 	StartMS int64  `json:"start_ms"`
 	EndMS   int64  `json:"end_ms"`
-	Source  string `json:"source" enum:"chapter,introdb" doc:"chapter (container chapter marker) or introdb (introdb.app community timestamps)"`
+	Source  string `json:"source" enum:"chapter,theintrodb,introdb" doc:"chapter (container chapter marker), theintrodb (theintrodb.org community timestamps) or introdb (introdb.app community timestamps)"`
 }
 
 const (
-	// hitTTL is how long a lookup that found segments stays fresh.
+	// hitTTL is how long a lookup that found segments stays fresh (per provider).
 	hitTTL = 14 * 24 * time.Hour
 	// missTTL is how long an empty lookup stays fresh (new submissions appear quickly).
 	missTTL = 2 * 24 * time.Hour
-	// errorBackoff suppresses repeat fetches of a key after a network/HTTP failure.
+	// errorBackoff suppresses repeat fetches of a key after a network/HTTP failure (or a 429).
 	errorBackoff = 15 * time.Minute
-	// fetchTimeout bounds one detached IntroDB request.
+	// fetchTimeout bounds one detached provider request.
 	fetchTimeout = 10 * time.Second
-	// DefaultWaitBudget is how long playback negotiation waits for an uncached lookup.
+	// DefaultWaitBudget is how long playback negotiation waits for uncached lookups. It is one
+	// deadline shared by every provider (they are fetched in parallel), never one per provider.
 	DefaultWaitBudget = 1500 * time.Millisecond
-	// durationSlackMS tolerates small runtime differences between IntroDB's source and the local file.
+	// durationSlackMS tolerates small runtime differences between a provider's source and the local file.
 	durationSlackMS = 5000
 	pruneEvery      = 24 * time.Hour
 	pruneAge        = 90 * 24 * time.Hour
@@ -57,7 +58,8 @@ const (
 
 var imdbIDPattern = regexp.MustCompile(`^tt\d{5,10}$`)
 
-// CacheStore persists IntroDB lookups.
+// CacheStore persists provider lookups (the introdb_cache table holds every provider's rows;
+// keys are provider-specific).
 type CacheStore interface {
 	GetIntroDBCache(ctx context.Context, key string) (string, time.Time, error)
 	PutIntroDBCache(ctx context.Context, key, payload string, fetchedAt time.Time) error
@@ -69,10 +71,32 @@ type Fetcher interface {
 	Segments(ctx context.Context, q IntroDBQuery) (IntroDBResponse, error)
 }
 
-// Resolver merges chapter segments with cached IntroDB lookups.
+// Timestamp is a provider's span before it is checked against the local file. A nil EndMS means
+// "to the end of the media".
+type Timestamp struct {
+	Kind    string
+	StartMS int64
+	EndMS   *int64
+}
+
+// Provider is one community timestamp source.
+type Provider interface {
+	// Source is the Segment.Source of its segments.
+	Source() string
+	// Key is the item's cache key, unique across providers; ok is false when the item cannot be
+	// looked up (no usable ID, or an episode without numbers).
+	Key(item store.MediaItem) (key string, ok bool)
+	// Fetch looks the item up and returns the payload to cache. A title with nothing timed is a
+	// payload that decodes to no timestamps, not an error; an error backs the key off.
+	Fetch(ctx context.Context, item store.MediaItem) (payload string, err error)
+	// Decode turns a cached payload into timestamps.
+	Decode(payload string) ([]Timestamp, error)
+}
+
+// Resolver merges chapter segments with cached community lookups, in provider priority order.
 type Resolver struct {
 	cache      CacheStore
-	fetcher    Fetcher
+	providers  []Provider
 	logger     *slog.Logger
 	now        func() time.Time
 	waitBudget time.Duration
@@ -84,14 +108,15 @@ type Resolver struct {
 	lastPrune time.Time
 }
 
-// NewResolver returns an enabled resolver.
-func NewResolver(cache CacheStore, fetcher Fetcher, logger *slog.Logger) *Resolver {
+// NewResolver returns an enabled resolver. Providers are in priority order: for each kind, the
+// first provider with a usable segment wins (after chapter markers, which always win).
+func NewResolver(cache CacheStore, logger *slog.Logger, providers ...Provider) *Resolver {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	r := &Resolver{
 		cache:      cache,
-		fetcher:    fetcher,
+		providers:  providers,
 		logger:     logger,
 		now:        time.Now,
 		waitBudget: DefaultWaitBudget,
@@ -102,14 +127,15 @@ func NewResolver(cache CacheStore, fetcher Fetcher, logger *slog.Logger) *Resolv
 	return r
 }
 
-// SetEnabled turns IntroDB lookups on or off. Chapter segments are always returned.
+// SetEnabled turns community lookups (every provider) on or off. Chapter segments are always
+// returned.
 func (r *Resolver) SetEnabled(on bool) {
 	if r != nil {
 		r.enabled.Store(on)
 	}
 }
 
-// Enabled reports whether IntroDB lookups are on.
+// Enabled reports whether community lookups are on.
 func (r *Resolver) Enabled() bool {
 	return r != nil && r.enabled.Load()
 }
@@ -155,107 +181,156 @@ func FromChapters(chapters []metadata.ChapterInfo) []Segment {
 	return out
 }
 
-// Resolve returns the item's skippable segments, sorted by start time. Chapter markers win:
-// IntroDB only fills kinds the file's own chapters do not cover. An uncached IntroDB lookup is
-// waited for up to the wait budget; a slower one keeps running and is cached for next time.
+// Resolve returns the item's skippable segments, sorted by start time. Chapter markers win, and
+// each provider in turn only fills kinds nothing before it covers. Uncached lookups run in
+// parallel and are waited for together, up to one shared wait budget: whatever has arrived by
+// then is used, and a slower lookup keeps running and is cached for next time.
 func (r *Resolver) Resolve(ctx context.Context, item store.MediaItem, chapters []metadata.ChapterInfo) []Segment {
 	segs := FromChapters(chapters)
 	if r.Enabled() {
-		if q, ok := QueryFor(item); ok {
-			if resp, ok := r.lookup(ctx, q, true); ok {
-				segs = mergeIntroDB(segs, resp, item.DurationMS)
-			}
+		for i, found := range r.lookupAll(ctx, item, true) {
+			segs = mergeTimestamps(segs, r.providers[i].Source(), found, item.DurationMS)
 		}
 	}
 	sort.SliceStable(segs, func(i, j int) bool { return segs[i].StartMS < segs[j].StartMS })
 	return segs
 }
 
-// Prefetch warms the cache for an item (e.g. the next episode) without waiting.
+// Prefetch warms every provider's cache for an item (e.g. the next episode) without waiting.
 func (r *Resolver) Prefetch(item store.MediaItem) {
-	if !r.Enabled() {
-		return
-	}
-	if q, ok := QueryFor(item); ok {
-		r.lookup(context.Background(), q, false)
+	if r.Enabled() {
+		r.lookupAll(context.Background(), item, false)
 	}
 }
 
-func mergeIntroDB(segs []Segment, resp IntroDBResponse, durationMS int64) []Segment {
+// mergeTimestamps adds one provider's timestamps for the kinds segs does not cover yet. Spans
+// starting past the file's end or ending more than durationSlackMS after it (a different cut)
+// are dropped, the rest clamped to the duration; spans under 1 s are dropped, and overlapping
+// spans of one kind merge.
+func mergeTimestamps(segs []Segment, source string, found []Timestamp, durationMS int64) []Segment {
 	covered := make(map[string]bool, len(segs))
 	for _, s := range segs {
 		covered[s.Kind] = true
 	}
-	add := func(kind string, seg *IntroDBSegment) {
-		if seg == nil || covered[kind] {
-			return
+	var add []Segment
+	for _, ts := range found {
+		if covered[ts.Kind] {
+			continue
 		}
-		start, end := max(seg.StartMS, 0), seg.EndMS
+		start := max(ts.StartMS, 0)
+		var end int64
+		switch {
+		case ts.EndMS != nil:
+			end = *ts.EndMS
+		case durationMS > 0:
+			end = durationMS
+		default:
+			continue // "to the end" of a file whose length we don't know
+		}
 		if durationMS > 0 {
-			// A segment past the end of the file means IntroDB timed a different cut.
 			if start >= durationMS || end > durationMS+durationSlackMS {
-				return
+				continue
 			}
 			end = min(end, durationMS)
 		}
 		if end-start < 1000 {
-			return
+			continue
 		}
-		segs = append(segs, Segment{Kind: kind, StartMS: start, EndMS: end, Source: SourceIntroDB})
+		add = append(add, Segment{Kind: ts.Kind, StartMS: start, EndMS: end, Source: source})
 	}
-	add(KindRecap, resp.Recap)
-	add(KindIntro, resp.Intro)
-	add(KindOutro, resp.Outro)
+	sort.SliceStable(add, func(i, j int) bool { return add[i].StartMS < add[j].StartMS })
+	merged := make(map[string]int) // kind -> index in segs of its last added span
+	for _, s := range add {
+		if i, ok := merged[s.Kind]; ok && s.StartMS <= segs[i].EndMS+1000 {
+			segs[i].EndMS = max(segs[i].EndMS, s.EndMS)
+			continue
+		}
+		segs = append(segs, s)
+		merged[s.Kind] = len(segs) - 1
+	}
 	return segs
 }
 
-// lookup returns a cached response, fetching it when missing or stale. With wait, a missing entry
-// is waited for up to the wait budget.
-func (r *Resolver) lookup(ctx context.Context, q IntroDBQuery, wait bool) (IntroDBResponse, bool) {
-	key := q.Key()
-	cached, fresh, have := r.readCache(ctx, key)
-	if fresh {
-		return cached, true
+// lookupAll returns each provider's timestamps (nil where it has none), fetching missing or
+// stale entries. With wait, missing entries are waited for together, up to the wait budget.
+func (r *Resolver) lookupAll(ctx context.Context, item store.MediaItem, wait bool) [][]Timestamp {
+	out := make([][]Timestamp, len(r.providers))
+	type waiting struct {
+		index int
+		key   string
+		done  <-chan struct{}
 	}
-	done := r.startFetch(q)
-	if have || !wait || done == nil {
-		return cached, have
+	var pending []waiting
+	for i, p := range r.providers {
+		key, ok := p.Key(item)
+		if !ok {
+			continue
+		}
+		found, fresh, have := r.readCache(ctx, p, key)
+		if have {
+			out[i] = found
+		}
+		if fresh {
+			continue
+		}
+		done := r.startFetch(p, key, item)
+		if !have && wait && done != nil {
+			pending = append(pending, waiting{i, key, done})
+		}
+	}
+	if len(pending) == 0 {
+		return out
 	}
 	timer := time.NewTimer(r.waitBudget)
 	defer timer.Stop()
-	select {
-	case <-done:
-	case <-timer.C:
-		return IntroDBResponse{}, false
-	case <-ctx.Done():
-		return IntroDBResponse{}, false
+	expired := false
+	for _, w := range pending {
+		if !expired {
+			select {
+			case <-w.done:
+			case <-timer.C:
+				expired = true
+			case <-ctx.Done():
+				expired = true
+			}
+		}
+		if expired {
+			// Out of time: still use any other lookup that has already finished.
+			select {
+			case <-w.done:
+			default:
+				continue
+			}
+		}
+		if found, _, have := r.readCache(ctx, r.providers[w.index], w.key); have {
+			out[w.index] = found
+		}
 	}
-	cached, _, have = r.readCache(ctx, key)
-	return cached, have
+	return out
 }
 
-func (r *Resolver) readCache(ctx context.Context, key string) (resp IntroDBResponse, fresh, ok bool) {
+func (r *Resolver) readCache(ctx context.Context, p Provider, key string) (found []Timestamp, fresh, ok bool) {
 	payload, fetchedAt, err := r.cache.GetIntroDBCache(ctx, key)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			r.logger.Warn("introdb cache read failed", "key", key, "error", err)
+			r.logger.Warn("segment cache read failed", "source", p.Source(), "key", key, "error", err)
 		}
-		return IntroDBResponse{}, false, false
+		return nil, false, false
 	}
-	if err := json.Unmarshal([]byte(payload), &resp); err != nil {
-		return IntroDBResponse{}, false, false
+	found, err = p.Decode(payload)
+	if err != nil {
+		return nil, false, false
 	}
 	ttl := missTTL
-	if resp.Intro != nil || resp.Recap != nil || resp.Outro != nil {
+	if len(found) > 0 {
 		ttl = hitTTL
 	}
-	return resp, r.now().Sub(fetchedAt) < ttl, true
+	return found, r.now().Sub(fetchedAt) < ttl, true
 }
 
-// startFetch starts (or joins) a detached fetch for q and returns a channel closed when it ends,
-// or nil when the key is backing off after a recent failure.
-func (r *Resolver) startFetch(q IntroDBQuery) <-chan struct{} {
-	key := q.Key()
+// startFetch starts (or joins) a detached fetch of key and returns a channel closed when it
+// ends, or nil when the key is backing off after a recent failure.
+func (r *Resolver) startFetch(p Provider, key string, item store.MediaItem) <-chan struct{} {
 	r.mu.Lock()
 	if ch, ok := r.inflight[key]; ok {
 		r.mu.Unlock()
@@ -284,12 +359,12 @@ func (r *Resolver) startFetch(q IntroDBQuery) <-chan struct{} {
 		defer cancel()
 		if prune {
 			if _, err := r.cache.PruneIntroDBCache(ctx, r.now().Add(-pruneAge)); err != nil {
-				r.logger.Warn("introdb cache prune failed", "error", err)
+				r.logger.Warn("segment cache prune failed", "error", err)
 			}
 		}
-		resp, err := r.fetcher.Segments(ctx, q)
+		payload, err := p.Fetch(ctx, item)
 		if err != nil {
-			r.logger.Debug("introdb lookup failed", "key", key, "error", err)
+			r.logger.Debug("segment lookup failed", "source", p.Source(), "key", key, "error", err)
 			r.mu.Lock()
 			if len(r.backoff) > 1024 {
 				for k, until := range r.backoff {
@@ -302,12 +377,8 @@ func (r *Resolver) startFetch(q IntroDBQuery) <-chan struct{} {
 			r.mu.Unlock()
 			return
 		}
-		payload, err := json.Marshal(resp)
-		if err != nil {
-			return
-		}
-		if err := r.cache.PutIntroDBCache(ctx, key, string(payload), r.now()); err != nil {
-			r.logger.Warn("introdb cache write failed", "key", key, "error", err)
+		if err := r.cache.PutIntroDBCache(ctx, key, payload, r.now()); err != nil {
+			r.logger.Warn("segment cache write failed", "source", p.Source(), "key", key, "error", err)
 		}
 		r.mu.Lock()
 		delete(r.backoff, key)
