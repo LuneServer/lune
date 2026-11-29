@@ -21,7 +21,11 @@ func (s *Store) PruneAuditEventsBefore(ctx context.Context, cutoff time.Time) (i
 // ListReferencedArtworkPaths returns the set of cleaned poster/backdrop file paths and
 // person portrait basenames currently referenced by indexed media items.
 func (s *Store) ListReferencedArtworkPaths(ctx context.Context) (files map[string]struct{}, personFiles map[string]struct{}, err error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT poster_path, backdrop_path, cast_json FROM media_items`)
+	// Series overrides hold chosen/uploaded series artwork and edited cast too.
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT poster_path, backdrop_path, cast_json FROM media_items
+		UNION ALL
+		SELECT poster_path, backdrop_path, cast_json FROM series_overrides`)
 	if err != nil {
 		return nil, nil, err
 	}
