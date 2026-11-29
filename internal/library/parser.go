@@ -744,6 +744,10 @@ func cleanEpisodeTitle(raw string, epNums ...*int) string {
 		}
 		s = strings.TrimSpace(strings.Trim(s[m[1]:], "-–—:,. "))
 	}
+	// Sonarr names files after TMDB's "TBA" before an episode name is announced; that is no title.
+	if isUnannouncedTitle(s) {
+		return ""
+	}
 	return s
 }
 

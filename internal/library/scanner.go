@@ -81,6 +81,8 @@ type Service struct {
 	onMediaChanged func(itemIDs []string)
 	// artworkDir is <DataDir>/artwork; uploaded images go to its custom/ folder.
 	artworkDir string
+	// now overrides the clock for TMDB title re-checks in tests; nil is time.Now.
+	now func() time.Time
 }
 
 // NewService creates a library & scanning service.
@@ -363,6 +365,8 @@ type discoveredFile struct {
 	// sidecarSig is the signature of the file's sidecars now; storedSidecarSig the indexed one.
 	sidecarSig       string
 	storedSidecarSig string
+	// titlePendingSince is the indexed item's pending time (nil when not waiting for a TMDB name).
+	titlePendingSince *time.Time
 }
 
 func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) error {
@@ -401,6 +405,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	// changed is only known once the walk has seen every folder.
 	var unchanged []discoveredFile
 	sidecars := newSidecarIndex()
+	scanStart := s.clock()
 
 	walkErr := filepath.WalkDir(lib.RootPath, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -433,12 +438,18 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 		seen[path] = true
 		mtime := info.ModTime().UnixNano()
 		if fp, ok := existing[path]; ok {
-			needsBackfill := s.enricher != nil && fp.MetadataVersion < CurrentMetadataVersion && isEnrichableLibraryKind(lib.Kind)
+			enrichable := s.enricher != nil && isEnrichableLibraryKind(lib.Kind)
+			needsBackfill := enrichable && fp.MetadataVersion < CurrentMetadataVersion
+			needsTitle := enrichable && titleRecheckDue(fp, scanStart)
 			job := discoveredFile{
 				path: path, size: info.Size(), mtime: mtime, isNew: false, id: fp.ID, existingTMDBID: fp.TMDBID, hasLocks: fp.HasLockedFields,
 				fileChanged: fp.FileSize != info.Size() || fp.FileMtime != mtime, storedSidecarSig: fp.SidecarSig,
 			}
-			if !force && !job.fileChanged && !needsBackfill {
+			if !fp.TitlePendingSince.IsZero() {
+				since := fp.TitlePendingSince
+				job.titlePendingSince = &since
+			}
+			if !force && !job.fileChanged && !needsBackfill && !needsTitle {
 				unchanged = append(unchanged, job)
 				return nil
 			}
@@ -721,7 +732,8 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 	// 1. Offline local NFO sidecar enrichment (Kodi/Radarr/Sonarr XML, including parent tvshow.nfo for episodes).
 	titleFromNFO := false
 	if nfo, ok := metadata.ParseLocalNFOForKind(lib.RootPath, job.path, item.Kind); ok {
-		if nfo.Title != "" {
+		// A "TBA" .nfo title (Sonarr copies TMDB's) is no title: the filename's stays.
+		if nfo.Title != "" && !isUnannouncedTitle(nfo.Title) {
 			titleFromNFO = true
 			item.Title = nfo.Title
 			item.SortTitle = makeSortTitle(nfo.Title)
@@ -835,6 +847,11 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 					remote, err = s.enricher.EnrichEpisode(ctx, item.ID, item.SeriesTitle, season, episode, item.Year)
 				}
 			}
+			var lockedFields []string
+			if locked != nil {
+				lockedFields = locked.LockedFields
+			}
+			markTitlePending(&item, lockedFields, remote, err, job.titlePendingSince, s.clock())
 			if err == nil {
 				item.MetadataVersion = CurrentMetadataVersion
 				if item.Kind == "episode" && preferRemoteEpisodeTitle(item.Title, remote.Title, titleFromNFO) {
@@ -1020,6 +1037,11 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 		}
 	}
 
+	// An episode stored as "TBA" falls back to its filename title until TMDB names it.
+	if item.Kind == "episode" && isUnannouncedTitle(item.Title) && parsed.Title != "" {
+		item.Title = parsed.Title
+		item.SortTitle = makeSortTitle(parsed.Title)
+	}
 	queryTitle := item.Title
 	if strings.TrimSpace(overrideTitle) != "" {
 		queryTitle = strings.TrimSpace(overrideTitle)
@@ -1071,12 +1093,13 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 				remote, eErr = s.enricher.EnrichMovie(ctx, item.ID, queryTitle, queryYear)
 			}
 		}
+		markTitlePending(&item, stored.LockedFields, remote, eErr, stored.TitlePendingSince, s.clock())
 		if eErr == nil {
 			item.MetadataVersion = CurrentMetadataVersion
 			if item.Kind == "episode" && tmdbOverride != "" && remote.SeriesTitle != "" {
 				item.SeriesTitle = remote.SeriesTitle
 			}
-			if remote.Title != "" && (tmdbOverride != "" || item.Kind != "episode" || strings.TrimSpace(overrideTitle) == "" || isGenericEpisodeTitle(item.Title)) {
+			if remote.Title != "" && !isUnannouncedTitle(remote.Title) && (tmdbOverride != "" || item.Kind != "episode" || strings.TrimSpace(overrideTitle) == "" || isGenericEpisodeTitle(item.Title)) {
 				item.Title = remote.Title
 				item.SortTitle = makeSortTitle(remote.Title)
 			}
@@ -1190,20 +1213,30 @@ func isEnrichableLibraryKind(kind string) bool {
 
 var reGenericEpisodeTitle = regexp.MustCompile(`(?i)^(?:S\d{1,2}E\d{1,4}|(?:episode|ep\.?|e|#)?\s*\d{1,4}|(?:OVA|OAD|ONA|Special|SP|NCOP|NCED|PV)(?:\s*\d{1,3})?)$`)
 
-// isGenericEpisodeTitle reports placeholder titles such as "S01E02", "Episode 02", "001", or
-// "OVA 01" that carry no episode name.
+// reUnannouncedTitle matches the names TMDB (and Sonarr filenames or .nfo files copied from
+// it) use for an episode whose name has not been announced yet.
+var reUnannouncedTitle = regexp.MustCompile(`(?i)^(?:TBA|TBD|TBC|To Be (?:Announced|Determined|Confirmed))$`)
+
+// isUnannouncedTitle reports "TBA" style names that stand in for an episode name TMDB does not
+// have yet.
+func isUnannouncedTitle(title string) bool {
+	return reUnannouncedTitle.MatchString(strings.TrimSpace(title))
+}
+
+// isGenericEpisodeTitle reports placeholder titles such as "S01E02", "Episode 02", "001",
+// "OVA 01" or "TBA" that carry no episode name.
 func isGenericEpisodeTitle(title string) bool {
 	t := strings.TrimSpace(title)
-	return t == "" || reGenericEpisodeTitle.MatchString(t)
+	return t == "" || reGenericEpisodeTitle.MatchString(t) || isUnannouncedTitle(t)
 }
 
 // preferRemoteEpisodeTitle decides whether a matched TMDB episode name replaces the title an
 // episode got from its filename. TMDB wins over filename text, which is often release junk or
 // a fansub's own translation; an explicit .nfo <title> is kept. A placeholder TMDB name such as
-// "Episode 5" never replaces a real local title.
+// "Episode 5" never replaces a real local title, and "TBA" never replaces any title.
 func preferRemoteEpisodeTitle(local, remote string, localFromNFO bool) bool {
 	remote = strings.TrimSpace(remote)
-	if remote == "" {
+	if remote == "" || isUnannouncedTitle(remote) {
 		return false
 	}
 	if isGenericEpisodeTitle(local) {
