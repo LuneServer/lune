@@ -63,7 +63,7 @@ export interface StreamingConfig {
   max_global_transcodes: number; // 0 = unlimited
   max_user_transcodes: number;   // 0 = unlimited
   idle_timeout_minutes: number;  // 1..120
-  /** Look up intro/recap/credits timestamps on introdb.app (default true). */
+  /** Look up community intro/recap/credits timestamps on theintrodb.org and introdb.app (default true; the name predates TheIntroDB). */
   introdb_enabled?: boolean;
   transcoder?: TranscoderStatus;
 }
@@ -212,12 +212,12 @@ export type AnimeAudioMode = 'subbed' | 'dubbed';
 /** 'off' shows the Skip button only, 'countdown' skips after 5 s (cancellable), 'instant' skips at once. */
 export type AutoSkipMode = 'off' | 'countdown' | 'instant';
 
-/** A skippable span in PlaybackPlan.segments (chapter markers first, then IntroDB). */
+/** A skippable span in PlaybackPlan.segments (chapter markers first, then TheIntroDB, then IntroDB). */
 export interface SkipSegment {
   kind: 'intro' | 'recap' | 'outro' | 'preview';
   start_ms: number;
   end_ms: number;
-  source: 'chapter' | 'introdb';
+  source: 'chapter' | 'theintrodb' | 'introdb';
 }
 
 export interface User {

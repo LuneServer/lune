@@ -37,7 +37,7 @@ export const CONSOLE_SECTIONS: ConsoleSectionInfo[] = [
   { id: 'requests', label: 'Requests', icon: Inbox, keywords: 'radarr sonarr approve queue' },
   { id: 'users', label: 'Users', icon: Users, keywords: 'accounts members permissions sessions' },
   { id: 'invites', label: 'Invites', icon: Link2, keywords: 'invite link' },
-  { id: 'playback', label: 'Playback', icon: SlidersHorizontal, keywords: 'transcoding hardware ffmpeg introdb' },
+  { id: 'playback', label: 'Playback', icon: SlidersHorizontal, keywords: 'transcoding hardware ffmpeg introdb theintrodb skip intro' },
   { id: 'network', label: 'Network', icon: Globe, keywords: 'acme https proxy tailscale ip ban' },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench, keywords: 'housekeeping trickplay chapter stills run' },
   { id: 'activity', label: 'Activity & Security', icon: ShieldAlert, keywords: 'audit log' },
