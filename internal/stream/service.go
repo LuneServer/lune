@@ -98,7 +98,7 @@ type PlaybackPlan struct {
 	BurnSubtitleStreamIdx *int                   `json:"burn_subtitle_stream_index,omitempty"`
 	Chapters              []metadata.ChapterInfo `json:"chapters"`
 	// Segments are the skippable spans (intro/recap/outro/preview): container chapters first,
-	// IntroDB timestamps for kinds the chapters do not cover.
+	// then TheIntroDB and IntroDB timestamps for kinds nothing earlier covers.
 	Segments         []segments.Segment      `json:"segments"`
 	Trickplay        *metadata.TrickplayInfo `json:"trickplay,omitempty"`
 	TranscodeEnabled bool                    `json:"transcode_enabled"`
@@ -181,7 +181,13 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 	}
 
 	transcoder := NewTranscoder(dataDir, logger)
-	resolver := segments.NewResolver(s, segments.NewIntroDBClient("Lune/"+version.Version), logger)
+	// TheIntroDB is asked first (more titles timed, release-version matching); IntroDB fills the
+	// kinds it does not have. Both are looked up in parallel under one wait budget.
+	userAgent := "Lune/" + version.Version
+	resolver := segments.NewResolver(s, logger,
+		segments.NewTheIntroDBClient(userAgent),
+		segments.IntroDBProvider(segments.NewIntroDBClient(userAgent)),
+	)
 	if raw, err := s.GetSetting(ctx, StreamingConfigSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		// Configs saved before introdb_enabled existed keep the default (on).
 		cfg := StreamingConfig{IntroDBEnabled: true}
@@ -213,7 +219,7 @@ func (s *Service) GetStreamingConfig() StreamingConfig {
 	return cfg
 }
 
-// SetSegmentResolver replaces the skip-segment resolver (tests inject a fake IntroDB).
+// SetSegmentResolver replaces the skip-segment resolver (tests inject fake providers).
 func (s *Service) SetSegmentResolver(r *segments.Resolver) {
 	s.segments = r
 }
@@ -361,7 +367,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	}
 	metadata.PopulateChapterThumbnails(s.dataDir, item.ID, chapters)
 
-	// Resolve skip segments (may wait briefly on an uncached IntroDB lookup) alongside the rest
+	// Resolve skip segments (may wait briefly on uncached community lookups) alongside the rest
 	// of negotiation, and warm the next episode's lookup so it is cached when Up Next plays.
 	segmentsCh := make(chan []segments.Segment, 1)
 	go func() { segmentsCh <- s.segments.Resolve(ctx, item, chapters) }()

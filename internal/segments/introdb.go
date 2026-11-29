@@ -1,6 +1,6 @@
 // Package segments resolves skippable playback segments (intro, recap, credits, preview) for a
-// media item by merging container chapter markers with community timestamps from IntroDB
-// (https://introdb.app).
+// media item by merging container chapter markers with community timestamps from TheIntroDB
+// (https://theintrodb.org) and IntroDB (https://introdb.app).
 package segments
 
 import (
@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/LuneServer/lune/internal/store"
 )
 
 // DefaultIntroDBBaseURL is the public IntroDB API. Reads need no API key.
@@ -104,5 +106,56 @@ func (c *IntroDBClient) Segments(ctx context.Context, q IntroDBQuery) (IntroDBRe
 	if err := json.Unmarshal(body, &out); err != nil {
 		return IntroDBResponse{}, fmt.Errorf("introdb: decode: %w", err)
 	}
+	return out, nil
+}
+
+// IntroDBProvider adapts an IntroDB Fetcher to a Provider. Its cache keys (QueryFor's Key) and
+// payload (the IntroDBResponse JSON) are the ones Lune used before providers existed, so caches
+// from older versions stay valid.
+func IntroDBProvider(f Fetcher) Provider { return introDBProvider{f} }
+
+type introDBProvider struct{ fetcher Fetcher }
+
+func (introDBProvider) Source() string { return SourceIntroDB }
+
+func (introDBProvider) Key(item store.MediaItem) (string, bool) {
+	q, ok := QueryFor(item)
+	if !ok {
+		return "", false
+	}
+	return q.Key(), true
+}
+
+func (p introDBProvider) Fetch(ctx context.Context, item store.MediaItem) (string, error) {
+	q, ok := QueryFor(item)
+	if !ok {
+		return "", fmt.Errorf("introdb: item %s cannot be looked up", item.ID)
+	}
+	resp, err := p.fetcher.Segments(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(resp)
+	if err != nil {
+		return "", err
+	}
+	return string(payload), nil
+}
+
+func (introDBProvider) Decode(payload string) ([]Timestamp, error) {
+	var resp IntroDBResponse
+	if err := json.Unmarshal([]byte(payload), &resp); err != nil {
+		return nil, err
+	}
+	var out []Timestamp
+	add := func(kind string, seg *IntroDBSegment) {
+		if seg != nil {
+			end := seg.EndMS
+			out = append(out, Timestamp{Kind: kind, StartMS: seg.StartMS, EndMS: &end})
+		}
+	}
+	add(KindRecap, resp.Recap)
+	add(KindIntro, resp.Intro)
+	add(KindOutro, resp.Outro)
 	return out, nil
 }

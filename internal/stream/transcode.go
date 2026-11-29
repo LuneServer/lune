@@ -58,8 +58,9 @@ type StreamingConfig struct {
 	MaxGlobalTranscodes int `json:"max_global_transcodes"` // 0 = unlimited
 	MaxUserTranscodes   int `json:"max_user_transcodes"`   // 0 = unlimited
 	IdleTimeoutMinutes  int `json:"idle_timeout_minutes"`  // 1..120 (default 10)
-	// IntroDBEnabled looks up intro/recap/credits timestamps on introdb.app (default true). It
-	// sends the title's IMDb ID and season/episode numbers to IntroDB; nothing about the user.
+	// IntroDBEnabled looks up community intro/recap/credits timestamps on theintrodb.org and
+	// introdb.app (default true; the field name predates TheIntroDB). It sends the title's TMDB
+	// or IMDb ID, season/episode numbers and runtime; nothing about the user.
 	IntroDBEnabled bool              `json:"introdb_enabled"`
 	Transcoder     *TranscoderStatus `json:"transcoder,omitempty"` // read-only runtime diagnostics
 }
