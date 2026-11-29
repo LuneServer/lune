@@ -117,3 +117,95 @@ func TestCanonicalizeSeriesTitlesGroupsOneShow(t *testing.T) {
 		t.Fatalf("second pass renamed %d (err %v), want 0", n, err)
 	}
 }
+
+func TestPlanSeriesTitlesWithOverrides(t *testing.T) {
+	rows := []SeriesTitleRow{
+		// TMDB show split across two spellings, plus an unbound episode using one of them.
+		{ID: "z1", Title: "I'm Looking for Zombie", TMDBID: "100", Season: 1, Episode: 1},
+		{ID: "z2", Title: "I'm Looking for a Zombie", TMDBID: "100", Season: 1, Episode: 2},
+		{ID: "z3", Title: "I'm Looking for a Zombie", TMDBID: "100", Season: 1, Episode: 3},
+		{ID: "z4", Title: "I'm Looking for Zombie", Season: 1, Episode: 4},
+		// Unbound show renamed by an admin; a force re-scan brought back both file spellings.
+		{ID: "r1", Title: "Re:Zero", Season: 1, Episode: 1},
+		{ID: "r2", Title: "Re Zero", Season: 1, Episode: 2},
+		// Two different TMDB shows sharing a title stay apart.
+		{ID: "o1", Title: "The Office", TMDBID: "300", Season: 1, Episode: 1},
+		{ID: "o2", Title: "The Office", TMDBID: "301", Season: 1, Episode: 1},
+	}
+	overrides := []SeriesOverrideRef{
+		{ID: "ov-zombie", SeriesTitle: "Zombie Hunt", TMDBID: "100", Aliases: []string{"im looking for zombie"}, LockedTitle: "Zombie Hunt"},
+		{ID: "ov-rezero", SeriesTitle: "Re:ZERO Starting Life", Aliases: []string{"re zero"}, LockedTitle: "Re:ZERO Starting Life"},
+		// Knows only the shared title key: ambiguous between the two Offices, so it claims neither.
+		{ID: "ov-office", SeriesTitle: "", Aliases: []string{"office"}, LockedTitle: "Office Renamed"},
+	}
+	got, attachments := PlanSeriesTitles(rows, overrides)
+	want := map[string]string{
+		"z1": "Zombie Hunt", "z2": "Zombie Hunt", "z3": "Zombie Hunt", "z4": "Zombie Hunt",
+		"r1": "Re:ZERO Starting Life", "r2": "Re:ZERO Starting Life",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("plan = %v, want %v", got, want)
+	}
+	for id, title := range want {
+		if got[id] != title {
+			t.Errorf("plan[%s] = %q, want %q", id, got[id], title)
+		}
+	}
+	byID := map[string]SeriesOverrideAttachment{}
+	for _, a := range attachments {
+		byID[a.ID] = a
+	}
+	if a := byID["ov-zombie"]; a.SeriesTitle != "Zombie Hunt" || a.Changed != true {
+		// It learned the "a zombie" spelling and its own title's key.
+		t.Errorf("zombie attachment = %+v", a)
+	}
+	if a := byID["ov-rezero"]; a.SeriesTitle != "Re:ZERO Starting Life" || a.TMDBID != "" {
+		t.Errorf("rezero attachment = %+v", a)
+	}
+	if a := byID["ov-office"]; a.SeriesTitle != "" || a.TMDBID != "" || a.Changed {
+		t.Errorf("office override should stay unclaimed, got %+v", a)
+	}
+
+	// Without overrides the plan is exactly the plain merge.
+	plain, _ := PlanSeriesTitles(rows, nil)
+	if !mapsEqual(plain, PlanSeriesTitleMerges(rows)) || plain["r2"] != "Re:Zero" || plain["z1"] != "I'm Looking for a Zombie" {
+		t.Fatalf("plain plan = %v", plain)
+	}
+}
+
+func TestPlanSeriesTitlesOverrideLearnsTMDBAndDetaches(t *testing.T) {
+	rows := []SeriesTitleRow{
+		// The renamed show has since been matched on TMDB.
+		{ID: "f1", Title: "Frieren", TMDBID: "500", Season: 1, Episode: 1},
+		// Another series now uses the title a stale override still points at.
+		{ID: "x1", Title: "Gone Show", TMDBID: "600", Season: 1, Episode: 1},
+	}
+	overrides := []SeriesOverrideRef{
+		{ID: "ov-frieren", SeriesTitle: "Frieren", Aliases: []string{"frieren"}},
+		{ID: "ov-stale", SeriesTitle: "Gone Show", TMDBID: "999", Aliases: []string{"something else"}},
+	}
+	got, attachments := PlanSeriesTitles(rows, overrides)
+	if len(got) != 0 {
+		t.Fatalf("unlocked overrides must not rename, got %v", got)
+	}
+	if a := attachments[0]; a.SeriesTitle != "Frieren" || a.TMDBID != "500" || !a.Changed {
+		t.Errorf("frieren attachment = %+v", a)
+	}
+	// "Gone Show" is now a different TMDB show (600) than the override's (999): the override
+	// must not take it over, and detaches so its locked fields do not show on that show.
+	if a := attachments[1]; a.TMDBID != "999" || a.SeriesTitle != "" || !a.Changed {
+		t.Errorf("stale override = %+v, want detached and still bound to 999", a)
+	}
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}

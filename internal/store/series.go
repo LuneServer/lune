@@ -28,6 +28,11 @@ type SeriesSummary struct {
 	HasBackdrop          bool
 	DualAudio            bool
 	LatestAddedAt        time.Time
+	// PosterOverrideID / BackdropOverrideID name the series override whose locked artwork
+	// replaces the representative episode's (empty when not locked); ArtVersion busts caches.
+	PosterOverrideID   string
+	BackdropOverrideID string
+	ArtVersion         int64
 }
 
 type EpisodeWithProgress struct {
@@ -99,11 +104,11 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		}
 	}
 	if genre := strings.TrimSpace(f.Genre); genre != "" {
-		where = append(where, `m.genres_json LIKE ? COLLATE NOCASE`)
+		where = append(where, seriesField("genres", "genres_json")+` LIKE ? COLLATE NOCASE`)
 		args = append(args, `%"`+escapeJSONLike(genre)+`"%`)
 	}
 	if studio := strings.TrimSpace(f.Studio); studio != "" {
-		where = append(where, `m.studios_json LIKE ? COLLATE NOCASE`)
+		where = append(where, seriesField("studios", "studios_json")+` LIKE ? COLLATE NOCASE`)
 		args = append(args, `%"`+escapeJSONLike(studio)+`"%`)
 	}
 	if person := strings.TrimSpace(f.Person); person != "" {
@@ -112,21 +117,21 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		args = append(args, pat, pat, pat)
 	}
 	if cr := strings.TrimSpace(f.ContentRating); cr != "" {
-		where = append(where, "m.content_rating = ? COLLATE NOCASE")
+		where = append(where, seriesField("content_rating", "content_rating")+" = ? COLLATE NOCASE")
 		args = append(args, cr)
 	}
 	if f.Year > 0 {
-		where = append(where, "m.year = ?")
+		where = append(where, seriesField("year", "year")+" = ?")
 		args = append(args, f.Year)
 	} else if f.Decade > 0 {
-		where = append(where, "m.year >= ? AND m.year <= ?")
+		where = append(where, seriesField("year", "year")+" >= ? AND "+seriesField("year", "year")+" <= ?")
 		args = append(args, f.Decade, f.Decade+9)
 	}
 
 	var having []string
 	var havingArgs []any
 	if f.MinRating > 0 {
-		having = append(having, "MAX(m.rating) >= ?")
+		having = append(having, "MAX("+seriesField("rating", "rating")+") >= ?")
 		havingArgs = append(havingArgs, f.MinRating)
 	}
 	switch strings.ToLower(strings.TrimSpace(f.Resolution)) {
@@ -176,12 +181,12 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			m.library_id,
 			l.kind,
 			m.series_title,
-			MAX(m.original_title) AS original_title,
-			MIN(m.year) AS min_year,
-			MAX(m.rating) AS max_rating,
-			MAX(m.content_rating) AS content_rating,
-			MAX(m.genres_json) AS genres_json,
-			MAX(m.overview) AS overview,
+			MAX(` + seriesField("original_title", "original_title") + `) AS original_title,
+			MIN(` + seriesField("year", "year") + `) AS min_year,
+			MAX(` + seriesField("rating", "rating") + `) AS max_rating,
+			MAX(` + seriesField("content_rating", "content_rating") + `) AS content_rating,
+			MAX(` + seriesField("genres", "genres_json") + `) AS genres_json,
+			MAX(` + seriesField("overview", "overview") + `) AS overview,
 			MAX(m.video_width) AS max_width,
 			MAX(m.video_height) AS max_height,
 			MAX(CASE WHEN m.video_hdr != '' AND lower(m.video_hdr) != 'sdr' THEN m.video_hdr ELSE '' END) AS video_hdr,
@@ -191,9 +196,13 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			MAX(CASE WHEN m.poster_path != '' THEN 1 ELSE 0 END) AS has_poster,
 			MAX(CASE WHEN m.backdrop_path != '' THEN 1 ELSE 0 END) AS has_backdrop,
 			MAX(CASE WHEN instr(m.audio_languages, ',') > 0 THEN 1 ELSE 0 END) AS dual_audio,
-			MAX(m.created_at) AS latest_added
+			MAX(m.created_at) AS latest_added,
+			COALESCE(MAX(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"poster"') > 0 AND o.poster_path != '' THEN o.id END), '') AS poster_override,
+			COALESCE(MAX(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"backdrop"') > 0 AND o.backdrop_path != '' THEN o.id END), '') AS backdrop_override,
+			COALESCE(MAX(o.updated_at), '') AS override_updated
 		FROM media_items m
 		JOIN libraries l ON l.id = m.library_id
+		` + seriesOverrideJoin + `
 		` + joinProgress + `
 		WHERE ` + strings.Join(where, " AND ") + `
 		GROUP BY m.library_id, m.series_title COLLATE NOCASE
@@ -216,12 +225,13 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		var ss SeriesSummary
 		var minYear sql.NullInt64
 		var hasPoster, hasBackdrop, dualAudio int
-		var latestStr string
+		var latestStr, overrideUpdated string
 		if err := rows.Scan(
 			&ss.LibraryID, &ss.LibraryKind, &ss.Title, &ss.OriginalTitle, &minYear,
 			&ss.Rating, &ss.ContentRating, &ss.GenresJSON, &ss.Overview, &ss.VideoWidth, &ss.VideoHeight, &ss.VideoHDR,
 			&ss.SeasonCount, &ss.EpisodeCount, &ss.RepresentativeItemID,
 			&hasPoster, &hasBackdrop, &dualAudio, &latestStr,
+			&ss.PosterOverrideID, &ss.BackdropOverrideID, &overrideUpdated,
 		); err != nil {
 			return nil, err
 		}
@@ -233,9 +243,22 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		ss.HasBackdrop = hasBackdrop != 0
 		ss.DualAudio = dualAudio != 0
 		ss.LatestAddedAt = parseTime(latestStr)
+		if overrideUpdated != "" {
+			ss.ArtVersion = parseTime(overrideUpdated).UnixMilli()
+		}
 		out = append(out, ss)
 	}
 	return out, rows.Err()
+}
+
+// seriesOverrideJoin attaches each episode row to its series' admin override (at most one per
+// series, enforced by idx_series_overrides_attached).
+const seriesOverrideJoin = `LEFT JOIN series_overrides o ON o.library_id = m.library_id AND o.series_title = m.series_title COLLATE NOCASE`
+
+// seriesField is a per-episode-row expression for a series field: the override's value when
+// the field is locked on the series, otherwise the episode's own column.
+func seriesField(field, column string) string {
+	return `(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"` + field + `"') > 0 THEN o.` + column + ` ELSE m.` + column + ` END)`
 }
 
 // ListSeriesEpisodes returns all episodes for a series ordered by season and episode number,
@@ -278,7 +301,7 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 		var m MediaItem
 		var year, season, episode, absEpisode sql.NullInt64
 		var probedStr sql.NullString
-		var createdStr, updatedStr string
+		var createdStr, updatedStr, lockedJSON string
 		var posMS, durMS, completed, playCount sql.NullInt64
 		var lastPlayed sql.NullString
 
@@ -291,7 +314,7 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 			&m.PosterPath, &m.BackdropPath,
 			&m.Overview, &m.Tagline, &m.Rating, &m.GenresJSON,
 			&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
-			&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion,
+			&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON,
 			&probedStr, &createdStr, &updatedStr,
 			&posMS, &durMS, &completed, &playCount, &lastPlayed,
 		); err != nil {
@@ -317,6 +340,7 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 			t := parseTime(probedStr.String)
 			m.ProbedAt = &t
 		}
+		m.LockedFields = decodeLockedFields(lockedJSON)
 		m.CreatedAt = parseTime(createdStr)
 		m.UpdatedAt = parseTime(updatedStr)
 

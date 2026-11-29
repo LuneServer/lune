@@ -66,9 +66,12 @@ type MediaItem struct {
 	EpisodeTMDBID         string
 	EpisodeIMDBID         string
 	MetadataVersion       int
-	ProbedAt              *time.Time
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
+	// LockedFields lists metadata fields an admin edited and locked (see library.LockableFields).
+	// Upserts never write it; only UpdateMediaItemMetadata does.
+	LockedFields []string
+	ProbedAt     *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type MediaFileFingerprint struct {
@@ -78,6 +81,7 @@ type MediaFileFingerprint struct {
 	FileMtime       int64
 	MetadataVersion int
 	TMDBID          string
+	HasLockedFields bool
 }
 
 type MediaListFilter struct {
@@ -192,7 +196,7 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) error {
 
 func (s *Store) ListLibraryFingerprints(ctx context.Context, libraryID string) (map[string]MediaFileFingerprint, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT id, file_path, file_size, file_mtime, metadata_version, tmdb_id
+		SELECT id, file_path, file_size, file_mtime, metadata_version, tmdb_id, locked_fields != '[]'
 		FROM media_items
 		WHERE library_id = ?
 	`, libraryID)
@@ -204,7 +208,7 @@ func (s *Store) ListLibraryFingerprints(ctx context.Context, libraryID string) (
 	out := make(map[string]MediaFileFingerprint)
 	for rows.Next() {
 		var fp MediaFileFingerprint
-		if err := rows.Scan(&fp.ID, &fp.FilePath, &fp.FileSize, &fp.FileMtime, &fp.MetadataVersion, &fp.TMDBID); err != nil {
+		if err := rows.Scan(&fp.ID, &fp.FilePath, &fp.FileSize, &fp.FileMtime, &fp.MetadataVersion, &fp.TMDBID, &fp.HasLockedFields); err != nil {
 			return nil, err
 		}
 		out[fp.FilePath] = fp
@@ -381,6 +385,73 @@ func (s *Store) UpsertMediaItemsBatch(ctx context.Context, items []MediaItem) er
 	return tx.Commit()
 }
 
+// SetMediaItemArtwork sets an item's poster or backdrop path (kind "poster" | "backdrop") and
+// its locked field list. It returns ErrNotFound when no item has id.
+func (s *Store) SetMediaItemArtwork(ctx context.Context, id, kind, path string, locked []string) error {
+	column := ""
+	switch kind {
+	case "poster":
+		column = "poster_path"
+	case "backdrop":
+		column = "backdrop_path"
+	default:
+		return errors.New("unknown artwork kind " + kind)
+	}
+	if locked == nil {
+		locked = []string{}
+	}
+	lockedJSON, err := json.Marshal(locked)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE media_items SET `+column+` = ?, locked_fields = ?,
+		updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, path, string(lockedJSON), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateMediaItemMetadata saves admin-edited descriptive fields and the item's locked field list.
+// It returns ErrNotFound when no item has item.ID.
+func (s *Store) UpdateMediaItemMetadata(ctx context.Context, item MediaItem) error {
+	var year sql.NullInt64
+	if item.Year != nil {
+		year = sql.NullInt64{Int64: int64(*item.Year), Valid: true}
+	}
+	locked := item.LockedFields
+	if locked == nil {
+		locked = []string{}
+	}
+	lockedJSON, err := json.Marshal(locked)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE media_items SET
+			title = ?, sort_title = ?, original_title = ?, year = ?,
+			overview = ?, tagline = ?, rating = ?, content_rating = ?, release_date = ?,
+			genres_json = ?, studios_json = ?, directors_json = ?, writers_json = ?, cast_json = ?,
+			locked_fields = ?,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE id = ?
+	`, item.Title, item.SortTitle, item.OriginalTitle, year,
+		item.Overview, item.Tagline, item.Rating, item.ContentRating, item.ReleaseDate,
+		defaultJSONArray(item.GenresJSON), defaultJSONArray(item.StudiosJSON),
+		defaultJSONArray(item.DirectorsJSON), defaultJSONArray(item.WritersJSON), defaultJSONArray(item.CastJSON),
+		string(lockedJSON), item.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) DeleteMediaItemsByIDs(ctx context.Context, ids []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -420,7 +491,7 @@ const mediaItemColumns = `id, library_id, kind, title, original_title, sort_titl
 		       poster_path, backdrop_path,
 		       overview, tagline, rating, genres_json,
 		       content_rating, release_date, directors_json, writers_json, studios_json, cast_json,
-		       tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version,
+		       tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, locked_fields,
 		       probed_at, created_at, updated_at`
 
 const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title, m.sort_title, m.year,
@@ -431,7 +502,7 @@ const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title
 		       m.poster_path, m.backdrop_path,
 		       m.overview, m.tagline, m.rating, m.genres_json,
 		       m.content_rating, m.release_date, m.directors_json, m.writers_json, m.studios_json, m.cast_json,
-		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.metadata_version,
+		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.metadata_version, m.locked_fields,
 		       m.probed_at, m.created_at, m.updated_at`
 
 func (s *Store) GetMediaItem(ctx context.Context, id string) (MediaItem, error) {
@@ -816,6 +887,9 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 		for _, item := range scored {
 			out = append(out, item.ss)
 		}
+		if err := s.applySeriesOverrides(ctx, out); err != nil {
+			return nil, nil, err
+		}
 		return []MediaItem{}, out, nil
 	}
 
@@ -879,7 +953,8 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 }
 
 // GetLibraryFacets inspects indexed items in a library and returns the distinct genres,
-// content ratings, release years, and video/audio capabilities available for filtering.
+// content ratings, release years, and video/audio capabilities available for filtering. A
+// genre exists while at least one title uses it, so edited genres appear and disappear here.
 func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string) (LibraryFacets, error) {
 	facets := LibraryFacets{
 		Genres:         []string{},
@@ -887,10 +962,14 @@ func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string) (Library
 		Years:          []int{},
 	}
 
+	// Episodes of a series with locked genres, content rating or year contribute the series'
+	// edited values instead of their own (seriesField), matching what the series filters match.
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT genres_json, content_rating, year, video_width, video_height, video_hdr, audio_languages
-		FROM media_items
-		WHERE library_id = ?
+		SELECT `+seriesField("genres", "genres_json")+`, `+seriesField("content_rating", "content_rating")+`,
+		       `+seriesField("year", "year")+`, m.video_width, m.video_height, m.video_hdr, m.audio_languages
+		FROM media_items m
+		`+seriesOverrideJoin+`
+		WHERE m.library_id = ?
 	`, libraryID)
 	if err != nil {
 		return facets, err
@@ -1059,8 +1138,11 @@ func (s *Store) HasIndexedPersonPhoto(ctx context.Context, filename string) (boo
 	}
 	var one int
 	err := s.reader.QueryRowContext(ctx, `
-		SELECT 1 FROM media_items WHERE instr(cast_json, ?) > 0 LIMIT 1
-	`, filename).Scan(&one)
+		SELECT 1 FROM media_items WHERE instr(cast_json, ?) > 0
+		UNION ALL
+		SELECT 1 FROM series_overrides WHERE instr(cast_json, ?) > 0
+		LIMIT 1
+	`, filename, filename).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1088,7 +1170,7 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 	var m MediaItem
 	var year, season, episode, absEpisode sql.NullInt64
 	var probedStr sql.NullString
-	var createdStr, updatedStr string
+	var createdStr, updatedStr, lockedJSON string
 	if err := row.Scan(
 		&m.ID, &m.LibraryID, &m.Kind, &m.Title, &m.OriginalTitle, &m.SortTitle, &year,
 		&m.SeriesTitle, &season, &episode, &absEpisode, &m.ReleaseGroup,
@@ -1098,7 +1180,7 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 		&m.PosterPath, &m.BackdropPath,
 		&m.Overview, &m.Tagline, &m.Rating, &m.GenresJSON,
 		&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
-		&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion,
+		&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON,
 		&probedStr, &createdStr, &updatedStr,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1126,7 +1208,16 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 		t := parseTime(probedStr.String)
 		m.ProbedAt = &t
 	}
+	m.LockedFields = decodeLockedFields(lockedJSON)
 	m.CreatedAt = parseTime(createdStr)
 	m.UpdatedAt = parseTime(updatedStr)
 	return m, nil
+}
+
+func decodeLockedFields(raw string) []string {
+	var out []string
+	if raw != "" && raw != "[]" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+	return out
 }

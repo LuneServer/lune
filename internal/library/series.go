@@ -57,8 +57,13 @@ func (s *Service) RefreshSeries(ctx context.Context, libraryID, seriesTitle, ove
 	if len(eps) == 0 {
 		return 0, "", ErrNotFound
 	}
+	override, hasOverride, err := s.GetSeriesOverride(ctx, libraryID, eps[0].Item.SeriesTitle)
+	if err != nil {
+		return 0, "", err
+	}
 	updated := 0
 	resolvedTitle := seriesTitle
+	var refreshedIDs []string
 	for _, ep := range eps {
 		refreshed, err := s.RefreshItem(ctx, ep.Item.ID, overrideTitle, overrideYear, overrideTMDBID...)
 		if err != nil {
@@ -67,7 +72,24 @@ func (s *Service) RefreshSeries(ctx context.Context, libraryID, seriesTitle, ove
 		if refreshed.SeriesTitle != "" {
 			resolvedTitle = refreshed.SeriesTitle
 		}
+		refreshedIDs = append(refreshedIDs, refreshed.ID)
 		updated++
+	}
+	if updated == 0 {
+		return 0, resolvedTitle, nil
+	}
+	// A re-match can change the episodes' series title and TMDB ID. The override follows them,
+	// and the same merge pass as after a scan settles the title (locked titles stay).
+	if hasOverride {
+		if err := s.syncSeriesOverrideAfterRefresh(ctx, override, refreshedIDs); err != nil {
+			return updated, resolvedTitle, err
+		}
+	}
+	if _, err := s.store.CanonicalizeSeriesTitles(ctx, libraryID); err != nil {
+		return updated, resolvedTitle, err
+	}
+	if final, err := s.seriesTitleOfItem(ctx, refreshedIDs[0], resolvedTitle); err == nil {
+		resolvedTitle = final
 	}
 	return updated, resolvedTitle, nil
 }
