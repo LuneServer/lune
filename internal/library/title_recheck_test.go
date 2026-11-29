@@ -14,6 +14,7 @@ import (
 type namingEnricher struct {
 	mu    sync.Mutex
 	name  string
+	aired string // TMDB air_date, "" when unknown
 	calls int
 }
 
@@ -37,7 +38,7 @@ func (e *namingEnricher) EnrichEpisode(_ context.Context, _, seriesTitle string,
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls++
-	return metadata.EnrichedInfo{SeriesTitle: seriesTitle, Title: e.name, Overview: "show overview", TMDBID: "333"}, nil
+	return metadata.EnrichedInfo{SeriesTitle: seriesTitle, Title: e.name, Overview: "show overview", TMDBID: "333", ReleaseDate: e.aired}, nil
 }
 
 func TestUnannouncedEpisodeTitles(t *testing.T) {
@@ -228,5 +229,64 @@ func TestPendingClearsWhenSidecarNamesEpisode(t *testing.T) {
 	it := h.items()[0]
 	if it.Title != "Named By Sonarr" || it.TitlePendingSince != nil {
 		t.Fatalf("title = %q pending = %v, want the .nfo name and not pending", it.Title, it.TitlePendingSince)
+	}
+}
+
+func TestAirDateDecidesWhetherUnnamedEpisodesWait(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		aired       string
+		wantPending bool
+	}{
+		{"2019-04-06", false}, // back catalogue TMDB never named
+		{"2026-10-01", false}, // aired just over the window ago
+		{"2026-11-20", true},  // aired last week
+		{"2026-12-15", true},  // not aired yet
+		{"", true},            // no air date: still re-checked
+	}
+	for _, tc := range cases {
+		root := t.TempDir()
+		writeFileAt(t, filepath.Join(root, "Show", "Season 01", "Show - S01E01.mkv"), "video", now.Add(-time.Hour))
+		h := newSidecarScanHarness(t, "shows", root)
+		h.svc.SetEnricher(&namingEnricher{name: "Episode 1", aired: tc.aired})
+		h.svc.now = func() time.Time { return now }
+		h.scan()
+		if got := h.items()[0].TitlePendingSince != nil; got != tc.wantPending {
+			t.Errorf("aired %q: pending = %v, want %v", tc.aired, got, tc.wantPending)
+		}
+	}
+	if airedLongAgo("not a date", now) || airedLongAgo("2026", now) {
+		t.Error("unreadable dates must not count as long ago")
+	}
+}
+
+func TestOldPendingEpisodeClearsOnRecheck(t *testing.T) {
+	root := t.TempDir()
+	writeFileAt(t, filepath.Join(root, "Show", "Season 01", "Show - S01E02.mkv"), "video", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	h := newSidecarScanHarness(t, "shows", root)
+	// updated_at comes from SQLite's own clock, so this test's clock starts at the real time.
+	now := time.Now().UTC()
+	enricher := &namingEnricher{name: "TBA", aired: now.AddDate(0, 0, -4).Format("2006-01-02")}
+	h.svc.SetEnricher(enricher)
+	h.svc.now = func() time.Time { return now }
+	h.scan()
+	if h.items()[0].TitlePendingSince == nil {
+		t.Fatal("recently aired unnamed episode must be pending")
+	}
+	// TMDB moves the air date back (or the episode was marked by migration 022 long after it
+	// aired): the next re-check clears it, and no more follow.
+	enricher.mu.Lock()
+	enricher.aired = "2025-01-01"
+	enricher.mu.Unlock()
+	now = now.Add(titleRecheckInterval + time.Minute)
+	h.scan()
+	if h.items()[0].TitlePendingSince != nil {
+		t.Fatal("episode that aired long ago must stop being pending")
+	}
+	calls := enricher.callCount()
+	now = now.Add(titleRecheckInterval + time.Minute)
+	h.scan()
+	if enricher.callCount() != calls {
+		t.Fatal("no re-checks once cleared")
 	}
 }
