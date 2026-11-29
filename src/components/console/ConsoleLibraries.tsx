@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FolderPlus, RefreshCw, Trash2 } from 'lucide-react';
-import { api, ApiError, scanPercent, type Library } from '../../lib/api';
+import { FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { api, ApiError, scanPercent, type Library, type MediaFolder } from '../../lib/api';
+import { MediaFolderInput } from './MediaFolderInput';
+
+// Guesses a library type from a folder name ("TV Shows" -> shows) for the folder picker.
+function guessKind(folderName: string): Library['kind'] | null {
+  const n = folderName.toLowerCase();
+  if (n.includes('anime')) return 'anime';
+  if (/\b(tv|shows?|series)\b/.test(n)) return 'shows';
+  if (/\b(movies?|films?)\b/.test(n)) return 'movies';
+  if (/\b(music|audio)\b/.test(n)) return 'music';
+  return null;
+}
 
 interface Props {
   libraries: Library[];
@@ -16,6 +27,26 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
   const [creating, setCreating] = useState(false);
   const [busyID, setBusyID] = useState('');
   const [expandedErrors, setExpandedErrors] = useState<Set<string>>(new Set());
+  // Library whose ⋯ menu is open, and library awaiting "Re-scan all files" confirmation.
+  const [menuFor, setMenuFor] = useState('');
+  const [confirmRescanFor, setConfirmRescanFor] = useState('');
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuFor) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuFor('');
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuFor('');
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuFor]);
 
   const hasRunningScan = libraries.some((l) => l.scan?.running);
   const onLibrariesChangedRef = useRef(onLibrariesChanged);
@@ -65,6 +96,16 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
       else next.add(id);
       return next;
     });
+  }
+
+  // Picking a folder fills the path, and the name and type too while no name was typed.
+  function handlePickFolder(folder: MediaFolder) {
+    setRootPath(folder.path);
+    if (!name.trim()) {
+      setName(folder.name.charAt(0).toUpperCase() + folder.name.slice(1));
+      const guessed = guessKind(folder.name);
+      if (guessed) setKind(guessed);
+    }
   }
 
   async function handleAddLibrary(e: FormEvent) {
@@ -151,13 +192,13 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
           <option value="music">Music</option>
           <option value="other">Other</option>
         </select>
-        <input
-          type="text"
-          required
-          placeholder={`/media/${kind}`}
+        <MediaFolderInput
           value={rootPath}
-          onChange={(e) => setRootPath(e.target.value)}
-          className="md:col-span-5 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+          onChange={setRootPath}
+          onPick={handlePickFolder}
+          placeholderLeaf={kind}
+          refreshKey={libraries.map((l) => l.root_path).join('|')}
+          className="md:col-span-5"
         />
         <button
           type="submit"
@@ -229,17 +270,43 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${busyID === lib.id || scanning ? 'animate-spin' : ''}`}
                   />
-                  {scanning ? (pct === null ? 'Scanning…' : `Scanning… ${pct}%`) : 'Scan'}
+                  {scanning ? (pct === null ? 'Scanning…' : `Scanning… ${pct}%`) : 'Scan now'}
                 </button>
-                <button
-                  type="button"
-                  title="Re-probe and refresh metadata for all items in this library"
-                  disabled={busyID === lib.id || scanning}
-                  onClick={() => handleScan(lib.id, true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                >
-                  Refresh Metadata
-                </button>
+                <div className="relative" ref={menuFor === lib.id ? menuRef : undefined}>
+                  <button
+                    type="button"
+                    aria-label={`More actions for ${lib.name}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menuFor === lib.id}
+                    title="More actions"
+                    onClick={() => setMenuFor((v) => (v === lib.id ? '' : lib.id))}
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      menuFor === lib.id ? 'bg-tone/12 text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
+                    }`}
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                  {menuFor === lib.id && (
+                    <div
+                      role="menu"
+                      className="absolute left-0 top-9 z-30 w-56 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busyID === lib.id || scanning}
+                        onClick={() => {
+                          setMenuFor('');
+                          setConfirmRescanFor(lib.id);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-ink-secondary" />
+                        Re-scan all files…
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   disabled={busyID === lib.id}
@@ -249,6 +316,40 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
+
+              {confirmRescanFor === lib.id && !scanning && (
+                <div
+                  role="alertdialog"
+                  aria-label={`Re-scan all files in ${lib.name}`}
+                  className="basis-full rounded-lg border border-tone/12 bg-canvas p-3 space-y-2.5"
+                >
+                  <p className="text-sm text-ink-secondary">
+                    <span className="font-medium text-ink">Re-scan all files in {lib.name}?</span> Every file is probed
+                    again and looked up on TMDB again, which can take hours for a large library. Fields you edited and
+                    matches you chose are kept. Normal scans already pick up new files and changed .nfo, artwork and
+                    subtitle files.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmRescanFor('');
+                        void handleScan(lib.id, true);
+                      }}
+                      className="rounded-lg bg-accent hover:bg-accent-hover text-sm font-medium text-on-accent px-3 py-1.5 transition-colors cursor-pointer"
+                    >
+                      Re-scan all files
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRescanFor('')}
+                      className="rounded-lg text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 px-3 py-1.5 transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {scanning && (
                 <div

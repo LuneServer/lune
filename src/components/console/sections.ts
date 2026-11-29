@@ -33,7 +33,7 @@ export interface ConsoleSectionInfo {
 /** Console sections in menu order: shown in the sidebar (md+), the Console's own tab strip (phone) and the command palette. */
 export const CONSOLE_SECTIONS: ConsoleSectionInfo[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, keywords: 'server status alerts streams' },
-  { id: 'libraries', label: 'Libraries', icon: FolderOpen, keywords: 'scan refresh metadata add library' },
+  { id: 'libraries', label: 'Libraries', icon: FolderOpen, keywords: 'scan rescan re-scan refresh metadata add library' },
   { id: 'requests', label: 'Requests', icon: Inbox, keywords: 'radarr sonarr approve queue' },
   { id: 'users', label: 'Users', icon: Users, keywords: 'accounts members permissions sessions' },
   { id: 'invites', label: 'Invites', icon: Link2, keywords: 'invite link' },

@@ -287,6 +287,23 @@ export interface Library {
   created_at: string;
 }
 
+export interface MediaFolder {
+  name: string;
+  path: string;
+  has_children: boolean;
+  library_id?: string;
+  library_name?: string;
+}
+
+export interface MediaFolderListing {
+  root: string;
+  root_exists: boolean;
+  path: string;
+  parent?: string;
+  folders: MediaFolder[];
+  truncated?: boolean;
+}
+
 export interface ChapterInfo {
   index: number;
   title?: string;
@@ -1032,6 +1049,11 @@ export const api = {
     request<{ libraries: Library[] }>('/api/v1/libraries', signal ? { signal } : undefined),
   createLibrary: (body: { name: string; kind: Library['kind']; root_path: string }) =>
     request<Library>('/api/v1/libraries', { method: 'POST', body: JSON.stringify(body) }),
+  listMediaFolders: (path?: string, signal?: AbortSignal) =>
+    request<MediaFolderListing>(
+      `/api/v1/admin/media-folders${path ? `?path=${encodeURIComponent(path)}` : ''}`,
+      signal ? { signal } : undefined,
+    ),
   deleteLibrary: (id: string) => request<void>(`/api/v1/libraries/${id}`, { method: 'DELETE' }),
   scanLibrary: (id: string, sync = false, force = false) => {
     const qs = new URLSearchParams();
