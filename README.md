@@ -32,26 +32,26 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" alt="Lune Web — Home &amp; Continue Watching" width="100%" /></a>
+      <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" alt="Lune Web — Home hero and Continue Watching" width="100%" /></a>
       <br />
-      <sub><strong>Home &amp; Shelves</strong> — Continue Watching and recently added libraries</sub>
+      <sub><strong>Home</strong> — Featured hero, Continue Watching with time left, and library sidebar</sub>
     </td>
     <td width="50%" align="center">
       <a href="docs/screenshots/detail.png"><img src="docs/screenshots/detail.png" alt="Lune Web — Movie Detail Page" width="100%" /></a>
       <br />
-      <sub><strong>Media Detail</strong> — Full-bleed backdrops, track selectors, and watchlist</sub>
+      <sub><strong>Media Detail</strong> — Full-bleed backdrop, Resume / Start Over, watchlist and favourites</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" alt="Lune Web — Theater Player" width="100%" /></a>
       <br />
-      <sub><strong>Theater Player</strong> — Direct Play, styled subtitles, Skip Opening, Sub/Dub</sub>
+      <sub><strong>Theater Player</strong> — Direct Play with synced subtitle styling, tracks, and quality</sub>
     </td>
     <td width="50%" align="center">
       <a href="docs/screenshots/console.png"><img src="docs/screenshots/console.png" alt="Lune Web — Admin Console" width="100%" /></a>
       <br />
-      <sub><strong>Admin Console</strong> — Server health, active streams, and library management</sub>
+      <sub><strong>Admin Console</strong> — Server health, live streams, alerts, and recent activity</sub>
     </td>
   </tr>
 </table>
