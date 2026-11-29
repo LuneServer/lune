@@ -466,21 +466,22 @@ export function ConsolePlayback() {
             </div>
           </div>
 
-          {/* IntroDB skip segments */}
+          {/* Community skip segments (TheIntroDB + IntroDB) */}
           <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="space-y-1 max-w-lg">
-              <div className="text-sm font-medium text-ink">Skip Intro &amp; Credits from IntroDB</div>
+              <div className="text-sm font-medium text-ink">Community Skip Timestamps</div>
               <p className="text-[13px] leading-relaxed text-ink-muted">
-                Looks up intro, recap and credits timestamps on introdb.app for titles whose files have no
-                chapter markers. Only the title&apos;s IMDb ID and season/episode numbers are sent; results are
-                cached. Chapter markers in the file always work.
+                Looks up intro, recap, credits and preview timestamps on TheIntroDB (theintrodb.org) and
+                IntroDB (introdb.app) for anything the file&apos;s own chapter markers don&apos;t cover. Only the
+                title&apos;s TMDB or IMDb ID, season/episode numbers and runtime are sent; results are cached.
+                Chapter markers in the file always work.
               </p>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={introDBEnabled}
-              aria-label="Skip Intro and Credits from IntroDB"
+              aria-label="Community skip timestamps from TheIntroDB and IntroDB"
               onClick={() => {
                 setIntroDBEnabled((v) => !v);
                 clearFeedback();

@@ -507,7 +507,7 @@ export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }
                   footer={
                     <>
                       Skip automatically, or Off to just show the Skip button. Timestamps come from the file&apos;s
-                      chapters or IntroDB&apos;s community data. Movie credits are never skipped automatically. Synced
+                      chapters or community data from TheIntroDB and IntroDB. Movie credits are never skipped automatically. Synced
                       to all your devices.
                     </>
                   }

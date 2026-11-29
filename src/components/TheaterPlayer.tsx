@@ -1424,7 +1424,7 @@ export function TheaterPlayer({
     setBrokenChapterThumbs((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
   }, []);
 
-  // Skip segments (chapter markers + IntroDB) for the Skip button, auto-skip and the 'S' shortcut.
+  // Skip segments (chapter markers + TheIntroDB / IntroDB) for the Skip button, auto-skip and the 'S' shortcut.
   const skipSegments = useMemo(
     () => (plan?.segments && plan.segments.length > 0 ? plan.segments : segmentsFromChapters(chapters)),
     [plan?.segments, chapters],
