@@ -757,9 +757,15 @@ func makeSortTitle(title string) string {
 	return strings.TrimSpace(title)
 }
 
+// Local artwork file names, checked in order in the item's folder and then its parent.
+// sidecarSignature watches the same names.
+var (
+	posterSidecarNames   = []string{"poster.jpg", "poster.jpeg", "poster.png", "poster.webp", "folder.jpg", "folder.png", "cover.jpg", "cover.png"}
+	backdropSidecarNames = []string{"backdrop.jpg", "backdrop.jpeg", "backdrop.png", "backdrop.webp", "fanart.jpg", "fanart.png"}
+)
+
 func findSidecarArtwork(rootPath, itemDir string) (poster, backdrop string) {
-	posterNames := []string{"poster.jpg", "poster.jpeg", "poster.png", "poster.webp", "folder.jpg", "folder.png", "cover.jpg", "cover.png"}
-	backdropNames := []string{"backdrop.jpg", "backdrop.jpeg", "backdrop.png", "backdrop.webp", "fanart.jpg", "fanart.png"}
+	posterNames, backdropNames := posterSidecarNames, backdropSidecarNames
 
 	// Check item directory first, then parent directory (e.g., Season 01 -> Series folder) up to library root.
 	dirs := []string{itemDir}

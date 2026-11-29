@@ -216,6 +216,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet)
 	registerMaintenanceAdminRoutes(api, deps.Maintenance, deps.Store)
 	registerLibraryRoutes(r, api, deps.Library, deps.Auth, deps.Stream, deps.Config.DataDir)
+	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
 	registerSeriesRoutes(api, deps.Library, deps.Auth)
 	registerRequestRoutes(api, deps.Requests)
 	if deps.Stream != nil {
