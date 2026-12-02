@@ -269,7 +269,12 @@ type Options struct {
 	ActiveTranscodeDirs func() map[string]struct{}
 	// IsPlaybackActive reports any client playback (direct play included) seen recently.
 	IsPlaybackActive func() bool
-	Logger           *slog.Logger
+	// HWAccel is the probed hardware acceleration backend ("vaapi", "qsv", "nvenc",
+	// "videotoolbox", or ""/"software" for CPU-only decode).
+	HWAccel string
+	// VAAPIDevice is the DRM render node (e.g. "/dev/dri/renderD128") for VA-API/QSV.
+	VAAPIDevice string
+	Logger      *slog.Logger
 }
 
 // Service manages periodic and on-demand housekeeping with live-editable configuration.
@@ -277,6 +282,8 @@ type Service struct {
 	store               *store.Store
 	dataDir             string
 	ffmpegBin           string
+	hwAccel             string
+	vaapiDevice         string
 	isScanRunning       func() bool
 	activeTranscodeDirs func() map[string]struct{}
 	isPlaybackActive    func() bool
@@ -327,6 +334,8 @@ func NewService(ctx context.Context, s *store.Store, opts Options) *Service {
 		store:               s,
 		dataDir:             opts.DataDir,
 		ffmpegBin:           ffmpegBin,
+		hwAccel:             strings.ToLower(strings.TrimSpace(opts.HWAccel)),
+		vaapiDevice:         strings.TrimSpace(opts.VAAPIDevice),
 		isScanRunning:       opts.IsScanRunning,
 		activeTranscodeDirs: opts.ActiveTranscodeDirs,
 		isPlaybackActive:    opts.IsPlaybackActive,

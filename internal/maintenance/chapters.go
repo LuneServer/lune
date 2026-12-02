@@ -19,7 +19,9 @@ import (
 const (
 	chapterThumbTimeout = 30 * time.Second
 	chapterThumbBaseVF  = "scale=480:-2:flags=fast_bilinear"
-	chapterThumbHDRVF   = "zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p,scale=480:-2:flags=fast_bilinear"
+	// Downscale before HDR tone-mapping: running zscale + float32 tonemap at 480px instead of
+	// full 4K processes ~64x fewer pixels with identical thumbnail quality.
+	chapterThumbHDRVF = "scale=480:-2:flags=fast_bilinear,zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p"
 )
 
 // Busy reasons reported when a task yields to foreground work.
