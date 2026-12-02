@@ -500,6 +500,30 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 		st.Scanned += skipped
 	})
 
+	// Load missing items when the scan has both removals and additions so a file upgrade or
+	// rename in the same scan updates the existing media_items row in place.
+	var missingIDs []string
+	for path, fp := range existing {
+		if !seen[path] {
+			missingIDs = append(missingIDs, fp.ID)
+		}
+	}
+	hasNewFiles := false
+	for _, job := range toProcess {
+		if job.isNew {
+			hasNewFiles = true
+			break
+		}
+	}
+	var matcher *missingItemMatcher
+	if len(missingIDs) > 0 && hasNewFiles {
+		if missingItems, err := s.store.GetMediaItemsByIDs(ctx, missingIDs); err != nil {
+			s.logger.Warn("failed to load missing items for replacement matching", "library", lib.Name, "error", err)
+		} else if len(missingItems) > 0 {
+			matcher = newMissingItemMatcher(missingItems)
+		}
+	}
+
 	// Probe new or modified files with bounded concurrency and flush DB writes in batches
 	// so large scans (10k–100k files) minimize SQLite write lock hold times and fsyncs.
 	const (
@@ -510,6 +534,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 		item        store.MediaItem
 		isNew       bool
 		fileChanged bool
+		replaced    bool
 	}
 
 	jobs := make(chan discoveredFile)
@@ -520,6 +545,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	go func() {
 		defer writerWG.Done()
 		batch := make([]store.MediaItem, 0, batchSize)
+		var newInBatch []store.MediaItem
 		addedInBatch := 0
 		updatedInBatch := 0
 		var changedInBatch []string
@@ -535,6 +561,11 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 				}
 				s.recordItemErr(lib.ID, first, fmt.Errorf("failed to save batch of %d item(s): %w", len(batch), err), len(batch))
 			} else {
+				if len(newInBatch) > 0 {
+					if _, err := s.store.RestoreArchivedUserState(ctx, lib.ID, newInBatch); err != nil {
+						s.logger.Warn("failed to restore archived user state", "library", lib.Name, "error", err)
+					}
+				}
 				s.markRequestsAvailableForItems(ctx, batch)
 				changedMu.Lock()
 				changedIDs = append(changedIDs, changedInBatch...)
@@ -546,6 +577,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 				})
 			}
 			batch = batch[:0]
+			newInBatch = newInBatch[:0]
 			addedInBatch = 0
 			updatedInBatch = 0
 			changedInBatch = changedInBatch[:0]
@@ -561,12 +593,28 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 					flush()
 					return
 				}
+				if res.replaced {
+					if err := s.store.ReplaceMediaItemByID(ctx, res.item); err != nil {
+						s.logger.Warn("failed to update replaced media item", "id", res.item.ID, "path", res.item.FilePath, "error", err)
+						s.recordItemErr(lib.ID, res.item.FilePath, fmt.Errorf("replace item: %w", err), 1)
+						continue
+					}
+					s.markRequestsAvailableForItems(ctx, []store.MediaItem{res.item})
+					if res.fileChanged {
+						changedMu.Lock()
+						changedIDs = append(changedIDs, res.item.ID)
+						changedMu.Unlock()
+					}
+					s.incScan(lib.ID, func(st *ScanStatus) { st.Updated++ })
+					continue
+				}
 				batch = append(batch, res.item)
 				if res.fileChanged {
 					changedInBatch = append(changedInBatch, res.item.ID)
 				}
 				if res.isNew {
 					addedInBatch++
+					newInBatch = append(newInBatch, res.item)
 				} else {
 					updatedInBatch++
 				}
@@ -591,7 +639,20 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 				item, ok := s.buildScannedItem(ctx, lib, job)
 				s.incScan(lib.ID, func(st *ScanStatus) { st.Scanned++ })
 				if ok {
-					results <- scannedItem{item: item, isNew: job.isNew, fileChanged: job.fileChanged}
+					replaced := false
+					if job.isNew && matcher != nil {
+						if oldItem, matched := matcher.claim(item); matched {
+							item.ID = oldItem.ID
+							if item.TMDBID == "" && oldItem.TMDBID != "" {
+								item.TMDBID = oldItem.TMDBID
+							}
+							if len(oldItem.LockedFields) > 0 {
+								applyLockedFields(&item, oldItem)
+							}
+							replaced = true
+						}
+					}
+					results <- scannedItem{item: item, isNew: job.isNew, fileChanged: job.fileChanged, replaced: replaced}
 				}
 			}
 		}()
@@ -604,15 +665,16 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	close(results)
 	writerWG.Wait()
 
-	// Prune files removed from disk since the last scan.
+	// Prune files removed from disk since the last scan (preserving watch progress and marks
+	// by migrating to a live sibling or archiving for future re-addition).
 	var staleIDs []string
 	for path, fp := range existing {
-		if !seen[path] {
+		if !seen[path] && !matcher.isClaimed(fp.ID) {
 			staleIDs = append(staleIDs, fp.ID)
 		}
 	}
 	if len(staleIDs) > 0 {
-		removed, err := s.store.DeleteMediaItemsByIDs(ctx, staleIDs)
+		removed, err := s.store.PruneMediaItems(ctx, lib.ID, staleIDs)
 		if err != nil {
 			s.recordScanErr(lib.ID, err)
 			return err
@@ -1184,6 +1246,9 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 	applyLockedFields(&item, stored)
 	if err := s.store.UpsertMediaItem(ctx, item); err != nil {
 		return store.MediaItem{}, err
+	}
+	if _, err := s.store.RestoreArchivedUserState(ctx, item.LibraryID, []store.MediaItem{item}); err != nil {
+		s.logger.Warn("failed to restore archived user state after refresh", "item_id", item.ID, "error", err)
 	}
 	s.markRequestsAvailableForItems(ctx, []store.MediaItem{item})
 	return s.GetItem(ctx, item.ID)
