@@ -647,3 +647,54 @@ func TestParseFrameCRCStartMS(t *testing.T) {
 		t.Fatalf("expected ok=false for empty framecrc output")
 	}
 }
+
+func TestBuildFFmpegArgs_AudioDRCAndStereoDownmix(t *testing.T) {
+	tr := &Transcoder{ffmpegBin: "/usr/bin/ffmpeg", hwAccel: HWAccelNone}
+
+	// E-AC-3 5.1 -> stereo transcode: must pass -drc_scale 0 before -i and unnormalized stereo fold + limiter.
+	eac3Downmix := strings.Join(tr.buildFFmpegArgs("/media/movie.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "remux",
+		VideoCodec:       "h264",
+		AudioCopy:        false,
+		AudioCodec:       "eac3",
+		AudioChannels:    6,
+		MaxAudioChannels: 2,
+	}), " ")
+	drcPos := strings.Index(eac3Downmix, "-drc_scale 0")
+	inPos := strings.Index(eac3Downmix, "-i /media/movie.mkv")
+	if drcPos < 0 || drcPos > inPos {
+		t.Fatalf("expected -drc_scale 0 before -i for eac3 transcode, got: %s", eac3Downmix)
+	}
+	wantAF := "-af aresample=async=1000:ochl=stereo:rematrix_maxval=1000,alimiter=limit=0.891:level=false:latency=true"
+	if !strings.Contains(eac3Downmix, wantAF) {
+		t.Fatalf("expected stereo downmix filter %q, got: %s", wantAF, eac3Downmix)
+	}
+
+	// Stream-copied AC-3 must not pass -drc_scale 0.
+	ac3Copy := strings.Join(tr.buildFFmpegArgs("/media/movie.mkv", "/tmp/out", TranscodeOptions{
+		Mode:          "remux",
+		VideoCodec:    "h264",
+		AudioCopy:     true,
+		AudioCodec:    "ac3",
+		AudioChannels: 6,
+	}), " ")
+	if strings.Contains(ac3Copy, "-drc_scale") {
+		t.Fatalf("expected stream-copied ac3 to omit -drc_scale, got: %s", ac3Copy)
+	}
+
+	// Non-Dolby 5.1 -> 5.1 transcode: must omit -drc_scale and keep plain aresample=async=1000.
+	dtsSurround := strings.Join(tr.buildFFmpegArgs("/media/movie.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "remux",
+		VideoCodec:       "h264",
+		AudioCopy:        false,
+		AudioCodec:       "dts",
+		AudioChannels:    6,
+		MaxAudioChannels: 6,
+	}), " ")
+	if strings.Contains(dtsSurround, "-drc_scale") {
+		t.Fatalf("expected dts transcode to omit -drc_scale, got: %s", dtsSurround)
+	}
+	if !strings.Contains(dtsSurround, "-ac 6") || !strings.Contains(dtsSurround, "-af aresample=async=1000 ") {
+		t.Fatalf("expected 5.1->5.1 transcode to keep 6 channels and plain aresample, got: %s", dtsSurround)
+	}
+}

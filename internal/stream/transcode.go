@@ -1433,6 +1433,15 @@ func (t *Transcoder) resolvedVAAPIDevice() string {
 	return "/dev/dri/renderD128"
 }
 
+func isDolbyAudioCodec(codec string) bool {
+	switch strings.ToLower(strings.TrimSpace(codec)) {
+	case "ac3", "ac-3", "eac3", "ec-3", "e-ac-3":
+		return true
+	default:
+		return false
+	}
+}
+
 func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOptions) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts"}
 	effectiveHW := t.effectiveHWAccel(opts)
@@ -1458,6 +1467,11 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 			args = append(args, "-noaccurate_seek")
 		}
 		args = append(args, "-ss", fmt.Sprintf("%.3f", float64(opts.StartPositionMS)/1000.0))
+	}
+	if !opts.AudioCopy && isDolbyAudioCodec(opts.AudioCodec) {
+		// Disable FFmpeg's default Dolby DRC (drc_scale=1) when decoding AC-3/E-AC-3 so
+		// transcoded audio matches Direct Play loudness and dynamic range (~2 dB louder).
+		args = append(args, "-drc_scale", "0")
 	}
 
 	audioMap := "0:a:0?"
@@ -1666,7 +1680,15 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 		// Omit first_pts=0 so intentional container/post-seek A/V offsets are preserved,
 		// and allow up to 1000 samples/sec soft compensation so small MKV 1ms timebase offsets
 		// converge quickly instead of drifting for an hour.
-		args = append(args, "-c:a", "aac", "-ac", strconv.Itoa(audioChannels), "-b:a", audioBitrate, "-af", "aresample=async=1000")
+		af := "aresample=async=1000"
+		if opts.AudioChannels > 2 && audioChannels == 2 {
+			// FFmpeg's default swresample 5.1/7.1->2.0 downmix normalizes by the sum of all
+			// fold coefficients (~0.414 = -7.65 dB on 5.1). Skip sum-normalization
+			// (rematrix_maxval=1000) and guard peaks with a -1 dBFS lookahead limiter
+			// (latency=true keeps A/V sync) so stereo downmixes stay at full dialogue loudness.
+			af = "aresample=async=1000:ochl=stereo:rematrix_maxval=1000,alimiter=limit=0.891:level=false:latency=true"
+		}
+		args = append(args, "-c:a", "aac", "-ac", strconv.Itoa(audioChannels), "-b:a", audioBitrate, "-af", af)
 	}
 
 	segPattern := filepath.Join(outDir, "seg_%05d.m4s")
