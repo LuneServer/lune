@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,7 +29,12 @@ import (
 // Cost
 //   - one FFmpeg pass per item that decodes keyframes only (-skip_frame nokey): roughly one
 //     I-frame decode per GOP instead of every frame;
-//   - single-threaded decode, filtering and encoding at background priority (renice 15);
+//   - hardware-accelerated keyframe decoding (VA-API / QSV / NVDEC / VideoToolbox) when
+//     available, falling back cleanly to bounded multi-threaded software decode (up to 4
+//     threads, half of host CPUs) and 2 filter/encoder threads at background priority
+//     (renice 15, lowest best-effort ioprio);
+//   - HDR inputs are downscaled to thumbnail size BEFORE zscale/tonemap (~144x fewer pixels
+//     on 4K sources than tone-mapping at full resolution);
 //   - letterbox/pillarbox black bars are cropped (shared detection with chapter stills; the
 //     crop chapter stills already detected for the same file version is reused), which cut a
 //     2.40:1 sheet by ~15% and keeps bars out of the preview;
@@ -81,8 +87,59 @@ var (
 var (
 	errTrickplayBusyTimeout = errors.New("trickplay generation paused too long")
 	errTrickplayStalled     = errors.New("trickplay generation made too little progress")
+	errTrickplayBudget      = errors.New("trickplay generation exceeded CPU budget")
 	showinfoFrameRE         = regexp.MustCompile(`Parsed_showinfo.*\bn:\s*(\d+).*\bpts_time:\s*(-?[0-9.]+)`)
 )
+
+// trickplayThreads returns bounded decoder and filter/encoder thread counts so background
+// trickplay uses multiple cores without pegging the host or starving foreground work (processes
+// still run at nice 15, lowest best-effort ioprio, and SIGSTOP during playback/scans).
+func trickplayThreads() (decode, filter int) {
+	cpus := runtime.NumCPU()
+	if cpus <= 1 {
+		return 1, 1
+	}
+	decode = cpus / 2
+	if decode < 2 {
+		decode = 2
+	}
+	if decode > 4 {
+		decode = 4
+	}
+	return decode, 2
+}
+
+// hwDecodeInputArgs returns FFmpeg input arguments for hardware-accelerated decoding into
+// system memory, or nil when software decode should be used.
+func hwDecodeInputArgs(hwAccel, vaapiDevice string) []string {
+	switch strings.ToLower(strings.TrimSpace(hwAccel)) {
+	case "vaapi":
+		dev := strings.TrimSpace(vaapiDevice)
+		if dev == "" {
+			dev = "/dev/dri/renderD128"
+		}
+		return []string{"-hwaccel", "vaapi", "-hwaccel_device", dev}
+	case "qsv":
+		dev := strings.TrimSpace(vaapiDevice)
+		if dev == "" {
+			dev = "/dev/dri/renderD128"
+		}
+		return []string{"-hwaccel", "qsv", "-qsv_device", dev}
+	case "nvenc", "cuda":
+		return []string{"-hwaccel", "cuda"}
+	case "videotoolbox":
+		return []string{"-hwaccel", "videotoolbox"}
+	default:
+		return nil
+	}
+}
+
+func isTrickplayFatal(ctx context.Context, err error) bool {
+	return ctx.Err() != nil ||
+		errors.Is(err, errTrickplayBusyTimeout) ||
+		errors.Is(err, errTrickplayStalled) ||
+		errors.Is(err, errTrickplayBudget)
+}
 
 // trickplayEncoder is a sheet encoding in preference order (smallest first).
 type trickplayEncoder struct {
@@ -90,23 +147,34 @@ type trickplayEncoder struct {
 	Args   []string // FFmpeg output args (codec, quality, muxer)
 }
 
-var trickplayEncoders = []trickplayEncoder{
-	{Format: "avif", Args: []string{"-c:v", "libsvtav1", "-preset", "8", "-crf", "35", "-svtav1-params", "lp=1", "-pix_fmt", "yuv420p", "-frames:v", "1", "-f", "avif"}},
-	{Format: "avif", Args: []string{"-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "35", "-b:v", "0", "-row-mt", "0", "-threads", "1", "-pix_fmt", "yuv420p", "-frames:v", "1", "-f", "avif"}},
-	{Format: "webp", Args: []string{"-c:v", "libwebp", "-quality", "60", "-compression_level", "4", "-frames:v", "1", "-f", "webp"}},
-	{Format: "jpg", Args: []string{"-c:v", "mjpeg", "-q:v", "5", "-frames:v", "1", "-f", "image2"}},
+func trickplayEncoderCandidates(threads int) []trickplayEncoder {
+	if threads < 1 {
+		threads = 1
+	}
+	rowMT := "0"
+	if threads > 1 {
+		rowMT = "1"
+	}
+	return []trickplayEncoder{
+		{Format: "avif", Args: []string{"-c:v", "libsvtav1", "-preset", "8", "-crf", "35", "-svtav1-params", fmt.Sprintf("lp=%d", threads), "-pix_fmt", "yuv420p", "-frames:v", "1", "-f", "avif"}},
+		{Format: "avif", Args: []string{"-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "35", "-b:v", "0", "-row-mt", rowMT, "-threads", strconv.Itoa(threads), "-pix_fmt", "yuv420p", "-frames:v", "1", "-f", "avif"}},
+		{Format: "webp", Args: []string{"-c:v", "libwebp", "-quality", "60", "-compression_level", "4", "-frames:v", "1", "-f", "webp"}},
+		{Format: "jpg", Args: []string{"-c:v", "mjpeg", "-q:v", "5", "-frames:v", "1", "-f", "image2"}},
+	}
 }
 
 // trickplaySheetEncoder probes once for the smallest sheet format this FFmpeg can produce.
 func (s *Service) trickplaySheetEncoder() trickplayEncoder {
 	s.tpEncOnce.Do(func() {
-		s.tpEnc = trickplayEncoders[len(trickplayEncoders)-1]
+		_, encThreads := trickplayThreads()
+		candidates := trickplayEncoderCandidates(encThreads)
+		s.tpEnc = candidates[len(candidates)-1]
 		dir, err := os.MkdirTemp("", "lune-trickplay-probe-")
 		if err != nil {
 			return
 		}
 		defer os.RemoveAll(dir)
-		for _, enc := range trickplayEncoders {
+		for _, enc := range candidates {
 			if forceTrickplayFormat != "" && enc.Format != forceTrickplayFormat {
 				continue
 			}
@@ -266,15 +334,40 @@ func (s *Service) buildTrickplay(ctx context.Context, item store.TrickplaySource
 		prefix = crop + ","
 	}
 	fit := fmt.Sprintf(trickplayFitScale, cfg.TrickplayWidth, (cfg.TrickplayWidth*9/16)&^1)
+	sdrVF := prefix + fit
+	// Downscale to thumbnail size BEFORE HDR tone-mapping: zscale + float32 tonemap at
+	// 320x180 processes ~144x fewer pixels on 4K sources than tone-mapping at full frame.
+	hdrVF := sdrVF + "," + trickplayHDRChain
+	hwArgs := hwDecodeInputArgs(s.hwAccel, s.vaapiDevice)
+
+	tryRender := func(scaleVF string) ([]int64, error) {
+		if len(hwArgs) > 0 {
+			stamps, err := s.renderTrickplayTiles(ctx, item.FilePath, buildDir, hwArgs, scaleVF, cfg, pausedBudget, onPause)
+			if err == nil && len(stamps) > 0 {
+				return stamps, nil
+			}
+			if err != nil && isTrickplayFatal(ctx, err) {
+				return nil, err
+			}
+			s.logger.Debug("trickplay hardware decode failed; retrying with software decode",
+				"item_id", item.ID, "hw_accel", s.hwAccel, "error", err)
+			clearDir(buildDir)
+		}
+		stamps, err := s.renderTrickplayTiles(ctx, item.FilePath, buildDir, nil, scaleVF, cfg, pausedBudget, onPause)
+		if err == nil && len(stamps) == 0 {
+			return nil, fmt.Errorf("ffmpeg produced no thumbnails")
+		}
+		return stamps, err
+	}
 
 	isHDR := item.VideoHDR != "" && !strings.EqualFold(item.VideoHDR, "sdr")
 	var stampsMS []int64
 	if isHDR {
-		stampsMS, err = s.renderTrickplayTiles(ctx, item.FilePath, buildDir, prefix+trickplayHDRChain+","+fit, cfg, pausedBudget, onPause)
+		stampsMS, err = tryRender(hdrVF)
 	}
-	if !isHDR || (err != nil && ctx.Err() == nil && !errors.Is(err, errTrickplayBusyTimeout)) {
+	if !isHDR || (err != nil && !isTrickplayFatal(ctx, err)) {
 		clearDir(buildDir)
-		stampsMS, err = s.renderTrickplayTiles(ctx, item.FilePath, buildDir, prefix+fit, cfg, pausedBudget, onPause)
+		stampsMS, err = tryRender(sdrVF)
 	}
 	if err != nil {
 		return err
@@ -303,10 +396,11 @@ func (s *Service) buildTrickplay(ctx context.Context, item store.TrickplaySource
 	}
 
 	// Stage 2: encode each lossless sheet into the compact format.
+	_, encThreads := trickplayThreads()
 	for i := 0; i < sheets; i++ {
 		src := filepath.Join(buildDir, strconv.Itoa(i)+".png")
 		dst := filepath.Join(buildDir, strconv.Itoa(i)+"."+enc.Format)
-		args := append([]string{"-nostdin", "-loglevel", "error", "-threads", "1", "-i", src}, enc.Args...)
+		args := append([]string{"-nostdin", "-loglevel", "error", "-threads", strconv.Itoa(encThreads), "-i", src}, enc.Args...)
 		args = append(args, "-y", dst)
 		if err := s.runPausableFFmpeg(ctx, args, pausedBudget, onPause, nil); err != nil {
 			return fmt.Errorf("encode sheet %d: %w", i, err)
@@ -421,20 +515,27 @@ func clearDir(dir string) {
 
 // renderTrickplayTiles runs the keyframe-only sampling pass into lossless PNG sheets and returns
 // each kept tile's media timestamp (ms), in tile order.
-func (s *Service) renderTrickplayTiles(ctx context.Context, filePath, outDir, scaleVF string, cfg Config, pausedBudget *time.Duration, onPause func(bool)) ([]int64, error) {
+func (s *Service) renderTrickplayTiles(ctx context.Context, filePath, outDir string, hwInputArgs []string, scaleVF string, cfg Config, pausedBudget *time.Duration, onPause func(bool)) ([]int64, error) {
 	// mpdecimate drops tiles nearly identical to the previous kept tile; showinfo reports the
 	// survivors' timestamps.
 	vf := fmt.Sprintf("fps=1/%d:round=down,%s,mpdecimate,showinfo,tile=%dx%d",
 		cfg.TrickplayIntervalSeconds, scaleVF, trickplayColumns, trickplayRows)
+	decodeThreads, filterThreads := trickplayThreads()
 	args := []string{
 		"-nostdin", "-hide_banner", "-nostats",
 		"-loglevel", "info",
-		"-threads", "1",
+	}
+	if len(hwInputArgs) > 0 {
+		args = append(args, hwInputArgs...)
+	} else {
+		args = append(args, "-threads", strconv.Itoa(decodeThreads))
+	}
+	args = append(args,
 		"-skip_frame", "nokey",
 		"-i", filePath,
 		"-map", "0:v:0",
 		"-an", "-sn", "-dn",
-		"-filter_threads", "1",
+		"-filter_threads", strconv.Itoa(filterThreads),
 		"-vf", vf,
 		"-fps_mode", "passthrough",
 		"-c:v", "png", "-compression_level", "1",
@@ -442,7 +543,7 @@ func (s *Service) renderTrickplayTiles(ctx context.Context, filePath, outDir, sc
 		"-f", "image2",
 		"-y",
 		filepath.Join(outDir, "%d.png"),
-	}
+	)
 	byIndex := map[int]int64{}
 	var mu sync.Mutex
 	err := s.runPausableFFmpeg(ctx, args, pausedBudget, onPause, func(line string) bool {
@@ -588,14 +689,14 @@ func (s *Service) runPausableFFmpeg(ctx context.Context, args []string, pausedBu
 				if cpu, ok := cpuTimeOf(cmd); ok {
 					switch {
 					case cpu > trickplayMaxCPUPerItem:
-						budgetErr = fmt.Errorf("exceeded %s CPU budget", trickplayMaxCPUPerItem)
+						budgetErr = fmt.Errorf("%w (%s)", errTrickplayBudget, trickplayMaxCPUPerItem)
 						cancel()
 					case activeWall > trickplayMaxWallPerItem:
 						budgetErr = fmt.Errorf("%w: %s CPU in %s", errTrickplayStalled, cpu.Round(time.Second), activeWall.Round(time.Second))
 						cancel()
 					}
 				} else if activeWall > trickplayMaxCPUPerItem {
-					budgetErr = fmt.Errorf("exceeded %s budget", trickplayMaxCPUPerItem)
+					budgetErr = fmt.Errorf("%w (%s)", errTrickplayBudget, trickplayMaxCPUPerItem)
 					cancel()
 				}
 			}

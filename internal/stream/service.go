@@ -232,6 +232,14 @@ func (s *Service) ActiveTranscodeDirs() map[string]struct{} {
 	return s.transcoder.ActiveDirs()
 }
 
+// TranscoderStatus returns the probed FFmpeg and hardware acceleration status.
+func (s *Service) TranscoderStatus() TranscoderStatus {
+	if s == nil || s.transcoder == nil {
+		return TranscoderStatus{HWAccel: HWAccelNone}
+	}
+	return s.transcoder.Status()
+}
+
 // PlaybackActivityWindow is how recently a playback session must have been seen (stream request,
 // HLS fetch or progress heartbeat) to count as active playback for background-work throttling.
 // Clients report progress about every 10s while playing; AVPlayer direct play can buffer for tens

@@ -343,3 +343,82 @@ func TestTrickplay_ReusesChapterStillsCrop(t *testing.T) {
 		t.Fatalf("expected reused chapter crop, got crop=%q tile=%dx%d", m.Crop, m.ThumbWidth, m.ThumbHeight)
 	}
 }
+
+func TestHWDecodeInputArgs(t *testing.T) {
+	cases := []struct {
+		hw, dev string
+		want    []string
+	}{
+		{"", "", nil},
+		{"software", "", nil},
+		{"vaapi", "", []string{"-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128"}},
+		{"vaapi", "/dev/dri/renderD129", []string{"-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD129"}},
+		{"qsv", "/dev/dri/renderD128", []string{"-hwaccel", "qsv", "-qsv_device", "/dev/dri/renderD128"}},
+		{"nvenc", "", []string{"-hwaccel", "cuda"}},
+		{"videotoolbox", "", []string{"-hwaccel", "videotoolbox"}},
+	}
+	for _, tc := range cases {
+		got := hwDecodeInputArgs(tc.hw, tc.dev)
+		if len(got) != len(tc.want) {
+			t.Fatalf("hwDecodeInputArgs(%q, %q) = %v, want %v", tc.hw, tc.dev, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("hwDecodeInputArgs(%q, %q)[%d] = %q, want %q", tc.hw, tc.dev, i, got[i], tc.want[i])
+			}
+		}
+	}
+}
+
+func TestTrickplayThreads(t *testing.T) {
+	dec, flt := trickplayThreads()
+	if dec < 1 || dec > 4 {
+		t.Fatalf("decode threads %d out of [1,4]", dec)
+	}
+	if flt < 1 || flt > 2 {
+		t.Fatalf("filter threads %d out of [1,2]", flt)
+	}
+}
+
+func TestGenerateTrickplay_HWDecodeFallsBackToSoftware(t *testing.T) {
+	ctx, db, dataDir := setupTrickplayFixture(t, 40)
+	// Point VA-API at a nonexistent device so HW decode fails immediately and falls back to SW.
+	svc := NewService(ctx, db, Options{
+		DataDir:     dataDir,
+		HWAccel:     "vaapi",
+		VAAPIDevice: "/dev/dri/does-not-exist",
+	})
+	cfg := DefaultConfig()
+	cfg.GenerateTrickplay = true
+	res, err := svc.generateTrickplay(ctx, cfg, nil)
+	if err != nil || res.Generated != 1 {
+		t.Fatalf("expected SW fallback to succeed: res=%+v err=%v", res, err)
+	}
+	if _, err := metadata.ReadTrickplayManifest(dataDir, "item-tp"); err != nil {
+		t.Fatalf("manifest missing after SW fallback: %v", err)
+	}
+}
+
+func TestGenerateTrickplay_HDRStallDoesNotFallbackToSDR(t *testing.T) {
+	ctx, db, dataDir := setupTrickplayFixture(t, 300)
+	item, err := db.GetMediaItem(ctx, "item-tp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.VideoHDR = "hdr10"
+	if err := db.UpsertMediaItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(ctx, db, Options{DataDir: dataDir})
+	stubTrickplayBudget(t, time.Second, time.Millisecond)
+
+	cfg := DefaultConfig()
+	cfg.GenerateTrickplay = true
+	res, err := svc.generateTrickplay(ctx, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Generated != 0 || res.Unextractable != 0 || res.SkippedBusy {
+		t.Fatalf("expected HDR stall to skip without SDR fallback or failure marker: %+v", res)
+	}
+}

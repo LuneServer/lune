@@ -118,11 +118,14 @@ func main() {
 	}
 	defer streamSvc.Shutdown()
 
+	transcoderStatus := streamSvc.TranscoderStatus()
 	maintSvc := maintenance.NewService(ctx, db, maintenance.Options{
 		DataDir:             cfg.DataDir,
 		IsScanRunning:       libSvc.HasRunningScan,
 		ActiveTranscodeDirs: streamSvc.ActiveTranscodeDirs,
 		IsPlaybackActive:    streamSvc.HasActivePlayback,
+		HWAccel:             string(transcoderStatus.HWAccel),
+		VAAPIDevice:         transcoderStatus.VAAPIDevice,
 		Logger:              logger,
 	})
 	// Generate chapter stills / trickplay for new media as soon as the scan ends instead of
