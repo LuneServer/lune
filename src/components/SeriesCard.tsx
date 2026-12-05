@@ -1,7 +1,9 @@
-import { Layers, Sparkles, Star } from 'lucide-react';
+import { Layers, Sparkles, } from 'lucide-react';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
+import { useActiveRatingSources } from '../lib/ratingSources';
+import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 
@@ -23,11 +25,10 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: 
   const hdrBadge =
     badges.has('hdr') ? formatHDRLabel(series.video_hdr) : '';
   const showDual = badges.has('dual_audio') && Boolean(series.dual_audio);
-  const ratingBadge =
-    badges.has('rating') && series.rating !== undefined && series.rating > 0
-      ? series.rating.toFixed(1)
-      : '';
-  const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || ratingBadge);
+  const activeSources = useActiveRatingSources();
+  const showRating =
+    badges.has('rating') && hasVisibleRating(series.rating, series.external_ratings, activeSources);
+  const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || showRating);
 
   return (
     <AppLink
@@ -74,11 +75,8 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: 
                 DUAL
               </span>
             )}
-            {ratingBadge && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-                <Star className="w-2.5 h-2.5 fill-current" />
-                {ratingBadge}
-              </span>
+            {showRating && (
+              <PosterRatingBadge rating={series.rating} externalRatings={series.external_ratings} />
             )}
           </div>
         )}

@@ -1,4 +1,4 @@
-import { Layers, Sparkles, Star, X } from 'lucide-react';
+import { Layers, Sparkles, X } from 'lucide-react';
 import {
   formatDuration,
   formatResolution,
@@ -9,6 +9,7 @@ import {
 import { formatHDRLabel } from '../lib/hdr';
 import { AppLink, itemPath, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
+import { RatingBadges } from './RatingBadges';
 
 interface MediaListRowProps {
   item: MediaItemSummary;
@@ -84,20 +85,15 @@ export function MediaListRow({
                 {item.year}
               </span>
             )}
-            {item.content_rating && (
-              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary shrink-0">
-                {item.content_rating}
-              </span>
-            )}
           </div>
           {summaryLine && (
             <p className="text-xs text-ink-muted truncate">{summaryLine}</p>
           )}
           <div className="flex sm:hidden flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-ink-muted">
-            {item.rating !== undefined && item.rating > 0 && (
-              <span className="inline-flex items-center gap-0.5 text-ink-secondary font-medium">
-                <Star className="w-2.5 h-2.5 fill-current" />
-                {item.rating.toFixed(1)}
+            <RatingBadges rating={item.rating} externalRatings={item.external_ratings} />
+            {item.content_rating && (
+              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
+                {item.content_rating}
               </span>
             )}
             {item.duration_ms > 0 && <span>{formatDuration(item.duration_ms)}</span>}
@@ -107,12 +103,12 @@ export function MediaListRow({
         </div>
 
         <div className="hidden sm:flex items-center gap-2.5 shrink-0 tabular-nums">
-          {item.rating !== undefined && item.rating > 0 && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary">
-              <Star className="w-3 h-3 fill-current text-ink-secondary" />
-              {item.rating.toFixed(1)}
-            </span>
-          )}
+          <RatingBadges rating={item.rating} externalRatings={item.external_ratings} />
+          {item.content_rating && (
+              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
+                {item.content_rating}
+              </span>
+            )}
           {item.duration_ms > 0 && (
             <span className="text-xs text-ink-muted min-w-[52px] text-right">
               {formatDuration(item.duration_ms)}
@@ -201,22 +197,17 @@ export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
               {series.year}
             </span>
           )}
-          {series.content_rating && (
-            <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary shrink-0">
-              {series.content_rating}
-            </span>
-          )}
         </div>
         {summaryLine && (
           <p className="text-xs text-ink-muted truncate">{summaryLine}</p>
         )}
         <div className="flex sm:hidden flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-ink-muted">
-          {series.rating !== undefined && series.rating > 0 && (
-            <span className="inline-flex items-center gap-0.5 text-ink-secondary font-medium">
-              <Star className="w-2.5 h-2.5 fill-current" />
-              {series.rating.toFixed(1)}
-            </span>
-          )}
+          <RatingBadges rating={series.rating} externalRatings={series.external_ratings} />
+            {series.content_rating && (
+              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
+                {series.content_rating}
+              </span>
+            )}
           <span>
             {series.season_count}S · {series.episode_count} {series.episode_count === 1 ? 'ep' : 'eps'}
           </span>
@@ -226,12 +217,12 @@ export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
       </div>
 
       <div className="hidden sm:flex items-center gap-2.5 shrink-0 tabular-nums">
-        {series.rating !== undefined && series.rating > 0 && (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary">
-            <Star className="w-3 h-3 fill-current text-ink-secondary" />
-            {series.rating.toFixed(1)}
-          </span>
-        )}
+        <RatingBadges rating={series.rating} externalRatings={series.external_ratings} />
+          {series.content_rating && (
+              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
+                {series.content_rating}
+              </span>
+            )}
         <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
           {isAnime ? <Sparkles className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
           {series.season_count} {series.season_count === 1 ? 'season' : 'seasons'} ·{' '}

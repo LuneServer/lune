@@ -1,4 +1,6 @@
 import { X } from 'lucide-react';
+import { useContext } from 'react';
+import { primaryRatingSource, minRatingOptions, RatingSourcesContext } from '../lib/ratingSources';
 import type { LibraryFacets, LibraryFilters } from '../lib/api';
 
 interface Props {
@@ -22,6 +24,8 @@ export function countActiveFilters(filters: LibraryFilters): number {
 }
 
 export function LibraryFilterBar({ facets, filters, onChange, onReset }: Props) {
+  const { enabled, available } = useContext(RatingSourcesContext);
+  const ratingSource = primaryRatingSource(enabled, available);
   const activeCount = countActiveFilters(filters);
 
   const years = facets?.years ?? [];
@@ -140,9 +144,11 @@ export function LibraryFilterBar({ facets, filters, onChange, onReset }: Props) 
         className={selectClass(Boolean(filters.min_rating))}
       >
         <option value="">Any Score</option>
-        <option value="7">7.0+</option>
-        <option value="8">8.0+</option>
-        <option value="9">9.0+</option>
+        {minRatingOptions(ratingSource).map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
       </select>
 
       <select
