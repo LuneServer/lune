@@ -55,6 +55,7 @@ lune-web/
     ├── lib/
     │   ├── api.ts                    # Typed fetch client (with AbortSignal support), API DTO interfaces, ApiError, codec detection, formatters (including width+height-aware formatResolution)
     │   ├── cache.ts                  # Bounded in-memory Stale-While-Revalidate cache (libraries, Home, My List, per-view grids, item/series details, similar items) with epoch-based invalidation
+    │   ├── clipboard.ts              # copyText(): Clipboard API in secure contexts, hidden-textarea execCommand fallback over plain-HTTP LAN origins; returns whether it copied (all copy buttons use it)
     │   ├── posterBadges.tsx          # React context & option registry for configurable poster overlay badges (default: none)
     │   ├── profileIcons.ts           # Curated 10 illustrated Lune celestial avatar registry (`PROFILE_ICONS`, `DEFAULT_PROFILE_ICON = 'lunar_horizon'`, matching server `store.ValidAvatarIcons`), `resolveProfileIcon`, `profileIconSrc` (`/profile-icons/<key>.jpg`), and 2 MiB avatar upload constants
     │   ├── skipSegments.ts           # SkipSegmentTracker + auto-skip policy for `plan.segments` (Skip Intro/Recap/Credits, 5 s countdown), mirroring lune-apple

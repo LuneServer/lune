@@ -57,6 +57,7 @@ import { MediaCard } from './MediaCard';
 import { MediaInfoModal } from './MediaInfoModal';
 import { ImageEditorModal } from './ImageEditorModal';
 import { formatHDRLabel } from '../lib/hdr';
+import { copyText } from '../lib/clipboard';
 import {
   MetadataEditorModal,
   castFieldValue,
@@ -643,7 +644,7 @@ export function ItemDetailPage({
     try {
       const link = await api.createDirectLink(detail.id);
       const fullURL = new URL(link.stream_url, window.location.origin).toString();
-      await navigator.clipboard.writeText(fullURL);
+      if (!(await copyText(fullURL))) throw new Error('Your browser blocked copying the stream URL');
       setCopiedStreamURL(true);
       window.setTimeout(() => {
         setCopiedStreamURL(false);
