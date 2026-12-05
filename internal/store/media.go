@@ -637,7 +637,7 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		args = append(args, cr)
 	}
 	if f.MaxContentRating != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", f.MaxContentRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), f.MaxContentRating); clause != "" {
 			where = append(where, clause)
 			args = append(args, rArgs...)
 		}
@@ -975,7 +975,7 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 			where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
 		}
 		if maxRating != "" {
-			if clause, rArgs := contentRatingSQLClause("m.content_rating", maxRating); clause != "" {
+			if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
 				where = append(where, clause)
 				args = append(args, rArgs...)
 			}
@@ -1082,7 +1082,7 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 		where = append(where, "library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if maxRating != "" {
-		if clause, rArgs := contentRatingSQLClause("content_rating", maxRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("media_items"), maxRating); clause != "" {
 			where = append(where, clause)
 			args = append(args, rArgs...)
 		}

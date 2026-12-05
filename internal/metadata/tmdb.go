@@ -40,6 +40,11 @@ type AnimeEnricher interface {
 	EnrichAnimeEpisode(ctx context.Context, itemID, seriesTitle string, season, episode, absoluteEpisode int, year *int) (EnrichedInfo, error)
 }
 
+// CollectionFinder looks up the TMDB collection of an already-identified movie.
+type CollectionFinder interface {
+	MovieCollection(ctx context.Context, tmdbID string) (*TMDBCollection, error)
+}
+
 // PersonArtFetcher lazily fetches and caches cast/crew portrait images on disk.
 type PersonArtFetcher interface {
 	FetchPersonPhoto(ctx context.Context, profilePath string) (string, error)
@@ -197,24 +202,19 @@ func (c *TMDBClient) EnrichMovieByTMDBID(ctx context.Context, itemID, tmdbID str
 
 func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID int, forceArtwork bool) (EnrichedInfo, error) {
 	var detail struct {
-		ID                  int     `json:"id"`
-		IMDBID              string  `json:"imdb_id"`
-		Title               string  `json:"title"`
-		OriginalTitle       string  `json:"original_title"`
-		Tagline             string  `json:"tagline"`
-		Overview            string  `json:"overview"`
-		ReleaseDate         string  `json:"release_date"`
-		Runtime             int     `json:"runtime"`
-		VoteAverage         float64 `json:"vote_average"`
-		PosterPath          string  `json:"poster_path"`
-		BackdropPath        string  `json:"backdrop_path"`
-		BelongsToCollection *struct {
-			ID           int    `json:"id"`
-			Name         string `json:"name"`
-			PosterPath   string `json:"poster_path"`
-			BackdropPath string `json:"backdrop_path"`
-		} `json:"belongs_to_collection"`
-		Genres []struct {
+		ID                  int                      `json:"id"`
+		IMDBID              string                   `json:"imdb_id"`
+		Title               string                   `json:"title"`
+		OriginalTitle       string                   `json:"original_title"`
+		Tagline             string                   `json:"tagline"`
+		Overview            string                   `json:"overview"`
+		ReleaseDate         string                   `json:"release_date"`
+		Runtime             int                      `json:"runtime"`
+		VoteAverage         float64                  `json:"vote_average"`
+		PosterPath          string                   `json:"poster_path"`
+		BackdropPath        string                   `json:"backdrop_path"`
+		BelongsToCollection *tmdbBelongsToCollection `json:"belongs_to_collection"`
+		Genres              []struct {
 			Name string `json:"name"`
 		} `json:"genres"`
 		ProductionCompanies []struct {
@@ -339,24 +339,55 @@ func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID
 			info.BackdropPath = p
 		}
 	}
-	if btc := detail.BelongsToCollection; btc != nil && btc.ID > 0 && strings.TrimSpace(btc.Name) != "" {
-		col := &TMDBCollection{
-			ID:   btc.ID,
-			Name: strings.TrimSpace(btc.Name),
-		}
-		if btc.PosterPath != "" {
-			if p, err := c.downloadTMDBArtwork(ctx, "w780", btc.PosterPath, forceArtwork); err == nil {
-				col.PosterPath = p
-			}
-		}
-		if btc.BackdropPath != "" {
-			if _, _, p, ok := c.tmdbArtworkPath("w1280", btc.BackdropPath); ok {
-				col.BackdropPath = p
-			}
-		}
-		info.Collection = col
-	}
+	info.Collection = c.collectionFromTMDB(ctx, detail.BelongsToCollection, forceArtwork)
 	return info, nil
+}
+
+// tmdbBelongsToCollection is TMDB's movie belongs_to_collection object.
+type tmdbBelongsToCollection struct {
+	ID           int    `json:"id"`
+	Name         string `json:"name"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
+}
+
+// collectionFromTMDB converts belongs_to_collection into a TMDBCollection, caching the poster
+// (w780) and resolving the lazy backdrop path (w1280). Returns nil when there is none.
+func (c *TMDBClient) collectionFromTMDB(ctx context.Context, btc *tmdbBelongsToCollection, forceArtwork bool) *TMDBCollection {
+	if btc == nil || btc.ID <= 0 || strings.TrimSpace(btc.Name) == "" {
+		return nil
+	}
+	col := &TMDBCollection{
+		ID:   btc.ID,
+		Name: strings.TrimSpace(btc.Name),
+	}
+	if btc.PosterPath != "" {
+		if p, err := c.downloadTMDBArtwork(ctx, "w780", btc.PosterPath, forceArtwork); err == nil {
+			col.PosterPath = p
+		}
+	}
+	if btc.BackdropPath != "" {
+		if _, _, p, ok := c.tmdbArtworkPath("w1280", btc.BackdropPath); ok {
+			col.BackdropPath = p
+		}
+	}
+	return col
+}
+
+// MovieCollection returns the TMDB collection a movie belongs to (nil when none) with one
+// lightweight /movie/{id} request, for backfilling collections of already-indexed movies.
+func (c *TMDBClient) MovieCollection(ctx context.Context, tmdbID string) (*TMDBCollection, error) {
+	id, err := strconv.Atoi(strings.TrimSpace(tmdbID))
+	if err != nil || id <= 0 {
+		return nil, fmt.Errorf("invalid tmdb movie id %q", tmdbID)
+	}
+	var detail struct {
+		BelongsToCollection *tmdbBelongsToCollection `json:"belongs_to_collection"`
+	}
+	if err := c.getJSON(ctx, fmt.Sprintf("/movie/%d", id), url.Values{}, &detail); err != nil {
+		return nil, err
+	}
+	return c.collectionFromTMDB(ctx, detail.BelongsToCollection, false), nil
 }
 
 func (c *TMDBClient) EnrichEpisode(ctx context.Context, itemID, seriesTitle string, season, episode int, year *int) (EnrichedInfo, error) {

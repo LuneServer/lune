@@ -112,10 +112,14 @@ func TestParseMediaPath_Editions(t *testing.T) {
 	// Two editions of the same movie must compute the same version_group_key.
 	p1 := ParseMediaPath(root, filepath.Join(root, "Blade Runner (1982)/Blade Runner (1982) {edition-Final Cut} 2160p.mkv"), "movies")
 	p2 := ParseMediaPath(root, filepath.Join(root, "Blade Runner (1982)/Blade Runner (1982) [Director's Cut] [1080p].mkv"), "movies")
-	k1 := store.ComputeVersionGroupKey(store.MediaItem{Kind: p1.Kind, Title: p1.Title, Year: p1.Year})
-	k2 := store.ComputeVersionGroupKey(store.MediaItem{Kind: p2.Kind, Title: p2.Title, Year: p2.Year})
+	k1 := store.ComputeVersionGroupKey(store.MediaItem{Kind: p1.Kind, Title: p1.Title, Year: p1.Year, TMDBID: "78"})
+	k2 := store.ComputeVersionGroupKey(store.MediaItem{Kind: p2.Kind, Title: p2.Title, Year: p2.Year, TMDBID: "78"})
 	if k1 == "" || k1 != k2 {
 		t.Fatalf("expected matching version_group_key for editions, got %q vs %q", k1, k2)
+	}
+	// Without a TMDB/IMDb ID, a shared title and year is not enough to group movies.
+	if k := store.ComputeVersionGroupKey(store.MediaItem{Kind: p1.Kind, Title: p1.Title, Year: p1.Year}); k != "" {
+		t.Fatalf("expected no version_group_key for an unidentified movie, got %q", k)
 	}
 }
 

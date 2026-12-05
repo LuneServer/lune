@@ -334,7 +334,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	if !allowed {
 		return PlaybackPlan{}, ErrForbidden
 	}
-	if !user.CanAccessContentRating(item.ContentRating) {
+	if ok, err := s.store.CanUserAccessItemRating(ctx, user, item); err != nil || !ok {
 		return PlaybackPlan{}, ErrForbidden
 	}
 
@@ -726,7 +726,7 @@ func (s *Service) CreateDirectLink(ctx context.Context, user store.User, itemID 
 	if !allowed {
 		return DirectLink{}, ErrForbidden
 	}
-	if !user.CanAccessContentRating(item.ContentRating) {
+	if ok, err := s.store.CanUserAccessItemRating(ctx, user, item); err != nil || !ok {
 		return DirectLink{}, ErrForbidden
 	}
 	if _, err := os.Stat(item.FilePath); err != nil {
@@ -1113,7 +1113,7 @@ func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID st
 	if !allowed {
 		return store.PlaybackProgress{}, ErrForbidden
 	}
-	if !user.CanAccessContentRating(item.ContentRating) {
+	if ok, err := s.store.CanUserAccessItemRating(ctx, user, item); err != nil || !ok {
 		return store.PlaybackProgress{}, ErrForbidden
 	}
 	s.touchActiveByUserItem(user.ID, itemID)
@@ -1135,7 +1135,7 @@ func (s *Service) GetProgress(ctx context.Context, user store.User, itemID strin
 	if !allowed {
 		return store.PlaybackProgress{}, ErrForbidden
 	}
-	if !user.CanAccessContentRating(item.ContentRating) {
+	if ok, err := s.store.CanUserAccessItemRating(ctx, user, item); err != nil || !ok {
 		return store.PlaybackProgress{}, ErrForbidden
 	}
 	p, err := s.store.GetPlaybackProgress(ctx, user.ID, itemID)
@@ -1160,7 +1160,7 @@ func (s *Service) ClearProgress(ctx context.Context, user store.User, itemID str
 	if !allowed {
 		return ErrForbidden
 	}
-	if !user.CanAccessContentRating(item.ContentRating) {
+	if ok, err := s.store.CanUserAccessItemRating(ctx, user, item); err != nil || !ok {
 		return ErrForbidden
 	}
 	return s.store.DeletePlaybackProgress(ctx, user.ID, itemID)
@@ -1183,7 +1183,7 @@ func (s *Service) HideFromNextUp(ctx context.Context, user store.User, itemID st
 	if !allowed {
 		return ErrForbidden
 	}
-	if !user.CanAccessContentRating(item.ContentRating) {
+	if ok, err := s.store.CanUserAccessItemRating(ctx, user, item); err != nil || !ok {
 		return ErrForbidden
 	}
 	if item.Kind != "episode" || item.SeriesTitle == "" {

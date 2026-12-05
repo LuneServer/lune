@@ -898,7 +898,11 @@ func TestProfileIconsAndManagedProfileAvatars(t *testing.T) {
 	}
 
 	// 6. Switch back to owner Alice and delete Kiddo's custom avatar -> avatar_url cleared, GET returns 404.
-	switchAliceRec := doReq(h, http.MethodPost, "/api/v1/profiles/switch", `{"profile_id":"`+aliceAuth.User.ID+`"}`, kidCookie, "")
+	// Leaving a managed Kids profile for the owner needs the owner's approval (no PIN set -> password).
+	if rec := doReq(h, http.MethodPost, "/api/v1/profiles/switch", `{"profile_id":"`+aliceAuth.User.ID+`"}`, kidCookie, ""); rec.Code != http.StatusUnauthorized || rec.Header().Get("X-Lune-Owner-Auth-Required") != "password" {
+		t.Fatalf("switch back to Alice without owner password: expected 401 + owner password header, got %d %v", rec.Code, rec.Header())
+	}
+	switchAliceRec := doReq(h, http.MethodPost, "/api/v1/profiles/switch", `{"profile_id":"`+aliceAuth.User.ID+`","password":"alice-password-123"}`, kidCookie, "")
 	if switchAliceRec.Code != http.StatusOK {
 		t.Fatalf("switch back to Alice status=%d body=%s", switchAliceRec.Code, switchAliceRec.Body.String())
 	}

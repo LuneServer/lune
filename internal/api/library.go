@@ -547,7 +547,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		if !user.CanAccessContentRating(item.ContentRating) {
+		if !canAccessItemRating(ctx, authSvc, user, item) {
 			return nil, huma.Error403Forbidden("content is restricted by parental controls")
 		}
 		return &ItemDetailResponse{Body: enrichItemDetail(ctx, user, item)}, nil
@@ -575,7 +575,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		if !user.CanAccessContentRating(item.ContentRating) {
+		if !canAccessItemRating(ctx, authSvc, user, item) {
 			return nil, huma.Error403Forbidden("content is restricted by parental controls")
 		}
 		allowedIDs, unrestricted, err := authSvc.LibraryScope(ctx, user)
@@ -706,7 +706,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			http.Error(w, "access to this library is restricted", http.StatusForbidden)
 			return
 		}
-		if !user.CanAccessContentRating(item.ContentRating) {
+		if !canAccessItemRating(req.Context(), authSvc, user, item) {
 			http.Error(w, "content is restricted by parental controls", http.StatusForbidden)
 			return
 		}
@@ -748,7 +748,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			http.Error(w, "access to this library is restricted", http.StatusForbidden)
 			return
 		}
-		if !user.CanAccessContentRating(item.ContentRating) {
+		if !canAccessItemRating(req.Context(), authSvc, user, item) {
 			http.Error(w, "content is restricted by parental controls", http.StatusForbidden)
 			return
 		}
@@ -784,7 +784,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			http.Error(w, "access to this library is restricted", http.StatusForbidden)
 			return
 		}
-		if !user.CanAccessContentRating(item.ContentRating) {
+		if !canAccessItemRating(req.Context(), authSvc, user, item) {
 			http.Error(w, "content is restricted by parental controls", http.StatusForbidden)
 			return
 		}
@@ -1124,4 +1124,11 @@ func mapLibraryError(err error) error {
 	default:
 		return huma.Error500InternalServerError("internal library error", err)
 	}
+}
+
+// canAccessItemRating applies parental controls to a single item using its effective content
+// rating. Lookup errors deny access (fail closed).
+func canAccessItemRating(ctx context.Context, authSvc *auth.Service, user store.User, item store.MediaItem) bool {
+	ok, err := authSvc.CanAccessItemRating(ctx, user, item)
+	return err == nil && ok
 }

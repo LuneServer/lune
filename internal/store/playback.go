@@ -181,7 +181,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		libClause = "AND m.library_id IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	if len(maxContentRating) > 0 && maxContentRating[0] != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxContentRating[0]); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
 			libClause += " AND " + clause
 			args = append(args, rArgs...)
 		}
@@ -307,7 +307,7 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 		libClause = "AND m.library_id IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	if maxRating != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
 			libClause += " AND " + clause
 			args = append(args, rArgs...)
 		}

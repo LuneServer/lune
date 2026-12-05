@@ -45,7 +45,7 @@ func (s *Store) ListMediaItemsForImport(ctx context.Context, allowedLibraryIDs [
 		where = append(where, "library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if maxContentRating != "" {
-		if clause, rArgs := contentRatingSQLClause("content_rating", maxContentRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("media_items"), maxContentRating); clause != "" {
 			where = append(where, clause)
 			args = append(args, rArgs...)
 		}

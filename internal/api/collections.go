@@ -187,6 +187,7 @@ func registerCollectionRoutes(r chi.Router, api huma.API, st *store.Store, libSv
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to load collections config", err)
 		}
+		wasAuto := cfg.Enabled && cfg.AutoTMDBCollections
 		if in.Body.Enabled != nil {
 			cfg.Enabled = *in.Body.Enabled
 		}
@@ -202,6 +203,13 @@ func registerCollectionRoutes(r chi.Router, api huma.API, st *store.Store, libSv
 			ClientIP:  clientIPFromContext(ctx),
 			Detail:    fmt.Sprintf("enabled=%v auto_tmdb_collections=%v", cfg.Enabled, cfg.AutoTMDBCollections),
 		})
+		// Turning auto TMDB collections on (or enabling Collections with it on) sorts movies
+		// that were indexed earlier into their collections in the background.
+		if libSvc != nil && cfg.Enabled && cfg.AutoTMDBCollections && !wasAuto {
+			go func(ctx context.Context) {
+				_, _ = libSvc.BackfillTMDBCollections(ctx)
+			}(context.WithoutCancel(ctx))
+		}
 		return &CollectionsConfigResponse{Body: cfg}, nil
 	})
 

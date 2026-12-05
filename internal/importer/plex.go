@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -248,6 +249,9 @@ func plexGetJSON(ctx context.Context, client *http.Client, baseURL, path, token 
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrAddressNotAllowed) {
+			return fmt.Errorf("%w: %v", ErrInvalidInput, ErrAddressNotAllowed)
+		}
 		return fmt.Errorf("%w: plex request failed: %v", ErrUpstream, err)
 	}
 	defer resp.Body.Close()
@@ -256,8 +260,7 @@ func plexGetJSON(ctx context.Context, client *http.Client, baseURL, path, token 
 		return fmt.Errorf("%w: plex rejected token (HTTP %d)", ErrUpstreamAuth, resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("%w: plex returned HTTP %d: %s", ErrUpstream, resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("%w: plex returned HTTP %d", ErrUpstream, resp.StatusCode)
 	}
 
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(dst); err != nil {

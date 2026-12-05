@@ -315,6 +315,16 @@ func (s *Service) UpdateUserDetailed(ctx context.Context, actor store.User, targ
 	}
 
 	effectiveRole := target.Role
+	if target.IsManaged() {
+		// Managed profiles are passwordless and reachable by household switching, so they must
+		// never become administrators or gain a password (which could never be used to log in).
+		if req.Role != nil && strings.TrimSpace(*req.Role) == "admin" {
+			return UserDetail{}, fmt.Errorf("%w: managed profiles cannot have the administrator role", ErrValidation)
+		}
+		if req.Password != nil && *req.Password != "" {
+			return UserDetail{}, fmt.Errorf("%w: managed profiles have no password", ErrValidation)
+		}
+	}
 	if req.Role != nil {
 		role := strings.TrimSpace(*req.Role)
 		if role != "admin" && role != "member" {
@@ -1530,7 +1540,7 @@ func (s *Service) AddUserMark(ctx context.Context, user store.User, itemID, kind
 	if !allowed {
 		return ErrForbidden
 	}
-	if !user.CanAccessContentRating(item.ContentRating) {
+	if ok, err := s.store.CanUserAccessItemRating(ctx, user, item); err != nil || !ok {
 		return ErrForbidden
 	}
 	return s.store.AddUserMediaMark(ctx, user.ID, itemID, kind)
@@ -1649,4 +1659,10 @@ func validateUsername(raw string) (string, error) {
 		}
 	}
 	return u, nil
+}
+
+// CanAccessItemRating reports whether user's content-rating cap permits item, judged by its
+// effective rating (an episode uses its series' locked content rating when one is set).
+func (s *Service) CanAccessItemRating(ctx context.Context, user store.User, item store.MediaItem) (bool, error) {
+	return s.store.CanUserAccessItemRating(ctx, user, item)
 }

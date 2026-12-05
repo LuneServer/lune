@@ -34,20 +34,29 @@ var (
 	ErrInvalidTOTPCode    = errors.New("invalid two-factor authentication code")
 	ErrPINRequired        = errors.New("profile PIN required")
 	ErrInvalidPIN         = errors.New("invalid profile PIN")
-	ErrAccountDisabled    = errors.New("account is disabled")
-	ErrSetupCompleted     = errors.New("initial setup already completed")
-	ErrUnauthorized       = errors.New("unauthorized")
-	ErrForbidden          = errors.New("forbidden")
-	ErrNotFound           = errors.New("not found")
-	ErrConflict           = errors.New("conflict")
-	ErrDevicePending      = errors.New("authorization pending")
-	ErrDeviceExpired      = errors.New("device code expired")
-	ErrDeviceDenied       = errors.New("device authorization denied")
-	ErrInviteExpired      = errors.New("invite expired")
-	ErrInviteRevoked      = errors.New("invite revoked")
-	ErrInviteExhausted    = errors.New("invite has reached its maximum uses")
-	ErrPayloadTooLarge    = errors.New("payload too large")
-	ErrValidation         = errors.New("validation error")
+	// ErrOwnerPINRequired / ErrOwnerPasswordRequired: a managed profile is switching to a less
+	// restricted profile that has no PIN of its own, so the household owner must approve it.
+	ErrOwnerPINRequired      = errors.New("household owner PIN required")
+	ErrOwnerPasswordRequired = errors.New("household owner password required")
+	ErrInvalidOwnerPassword  = errors.New("invalid household owner password")
+	// ErrCurrentPINRequired: changing or clearing an existing PIN needs the current PIN or password.
+	ErrCurrentPINRequired = errors.New("current PIN or password required")
+	// ErrInvalidCurrentPassword: the current password sent to change a PIN is wrong.
+	ErrInvalidCurrentPassword = errors.New("invalid current password")
+	ErrAccountDisabled        = errors.New("account is disabled")
+	ErrSetupCompleted         = errors.New("initial setup already completed")
+	ErrUnauthorized           = errors.New("unauthorized")
+	ErrForbidden              = errors.New("forbidden")
+	ErrNotFound               = errors.New("not found")
+	ErrConflict               = errors.New("conflict")
+	ErrDevicePending          = errors.New("authorization pending")
+	ErrDeviceExpired          = errors.New("device code expired")
+	ErrDeviceDenied           = errors.New("device authorization denied")
+	ErrInviteExpired          = errors.New("invite expired")
+	ErrInviteRevoked          = errors.New("invite revoked")
+	ErrInviteExhausted        = errors.New("invite has reached its maximum uses")
+	ErrPayloadTooLarge        = errors.New("payload too large")
+	ErrValidation             = errors.New("validation error")
 )
 
 // RateLimitError signals that the client is temporarily locked out.
@@ -872,7 +881,12 @@ func (s *Service) ListHouseholdProfiles(ctx context.Context, caller store.User) 
 
 // SwitchProfile switches an authenticated session to another profile within the caller's household,
 // verifying its Argon2id PIN (with AuthRateLimiter protection) when configured.
-func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSession store.Session, targetID, pin, clientKind, clientName, clientIP, userAgent string) (AuthResult, error) {
+//
+// When a managed profile switches to a profile with fewer restrictions (the owner, a non-Kids
+// profile from a Kids one, or a looser content-rating cap) and the target has no PIN of its own,
+// the household owner must approve: with the owner's PIN when set (sent as pin), otherwise the
+// owner's password. See SwitchRequirementFor.
+func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSession store.Session, targetID, pin, password, clientKind, clientName, clientIP, userAgent string) (AuthResult, error) {
 	targetID = strings.TrimSpace(targetID)
 	if targetID == "" {
 		return AuthResult{}, fmt.Errorf("%w: profile_id is required", ErrValidation)
@@ -935,14 +949,40 @@ func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSessio
 		return AuthResult{}, fmt.Errorf("%w: profile is not available for household switching", ErrForbidden)
 	}
 
-	if target.PINHash != "" {
-		pin = strings.TrimSpace(pin)
+	var owner store.User
+	if actor.IsManaged() {
+		owner, err = s.store.GetUserByID(ctx, actor.OwnerID)
+		if err != nil {
+			return AuthResult{}, err
+		}
+	}
+	pin = strings.TrimSpace(pin)
+	switch SwitchRequirementFor(actor, owner, target) {
+	case SwitchRequiresPIN:
 		if pin == "" {
 			return AuthResult{}, ErrPINRequired
 		}
 		if !VerifyPIN(pin, target.PINHash) {
 			s.recordPINFailure(ctx, clientIP, actor.ID, target)
 			return AuthResult{}, ErrInvalidPIN
+		}
+		s.limiter.RecordSuccess(limitIP, limitTarget)
+	case SwitchRequiresOwnerPIN:
+		if pin == "" {
+			return AuthResult{}, ErrOwnerPINRequired
+		}
+		if !VerifyPIN(pin, owner.PINHash) {
+			s.recordPINFailure(ctx, clientIP, actor.ID, target)
+			return AuthResult{}, ErrInvalidPIN
+		}
+		s.limiter.RecordSuccess(limitIP, limitTarget)
+	case SwitchRequiresOwnerPassword:
+		if password == "" {
+			return AuthResult{}, ErrOwnerPasswordRequired
+		}
+		if !VerifyPassword(password, owner.PasswordHash) {
+			s.recordPINFailure(ctx, clientIP, actor.ID, target)
+			return AuthResult{}, ErrInvalidOwnerPassword
 		}
 		s.limiter.RecordSuccess(limitIP, limitTarget)
 	}
@@ -972,6 +1012,49 @@ func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSessio
 	return res, nil
 }
 
+// Switch requirements reported by SwitchRequirementFor and ProfileSummaryDTO.switch_requires.
+const (
+	SwitchRequiresNothing       = ""
+	SwitchRequiresPIN           = "pin"
+	SwitchRequiresOwnerPIN      = "owner_pin"
+	SwitchRequiresOwnerPassword = "owner_password"
+)
+
+// SwitchRequirementFor reports what actor must supply to switch to target. owner is actor's
+// household owner and is only read when actor is a managed profile. Both users should carry
+// their effective (owner-clamped) content-rating caps.
+func SwitchRequirementFor(actor, owner, target store.User) string {
+	if target.ID == actor.ID {
+		return SwitchRequiresNothing
+	}
+	if target.PINHash != "" {
+		return SwitchRequiresPIN
+	}
+	if !switchLiftsRestrictions(actor, target) {
+		return SwitchRequiresNothing
+	}
+	if owner.PINHash != "" {
+		return SwitchRequiresOwnerPIN
+	}
+	return SwitchRequiresOwnerPassword
+}
+
+// switchLiftsRestrictions reports whether a managed actor switching to target would gain
+// access it does not have: the owner's account, leaving Kids mode, or a looser rating cap.
+// Household owners never lift restrictions by switching (they manage every profile anyway).
+func switchLiftsRestrictions(actor, target store.User) bool {
+	if !actor.IsManaged() {
+		return false
+	}
+	if !target.IsManaged() {
+		return true
+	}
+	if actor.IsKids && !target.IsKids {
+		return true
+	}
+	return !store.IsContentRatingCapWithin(target.EffectiveMaxContentRating(), actor.EffectiveMaxContentRating())
+}
+
 // SetOwnPIN sets, changes, or clears the authenticated user's profile-switch PIN.
 // Kids profiles cannot modify their PIN.
 func (s *Service) SetOwnPIN(ctx context.Context, actor store.User, newPIN, currentPassword, currentPIN, clientIP string) (bool, error) {
@@ -985,11 +1068,32 @@ func (s *Service) SetOwnPIN(ctx context.Context, actor store.User, newPIN, curre
 		}
 		return false, err
 	}
-	if currentPassword != "" && !VerifyPassword(currentPassword, fresh.PasswordHash) {
-		return false, ErrInvalidCredentials
+	// Changing or clearing an existing PIN needs proof: the current PIN, or the account
+	// password (top-level accounts only; managed profiles have none and are reset by their owner).
+	// Setting a first PIN needs neither, but a supplied password is still checked.
+	limitIP, limitTarget := "pinchg:"+clientIP, "pinchg:"+fresh.ID
+	if allowed, retryAfter := s.limiter.Check(limitIP, limitTarget); !allowed {
+		return false, &RateLimitError{RetryAfter: retryAfter}
 	}
-	if currentPIN != "" && !VerifyPIN(currentPIN, fresh.PINHash) {
-		return false, ErrInvalidPIN
+	if fresh.PINHash != "" {
+		switch {
+		case currentPIN != "":
+			if !VerifyPIN(strings.TrimSpace(currentPIN), fresh.PINHash) {
+				s.limiter.RecordFailure(limitIP, limitTarget)
+				return false, ErrInvalidPIN
+			}
+		case currentPassword != "" && fresh.PasswordHash != "":
+			if !VerifyPassword(currentPassword, fresh.PasswordHash) {
+				s.limiter.RecordFailure(limitIP, limitTarget)
+				return false, ErrInvalidCurrentPassword
+			}
+		default:
+			return false, ErrCurrentPINRequired
+		}
+		s.limiter.RecordSuccess(limitIP, limitTarget)
+	} else if currentPassword != "" && !VerifyPassword(currentPassword, fresh.PasswordHash) {
+		s.limiter.RecordFailure(limitIP, limitTarget)
+		return false, ErrInvalidCurrentPassword
 	}
 
 	newPIN = strings.TrimSpace(newPIN)

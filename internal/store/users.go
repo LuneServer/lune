@@ -1055,7 +1055,7 @@ func (s *Store) ListUserMediaMarks(ctx context.Context, userID, kind string, all
 		where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if len(maxContentRating) > 0 && maxContentRating[0] != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxContentRating[0]); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
 			where = append(where, clause)
 			args = append(args, rArgs...)
 		}

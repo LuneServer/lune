@@ -49,10 +49,14 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 		Summary:     "Test connection to a Plex, Jellyfin, or Emby server for watch-state import",
 		Tags:        []string{"Importer"},
 	}, func(ctx context.Context, input *TestImportConnectionInput) (*TestImportConnectionResponse, error) {
-		if _, _, ok := currentPrincipal(ctx); !ok {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		res, err := importerSvc.TestConnection(ctx, input.Body)
+		if !canImportFromServer(user) {
+			return nil, huma.Error403Forbidden("this profile cannot connect to external servers")
+		}
+		res, err := importerSvc.TestConnection(importerContext(ctx, user), input.Body)
 		if err != nil {
 			return nil, mapImporterError(err)
 		}
@@ -70,7 +74,10 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		res, err := importerSvc.ImportWatchState(ctx, user, input.Body)
+		if input.Body.Source != importer.SourceJSON && !canImportFromServer(user) {
+			return nil, huma.Error403Forbidden("this profile cannot connect to external servers")
+		}
+		res, err := importerSvc.ImportWatchState(importerContext(ctx, user), user, input.Body)
 		if err != nil {
 			return nil, mapImporterError(err)
 		}
@@ -107,7 +114,7 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 			}
 			return nil, huma.Error500InternalServerError("failed to look up target user", err)
 		}
-		res, err := importerSvc.ImportWatchState(ctx, targetUser, input.Body)
+		res, err := importerSvc.ImportWatchState(importerContext(ctx, actor), targetUser, input.Body)
 		if err != nil {
 			return nil, mapImporterError(err)
 		}
@@ -140,6 +147,21 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 		}
 		return &ExportWatchStateResponse{Body: export}, nil
 	})
+}
+
+// canImportFromServer reports whether user may make the server contact a Plex/Jellyfin/Emby
+// URL. Managed and Kids profiles may only import JSON.
+func canImportFromServer(user store.User) bool {
+	return !user.IsManaged() && !user.IsKids
+}
+
+// importerContext lets admin requests reach loopback addresses (a media server on the same
+// host); everyone else is limited to non-loopback addresses.
+func importerContext(ctx context.Context, actor store.User) context.Context {
+	if actor.Role == "admin" {
+		return importer.WithLoopbackAllowed(ctx)
+	}
+	return ctx
 }
 
 func mapImporterError(err error) error {

@@ -115,6 +115,9 @@ func authenticateJellyfin(ctx context.Context, client *http.Client, source, base
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrAddressNotAllowed) {
+			return "", nil, fmt.Errorf("%w: %v", ErrInvalidInput, ErrAddressNotAllowed)
+		}
 		return "", nil, fmt.Errorf("%w: %s auth request failed: %v", ErrUpstream, source, err)
 	}
 	defer resp.Body.Close()
@@ -123,8 +126,7 @@ func authenticateJellyfin(ctx context.Context, client *http.Client, source, base
 		return "", nil, fmt.Errorf("%w: %s rejected username or password (HTTP %d)", ErrUpstreamAuth, source, resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", nil, fmt.Errorf("%w: %s auth returned HTTP %d: %s", ErrUpstream, source, resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", nil, fmt.Errorf("%w: %s auth returned HTTP %d", ErrUpstream, source, resp.StatusCode)
 	}
 
 	var authResp jellyfinAuthResponse
@@ -347,6 +349,9 @@ func jellyfinGetJSON(ctx context.Context, client *http.Client, source, baseURL, 
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrAddressNotAllowed) {
+			return fmt.Errorf("%w: %v", ErrInvalidInput, ErrAddressNotAllowed)
+		}
 		return fmt.Errorf("%w: %s request failed: %v", ErrUpstream, source, err)
 	}
 	defer resp.Body.Close()
@@ -355,8 +360,7 @@ func jellyfinGetJSON(ctx context.Context, client *http.Client, source, baseURL, 
 		return fmt.Errorf("%w: %s rejected credentials (HTTP %d)", ErrUpstreamAuth, source, resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("%w: %s returned HTTP %d: %s", ErrUpstream, source, resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("%w: %s returned HTTP %d", ErrUpstream, source, resp.StatusCode)
 	}
 
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(dst); err != nil {

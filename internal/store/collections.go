@@ -465,7 +465,7 @@ func (s *Store) ListCollections(ctx context.Context, query string, allowedLibrar
 		joinFilter = " AND m.library_id IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	if maxRating != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
 			joinFilter += " AND " + clause
 			joinArgs = append(joinArgs, rArgs...)
 		}
@@ -563,7 +563,7 @@ func (s *Store) ListCollectionItems(ctx context.Context, collectionID string, al
 		where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if len(maxContentRating) > 0 && maxContentRating[0] != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxContentRating[0]); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
 			where = append(where, clause)
 			args = append(args, rArgs...)
 		}
@@ -617,7 +617,7 @@ func (s *Store) ListCollectionsForItem(ctx context.Context, mediaItemID string, 
 		joinFilter = " AND m.library_id IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	if maxRating != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
 			joinFilter += " AND " + clause
 			args = append(args, rArgs...)
 		}
@@ -684,7 +684,7 @@ func (s *Store) CollectionHasAccessibleItems(ctx context.Context, collectionID s
 		where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if maxRating != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
 			where = append(where, clause)
 			args = append(args, rArgs...)
 		}
@@ -738,7 +738,7 @@ func (s *Store) populateCollectionFallbackPosters(ctx context.Context, collectio
 		libFilter = " AND m.library_id IN (" + strings.Join(libPH, ",") + ")"
 	}
 	if maxRating != "" {
-		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxRating); clause != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
 			libFilter += " AND " + clause
 			args = append(args, rArgs...)
 		}
@@ -821,4 +821,39 @@ func scanCollectionWithCountRow(row rowScanner) (Collection, error) {
 	c.CreatedAt = parseTime(createdStr)
 	c.UpdatedAt = parseTime(updatedStr)
 	return c, nil
+}
+
+// CollectionBackfillMovie is a TMDB-identified movie not yet in any TMDB collection.
+type CollectionBackfillMovie struct {
+	ItemID string
+	TMDBID string
+}
+
+// ListMoviesForCollectionBackfill returns movies with a TMDB ID that belong to no TMDB-sourced
+// collection, so enabling Collections can sort already-indexed movies into theirs.
+func (s *Store) ListMoviesForCollectionBackfill(ctx context.Context) ([]CollectionBackfillMovie, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT m.id, m.tmdb_id
+		FROM media_items m
+		WHERE m.kind = 'movie' AND m.tmdb_id != ''
+		  AND NOT EXISTS (
+			SELECT 1 FROM collection_items ci
+			JOIN collections c ON c.id = ci.collection_id
+			WHERE ci.media_item_id = m.id AND c.source = 'tmdb'
+		  )
+		ORDER BY m.tmdb_id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CollectionBackfillMovie
+	for rows.Next() {
+		var m CollectionBackfillMovie
+		if err := rows.Scan(&m.ItemID, &m.TMDBID); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

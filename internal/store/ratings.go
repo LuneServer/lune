@@ -1,6 +1,11 @@
 package store
 
-import "strings"
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+)
 
 // DefaultKidsMaxContentRating is applied when an admin creates or converts a Kids
 // profile without specifying an explicit max_content_rating.
@@ -170,4 +175,51 @@ func contentRatingSQLClause(column, maxRating string) (string, []any) {
 		args[i] = r
 	}
 	return "UPPER(TRIM(" + column + ")) IN (" + strings.Join(placeholders, ",") + ")", args
+}
+
+// effectiveContentRatingExpr is the SQL expression for an item's effective content rating, the
+// one parental controls judge: for an episode whose series has an admin-locked content_rating
+// override, the override's value (as on the series list and detail); otherwise the item's own
+// column. alias names the media_items table in the query ("m", or "media_items" when unaliased).
+func effectiveContentRatingExpr(alias string) string {
+	return `COALESCE((SELECT ecr.content_rating FROM series_overrides ecr
+		WHERE ` + alias + `.kind = 'episode'
+		  AND ecr.library_id = ` + alias + `.library_id
+		  AND ecr.series_title = ` + alias + `.series_title COLLATE NOCASE
+		  AND instr(ecr.locked_fields, '"content_rating"') > 0
+		LIMIT 1), ` + alias + `.content_rating)`
+}
+
+// EffectiveContentRating returns item's effective content rating (see effectiveContentRatingExpr).
+func (s *Store) EffectiveContentRating(ctx context.Context, item MediaItem) (string, error) {
+	if item.Kind != "episode" || item.SeriesTitle == "" {
+		return item.ContentRating, nil
+	}
+	var rating string
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT content_rating FROM series_overrides
+		WHERE library_id = ? AND series_title = ? COLLATE NOCASE
+		  AND instr(locked_fields, '"content_rating"') > 0
+		LIMIT 1
+	`, item.LibraryID, item.SeriesTitle).Scan(&rating)
+	if errors.Is(err, sql.ErrNoRows) {
+		return item.ContentRating, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return rating, nil
+}
+
+// CanUserAccessItemRating reports whether user's content-rating cap permits item, judged by its
+// effective rating. Users without a cap skip the lookup.
+func (s *Store) CanUserAccessItemRating(ctx context.Context, user User, item MediaItem) (bool, error) {
+	if user.EffectiveMaxContentRating() == "" {
+		return true, nil
+	}
+	rating, err := s.EffectiveContentRating(ctx, item)
+	if err != nil {
+		return false, err
+	}
+	return user.CanAccessContentRating(rating), nil
 }

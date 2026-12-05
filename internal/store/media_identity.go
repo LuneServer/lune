@@ -70,12 +70,105 @@ func MediaIdentityKeys(item MediaItem) []string {
 
 // ComputeVersionGroupKey returns the primary logical grouping key for multi-version
 // deduplication of a movie or episode within a library, or "" if the item cannot be grouped.
+// Movies group only by a TMDB or IMDb ID: two unmatched films that merely share a title and
+// year (home videos, remakes nobody identified) must stay separate cards. Episodes may still
+// group by series title + season/episode, because series grouping already uses the title.
 func ComputeVersionGroupKey(item MediaItem) string {
-	keys := MediaIdentityKeys(item)
-	if len(keys) == 0 {
-		return ""
+	for _, k := range MediaIdentityKeys(item) {
+		if strings.HasPrefix(k, "movie:title:") {
+			continue
+		}
+		return k
 	}
-	return keys[0]
+	return ""
+}
+
+// VersionGroupBackfillRow is the minimal media item state needed to recompute edition and
+// version_group_key without re-probing or re-enriching.
+type VersionGroupBackfillRow struct {
+	Item       MediaItem
+	RootPath   string
+	LibKind    string
+	OldEdition string
+	OldKey     string
+}
+
+// ListVersionGroupBackfillRows returns every movie and episode with its library root and kind.
+func (s *Store) ListVersionGroupBackfillRows(ctx context.Context) ([]VersionGroupBackfillRow, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT m.id, m.library_id, m.kind, m.title, m.year, m.series_title, m.season_number, m.episode_number,
+		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.file_path, m.locked_fields,
+		       m.edition, m.version_group_key, l.root_path, l.kind
+		FROM media_items m
+		JOIN libraries l ON l.id = m.library_id
+		WHERE m.kind IN ('movie', 'episode')
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VersionGroupBackfillRow
+	for rows.Next() {
+		var r VersionGroupBackfillRow
+		var year, season, episode sql.NullInt64
+		var locked string
+		if err := rows.Scan(&r.Item.ID, &r.Item.LibraryID, &r.Item.Kind, &r.Item.Title, &year, &r.Item.SeriesTitle,
+			&season, &episode, &r.Item.TMDBID, &r.Item.IMDBID, &r.Item.EpisodeTMDBID, &r.Item.EpisodeIMDBID,
+			&r.Item.FilePath, &locked, &r.OldEdition, &r.OldKey, &r.RootPath, &r.LibKind); err != nil {
+			return nil, err
+		}
+		if year.Valid {
+			v := int(year.Int64)
+			r.Item.Year = &v
+		}
+		if season.Valid {
+			v := int(season.Int64)
+			r.Item.SeasonNumber = &v
+		}
+		if episode.Valid {
+			v := int(episode.Int64)
+			r.Item.EpisodeNumber = &v
+		}
+		r.Item.LockedFields = decodeLockedFields(locked)
+		r.Item.Edition = r.OldEdition
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// VersionGroupUpdate sets an item's edition and version_group_key.
+type VersionGroupUpdate struct {
+	ID, Edition, Key string
+}
+
+// ApplyVersionGroupUpdates writes edition/version_group_key changes in batched transactions.
+// It touches no other column (not even updated_at), so it never looks like a metadata change.
+func (s *Store) ApplyVersionGroupUpdates(ctx context.Context, updates []VersionGroupUpdate) error {
+	const batch = 500
+	for start := 0; start < len(updates); start += batch {
+		end := min(start+batch, len(updates))
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		stmt, err := tx.PrepareContext(ctx, `UPDATE media_items SET edition = ?, version_group_key = ? WHERE id = ?`)
+		if err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		for _, u := range updates[start:end] {
+			if _, err := stmt.ExecContext(ctx, u.Edition, u.Key, u.ID); err != nil {
+				_ = stmt.Close()
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		_ = stmt.Close()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetMediaItemsByIDs fetches full media item rows for the given IDs.

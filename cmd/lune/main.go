@@ -107,6 +107,9 @@ func main() {
 		logger.Info("enabled TMDB metadata enricher")
 	}
 	reqSvc := requests.NewService(db, cfg, tmdbDiscoverer, logger)
+	if err := libSvc.BackfillVersionGroups(ctx); err != nil {
+		logger.Warn("edition/version group backfill failed", "error", err)
+	}
 
 	watcher := library.NewWatcher(libSvc, cfg.ScanInterval)
 	libSvc.SetWatcher(watcher)

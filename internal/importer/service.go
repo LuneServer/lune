@@ -30,7 +30,7 @@ type Service struct {
 func NewService(st *store.Store, logger *slog.Logger) *Service {
 	return &Service{
 		store:  st,
-		client: &http.Client{Timeout: defaultHTTPTimeout},
+		client: newGuardedHTTPClient(),
 		logger: logger,
 	}
 }

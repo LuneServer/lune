@@ -543,7 +543,7 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		if !user.CanAccessContentRating(cur.ContentRating) {
+		if !canAccessItemRating(ctx, authSvc, user, cur) {
 			return nil, huma.Error403Forbidden("content is restricted by parental controls")
 		}
 		next, err := libSvc.GetNextEpisode(ctx, in.ID)
@@ -553,7 +553,7 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 			}
 			return nil, huma.Error500InternalServerError("failed to resolve next episode", err)
 		}
-		if !user.CanAccessContentRating(next.ContentRating) {
+		if !canAccessItemRating(ctx, authSvc, user, next) {
 			return &NextEpisodeResponse{}, nil
 		}
 		dto := toMediaSummaryDTO(next)

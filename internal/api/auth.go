@@ -43,6 +43,10 @@ type ProfileSummaryDTO struct {
 	IsManaged        bool   `json:"is_managed"`
 	MaxContentRating string `json:"max_content_rating,omitempty"`
 	Current          bool   `json:"current"`
+	// SwitchRequires says what the caller must send to switch to this profile: "" (nothing),
+	// "pin" (this profile's PIN), "owner_pin" (the household owner's PIN, sent as pin) or
+	// "owner_password" (the household owner's password).
+	SwitchRequires string `json:"switch_requires,omitempty" enum:"pin,owner_pin,owner_password"`
 }
 
 type ProfileSummaryResponse struct {
@@ -88,6 +92,7 @@ type SwitchProfileInput struct {
 	Body struct {
 		ProfileID  string `json:"profile_id" minLength:"1"`
 		PIN        string `json:"pin,omitempty" maxLength:"8"`
+		Password   string `json:"password,omitempty" maxLength:"1024" doc:"Household owner's password, when switch_requires is owner_password"`
 		ClientKind string `json:"client_kind,omitempty" enum:"web,app"`
 		ClientName string `json:"client_name,omitempty" maxLength:"64"`
 	}
@@ -464,10 +469,19 @@ func registerAuthRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list household profiles", err)
 		}
+		var owner store.User
+		for _, p := range profiles {
+			if !p.IsManaged() {
+				owner = p
+				break
+			}
+		}
 		out := &ProfilesListResponse{}
 		out.Body.Profiles = make([]ProfileSummaryDTO, 0, len(profiles))
 		for _, p := range profiles {
-			out.Body.Profiles = append(out.Body.Profiles, toProfileSummaryDTO(p, user.ID))
+			dto := toProfileSummaryDTO(p, user.ID)
+			dto.SwitchRequires = auth.SwitchRequirementFor(user, owner, p)
+			out.Body.Profiles = append(out.Body.Profiles, dto)
 		}
 		return out, nil
 	})
@@ -554,7 +568,7 @@ func registerAuthRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		res, err := authSvc.SwitchProfile(ctx, user, sess, in.Body.ProfileID, in.Body.PIN, in.Body.ClientKind, in.Body.ClientName, clientIPFromContext(ctx), userAgentFromContext(ctx))
+		res, err := authSvc.SwitchProfile(ctx, user, sess, in.Body.ProfileID, in.Body.PIN, in.Body.Password, in.Body.ClientKind, in.Body.ClientName, clientIPFromContext(ctx), userAgentFromContext(ctx))
 		if err != nil {
 			return nil, mapAuthError(err)
 		}
@@ -729,6 +743,22 @@ func toSessionDTO(s store.Session, currentID string) SessionDTO {
 	}
 }
 
+// profileAuthError is a 401 for a profile PIN/owner-approval challenge. X-Lune-Profile-Auth-Error
+// names the case (pin_required, invalid_pin, owner_pin_required, owner_password_required,
+// invalid_owner_password, current_pin_required, invalid_current_password) so clients never
+// mistake it for an expired session; X-Lune-PIN-Required and X-Lune-Owner-Auth-Required are
+// kept for older clients.
+func profileAuthError(detail, code, pinRequired, ownerAuth string) error {
+	h := http.Header{"X-Lune-Profile-Auth-Error": []string{code}}
+	if pinRequired != "" {
+		h.Set("X-Lune-PIN-Required", pinRequired)
+	}
+	if ownerAuth != "" {
+		h.Set("X-Lune-Owner-Auth-Required", ownerAuth)
+	}
+	return huma.ErrorWithHeaders(huma.Error401Unauthorized(detail), h)
+}
+
 func mapAuthError(err error) error {
 	var rlErr *auth.RateLimitError
 	if errors.As(err, &rlErr) {
@@ -754,13 +784,20 @@ func mapAuthError(err error) error {
 		)
 	case errors.Is(err, auth.ErrInvalidTOTPCode):
 		return huma.Error401Unauthorized("invalid two-factor authentication code")
+	case errors.Is(err, auth.ErrOwnerPINRequired):
+		return profileAuthError("household owner PIN required", "owner_pin_required", "true", "pin")
+	case errors.Is(err, auth.ErrOwnerPasswordRequired):
+		return profileAuthError("household owner password required", "owner_password_required", "", "password")
+	case errors.Is(err, auth.ErrInvalidOwnerPassword):
+		return profileAuthError("invalid household owner password", "invalid_owner_password", "", "")
+	case errors.Is(err, auth.ErrCurrentPINRequired):
+		return profileAuthError("current PIN or password required to change the PIN", "current_pin_required", "true", "")
+	case errors.Is(err, auth.ErrInvalidCurrentPassword):
+		return profileAuthError("invalid current password", "invalid_current_password", "", "")
 	case errors.Is(err, auth.ErrPINRequired):
-		return huma.ErrorWithHeaders(
-			huma.Error401Unauthorized("profile PIN required"),
-			http.Header{"X-Lune-PIN-Required": []string{"true"}},
-		)
+		return profileAuthError("profile PIN required", "pin_required", "true", "")
 	case errors.Is(err, auth.ErrInvalidPIN):
-		return huma.Error401Unauthorized("invalid profile PIN")
+		return profileAuthError("invalid profile PIN", "invalid_pin", "", "")
 	case errors.Is(err, auth.ErrAccountDisabled):
 		return huma.Error403Forbidden("account is disabled")
 	case errors.Is(err, auth.ErrUnauthorized):

@@ -55,7 +55,8 @@ func TestMultiVersionsAndEditionsAPI(t *testing.T) {
 	defer db.Close()
 
 	mediaRoot := t.TempDir()
-	brDir := filepath.Join(mediaRoot, "Blade Runner (1982)")
+	// Versions group by TMDB/IMDb ID only, so the folder carries the TMDB tag.
+	brDir := filepath.Join(mediaRoot, "Blade Runner (1982) {tmdb-78}")
 	incDir := filepath.Join(mediaRoot, "Inception (2010)")
 	_ = os.MkdirAll(brDir, 0o755)
 	_ = os.MkdirAll(incDir, 0o755)
