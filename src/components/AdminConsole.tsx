@@ -218,7 +218,7 @@ export function AdminConsole({
   const meta = SECTION_META[section];
 
   return (
-    <div className="space-y-6 max-w-[1200px]">
+    <div className="space-y-6">
       {/* Console Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
         <div>
