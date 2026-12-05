@@ -859,14 +859,14 @@ export function ItemDetailPage({
 
               {(() => {
                 const metaParts: ReactNode[] = [];
-                if (activeItem.edition) {
+                if (hasVisibleRating(activeItem.rating, activeItem.external_ratings, activeRatingSources)) {
                   metaParts.push(
-                    <span
-                      key="edition"
-                      className="px-2 py-0.5 rounded bg-surface/90 border border-tone/22 text-[12px] font-semibold text-ink tracking-wide"
-                    >
-                      {activeItem.edition}
-                    </span>,
+                    <RatingBadges
+                      key="rating"
+                      rating={activeItem.rating}
+                      externalRatings={activeItem.external_ratings}
+                      sources={activeRatingSources}
+                    />,
                   );
                 }
                 if (detail?.content_rating) {
@@ -879,18 +879,18 @@ export function ItemDetailPage({
                     </span>,
                   );
                 }
+                if (activeItem.edition) {
+                  metaParts.push(
+                    <span
+                      key="edition"
+                      className="px-2 py-0.5 rounded bg-surface/90 border border-tone/22 text-[12px] font-semibold text-ink tracking-wide"
+                    >
+                      {activeItem.edition}
+                    </span>,
+                  );
+                }
                 if (activeItem.year) {
                   metaParts.push(<span key="year">{activeItem.year}</span>);
-                }
-                if (hasVisibleRating(activeItem.rating, activeItem.external_ratings, activeRatingSources)) {
-                  metaParts.push(
-                    <RatingBadges
-                      key="rating"
-                      rating={activeItem.rating}
-                      externalRatings={activeItem.external_ratings}
-                      sources={activeRatingSources}
-                    />,
-                  );
                 }
                 if (activeItem.duration_ms > 0) {
                   metaParts.push(<span key="dur">{formatDuration(activeItem.duration_ms)}</span>);

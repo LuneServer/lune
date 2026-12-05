@@ -5,7 +5,6 @@ import {
   Check,
   CheckCheck,
   Info,
-  Star,
   Sparkles,
   Languages,
   ExternalLink,
@@ -501,17 +500,6 @@ export function SeriesDetailPage({
               )}
               {(() => {
                 const metaParts: ReactNode[] = [];
-                if (detail?.content_rating) {
-                  metaParts.push(
-                    <span
-                      key="cert"
-                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[13px] font-semibold text-ink tracking-wide"
-                    >
-                      {detail.content_rating}
-                    </span>,
-                  );
-                }
-                if (displayYear) metaParts.push(<span key="year">{displayYear}</span>);
                 const seriesRating = detail?.rating ?? initialSeries?.rating;
                 const seriesExternalRatings = detail?.external_ratings ?? initialSeries?.external_ratings;
                 if (hasVisibleRating(seriesRating, seriesExternalRatings, activeRatingSources)) {
@@ -524,6 +512,17 @@ export function SeriesDetailPage({
                     />,
                   );
                 }
+                if (detail?.content_rating) {
+                  metaParts.push(
+                    <span
+                      key="cert"
+                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[13px] font-semibold text-ink tracking-wide"
+                    >
+                      {detail.content_rating}
+                    </span>,
+                  );
+                }
+                if (displayYear) metaParts.push(<span key="year">{displayYear}</span>);
                 if (seasonCount > 0) {
                   metaParts.push(
                     <span key="seasons">
@@ -956,18 +955,18 @@ export function SeriesDetailPage({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] tabular-nums text-ink-secondary">
+                          {hasVisibleRating(ep.rating, ep.external_ratings, activeRatingSources) && (
+                            <RatingBadges
+                              rating={ep.rating}
+                              externalRatings={ep.external_ratings}
+                              sources={activeRatingSources}
+                            />
+                          )}
                           {runtimeMin > 0 && <span>{runtimeMin}m</span>}
                           {ep.absolute_episode_number != null &&
                             ep.absolute_episode_number !== ep.episode_number && (
                               <span className="text-ink">#{ep.absolute_episode_number}</span>
                             )}
-                          {ep.rating && ep.rating > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-warning">
-                              <Star className="w-3 h-3 fill-current" />
-                              {ep.rating.toFixed(1)}
-                            </span>
-                          ) : null}
-
                           {ep.dual_audio && (
                             <span className="text-[11px] font-medium text-telemetry">DUAL AUDIO</span>
                           )}

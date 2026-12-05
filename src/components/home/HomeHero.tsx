@@ -31,7 +31,7 @@ interface HeroContent {
   eyebrow: string;
   title: string;
   meta: string[];
-  /** Age rating, shown boxed first like the detail pages. */
+  /** Age rating, shown boxed right after the ratings, like the detail pages. */
   rating?: string;
   tmdbRating?: number;
   externalRatings?: ExternalRatings;
@@ -155,13 +155,13 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
           </h1>
           {(c.rating || showRatings || c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-secondary tabular-nums">
+              {showRatings && (
+                <RatingBadges rating={c.tmdbRating} externalRatings={c.externalRatings} sources={activeRatingSources} />
+              )}
               {c.rating && (
                 <span className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[11px] font-semibold text-ink tracking-wide">
                   {c.rating}
                 </span>
-              )}
-              {showRatings && (
-                <RatingBadges rating={c.tmdbRating} externalRatings={c.externalRatings} sources={activeRatingSources} />
               )}
               {c.meta.map((m, i) => (
                 <span key={`${m}-${i}`} className="inline-flex items-center gap-2">
