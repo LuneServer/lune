@@ -36,6 +36,7 @@ const (
 	TaskChapterThumbnails = "chapter_thumbnails"
 	TaskTrickplay         = "trickplay"
 	TaskOptimizeDB        = "optimize_db"
+	TaskRatings           = "ratings"
 
 	// taskNewMedia is internal (not accepted by RunTask): it runs the enabled per-item
 	// generators (chapter stills, trickplay) after a scan adds or changes media files.
@@ -58,7 +59,7 @@ func isBackgroundTrigger(trigger string) bool {
 
 func isValidTask(task string) bool {
 	switch task {
-	case "", TaskArtwork, TaskTranscodeCache, TaskAudit, TaskChapterThumbnails, TaskTrickplay, TaskOptimizeDB:
+	case "", TaskArtwork, TaskTranscodeCache, TaskAudit, TaskChapterThumbnails, TaskTrickplay, TaskOptimizeDB, TaskRatings:
 		return true
 	default:
 		return false
@@ -83,6 +84,9 @@ type Config struct {
 	GenerateTrickplay        bool `json:"generate_trickplay" required:"false"`         // default true (omitted = false)
 	TrickplayIntervalSeconds int  `json:"trickplay_interval_seconds" required:"false"` // 2..60 (default 10)
 	TrickplayWidth           int  `json:"trickplay_width" required:"false"`            // 160..480 (default 320)
+	// SyncExternalRatings includes the external ratings refresh in full passes. A pointer so
+	// that an update omitting it keeps the stored value.
+	SyncExternalRatings *bool `json:"sync_external_ratings" required:"false"` // default true
 }
 
 const (
@@ -92,6 +96,10 @@ const (
 
 // normalize fills defaults for optional fields omitted by older clients or persisted configs.
 func (c Config) normalize() Config {
+	if c.SyncExternalRatings == nil {
+		on := true
+		c.SyncExternalRatings = &on
+	}
 	if c.TrickplayIntervalSeconds == 0 {
 		c.TrickplayIntervalSeconds = DefaultTrickplayIntervalSeconds
 	}
@@ -118,7 +126,7 @@ func DefaultConfig() Config {
 		GenerateTrickplay:         true,
 		TrickplayIntervalSeconds:  DefaultTrickplayIntervalSeconds,
 		TrickplayWidth:            DefaultTrickplayWidth,
-	}
+	}.normalize()
 }
 
 func parseScheduleTime(raw string) (hour, min int, ok bool) {
@@ -206,6 +214,9 @@ type RunReport struct {
 	TrickplayTotal                int       `json:"trickplay_total,omitempty"`
 	TrickplayFailed               int       `json:"trickplay_failed,omitempty"`
 	TrickplayBytes                int64     `json:"trickplay_bytes,omitempty"`
+	RatingsSynced                 bool      `json:"ratings_synced,omitempty"`
+	RatingsIMDbMatched            int       `json:"ratings_imdb_matched,omitempty"`
+	RatingsMDBListFetched         int       `json:"ratings_mdblist_fetched,omitempty"`
 	Errors                        []string  `json:"errors,omitempty"`
 	// Outcome summarizes the pass: "completed", "partial" (some tasks skipped or errored),
 	// "skipped" (nothing requested could run) or "canceled".
@@ -227,6 +238,12 @@ const (
 	OutcomeSkipped   = "skipped"
 	OutcomeCanceled  = "canceled"
 )
+
+// RatingsResult counts what an external ratings refresh updated.
+type RatingsResult struct {
+	IMDbMatched    int
+	MDBListFetched int
+}
 
 // Status is the full maintenance state exposed to the Admin Console.
 type Status struct {
@@ -274,8 +291,8 @@ type Options struct {
 	HWAccel string
 	// VAAPIDevice is the DRM render node (e.g. "/dev/dri/renderD128") for VA-API/QSV.
 	VAAPIDevice string
-	// SyncExternalRatings refreshes external ratings (IMDb dataset / optional MDBList) during full passes.
-	SyncExternalRatings func(context.Context) error
+	// SyncExternalRatings refreshes external ratings (IMDb dataset / optional MDBList).
+	SyncExternalRatings func(context.Context) (RatingsResult, error)
 	Logger              *slog.Logger
 }
 
@@ -289,7 +306,7 @@ type Service struct {
 	isScanRunning       func() bool
 	activeTranscodeDirs func() map[string]struct{}
 	isPlaybackActive    func() bool
-	syncExternalRatings func(context.Context) error
+	syncExternalRatings func(context.Context) (RatingsResult, error)
 	logger              *slog.Logger
 
 	reconfigCh chan struct{}
@@ -419,12 +436,19 @@ func (s *Service) Status() Status {
 
 // UpdateConfig validates, persists, and hot-reloads the maintenance schedule.
 func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (Status, error) {
+	omittedRatings := cfg.SyncExternalRatings == nil
 	cfg = cfg.normalize()
 	if err := cfg.Validate(); err != nil {
 		return Status{}, err
 	}
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
+
+	if omittedRatings {
+		s.mu.Lock()
+		cfg.SyncExternalRatings = s.cfg.SyncExternalRatings
+		s.mu.Unlock()
+	}
 
 	if s.store != nil {
 		b, err := json.Marshal(cfg)
@@ -669,6 +693,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	wantChapters := perItem && cfg.GenerateChapterThumbnails || task == TaskChapterThumbnails
 	wantTrickplay := perItem && cfg.GenerateTrickplay || task == TaskTrickplay
 	wantOptimize := task == "" && cfg.OptimizeDatabase || task == TaskOptimizeDB
+	wantRatings := task == "" && *cfg.SyncExternalRatings && s.syncExternalRatings != nil || task == TaskRatings
 
 	runArtwork := wantArtwork && s.dataDir != "" && s.store != nil
 	runTranscode := wantTranscode && s.dataDir != ""
@@ -676,6 +701,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	runChapters := wantChapters && s.dataDir != "" && s.store != nil && s.ffmpegBin != ""
 	runTrickplay := wantTrickplay && s.dataDir != "" && s.store != nil && s.ffmpegBin != ""
 	runOptimize := wantOptimize && s.store != nil
+	runRatings := wantRatings && s.syncExternalRatings != nil
 
 	var skipped []SkippedTask
 	skip := func(name, reason string) {
@@ -699,6 +725,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		{TaskChapterThumbnails, wantChapters, runChapters, true},
 		{TaskTrickplay, wantTrickplay, runTrickplay, true},
 		{TaskOptimizeDB, wantOptimize, runOptimize, false},
+		{TaskRatings, wantRatings, runRatings, false},
 	} {
 		if t.want && !t.run {
 			unavailable(t.name, t.needsFFmpeg)
@@ -732,6 +759,9 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		totalSteps++
 	}
 	if runOptimize {
+		totalSteps++
+	}
+	if runRatings {
 		totalSteps++
 	}
 	if totalSteps == 0 {
@@ -904,11 +934,19 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		setProgress("optimize_db", "Optimizing SQLite database", "", 1, 1, 1)
 	}
 
-	// 7. Refresh external ratings (IMDb dataset & optional MDBList) on full housekeeping passes.
-	if runCtx.Err() == nil && task == "" && s.syncExternalRatings != nil {
-		if err := s.syncExternalRatings(runCtx); err != nil && runCtx.Err() == nil {
-			s.logger.Warn("maintenance external ratings sync failed", "error", err)
+	// 7. Refresh external ratings (IMDb dataset & optional MDBList).
+	if runCtx.Err() == nil && runRatings {
+		stepNum++
+		setProgress("ratings", "Syncing external ratings", "", 0, 0, 0)
+		ran++
+		res, err := s.syncExternalRatings(runCtx)
+		report.RatingsIMDbMatched = res.IMDbMatched
+		report.RatingsMDBListFetched = res.MDBListFetched
+		if err != nil && runCtx.Err() == nil {
+			report.Errors = append(report.Errors, "external ratings: "+err.Error())
 		}
+		report.RatingsSynced = err == nil && runCtx.Err() == nil
+		setProgress("ratings", "Syncing external ratings", "", 1, 1, 1)
 	}
 
 	if runCtx.Err() != nil {
@@ -967,6 +1005,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		"audit_pruned", report.AuditEventsPruned,
 		"chapter_thumbnails_generated", report.ChapterThumbnailsGenerated,
 		"db_optimized", report.DatabaseOptimized,
+		"ratings_synced", report.RatingsSynced,
 		"errors", len(report.Errors),
 	)
 	return report, nil

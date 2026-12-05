@@ -137,18 +137,19 @@ func main() {
 		IsPlaybackActive:    streamSvc.HasActivePlayback,
 		HWAccel:             string(transcoderStatus.HWAccel),
 		VAAPIDevice:         transcoderStatus.VAAPIDevice,
-		SyncExternalRatings: func(syncCtx context.Context) error {
-			_, err := ratingsSvc.Sync(syncCtx, false)
-			return err
+		SyncExternalRatings: func(syncCtx context.Context) (maintenance.RatingsResult, error) {
+			rep, err := ratingsSvc.SyncWhenFree(syncCtx)
+			res := maintenance.RatingsResult{IMDbMatched: rep.IMDbMatched, MDBListFetched: rep.MDBListFetched}
+			return res, errors.Join(err, rep.Err())
 		},
 		Logger: logger,
 	})
-	// Generate chapter stills / trickplay and apply cached IMDb ratings for new media as soon as the scan ends.
+	// Generate chapter stills / trickplay and apply IMDb ratings to new media as soon as the scan ends.
 	libSvc.SetMediaChangedHook(func(itemIDs []string) {
 		maintSvc.NotifyMediaAdded(itemIDs)
 		go func() {
-			if _, err := ratingsSvc.SyncCachedIMDb(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Debug("post-scan cached IMDb ratings sync failed", "error", err)
+			if _, err := ratingsSvc.SyncNewMedia(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Debug("post-scan IMDb ratings sync failed", "error", err)
 			}
 		}()
 	})

@@ -39,6 +39,21 @@ type RatingsSyncReport struct {
 	MDBListError       string    `json:"mdblist_error,omitempty"`
 }
 
+// Err reports the provider failures recorded in the report.
+func (r RatingsSyncReport) Err() error {
+	var errs []error
+	if r.IMDbError != "" {
+		errs = append(errs, errors.New("imdb: "+r.IMDbError))
+	}
+	if r.MDBListError != "" {
+		errs = append(errs, errors.New("mdblist: "+r.MDBListError))
+	}
+	if r.MDBListRateLimited {
+		errs = append(errs, ErrMDBListRateLimited)
+	}
+	return errors.Join(errs...)
+}
+
 // RatingsStatus is returned by GET /api/v1/admin/ratings and PUT /api/v1/admin/ratings/config.
 type RatingsStatus struct {
 	Config           RatingsConfig              `json:"config"`
@@ -206,21 +221,35 @@ func (s *Service) Sync(ctx context.Context, force bool) (RatingsSyncReport, erro
 	return rep, nil
 }
 
-// SyncCachedIMDb applies the already-downloaded IMDb dataset file on disk (if present)
-// to newly added catalog items without making any network requests.
-func (s *Service) SyncCachedIMDb(ctx context.Context) (int, error) {
+// syncRetryInterval is how often a requested sync checks whether the running one has finished.
+const syncRetryInterval = 2 * time.Second
+
+// SyncWhenFree runs Sync, first waiting for any sync already in progress: that one may have
+// started before the settings or catalog change the caller wants applied.
+func (s *Service) SyncWhenFree(ctx context.Context) (RatingsSyncReport, error) {
+	for {
+		rep, err := s.Sync(ctx, false)
+		if !errors.Is(err, ErrAlreadyRunning) {
+			return rep, err
+		}
+		select {
+		case <-ctx.Done():
+			return rep, ctx.Err()
+		case <-time.After(syncRetryInterval):
+		}
+	}
+}
+
+// SyncNewMedia applies IMDb ratings to newly added catalog items from the dataset cached on
+// disk. When nothing is cached yet (the first sync of a fresh install runs before any library
+// is scanned, and downloads nothing) it runs a sync to fetch it.
+func (s *Service) SyncNewMedia(ctx context.Context) (int, error) {
 	if s.store == nil {
 		return 0, nil
 	}
 	cfg := s.loadConfig(ctx)
-	if !cfg.IMDbEnabled {
-		return 0, nil
-	}
 	cachePath := s.imdbCachePath()
-	if cachePath == "" {
-		return 0, nil
-	}
-	if st, err := os.Stat(cachePath); err != nil || st.Size() == 0 {
+	if !cfg.IMDbEnabled || cachePath == "" {
 		return 0, nil
 	}
 	targets, err := s.store.ListDistinctRatingTargets(ctx)
@@ -236,5 +265,12 @@ func (s *Service) SyncCachedIMDb(ctx context.Context) (int, error) {
 	if len(needed) == 0 {
 		return 0, nil
 	}
-	return s.applyIMDbFile(ctx, cachePath, needed)
+	if st, err := os.Stat(cachePath); err == nil && st.Size() > 0 {
+		return s.applyIMDbFile(ctx, cachePath, needed)
+	}
+	rep, err := s.SyncWhenFree(ctx)
+	if err == nil && rep.IMDbError != "" {
+		err = errors.New(rep.IMDbError)
+	}
+	return rep.IMDbMatched, err
 }
