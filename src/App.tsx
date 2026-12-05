@@ -38,6 +38,7 @@ import {
   type RecentlyAddedEntry,
   type SeriesSummary,
   type SortOption,
+  type RatingSource,
   type SystemInfo,
   type User,
 } from './lib/api';
@@ -47,6 +48,7 @@ import {
   DEFAULT_AVAILABLE_RATING_SOURCES,
   DEFAULT_RATING_SOURCES,
   RatingSourcesContext,
+  primaryRatingSource,
 } from './lib/ratingSources';
 import { AuthScreen } from './components/AuthScreen';
 import { TotpEnrollmentScreen } from './components/TotpEnrollmentScreen';
@@ -261,7 +263,19 @@ function serializeFilters(filters: LibraryFilters): string {
   return parts.join('&');
 }
 
-function gridKeyFor(v: View, search: string, sort: SortOption, filters: LibraryFilters): string | null {
+/** Cache key for a grid view. The rating source is part of it: it changes filter and sort results. */
+function gridKeyFor(
+  v: View,
+  search: string,
+  sort: SortOption,
+  filters: LibraryFilters,
+  ratingSource: RatingSource,
+): string | null {
+  const key = baseGridKey(v, search, sort, filters);
+  return key && `${ratingSource}|${key}`;
+}
+
+function baseGridKey(v: View, search: string, sort: SortOption, filters: LibraryFilters): string | null {
   const q = search.trim();
   if (q !== '' && (v.kind === 'home' || v.kind === 'library')) {
     return `search:${v.kind === 'library' ? v.libraryId : 'all'}:${sort}:${q}`;
@@ -354,6 +368,10 @@ export function App() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortOption>('title');
   const [filters, setFilters] = useState<LibraryFilters>({});
+  const ratingSource = primaryRatingSource(
+    user?.preferences?.rating_sources ?? DEFAULT_RATING_SOURCES,
+    systemInfo?.available_rating_sources ?? DEFAULT_AVAILABLE_RATING_SOURCES,
+  );
   const [facetsState, setFacetsState] = useState<{
     libraryId: string;
     facets: LibraryFacets | null;
@@ -676,7 +694,7 @@ export function App() {
       }
 
       const q = search.trim();
-      const gKey = gridKeyFor(view, search, sort, filters);
+      const gKey = gridKeyFor(view, search, sort, filters, ratingSource);
 
       if (q !== '' && (view.kind === 'home' || view.kind === 'library') && gKey) {
         if (!force && viewCache.isGridFresh(gKey)) {
@@ -884,7 +902,7 @@ export function App() {
         }
       }
     },
-    [user, view, search, sort, filters, navigateTo],
+    [user, view, search, sort, filters, ratingSource, navigateTo],
   );
 
   useEffect(() => {
@@ -897,10 +915,10 @@ export function App() {
   const gridHasMore =
     gridState.itemsTotal !== undefined &&
     (gridState.itemsOffset ?? 0) < gridState.itemsTotal &&
-    gridState.key === gridKeyFor(view, search, sort, filters);
+    gridState.key === gridKeyFor(view, search, sort, filters, ratingSource);
 
   const loadMoreGridItems = useCallback(async () => {
-    const key = gridKeyFor(view, search, sort, filters);
+    const key = gridKeyFor(view, search, sort, filters, ratingSource);
     if (!key || key !== gridState.key || loadMoreInFlightRef.current === key) return;
     const offset = gridState.itemsOffset ?? 0;
     if (gridState.itemsTotal === undefined || offset >= gridState.itemsTotal) return;
@@ -937,7 +955,7 @@ export function App() {
       if (loadMoreInFlightRef.current === key) loadMoreInFlightRef.current = null;
       setLoadingMore(false);
     }
-  }, [view, search, sort, filters, libraries, gridState.key, gridState.itemsOffset, gridState.itemsTotal]);
+  }, [view, search, sort, filters, ratingSource, libraries, gridState.key, gridState.itemsOffset, gridState.itemsTotal]);
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
@@ -1104,7 +1122,7 @@ export function App() {
     );
   }
 
-  const activeGridKey = gridKeyFor(view, search, sort, filters);
+  const activeGridKey = gridKeyFor(view, search, sort, filters, ratingSource);
   const cachedGrid = activeGridKey ? viewCache.getGrid(activeGridKey) : undefined;
   const libSeries =
     (activeGridKey && gridState.key === activeGridKey ? gridState.series : cachedGrid?.series) ?? [];

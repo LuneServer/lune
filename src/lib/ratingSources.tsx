@@ -45,13 +45,40 @@ export const RatingSourcesContext = createContext<RatingSourcesState>({
  */
 export function useActiveRatingSources(): RatingSource[] {
   const { enabled, available } = useContext(RatingSourcesContext);
-  return useMemo(() => {
-    const availSet = new Set(available);
-    const enabledSet = new Set(enabled);
-    return RATING_SOURCE_OPTIONS.map((o) => o.id).filter(
-      (id) => availSet.has(id) && enabledSet.has(id),
-    );
-  }, [enabled, available]);
+  return useMemo(() => activeRatingSources(enabled, available), [enabled, available]);
+}
+
+/** Sources both enabled by the user and offered by the server, in display order. */
+export function activeRatingSources(
+  enabled: RatingSource[],
+  available: RatingSource[],
+): RatingSource[] {
+  return RATING_SOURCE_OPTIONS.map((o) => o.id).filter(
+    (id) => available.includes(id) && enabled.includes(id),
+  );
+}
+
+/** The source the server's minimum-rating filter and rating sort use for this user. */
+export function primaryRatingSource(
+  enabled: RatingSource[],
+  available: RatingSource[],
+): RatingSource {
+  return activeRatingSources(enabled, available)[0] ?? 'tmdb';
+}
+
+/** Minimum-rating choices, worded in the source's own scale (`value` is always 0–10). */
+export function minRatingOptions(source: RatingSource): { value: string; label: string }[] {
+  return [7, 8, 9].map((n) => {
+    const label =
+      source === 'rt_critic'
+        ? `RT ${n * 10}%+`
+        : source === 'rt_audience'
+          ? `Audience ${n * 10}%+`
+          : source === 'metacritic'
+            ? `Metacritic ${n * 10}+`
+            : `${source === 'imdb' ? 'IMDb' : 'TMDB'} ${n}.0+`;
+    return { value: String(n), label };
+  });
 }
 
 export function useAvailableRatingSources(): RatingSource[] {

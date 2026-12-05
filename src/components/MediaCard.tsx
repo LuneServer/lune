@@ -1,4 +1,4 @@
-import { Play, Star, X } from 'lucide-react';
+import { Play, X } from 'lucide-react';
 import {
   formatDuration,
   formatResolution,
@@ -9,6 +9,8 @@ import {
 } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
+import { useActiveRatingSources } from '../lib/ratingSources';
+import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, itemPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 
@@ -48,11 +50,10 @@ export function MediaCard({
   const hdrBadge =
     badges.has('hdr') ? formatHDRLabel(item.video_hdr) : '';
   const showDual = badges.has('dual_audio') && Boolean(item.dual_audio);
-  const ratingBadge =
-    badges.has('rating') && item.rating !== undefined && item.rating > 0
-      ? item.rating.toFixed(1)
-      : '';
-  const hasBadges = Boolean(resBadge || hdrBadge || showDual || ratingBadge);
+  const activeSources = useActiveRatingSources();
+  const showRating =
+    badges.has('rating') && hasVisibleRating(item.rating, item.external_ratings, activeSources);
+  const hasBadges = Boolean(resBadge || hdrBadge || showDual || showRating);
 
   // "S01E05 · Title"; just the code when the title is only a placeholder copy of it.
   const code =
@@ -111,12 +112,9 @@ export function MediaCard({
                   DUAL
                 </span>
               )}
-              {ratingBadge && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-                  <Star className="w-2.5 h-2.5 fill-current" />
-                  {ratingBadge}
-                </span>
-              )}
+              {showRating && (
+              <PosterRatingBadge rating={item.rating} externalRatings={item.external_ratings} />
+            )}
             </div>
           )}
 

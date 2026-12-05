@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react';
 import type { ExternalRatings, RatingSource } from '../lib/api';
 import { useActiveRatingSources } from '../lib/ratingSources';
 
@@ -23,6 +24,33 @@ export function hasVisibleRating(
     if (src === 'tmdb' && rating && rating > 0) return true;
   }
   return false;
+}
+
+/**
+ * The one score a poster badge shows: the first active source this title has a value for.
+ * Renders nothing when it has none.
+ */
+export function PosterRatingBadge({ rating, externalRatings }: Omit<Props, 'sources' | 'className'>) {
+  const active = useActiveRatingSources();
+  const source = active.find((s) => hasVisibleRating(rating, externalRatings, [s]));
+  if (!source) return null;
+  const ext = externalRatings;
+  const label =
+    source === 'imdb'
+      ? `IMDb ${ext?.imdb?.toFixed(1)}`
+      : source === 'rt_critic'
+        ? `RT ${ext?.rt_critic}%`
+        : source === 'rt_audience'
+          ? `Aud ${ext?.rt_audience}%`
+          : source === 'metacritic'
+            ? `MC ${ext?.metacritic}`
+            : rating?.toFixed(1);
+  return (
+    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
+      {source === 'tmdb' && <Star className="w-2.5 h-2.5 fill-current" />}
+      {label}
+    </span>
+  );
 }
 
 /**
