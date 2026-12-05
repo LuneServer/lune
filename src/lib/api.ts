@@ -634,6 +634,10 @@ export interface ContinueWatchingItem {
 export interface NextUpItem {
   item: MediaItemSummary;
   last_played_at: string;
+  /** Last play, or the next episode's added time when it arrived after that play; Next Up sorts by it. Absent on older servers. */
+  activity_at?: string;
+  /** The next episode was added after the user last watched the series. */
+  new_episode?: boolean;
 }
 
 export interface NextUpResponse {
@@ -840,6 +844,21 @@ export interface SeriesSummary {
   backdrop_url?: string;
   latest_added_at: string;
 }
+
+/**
+ * One Recently Added card (`GET /api/v1/libraries/{id}/recent`): a single item (a movie, other
+ * video, or an episode added on its own), or a series whose latest batch (episodes added within
+ * 24 h of each other) has two or more episodes.
+ */
+export type RecentlyAddedEntry =
+  | { type: 'item'; added_at: string; item: MediaItemSummary }
+  | {
+      type: 'series';
+      added_at: string;
+      series: SeriesSummary;
+      new_episode_count: number;
+      latest_episode: MediaItemSummary;
+    };
 
 export interface SeriesEpisode {
   item: MediaItemSummary;
@@ -1541,6 +1560,11 @@ export const api = {
   getContinueWatching: (signal?: AbortSignal) =>
     request<{ items: ContinueWatchingItem[] }>(
       '/api/v1/playback/continue',
+      signal ? { signal } : undefined,
+    ),
+  listRecentlyAdded: (libraryId: string, limit = 20, signal?: AbortSignal) =>
+    request<{ items: RecentlyAddedEntry[] }>(
+      `/api/v1/libraries/${encodeURIComponent(libraryId)}/recent?limit=${limit}`,
       signal ? { signal } : undefined,
     ),
   getNextUp: (limit = 20, signal?: AbortSignal) =>

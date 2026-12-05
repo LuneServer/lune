@@ -58,7 +58,14 @@ export function BackdropCard({
   const title = isEpisode ? item.series_title || item.title : item.title;
   const timeLabel = timeLabelFor(item, progress);
   const code = isEpisode ? episodeCode(item) : '';
-  const sub = isEpisode ? item.title : item.year ? String(item.year) : '';
+  // An episode whose title is only a placeholder copy of its code shows the code once.
+  const sub = isEpisode
+    ? item.title && item.title.toUpperCase() !== code
+      ? item.title
+      : ''
+    : item.year
+      ? String(item.year)
+      : '';
   const subtitle = [code, sub].filter(Boolean).join(' · ');
   const art = item.backdrop_url || item.poster_url;
 

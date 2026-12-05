@@ -5,6 +5,7 @@ import type {
   MediaItemDetail,
   MediaItemSummary,
   NextUpItem,
+  RecentlyAddedEntry,
   SeriesDetail,
   SeriesSummary,
   SimilarMediaResponse,
@@ -22,8 +23,7 @@ export interface HomeData {
   watchlistItems: MediaItemSummary[];
   homeShelves: {
     library: Library;
-    series: SeriesSummary[];
-    items: MediaItemSummary[];
+    entries: RecentlyAddedEntry[];
   }[];
 }
 
@@ -36,6 +36,8 @@ export interface GridViewData {
   series: SeriesSummary[];
   items: MediaItemSummary[];
   favorites?: MediaItemSummary[];
+  /** Recently Added cards in server order (the "Recently Added in <Library>" page). */
+  recent?: RecentlyAddedEntry[];
   /** Server-side `total` for the paginated `/api/v1/items` query behind `items`. */
   itemsTotal?: number;
   /** Raw rows fetched so far (before client-side episode filtering); the next page's `offset`. */

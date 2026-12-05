@@ -8,10 +8,12 @@ import { LuneMark } from './LuneMark';
 interface Props {
   series: SeriesSummary;
   posterBadges?: PosterBadge[];
+  /** Recently Added: how many episodes arrived in the series' latest batch, shown instead of its episode count. */
+  newEpisodeCount?: number;
   onSelect: (series: SeriesSummary) => void;
 }
 
-export function SeriesCard({ series, posterBadges, onSelect }: Props) {
+export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: Props) {
   const isAnime = series.library_kind === 'anime';
   const badges = usePosterBadges(posterBadges);
   const showSeasons = badges.has('seasons');
@@ -86,9 +88,15 @@ export function SeriesCard({ series, posterBadges, onSelect }: Props) {
         <div className="text-sm font-medium tracking-[-0.01em] text-ink truncate">{series.title}</div>
         <div className="flex items-center justify-between text-[11px] text-ink-secondary tabular-nums">
           <span>{series.year ?? (isAnime ? 'Anime' : 'Series')}</span>
-          <span className="tabular-nums text-[10.5px] text-ink-muted">
-            {series.episode_count} {series.episode_count === 1 ? 'ep' : 'eps'}
-          </span>
+          {newEpisodeCount ? (
+            <span className="tabular-nums text-[10.5px] font-medium text-ink">
+              {newEpisodeCount} new
+            </span>
+          ) : (
+            <span className="tabular-nums text-[10.5px] text-ink-muted">
+              {series.episode_count} {series.episode_count === 1 ? 'ep' : 'eps'}
+            </span>
+          )}
         </div>
       </div>
     </AppLink>
