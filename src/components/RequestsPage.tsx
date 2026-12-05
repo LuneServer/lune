@@ -210,7 +210,10 @@ export function RequestsPage({
   const [totalPages, setTotalPages] = useState(1);
   const [discoverLoading, setDiscoverLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const [discoverErr, setDiscoverErr] = useState('');
+  const loadMoreInFlightRef = useRef(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
 
   const availableGenres = useMemo(() => genresForTab(discoverTab), [discoverTab]);
 
@@ -236,59 +239,6 @@ export function RequestsPage({
     }
     return discoverItems;
   }, [discoverItems, availability]);
-
-  // Keep poster grid rows evenly filled and consistent across "Load more" clicks.
-  const [posterGridEl, setPosterGridEl] = useState<HTMLDivElement | null>(null);
-  const [posterGridCols, setPosterGridCols] = useState(0);
-  const [posterBatches, setPosterBatches] = useState(1);
-
-  useEffect(() => {
-    if (!posterGridEl) return;
-    const measure = () => {
-      const cols = window
-        .getComputedStyle(posterGridEl)
-        .gridTemplateColumns.split(' ')
-        .filter((s) => s.trim() !== '' && s !== 'none').length;
-      if (cols > 0) setPosterGridCols(cols);
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', measure);
-      return () => window.removeEventListener('resize', measure);
-    }
-    const ro = new ResizeObserver(measure);
-    ro.observe(posterGridEl);
-    return () => ro.disconnect();
-  }, [posterGridEl]);
-
-  const rowsPerBatch = useMemo(() => {
-    if (posterGridCols >= 6) return 3;
-    if (posterGridCols === 5) return 4;
-    if (posterGridCols === 4) return 5;
-    if (posterGridCols === 3) return 6;
-    return 10;
-  }, [posterGridCols]);
-
-  const targetPosterCount =
-    posterGridCols > 1 ? posterBatches * rowsPerBatch * posterGridCols : filteredDiscoverItems.length;
-
-  const visiblePosterItems = useMemo(() => {
-    if (
-      posterGridCols <= 1 ||
-      (page >= totalPages && filteredDiscoverItems.length <= targetPosterCount)
-    ) {
-      return filteredDiscoverItems;
-    }
-    if (filteredDiscoverItems.length >= targetPosterCount) {
-      return filteredDiscoverItems.slice(0, targetPosterCount);
-    }
-    if (page >= totalPages || filteredDiscoverItems.length < posterGridCols) {
-      return filteredDiscoverItems;
-    }
-    const fullRowCount =
-      Math.floor(filteredDiscoverItems.length / posterGridCols) * posterGridCols;
-    return filteredDiscoverItems.slice(0, fullRowCount);
-  }, [filteredDiscoverItems, page, totalPages, posterGridCols, targetPosterCount]);
 
   function handleSelectDiscoverTab(nextTab: DiscoverTab) {
     setSearchInput('');
@@ -439,16 +389,22 @@ export function RequestsPage({
   // Fetch discover results
   const loadDiscover = useCallback(
     async (targetPage: number, append: boolean) => {
-      searchAbortRef.current?.abort();
+      if (append) {
+        if (loadMoreInFlightRef.current) return;
+        loadMoreInFlightRef.current = true;
+        setLoadingMore(true);
+        setLoadMoreFailed(false);
+      } else {
+        searchAbortRef.current?.abort();
+        loadMoreInFlightRef.current = false;
+        setDiscoverLoading(true);
+        setLoadingMore(false);
+        setLoadMoreFailed(false);
+        setDiscoverErr('');
+      }
+
       const controller = new AbortController();
       searchAbortRef.current = controller;
-
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setDiscoverLoading(true);
-      }
-      setDiscoverErr('');
 
       try {
         const res = await api.discoverRequests(
@@ -472,17 +428,28 @@ export function RequestsPage({
         );
         if (controller.signal.aborted) return;
         const results = Array.isArray(res.results) ? res.results : [];
-        setPage(res.page || targetPage);
-        setTotalPages(res.total_pages || 1);
-        // Reset poster batching in the same commit as the new results so the
-        // previous results are never re-sliced (and re-laid out) mid-fetch.
-        if (!append) setPosterBatches(1);
-        setDiscoverItems((prev) => (append ? [...prev, ...results] : results));
+        const resolvedPage = res.page || targetPage;
+        const resolvedTotalPages = res.total_pages || 1;
+        setPage(resolvedPage);
+        // An empty page means no further pages exist; stop paging.
+        setTotalPages(append && results.length === 0 ? resolvedPage : resolvedTotalPages);
+        setDiscoverItems((prev) => {
+          if (!append) return results;
+          const seen = new Set(prev.map((it) => `${it.media_type}:${it.tmdb_id}`));
+          const unique = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
+          return unique.length > 0 ? [...prev, ...unique] : prev;
+        });
       } catch (err) {
         if (controller.signal.aborted) return;
-        setDiscoverErr(err instanceof ApiError ? err.message : 'Unable to load titles right now.');
+        if (append) {
+          // Stop auto-paging until the user retries, matching library grids.
+          setLoadMoreFailed(true);
+        } else {
+          setDiscoverErr(err instanceof ApiError ? err.message : 'Unable to load titles right now.');
+        }
       } finally {
         if (!controller.signal.aborted) {
+          if (append) loadMoreInFlightRef.current = false;
           setDiscoverLoading(false);
           setLoadingMore(false);
         }
@@ -496,37 +463,37 @@ export function RequestsPage({
     loadDiscover(1, false);
     return () => {
       searchAbortRef.current?.abort();
+      loadMoreInFlightRef.current = false;
     };
   }, [activeTab, loadDiscover]);
 
-  // Top up the buffer automatically when a full batch needs one more TMDB page.
+  const discoverHasMore = activeTab === 'discover' && page < totalPages;
+
+  const loadMoreDiscover = useCallback(() => {
+    if (!discoverHasMore || discoverLoading || loadingMore || loadMoreInFlightRef.current) return;
+    loadDiscover(page + 1, true);
+  }, [discoverHasMore, discoverLoading, loadingMore, loadDiscover, page]);
+
   useEffect(() => {
-    if (
-      activeTab !== 'discover' ||
-      viewMode !== 'poster' ||
-      discoverLoading ||
-      loadingMore ||
-      discoverErr ||
-      posterGridCols <= 1 ||
-      page >= totalPages
-    ) {
-      return;
-    }
-    if (filteredDiscoverItems.length < targetPosterCount) {
-      loadDiscover(page + 1, true);
-    }
+    const el = loadMoreSentinelRef.current;
+    if (!el || !discoverHasMore || discoverLoading || loadingMore || loadMoreFailed) return;
+    // Re-created after every page so a sentinel still in view immediately triggers the next page.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadMoreDiscover();
+      },
+      { rootMargin: '1200px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [
-    activeTab,
-    viewMode,
+    discoverHasMore,
     discoverLoading,
     loadingMore,
-    discoverErr,
-    posterGridCols,
-    page,
-    totalPages,
+    loadMoreFailed,
+    loadMoreDiscover,
     filteredDiscoverItems.length,
-    targetPosterCount,
-    loadDiscover,
+    viewMode,
   ]);
 
   // Fetch requests list
@@ -1038,7 +1005,8 @@ export function RequestsPage({
             </div>
           )}
 
-          {discoverLoading && filteredDiscoverItems.length === 0 ? (
+          {(discoverLoading || (loadingMore && filteredDiscoverItems.length === 0)) &&
+          filteredDiscoverItems.length === 0 ? (
             <div className="py-16 flex items-center justify-center gap-2 text-xs text-ink-secondary">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading titles…
@@ -1055,27 +1023,40 @@ export function RequestsPage({
                       ? 'No titles match the current filters.'
                       : 'No titles are available in this category right now.'}
               </p>
-              {(activeFilterCount > 0 || (discoverItems.length > 0 && page < totalPages)) && (
+              {activeFilterCount > 0 && (
                 <div className="flex items-center justify-center gap-2 pt-1">
-                  {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="rounded-lg bg-elevated hover:bg-hairline text-xs font-medium text-ink px-3.5 py-1.5 transition-colors cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              )}
+              {discoverItems.length > 0 && discoverHasMore && (
+                <div
+                  ref={loadMoreSentinelRef}
+                  className="flex justify-center pt-3 text-xs text-ink-secondary"
+                >
+                  {loadMoreFailed ? (
                     <button
                       type="button"
-                      onClick={handleResetFilters}
-                      className="rounded-lg bg-elevated hover:bg-hairline text-xs font-medium text-ink px-3.5 py-1.5 transition-colors cursor-pointer"
+                      onClick={() => loadMoreDiscover()}
+                      className="rounded-lg bg-surface border border-hairline hover:border-tone/35 px-3 py-1.5 font-medium text-ink transition-colors cursor-pointer"
                     >
-                      Clear filters
+                      Couldn’t load more titles — Retry
                     </button>
-                  )}
-                  {discoverItems.length > 0 && page < totalPages && (
-                    <button
-                      type="button"
-                      disabled={loadingMore}
-                      onClick={() => loadDiscover(page + 1, true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline px-3.5 py-1.5 text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-50"
+                  ) : (
+                    <span
+                      aria-live="polite"
+                      className={`inline-flex items-center gap-2 transition-opacity ${
+                        loadingMore ? 'opacity-100' : 'opacity-0'
+                      }`}
                     >
-                      {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      {loadingMore ? 'Loading more…' : 'Load more'}
-                    </button>
+                      <span className="w-3.5 h-3.5 rounded-full border-2 border-tone/20 border-t-tone/70 animate-spin" />
+                      Loading more…
+                    </span>
                   )}
                 </div>
               )}
@@ -1202,8 +1183,8 @@ export function RequestsPage({
                   })}
                 </div>
               ) : (
-                <div ref={setPosterGridEl} className="lune-poster-grid">
-                {visiblePosterItems.map((item) => {
+                <div className="lune-poster-grid">
+                {filteredDiscoverItems.map((item) => {
                   const key = `${item.media_type}:${item.tmdb_id}`;
                   const typeLabel = mediaTypeLabel(item.media_type, item.is_anime);
                   const canNavigate =
@@ -1321,24 +1302,30 @@ export function RequestsPage({
                 </div>
               )}
 
-              {(page < totalPages ||
-                (viewMode === 'poster' && visiblePosterItems.length < filteredDiscoverItems.length)) && (
-                <div className="flex justify-center pt-2">
-                  <button
-                    type="button"
-                    disabled={loadingMore}
-                    onClick={() => {
-                      if (viewMode === 'poster' && posterGridCols > 1) {
-                        setPosterBatches((b) => b + 1);
-                      } else {
-                        loadDiscover(page + 1, true);
-                      }
-                    }}
-                    className="inline-flex items-center gap-2 rounded-xl bg-surface hover:bg-elevated border border-hairline px-5 py-2.5 text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {loadingMore ? 'Loading more…' : 'Load more'}
-                  </button>
+              {discoverHasMore && (
+                <div
+                  ref={loadMoreSentinelRef}
+                  className="flex justify-center py-8 text-xs text-ink-secondary"
+                >
+                  {loadMoreFailed ? (
+                    <button
+                      type="button"
+                      onClick={() => loadMoreDiscover()}
+                      className="rounded-lg bg-surface border border-hairline hover:border-tone/35 px-3 py-1.5 font-medium text-ink transition-colors cursor-pointer"
+                    >
+                      Couldn’t load more titles — Retry
+                    </button>
+                  ) : (
+                    <span
+                      aria-live="polite"
+                      className={`inline-flex items-center gap-2 transition-opacity ${
+                        loadingMore ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    >
+                      <span className="w-3.5 h-3.5 rounded-full border-2 border-tone/20 border-t-tone/70 animate-spin" />
+                      Loading more…
+                    </span>
+                  )}
                 </div>
               )}
             </div>
