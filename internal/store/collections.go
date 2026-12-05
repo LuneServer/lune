@@ -358,6 +358,7 @@ func (s *Store) RemoveItemFromCollection(ctx context.Context, collectionID, item
 
 // ReorderCollectionItems updates the position of items in a collection to match itemIDs.
 // Any existing items not listed in itemIDs keep their relative order after the listed ones.
+// It sets custom_order, so a TMDB collection keeps this order instead of release-date order.
 func (s *Store) ReorderCollectionItems(ctx context.Context, collectionID string, itemIDs []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -400,11 +401,14 @@ func (s *Store) ReorderCollectionItems(ctx context.Context, collectionID string,
 		}
 	}
 
-	// Push any remaining items in the collection after the explicitly ordered ones.
+	// Push any remaining items in the collection after the explicitly ordered ones, in the
+	// order they were shown before this reorder.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT media_item_id FROM collection_items
-		WHERE collection_id = ?
-		ORDER BY position ASC, added_at ASC`, collectionID)
+		SELECT ci.media_item_id FROM collection_items ci
+		INNER JOIN collections c ON c.id = ci.collection_id
+		INNER JOIN media_items m ON m.id = ci.media_item_id
+		WHERE ci.collection_id = ?
+		ORDER BY `+collectionItemOrder, collectionID)
 	if err != nil {
 		return err
 	}
@@ -428,7 +432,7 @@ func (s *Store) ReorderCollectionItems(ctx context.Context, collectionID string,
 	}
 
 	nowStr := formatTime(time.Now().UTC())
-	if _, err := tx.ExecContext(ctx, `UPDATE collections SET updated_at = ? WHERE id = ?`, nowStr, collectionID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE collections SET custom_order = 1, updated_at = ? WHERE id = ?`, nowStr, collectionID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -557,8 +561,27 @@ func (s *Store) ListCollections(ctx context.Context, query string, allowedLibrar
 	return collections, total, nil
 }
 
+// collectionReleaseKey is a sortable release key for a collection member: its YYYY-MM-DD
+// release date, else its bare year (which sorts before dated titles of that year), else last.
+const collectionReleaseKey = `CASE
+	WHEN m.release_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN substr(m.release_date, 1, 10)
+	WHEN m.year > 0 THEN printf('%04d', m.year)
+	ELSE '9999'
+END`
+
+// collectionDateOrdered is true for TMDB collections no admin has reordered: they list their
+// titles by release date, so a sequel scanned before the original still sorts after it.
+const collectionDateOrdered = `(c.source = 'tmdb' AND c.custom_order = 0)`
+
+// collectionItemOrder orders collection members (needs ci, c and m aliases): TMDB collections
+// by release date unless an admin reordered them, manual and reordered ones by position.
+const collectionItemOrder = `CASE WHEN ` + collectionDateOrdered + ` THEN 0 ELSE ci.position END ASC,
+	CASE WHEN ` + collectionDateOrdered + ` THEN ` + collectionReleaseKey + ` ELSE '' END ASC,
+	COALESCE(m.year, 9999) ASC, m.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC, m.id ASC`
+
 // ListCollectionItems returns the ACL- and rating-filtered media items belonging to a collection,
-// ordered by explicit position, then release year, then sort title.
+// ordered by collectionItemOrder: release date for TMDB collections no admin has reordered,
+// otherwise explicit position, then release year, then sort title.
 func (s *Store) ListCollectionItems(ctx context.Context, collectionID string, allowedLibraryIDs []string, restrictLibraries bool, maxContentRating ...string) ([]MediaItem, error) {
 	if restrictLibraries && len(allowedLibraryIDs) == 0 {
 		return []MediaItem{}, nil
@@ -584,9 +607,10 @@ func (s *Store) ListCollectionItems(ctx context.Context, collectionID string, al
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+mediaItemColumnsM+`
 		FROM collection_items ci
+		INNER JOIN collections c ON c.id = ci.collection_id
 		INNER JOIN media_items m ON m.id = ci.media_item_id
 		WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY ci.position ASC, COALESCE(m.year, 9999) ASC, m.sort_title COLLATE NOCASE ASC, m.title COLLATE NOCASE ASC`,
+		ORDER BY `+collectionItemOrder,
 		args...,
 	)
 	if err != nil {
@@ -760,10 +784,11 @@ func (s *Store) populateCollectionFallbackPosters(ctx context.Context, collectio
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT ci.collection_id, m.id, m.poster_path
 		FROM collection_items ci
+		INNER JOIN collections c ON c.id = ci.collection_id
 		INNER JOIN media_items m ON m.id = ci.media_item_id
 		WHERE ci.collection_id IN (`+strings.Join(colPH, ",")+`)
 		  AND m.poster_path != ''`+libFilter+`
-		ORDER BY ci.collection_id, ci.position ASC, COALESCE(m.year, 9999) ASC`,
+		ORDER BY ci.collection_id, `+collectionItemOrder,
 		args...,
 	)
 	if err != nil {

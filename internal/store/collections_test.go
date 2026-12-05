@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -257,5 +258,106 @@ func TestTMDBCollectionsNeedTwoTitles(t *testing.T) {
 	}
 	if ids := listIDs(); len(ids) != 1 || ids[0] != manual.ID {
 		t.Fatalf("expected only the manual collection after removal, got %v", ids)
+	}
+}
+
+func TestTMDBCollectionItemsSortByReleaseDate(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+
+	lib := Library{ID: "lib", Name: "Movies", Kind: "movies", RootPath: "/media"}
+	if err := s.CreateLibrary(ctx, lib); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	y1995, y1999, y2010, y2019 := 1995, 1999, 2010, 2019
+	items := []MediaItem{
+		{ID: "ts3", LibraryID: lib.ID, Kind: "movie", Title: "Toy Story 3", SortTitle: "Toy Story 3", Year: &y2010, ReleaseDate: "2010-06-16", FilePath: "/media/ts3.mkv", PosterPath: "/art/ts3.jpg"},
+		{ID: "ts4", LibraryID: lib.ID, Kind: "movie", Title: "Toy Story 4", SortTitle: "Toy Story 4", Year: &y2019, FilePath: "/media/ts4.mkv", PosterPath: "/art/ts4.jpg"},
+		{ID: "ts1", LibraryID: lib.ID, Kind: "movie", Title: "Toy Story", SortTitle: "Toy Story", Year: &y1995, ReleaseDate: "1995-11-22", FilePath: "/media/ts1.mkv", PosterPath: "/art/ts1.jpg"},
+		{ID: "ts2", LibraryID: lib.ID, Kind: "movie", Title: "Toy Story 2", SortTitle: "Toy Story 2", Year: &y1999, ReleaseDate: "1999-11-24", FilePath: "/media/ts2.mkv", PosterPath: "/art/ts2.jpg"},
+		{ID: "undated", LibraryID: lib.ID, Kind: "movie", Title: "Toy Story Short", SortTitle: "Toy Story Short", FilePath: "/media/short.mkv"},
+	}
+	if err := s.UpsertMediaItemsBatch(ctx, items); err != nil {
+		t.Fatalf("UpsertMediaItemsBatch: %v", err)
+	}
+
+	col, err := s.UpsertTMDBCollection(ctx, 10194, "Toy Story Collection", "", "")
+	if err != nil {
+		t.Fatalf("UpsertTMDBCollection: %v", err)
+	}
+	// Scan order: the sequels arrive before the original.
+	for _, id := range []string{"ts3", "undated", "ts4", "ts1", "ts2"} {
+		if err := s.AddItemsToCollection(ctx, col.ID, []string{id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manual, err := s.CreateCollection(ctx, Collection{Name: "Picks", Source: "manual", CreatedBy: "admin"})
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+	if err := s.AddItemsToCollection(ctx, manual.ID, []string{"ts3", "ts1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	order := func(id string) string {
+		t.Helper()
+		got, err := s.ListCollectionItems(ctx, id, nil, false)
+		if err != nil {
+			t.Fatalf("ListCollectionItems: %v", err)
+		}
+		ids := make([]string, 0, len(got))
+		for _, it := range got {
+			ids = append(ids, it.ID)
+		}
+		return strings.Join(ids, ",")
+	}
+	fallbackPoster := func(id string) string {
+		t.Helper()
+		cols, _, err := s.ListCollections(ctx, "", nil, false, 50, 0)
+		if err != nil {
+			t.Fatalf("ListCollections: %v", err)
+		}
+		for _, c := range cols {
+			if c.ID == id {
+				return c.FallbackPosterItemID
+			}
+		}
+		t.Fatalf("collection %s not listed", id)
+		return ""
+	}
+
+	// Release date first, a year-only title by its year, an undated one last.
+	if got, want := order(col.ID), "ts1,ts2,ts3,ts4,undated"; got != want {
+		t.Fatalf("TMDB order = %s, want %s", got, want)
+	}
+	if got := fallbackPoster(col.ID); got != "ts1" {
+		t.Fatalf("TMDB fallback poster = %s, want ts1", got)
+	}
+	// Manual collections keep the order items were added in.
+	if got, want := order(manual.ID), "ts3,ts1"; got != want {
+		t.Fatalf("manual order = %s, want %s", got, want)
+	}
+
+	// An admin reorder wins over release dates; unlisted titles follow in their shown order.
+	if err := s.ReorderCollectionItems(ctx, col.ID, []string{"ts4", "ts2"}); err != nil {
+		t.Fatalf("ReorderCollectionItems: %v", err)
+	}
+	if got, want := order(col.ID), "ts4,ts2,ts1,ts3,undated"; got != want {
+		t.Fatalf("reordered TMDB order = %s, want %s", got, want)
+	}
+	// A title joining later goes to the end of the admin's order.
+	y2022 := 2022
+	if err := s.UpsertMediaItemsBatch(ctx, []MediaItem{{ID: "ly", LibraryID: lib.ID, Kind: "movie", Title: "Lightyear", SortTitle: "Lightyear", Year: &y2022, ReleaseDate: "2022-06-17", FilePath: "/media/ly.mkv"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddItemsToCollection(ctx, col.ID, []string{"ly"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := order(col.ID), "ts4,ts2,ts1,ts3,undated,ly"; got != want {
+		t.Fatalf("TMDB order after add = %s, want %s", got, want)
 	}
 }
