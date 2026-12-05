@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { api, ApiError, scanPercent, type Library, type MediaFolder } from '../../lib/api';
+import { FolderKanban, FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  scanPercent,
+  type CollectionsConfig,
+  type Library,
+  type MediaFolder,
+} from '../../lib/api';
 import { MediaFolderInput } from './MediaFolderInput';
 
 // Guesses a library type from a folder name ("TV Shows" -> shows) for the folder picker.
@@ -17,9 +24,15 @@ interface Props {
   libraries: Library[];
   onLibrariesChanged: () => void;
   onRefreshTelemetry: () => void;
+  onCollectionsConfigChange?: (enabled: boolean) => void;
 }
 
-export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelemetry }: Props) {
+export function ConsoleLibraries({
+  libraries,
+  onLibrariesChanged,
+  onRefreshTelemetry,
+  onCollectionsConfigChange,
+}: Props) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Library['kind']>('movies');
   const [rootPath, setRootPath] = useState('');
@@ -31,6 +44,63 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
   const [menuFor, setMenuFor] = useState('');
   const [confirmRescanFor, setConfirmRescanFor] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Collections feature configuration (off by default)
+  const [collectionsCfg, setCollectionsCfg] = useState<CollectionsConfig | null>(null);
+  const [savingCollections, setSavingCollections] = useState(false);
+  const [syncingCollections, setSyncingCollections] = useState(false);
+  const [collectionsMsg, setCollectionsMsg] = useState('');
+  const [collectionsErr, setCollectionsErr] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api
+      .adminGetCollectionsConfig()
+      .then((cfg) => {
+        if (active) setCollectionsCfg(cfg);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function updateCollectionsConfig(patch: Partial<CollectionsConfig>) {
+    if (savingCollections) return;
+    setSavingCollections(true);
+    setCollectionsErr('');
+    setCollectionsMsg('');
+    try {
+      const updated = await api.adminSaveCollectionsConfig(patch);
+      setCollectionsCfg(updated);
+      onCollectionsConfigChange?.(updated.enabled);
+      onRefreshTelemetry();
+    } catch (err) {
+      setCollectionsErr(err instanceof ApiError ? err.message : 'Failed to save collections settings');
+    } finally {
+      setSavingCollections(false);
+    }
+  }
+
+  async function handleSyncTMDBCollections() {
+    const movieLibs = libraries.filter((l) => l.kind === 'movies');
+    if (movieLibs.length === 0 || syncingCollections) return;
+    setSyncingCollections(true);
+    setCollectionsErr('');
+    setCollectionsMsg('');
+    try {
+      for (const lib of movieLibs) {
+        await startScan(lib.id, false);
+      }
+      setCollectionsMsg(
+        `Started scan on ${movieLibs.length} movie ${movieLibs.length === 1 ? 'library' : 'libraries'} to sync TMDB collections.`,
+      );
+    } catch (err) {
+      setCollectionsErr(err instanceof ApiError ? err.message : 'Failed to start collection sync');
+    } finally {
+      setSyncingCollections(false);
+    }
+  }
 
   useEffect(() => {
     if (!menuFor) return;
@@ -155,7 +225,10 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
     }
   }
 
+  const movieLibrariesCount = libraries.filter((l) => l.kind === 'movies').length;
+
   return (
+    <div className="space-y-6">
     <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink">Media Libraries</h2>
@@ -402,6 +475,109 @@ export function ConsoleLibraries({ libraries, onLibrariesChanged, onRefreshTelem
           })
         )}
       </div>
+    </div>
+
+    {/* Collections Feature Card (off by default) */}
+    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <FolderKanban className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-ink">Collections</h2>
+          </div>
+          <p className="text-sm text-ink-secondary">
+            Group movies into trilogies, sagas, or custom curated sets. Off by default until enabled.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(collectionsCfg?.enabled)}
+          disabled={savingCollections || !collectionsCfg}
+          onClick={() => updateCollectionsConfig({ enabled: !collectionsCfg?.enabled })}
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+            collectionsCfg?.enabled ? 'bg-accent' : 'bg-elevated border border-hairline'
+          }`}
+        >
+          <span className="sr-only">Enable Collections</span>
+          <span
+            className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+              collectionsCfg?.enabled
+                ? 'translate-x-6 bg-on-accent'
+                : 'translate-x-1 bg-ink-secondary'
+            }`}
+          />
+        </button>
+      </div>
+
+      {collectionsCfg && (
+        <div className="pt-3 border-t border-tone/[0.08] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="text-sm font-medium text-ink">Auto TMDB Collections</div>
+              <p className="text-[13px] text-ink-secondary">
+                Automatically group movies that belong to a TMDB collection during library scans.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={collectionsCfg.auto_tmdb_collections}
+              disabled={savingCollections || !collectionsCfg.enabled}
+              onClick={() =>
+                updateCollectionsConfig({
+                  auto_tmdb_collections: !collectionsCfg.auto_tmdb_collections,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
+                collectionsCfg.auto_tmdb_collections && collectionsCfg.enabled
+                  ? 'bg-accent'
+                  : 'bg-elevated border border-hairline'
+              }`}
+            >
+              <span className="sr-only">Auto TMDB Collections</span>
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                  collectionsCfg.auto_tmdb_collections && collectionsCfg.enabled
+                    ? 'translate-x-6 bg-on-accent'
+                    : 'translate-x-1 bg-ink-secondary'
+                }`}
+              />
+            </button>
+          </div>
+
+          {collectionsCfg.enabled && collectionsCfg.auto_tmdb_collections && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <p className="text-[13px] text-ink-muted">
+                {movieLibrariesCount > 0
+                  ? 'Run a scan on your movie libraries to populate TMDB collections immediately.'
+                  : 'Add a Movies library to sync TMDB collections.'}
+              </p>
+              <button
+                type="button"
+                disabled={syncingCollections || movieLibrariesCount === 0}
+                onClick={handleSyncTMDBCollections}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingCollections ? 'animate-spin' : ''}`} />
+                {syncingCollections ? 'Syncing…' : 'Sync TMDB Collections'}
+              </button>
+            </div>
+          )}
+
+          {collectionsMsg && (
+            <div className="rounded-lg bg-canvas border border-tone/12 px-3 py-2 text-sm text-ink-secondary">
+              {collectionsMsg}
+            </div>
+          )}
+          {collectionsErr && (
+            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+              {collectionsErr}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
     </div>
   );
 }

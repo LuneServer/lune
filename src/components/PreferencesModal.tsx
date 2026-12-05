@@ -8,13 +8,16 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  ArrowLeftRight,
   Check,
   Copy,
+  KeyRound,
   Languages,
   Palette,
   PlayCircle,
   ShieldCheck,
   UserRound,
+  Users,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -22,6 +25,7 @@ import { encode as encodeQR } from 'uqr';
 import {
   api,
   ApiError,
+  withCacheBust,
   type PosterBadge,
   type SubtitleStyle,
   type TOTPSetupResponse,
@@ -33,14 +37,23 @@ import { POSTER_BADGE_OPTIONS } from '../lib/posterBadges';
 import { resolveSubtitleStyle } from '../lib/subtitleStyle';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { AUTO_SKIP_DEFAULTS, SKIP_COUNTDOWN_SECONDS, normalizeAutoSkip } from '../lib/skipSegments';
+import { ProfileIconPicker } from './ProfileAvatar';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { ThemeSwitcher } from './ThemeSwitcher';
+import { WatchStateImportModal } from './WatchStateImportModal';
 
 interface Props {
   displayName: string;
+  username?: string;
+  avatarUrl?: string;
+  avatarIcon?: string;
   initialPrefs?: UserPreferences;
+  isManaged?: boolean;
   onClose: () => void;
   onSaved: (displayName: string, prefs: UserPreferences) => void;
+  onAvatarChanged?: (avatar: { avatar_url?: string; avatar_icon?: string }) => void;
+  onWatchStateImported?: () => void;
+  onOpenProfiles?: () => void;
 }
 
 const LANGUAGES = [
@@ -80,7 +93,7 @@ const SECTIONS: { id: SectionId; label: string; description: string; icon: Lucid
   {
     id: 'account',
     label: 'Account & Security',
-    description: 'Your display name and two-factor authentication.',
+    description: 'Display name, profile icon & photo, PIN, two-factor authentication, and watch history.',
     icon: UserRound,
   },
 ];
@@ -214,10 +227,27 @@ function PresetCard({
   );
 }
 
-export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }: Props) {
+export function PreferencesModal({
+  displayName,
+  username,
+  avatarUrl: initialAvatarUrl,
+  avatarIcon: initialAvatarIcon,
+  initialPrefs,
+  isManaged: initialIsManaged = false,
+  onClose,
+  onSaved,
+  onAvatarChanged,
+  onWatchStateImported,
+  onOpenProfiles,
+}: Props) {
   useBodyScrollLock(true);
   const [section, setSection] = useState<SectionId>('playback');
   const [name, setName] = useState(displayName);
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(initialAvatarUrl);
+  const [avatarIcon, setAvatarIcon] = useState(initialAvatarIcon ?? '');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+  const avatarTouchedRef = useRef(false);
   // The server's preferences PATCH replaces the whole object, so saves start from the
   // last-known preferences and fields this modal doesn't edit (max_bitrate, future ones) survive.
   const [basePrefs, setBasePrefs] = useState<UserPreferences | undefined>(initialPrefs);
@@ -260,6 +290,20 @@ export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }
   const totpSectionRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
+  // Profile PIN state
+  const [hasPin, setHasPin] = useState(false);
+  const [isKids, setIsKids] = useState(false);
+  const [isManaged, setIsManaged] = useState(initialIsManaged);
+  const [pinMode, setPinMode] = useState<'idle' | 'set' | 'clear'>('idle');
+  const [pinNew, setPinNew] = useState('');
+  const [pinCurrent, setPinCurrent] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinError, setPinError] = useState('');
+  const [pinNotice, setPinNotice] = useState('');
+
+  // Watch state importer modal
+  const [showImporter, setShowImporter] = useState(false);
+
   const qrMatrix = useMemo(() => {
     if (!totpSetup?.otpauth_url) return null;
     return encodeQR(totpSetup.otpauth_url, { ecc: 'M', border: 2 });
@@ -281,17 +325,25 @@ export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !showImporter) onClose();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, showImporter]);
 
   useEffect(() => {
     api
       .getUserProfile()
       .then((profile) => {
         setName(profile.display_name);
+        if (!avatarTouchedRef.current) {
+          setAvatarIcon(profile.avatar_icon ?? '');
+          if (!profile.avatar_url) {
+            setAvatarUrl(undefined);
+          } else if (!initialAvatarUrl) {
+            setAvatarUrl(profile.avatar_url);
+          }
+        }
         setBasePrefs(profile.preferences);
         setAudioLang(profile.preferences.audio_language ?? '');
         setSubLang(profile.preferences.subtitle_language ?? 'en');
@@ -307,9 +359,104 @@ export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }
         if (!subStyleTouchedRef.current) setSubStyle(resolveSubtitleStyle(profile.preferences.subtitle_style));
         setTotpEnabled(Boolean(profile.totp_enabled));
         setTotpRequired(Boolean(profile.totp_required));
+        setHasPin(Boolean(profile.has_pin));
+        setIsKids(Boolean(profile.is_kids));
+        setIsManaged(Boolean(profile.is_managed));
       })
       .catch(() => {});
   }, []);
+
+  async function handleSelectAvatarIcon(nextIcon: string) {
+    const prevIcon = avatarIcon;
+    avatarTouchedRef.current = true;
+    setAvatarIcon(nextIcon);
+    setAvatarBusy(true);
+    setAvatarError('');
+    try {
+      const updated = await api.updateUserProfile({ avatar_icon: nextIcon });
+      const resolvedIcon = updated.avatar_icon ?? '';
+      setAvatarIcon(resolvedIcon);
+      onAvatarChanged?.({ avatar_url: avatarUrl, avatar_icon: updated.avatar_icon });
+    } catch (err) {
+      setAvatarIcon(prevIcon);
+      setAvatarError(err instanceof ApiError ? err.message : 'Failed to update profile icon');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleUploadAvatar(file: File) {
+    avatarTouchedRef.current = true;
+    setAvatarBusy(true);
+    setAvatarError('');
+    try {
+      const updated = await api.uploadAvatar(file);
+      const nextUrl = updated.avatar_url ? withCacheBust(updated.avatar_url, Date.now()) : undefined;
+      setAvatarUrl(nextUrl);
+      onAvatarChanged?.({ avatar_url: nextUrl, avatar_icon: updated.avatar_icon });
+    } catch (err) {
+      setAvatarError(err instanceof ApiError ? err.message : 'Failed to upload profile photo');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleRemoveAvatar() {
+    avatarTouchedRef.current = true;
+    setAvatarBusy(true);
+    setAvatarError('');
+    try {
+      const updated = await api.deleteAvatar();
+      setAvatarUrl(undefined);
+      onAvatarChanged?.({ avatar_url: undefined, avatar_icon: updated.avatar_icon });
+    } catch (err) {
+      setAvatarError(err instanceof ApiError ? err.message : 'Failed to remove profile photo');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleSavePIN() {
+    setPinError('');
+    setPinNotice('');
+    setPinBusy(true);
+    try {
+      const res = await api.setOwnPIN({
+        pin: pinNew.trim(),
+        ...(hasPin && pinCurrent.trim() ? { current_pin: pinCurrent.trim() } : {}),
+      });
+      setHasPin(res.has_pin);
+      setPinMode('idle');
+      setPinNew('');
+      setPinCurrent('');
+      setPinNotice('Profile PIN saved.');
+    } catch (err) {
+      setPinError(err instanceof ApiError ? err.message : 'Failed to save PIN');
+    } finally {
+      setPinBusy(false);
+    }
+  }
+
+  async function handleClearPIN() {
+    setPinError('');
+    setPinNotice('');
+    setPinBusy(true);
+    try {
+      const res = await api.setOwnPIN({
+        pin: '',
+        ...(pinCurrent.trim() ? { current_pin: pinCurrent.trim() } : {}),
+      });
+      setHasPin(res.has_pin);
+      setPinMode('idle');
+      setPinNew('');
+      setPinCurrent('');
+      setPinNotice('Profile PIN cleared.');
+    } catch (err) {
+      setPinError(err instanceof ApiError ? err.message : 'Failed to clear PIN');
+    } finally {
+      setPinBusy(false);
+    }
+  }
 
   async function handleStartTOTP() {
     setTotpError('');
@@ -695,11 +842,205 @@ export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }
                       />
                     }
                   />
+                  <SettingRow
+                    stacked
+                    title="Profile Icon & Photo"
+                    description="Pick a preset icon or upload a custom photo. Changes apply right away."
+                  >
+                    <ProfileIconPicker
+                      displayName={name.trim() || displayName}
+                      username={username}
+                      value={avatarIcon}
+                      onChange={handleSelectAvatarIcon}
+                      avatarUrl={avatarUrl}
+                      onUploadPhoto={handleUploadAvatar}
+                      onRemovePhoto={handleRemoveAvatar}
+                      photoBusy={avatarBusy}
+                      error={avatarError}
+                    />
+                  </SettingRow>
                 </SettingsGroup>
 
-                <SettingsGroup title="Security">
-                  <div ref={totpSectionRef}>
+                {!isManaged && !isKids && onOpenProfiles && (
+                  <SettingsGroup title="Household">
                     <SettingRow
+                      title={
+                        <span className="flex items-center gap-2">
+                          <Users className="w-4 h-4 text-ink-secondary" />
+                          Household Profiles
+                        </span>
+                      }
+                      description="Add Kids or family profiles under your account with separate watch history, rating limits, and optional PINs."
+                      control={
+                        <button
+                          type="button"
+                          onClick={onOpenProfiles}
+                          className="px-3.5 py-2 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer"
+                        >
+                          Manage Profiles…
+                        </button>
+                      }
+                    />
+                  </SettingsGroup>
+                )}
+
+                <SettingsGroup title="Security">
+                  <SettingRow
+                    title={
+                      <span className="flex items-center gap-2">
+                        <KeyRound className="w-4 h-4 text-ink-secondary" />
+                        Profile PIN
+                      </span>
+                    }
+                    description={
+                      isKids
+                        ? 'Kids profiles cannot set a profile PIN.'
+                        : hasPin
+                          ? !isManaged
+                            ? 'Required when switching back into your profile from a Kids or managed profile.'
+                            : 'Required when switching into this profile from the household switcher.'
+                          : !isManaged
+                            ? 'Add a 4–8 digit PIN to protect switching back into your profile from a Kids or managed profile.'
+                            : 'Add a 4–8 digit PIN to protect this profile on shared devices.'
+                    }
+                    control={
+                      !isKids && pinMode === 'idle' ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPinMode('set');
+                              setPinNew('');
+                              setPinCurrent('');
+                              setPinError('');
+                              setPinNotice('');
+                            }}
+                            className="px-3.5 py-2 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer"
+                          >
+                            {hasPin ? 'Change PIN' : 'Set PIN'}
+                          </button>
+                          {hasPin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPinMode('clear');
+                                setPinNew('');
+                                setPinCurrent('');
+                                setPinError('');
+                                setPinNotice('');
+                              }}
+                              className="px-3.5 py-2 rounded-lg bg-danger/10 hover:bg-danger/20 border border-danger/30 text-sm font-medium text-danger transition-colors cursor-pointer"
+                            >
+                              Clear PIN
+                            </button>
+                          )}
+                        </div>
+                      ) : undefined
+                    }
+                  >
+                    {pinMode === 'set' && (
+                      <div className="rounded-xl bg-canvas/80 border border-tone/10 p-4 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {hasPin && (
+                            <input
+                              type="password"
+                              inputMode="numeric"
+                              value={pinCurrent}
+                              onChange={(e) => setPinCurrent(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                              onKeyDown={noSubmitOnEnter}
+                              placeholder="Current PIN"
+                              autoComplete="off"
+                              className={`${inputClass} tabular-nums`}
+                            />
+                          )}
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            value={pinNew}
+                            onChange={(e) => setPinNew(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                            onKeyDown={noSubmitOnEnter}
+                            placeholder="New PIN (4–8 digits)"
+                            autoComplete="off"
+                            className={`${inputClass} tabular-nums`}
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPinMode('idle');
+                              setPinError('');
+                            }}
+                            className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pinBusy || pinNew.trim().length < 4 || (hasPin && pinCurrent.trim().length < 4)}
+                            onClick={handleSavePIN}
+                            className="px-3.5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm cursor-pointer"
+                          >
+                            {pinBusy ? 'Saving…' : 'Save PIN'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {pinMode === 'clear' && (
+                      <div className="rounded-xl bg-canvas/80 border border-danger/25 p-4 space-y-3">
+                        <div className="text-xs text-ink-secondary">
+                          Confirm your current PIN to remove PIN protection from this profile.
+                        </div>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          value={pinCurrent}
+                          onChange={(e) => setPinCurrent(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                          onKeyDown={noSubmitOnEnter}
+                          placeholder="Current PIN"
+                          autoComplete="off"
+                          className={`${inputClass} w-full sm:w-64 tabular-nums`}
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPinMode('idle');
+                              setPinError('');
+                            }}
+                            className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pinBusy || pinCurrent.trim().length < 4}
+                            onClick={handleClearPIN}
+                            className="px-3.5 py-2 rounded-lg bg-danger text-white font-semibold text-sm disabled:opacity-50 cursor-pointer"
+                          >
+                            {pinBusy ? 'Clearing…' : 'Confirm Clear PIN'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {pinNotice && (
+                      <div className="rounded-lg bg-healthy/10 border border-healthy/30 px-3 py-2 text-xs text-healthy">
+                        {pinNotice}
+                      </div>
+                    )}
+
+                    {pinError && (
+                      <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+                        {pinError}
+                      </div>
+                    )}
+                  </SettingRow>
+
+                  {!isManaged && (
+                    <div ref={totpSectionRef}>
+                      <SettingRow
                       title={
                         <span className="flex items-center gap-2">
                           <ShieldCheck className="w-4 h-4 text-healthy" />
@@ -927,7 +1268,29 @@ export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }
                         </div>
                       )}
                     </SettingRow>
-                  </div>
+                    </div>
+                  )}
+                </SettingsGroup>
+
+                <SettingsGroup title="Watch History">
+                  <SettingRow
+                    title={
+                      <span className="flex items-center gap-2">
+                        <ArrowLeftRight className="w-4 h-4 text-ink-secondary" />
+                        Import &amp; Export Watch State
+                      </span>
+                    }
+                    description="Bring watched progress, favorites, and watchlist from Plex, Jellyfin, Emby, or a JSON backup."
+                    control={
+                      <button
+                        type="button"
+                        onClick={() => setShowImporter(true)}
+                        className="px-3.5 py-2 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer"
+                      >
+                        Import / Export…
+                      </button>
+                    }
+                  />
                 </SettingsGroup>
               </>
             )}
@@ -952,6 +1315,13 @@ export function PreferencesModal({ displayName, initialPrefs, onClose, onSaved }
           </footer>
         </div>
       </form>
+
+      {showImporter && (
+        <WatchStateImportModal
+          onClose={() => setShowImporter(false)}
+          onImported={onWatchStateImported}
+        />
+      )}
     </div>
   );
 }

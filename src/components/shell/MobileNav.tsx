@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Bookmark, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
+import { Bookmark, FolderKanban, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
 import { AppLink } from '../AppLink';
@@ -32,7 +32,8 @@ export function MobileTopBar(props: ShellNavProps) {
 export function MobileTabBar(props: ShellNavProps) {
   const { activeKey, hrefFor, onNavigate, onOpenSearch } = props;
   const [librariesOpen, setLibrariesOpen] = useState(false);
-  const librariesActive = activeKey.startsWith('library:') || activeKey === 'requests';
+  const librariesActive =
+    activeKey.startsWith('library:') || activeKey === 'requests' || activeKey === 'collections';
 
   return (
     <>
@@ -88,6 +89,7 @@ function LibrariesSheet({
   libraries,
   activeKey,
   canAccessRequests,
+  collectionsEnabled,
   hrefFor,
   onNavigate,
   onClose,
@@ -158,16 +160,25 @@ function LibrariesSheet({
           {libraries.length === 0 && (
             <p className="px-3 py-4 text-sm text-ink-secondary">No libraries you can open yet.</p>
           )}
-          {canAccessRequests && (
+          {(collectionsEnabled || canAccessRequests) && (
             <>
               <div className="mx-3 my-2 border-t border-tone/[0.08]" aria-hidden="true" />
-              {row(
-                'requests',
-                hrefFor({ kind: 'requests' }),
-                () => onNavigate({ kind: 'requests' }),
-                <Inbox className="w-5 h-5" aria-hidden="true" />,
-                'Requests',
-              )}
+              {collectionsEnabled &&
+                row(
+                  'collections',
+                  hrefFor({ kind: 'collections' }),
+                  () => onNavigate({ kind: 'collections' }),
+                  <FolderKanban className="w-5 h-5" aria-hidden="true" />,
+                  'Collections',
+                )}
+              {canAccessRequests &&
+                row(
+                  'requests',
+                  hrefFor({ kind: 'requests' }),
+                  () => onNavigate({ kind: 'requests' }),
+                  <Inbox className="w-5 h-5" aria-hidden="true" />,
+                  'Requests',
+                )}
             </>
           )}
         </div>

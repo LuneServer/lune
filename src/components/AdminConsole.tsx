@@ -55,6 +55,7 @@ interface Props {
   publicUrl?: string;
   onLibrariesChanged: () => void;
   onRequestsConfigChange?: (enabled: boolean) => void;
+  onCollectionsConfigChange?: (enabled: boolean) => void;
   onNetworkConfigChange?: (cfg: NetworkConfig) => void;
   /** Section badges (live streams, pending requests, alerts…) for the app sidebar, which lists the sections on md+. */
   onBadgesChange?: (badges: ConsoleBadges) => void;
@@ -107,6 +108,7 @@ export function AdminConsole({
   publicUrl,
   onLibrariesChanged,
   onRequestsConfigChange,
+  onCollectionsConfigChange,
   onNetworkConfigChange,
   onBadgesChange,
 }: Props) {
@@ -313,6 +315,7 @@ export function AdminConsole({
               libraries={libraries}
               onLibrariesChanged={onLibrariesChanged}
               onRefreshTelemetry={refreshTelemetry}
+              onCollectionsConfigChange={onCollectionsConfigChange}
             />
           )}
 

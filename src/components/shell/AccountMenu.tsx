@@ -1,20 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, Server, SlidersHorizontal, Smartphone } from 'lucide-react';
+import { LogOut, Server, SlidersHorizontal, Smartphone, Users } from 'lucide-react';
 import { AppLink } from '../AppLink';
+import { ProfileAvatar } from '../ProfileAvatar';
 import { ThemeSwitcher } from '../ThemeSwitcher';
-import { userInitial, type ShellNavProps } from './nav';
+import { type ShellNavProps } from './nav';
 
 interface Props
-  extends Pick<ShellNavProps, 'user' | 'activeKey' | 'hrefFor' | 'onNavigate' | 'onOpenPreferences' | 'onSignOut'> {
+  extends Pick<
+    ShellNavProps,
+    'user' | 'activeKey' | 'hrefFor' | 'onNavigate' | 'onOpenPreferences' | 'onOpenProfileSwitcher' | 'onSignOut'
+  > {
   /** `rail`: full-width sidebar row that opens upwards. `avatar`: round phone top-bar button that opens downwards. */
   variant: 'rail' | 'avatar';
 }
 
 /**
- * The signed-in user's menu: settings, theme, sign out. The phone variant also carries Pair and
+ * The signed-in user's menu: settings, profile switching, theme, sign out. The phone variant also carries Pair and
  * Console, which the sidebar shows as rows of their own.
  */
-export function AccountMenu({ variant, user, activeKey, hrefFor, onNavigate, onOpenPreferences, onSignOut }: Props) {
+export function AccountMenu({
+  variant,
+  user,
+  activeKey,
+  hrefFor,
+  onNavigate,
+  onOpenPreferences,
+  onOpenProfileSwitcher,
+  onSignOut,
+}: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -35,12 +48,13 @@ export function AccountMenu({ variant, user, activeKey, hrefFor, onNavigate, onO
   }, [open]);
 
   const avatar = (
-    <span
-      aria-hidden="true"
-      className="shrink-0 w-8 h-8 rounded-full bg-elevated border border-tone/12 grid place-items-center text-[13px] font-semibold text-ink"
-    >
-      {userInitial(user)}
-    </span>
+    <ProfileAvatar
+      displayName={user.display_name}
+      username={user.username}
+      avatarUrl={user.avatar_url}
+      avatarIcon={user.avatar_icon}
+      size="sm"
+    />
   );
 
   const itemClass =
@@ -87,9 +101,29 @@ export function AccountMenu({ variant, user, activeKey, hrefFor, onNavigate, onO
           }`}
         >
           <div className="px-3 py-2 border-b border-tone/[0.08] mb-1">
-            <div className="text-sm font-semibold text-ink truncate">{user.display_name}</div>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sm font-semibold text-ink truncate">{user.display_name}</span>
+              {user.is_kids && (
+                <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-telemetry/15 text-[10px] font-semibold uppercase tracking-wide text-telemetry">
+                  Kids
+                </span>
+              )}
+            </div>
             <div className="text-xs text-ink-muted truncate">@{user.username}</div>
           </div>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onOpenProfileSwitcher();
+            }}
+            className={itemClass}
+          >
+            <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+            Switch Profile
+          </button>
 
           <button
             type="button"
