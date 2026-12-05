@@ -7,6 +7,7 @@ import {
   type PlaybackProgress,
   type PosterBadge,
 } from '../lib/api';
+import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
 import { AppLink, itemPath } from './AppLink';
 import { LuneMark } from './LuneMark';
@@ -45,9 +46,7 @@ export function MediaCard({
     ? formatResolution(item.video_width, item.video_height)
     : '';
   const hdrBadge =
-    badges.has('hdr') && item.video_hdr && item.video_hdr !== 'sdr'
-      ? item.video_hdr.toUpperCase()
-      : '';
+    badges.has('hdr') ? formatHDRLabel(item.video_hdr) : '';
   const showDual = badges.has('dual_audio') && Boolean(item.dual_audio);
   const ratingBadge =
     badges.has('rating') && item.rating !== undefined && item.rating > 0

@@ -43,6 +43,7 @@ import {
   type TrickplayInfo,
   type UserPreferences,
 } from '../lib/api';
+import { formatHDRLabel } from '../lib/hdr';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import {
   NO_SKIP,
@@ -3049,19 +3050,6 @@ function PanelMediaRow({
       </span>
     </button>
   );
-}
-
-function formatHDRLabel(hdr: string): string {
-  switch (hdr.toLowerCase()) {
-    case 'dovi_hdr10':
-      return 'DV · HDR10';
-    case 'dovi':
-      return 'DV';
-    case 'hdr10plus':
-      return 'HDR10+';
-    default:
-      return hdr.toUpperCase();
-  }
 }
 
 function formatHWAccelLabel(hw?: string): string {

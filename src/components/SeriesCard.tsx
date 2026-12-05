@@ -1,5 +1,6 @@
 import { Layers, Sparkles, Star } from 'lucide-react';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
+import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
 import { AppLink, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
@@ -18,9 +19,7 @@ export function SeriesCard({ series, posterBadges, onSelect }: Props) {
     ? formatResolution(series.video_width, series.video_height)
     : '';
   const hdrBadge =
-    badges.has('hdr') && series.video_hdr && series.video_hdr !== 'sdr'
-      ? series.video_hdr.toUpperCase()
-      : '';
+    badges.has('hdr') ? formatHDRLabel(series.video_hdr) : '';
   const showDual = badges.has('dual_audio') && Boolean(series.dual_audio);
   const ratingBadge =
     badges.has('rating') && series.rating !== undefined && series.rating > 0

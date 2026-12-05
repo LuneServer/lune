@@ -56,6 +56,7 @@ import { LuneMark } from './LuneMark';
 import { MediaCard } from './MediaCard';
 import { MediaInfoModal } from './MediaInfoModal';
 import { ImageEditorModal } from './ImageEditorModal';
+import { formatHDRLabel } from '../lib/hdr';
 import {
   MetadataEditorModal,
   castFieldValue,
@@ -900,15 +901,8 @@ export function ItemDetailPage({
                     </span>,
                   );
                 }
-                if (activeItem.video_hdr && activeItem.video_hdr !== 'sdr') {
-                  const hdrLabel =
-                    activeItem.video_hdr.toLowerCase() === 'dovi_hdr10'
-                      ? 'DV · HDR10'
-                      : activeItem.video_hdr.toLowerCase() === 'dovi'
-                        ? 'DV'
-                        : activeItem.video_hdr.toLowerCase() === 'hdr10plus'
-                          ? 'HDR10+'
-                          : activeItem.video_hdr.toUpperCase();
+                const hdrLabel = formatHDRLabel(activeItem.video_hdr);
+                if (hdrLabel) {
                   metaParts.push(
                     <span
                       key="hdr"
