@@ -37,6 +37,7 @@ import { POSTER_BADGE_OPTIONS } from '../lib/posterBadges';
 import { resolveSubtitleStyle } from '../lib/subtitleStyle';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { AUTO_SKIP_DEFAULTS, SKIP_COUNTDOWN_SECONDS, normalizeAutoSkip } from '../lib/skipSegments';
+import { copyText } from '../lib/clipboard';
 import { ProfileIconPicker } from './ProfileAvatar';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -1167,8 +1168,8 @@ export function PreferencesModal({
                                   </code>
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      navigator.clipboard?.writeText(totpSetup.secret).catch(() => {});
+                                    onClick={async () => {
+                                      if (!(await copyText(totpSetup.secret))) return;
                                       setCopiedSecret(true);
                                       setTimeout(() => setCopiedSecret(false), 1800);
                                     }}

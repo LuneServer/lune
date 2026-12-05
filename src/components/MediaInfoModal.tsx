@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Film, HardDrive, Subtitles, Volume2, X } from 'lucide-react';
 import { formatBytes, formatDuration, type MediaItemDetail } from '../lib/api';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { copyText } from '../lib/clipboard';
 
 interface Props {
   detail: MediaItemDetail;
@@ -27,12 +28,9 @@ export function MediaInfoModal({ detail, onClose }: Props) {
 
   async function copyPath() {
     if (!detail.file_path) return;
-    try {
-      await navigator.clipboard.writeText(detail.file_path);
+    if (await copyText(detail.file_path)) {
       setCopiedPath(true);
       window.setTimeout(() => setCopiedPath(false), 1800);
-    } catch {
-      // ignore clipboard errors
     }
   }
 

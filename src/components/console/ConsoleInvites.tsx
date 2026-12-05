@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Check, Copy, Link2, Trash2 } from 'lucide-react';
 import { api, ApiError, type Invite, type Library } from '../../lib/api';
+import { copyText } from '../../lib/clipboard';
 
 interface Props {
   invites: Invite[];
@@ -21,6 +22,8 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
 
   const [createdLink, setCreatedLink] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const linkInputRef = useRef<HTMLInputElement>(null);
 
   function toggleLib(id: string) {
     setLibIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -43,6 +46,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
       const invitePath = res.invite_path || `/invite/${res.token}`;
       setCreatedLink(`${baseOrigin}${invitePath.startsWith('/') ? invitePath : `/${invitePath}`}`);
       setCopied(false);
+      setCopyFailed(false);
       setLabel('');
       setRole('member');
       setMaxUses(1);
@@ -58,9 +62,16 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
 
   async function handleCopy() {
     if (!createdLink) return;
-    await navigator.clipboard.writeText(createdLink).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (await copyText(createdLink)) {
+      setCopyFailed(false);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+      return;
+    }
+    // Clipboard unavailable: select the link so it can be copied by hand.
+    setCopyFailed(true);
+    linkInputRef.current?.focus();
+    linkInputRef.current?.select();
   }
 
   const [clearing, setClearing] = useState(false);
@@ -202,7 +213,9 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
               <input
                 type="text"
                 readOnly
+                ref={linkInputRef}
                 value={createdLink}
+                onFocus={(e) => e.currentTarget.select()}
                 className="flex-1 rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-sm font-mono text-ink"
               />
               <button
@@ -214,6 +227,11 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
                 {copied ? 'Copied' : 'Copy'}
               </button>
             </div>
+            {copyFailed && (
+              <div className="text-xs text-ink-secondary">
+                Your browser blocked copying. The link is selected; press Ctrl+C (⌘C on Mac) to copy it.
+              </div>
+            )}
           </div>
         )}
 

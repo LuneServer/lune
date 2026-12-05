@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Check, Copy, Loader2, LogOut, ShieldCheck } from 'lucide-react';
 import { encode as encodeQR } from 'uqr';
 import { api, ApiError, type TOTPSetupResponse, type User } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { LuneMark } from './LuneMark';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
@@ -180,8 +181,8 @@ export function TotpEnrollmentScreen({ user, onCompleted, onSignOut }: Props) {
                 </code>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(setup.secret).catch(() => {});
+                  onClick={async () => {
+                    if (!(await copyText(setup.secret))) return;
                     setCopiedSecret(true);
                     setTimeout(() => setCopiedSecret(false), 1800);
                   }}
