@@ -33,38 +33,38 @@ type LibraryDTO struct {
 }
 
 type MediaItemSummaryDTO struct {
-	ID                    string    `json:"id"`
-	LibraryID             string    `json:"library_id"`
-	Kind                  string    `json:"kind"`
-	Title                 string    `json:"title"`
-	OriginalTitle         string    `json:"original_title,omitempty"`
-	Year                  *int      `json:"year,omitempty"`
-	SeriesTitle           string    `json:"series_title,omitempty"`
-	SeasonNumber          *int      `json:"season_number,omitempty"`
-	EpisodeNumber         *int      `json:"episode_number,omitempty"`
-	AbsoluteEpisodeNumber *int      `json:"absolute_episode_number,omitempty"`
-	ReleaseGroup          string    `json:"release_group,omitempty"`
-	Edition               string    `json:"edition,omitempty"`
-	VersionLabel          string    `json:"version_label,omitempty"`
-	VersionCount          int       `json:"version_count,omitempty"`
-	Container             string    `json:"container,omitempty"`
-	DurationMS            int64     `json:"duration_ms"`
-	VideoCodec            string    `json:"video_codec,omitempty"`
-	VideoWidth            int       `json:"video_width,omitempty"`
-	VideoHeight           int       `json:"video_height,omitempty"`
-	VideoHDR              string    `json:"video_hdr,omitempty"`
-	AudioCodec            string    `json:"audio_codec,omitempty"`
-	AudioChannels         int       `json:"audio_channels,omitempty"`
-	AudioLanguages        []string  `json:"audio_languages,omitempty"`
-	DualAudio             bool      `json:"dual_audio,omitempty"`
-	PosterURL             string    `json:"poster_url,omitempty"`
-	BackdropURL           string    `json:"backdrop_url,omitempty"`
+	ID                    string              `json:"id"`
+	LibraryID             string              `json:"library_id"`
+	Kind                  string              `json:"kind"`
+	Title                 string              `json:"title"`
+	OriginalTitle         string              `json:"original_title,omitempty"`
+	Year                  *int                `json:"year,omitempty"`
+	SeriesTitle           string              `json:"series_title,omitempty"`
+	SeasonNumber          *int                `json:"season_number,omitempty"`
+	EpisodeNumber         *int                `json:"episode_number,omitempty"`
+	AbsoluteEpisodeNumber *int                `json:"absolute_episode_number,omitempty"`
+	ReleaseGroup          string              `json:"release_group,omitempty"`
+	Edition               string              `json:"edition,omitempty"`
+	VersionLabel          string              `json:"version_label,omitempty"`
+	VersionCount          int                 `json:"version_count,omitempty"`
+	Container             string              `json:"container,omitempty"`
+	DurationMS            int64               `json:"duration_ms"`
+	VideoCodec            string              `json:"video_codec,omitempty"`
+	VideoWidth            int                 `json:"video_width,omitempty"`
+	VideoHeight           int                 `json:"video_height,omitempty"`
+	VideoHDR              string              `json:"video_hdr,omitempty"`
+	AudioCodec            string              `json:"audio_codec,omitempty"`
+	AudioChannels         int                 `json:"audio_channels,omitempty"`
+	AudioLanguages        []string            `json:"audio_languages,omitempty"`
+	DualAudio             bool                `json:"dual_audio,omitempty"`
+	PosterURL             string              `json:"poster_url,omitempty"`
+	BackdropURL           string              `json:"backdrop_url,omitempty"`
 	Overview              string              `json:"overview,omitempty"`
 	Rating                float64             `json:"rating,omitempty"`
 	ExternalRatings       *ExternalRatingsDTO `json:"external_ratings,omitempty"`
 	ContentRating         string              `json:"content_rating,omitempty"`
-	Genres                []string  `json:"genres,omitempty"`
-	CreatedAt             time.Time `json:"created_at"`
+	Genres                []string            `json:"genres,omitempty"`
+	CreatedAt             time.Time           `json:"created_at"`
 }
 
 type CreditPersonDTO struct {

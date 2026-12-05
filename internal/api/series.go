@@ -16,25 +16,25 @@ import (
 )
 
 type SeriesSummaryDTO struct {
-	LibraryID     string    `json:"library_id"`
-	LibraryKind   string    `json:"library_kind,omitempty"`
-	Title         string    `json:"title"`
-	OriginalTitle string    `json:"original_title,omitempty"`
+	LibraryID       string              `json:"library_id"`
+	LibraryKind     string              `json:"library_kind,omitempty"`
+	Title           string              `json:"title"`
+	OriginalTitle   string              `json:"original_title,omitempty"`
 	Year            *int                `json:"year,omitempty"`
 	Rating          float64             `json:"rating,omitempty"`
 	ExternalRatings *ExternalRatingsDTO `json:"external_ratings,omitempty"`
 	ContentRating   string              `json:"content_rating,omitempty"`
-	Genres        []string  `json:"genres,omitempty"`
-	Overview      string    `json:"overview,omitempty"`
-	VideoWidth    int       `json:"video_width,omitempty"`
-	VideoHeight   int       `json:"video_height,omitempty"`
-	VideoHDR      string    `json:"video_hdr,omitempty"`
-	SeasonCount   int       `json:"season_count"`
-	EpisodeCount  int       `json:"episode_count"`
-	DualAudio     bool      `json:"dual_audio,omitempty"`
-	PosterURL     string    `json:"poster_url,omitempty"`
-	BackdropURL   string    `json:"backdrop_url,omitempty"`
-	LatestAddedAt time.Time `json:"latest_added_at"`
+	Genres          []string            `json:"genres,omitempty"`
+	Overview        string              `json:"overview,omitempty"`
+	VideoWidth      int                 `json:"video_width,omitempty"`
+	VideoHeight     int                 `json:"video_height,omitempty"`
+	VideoHDR        string              `json:"video_hdr,omitempty"`
+	SeasonCount     int                 `json:"season_count"`
+	EpisodeCount    int                 `json:"episode_count"`
+	DualAudio       bool                `json:"dual_audio,omitempty"`
+	PosterURL       string              `json:"poster_url,omitempty"`
+	BackdropURL     string              `json:"backdrop_url,omitempty"`
+	LatestAddedAt   time.Time           `json:"latest_added_at"`
 }
 
 type SeriesEpisodeDTO struct {

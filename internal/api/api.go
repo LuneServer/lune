@@ -54,12 +54,12 @@ type HealthOutput struct {
 
 type SystemInfoOutput struct {
 	Body struct {
-		Brand              string   `json:"brand" example:"Lune"`
-		Tagline            string   `json:"tagline" example:"Your universe. Your media."`
-		Version            string   `json:"version" example:"0.1.0-dev"`
-		EdgeMode           string   `json:"edge_mode" example:"local"`
-		PublicURL          string   `json:"public_url,omitempty"`
-		SetupRequired      bool     `json:"setup_required"`
+		Brand                  string   `json:"brand" example:"Lune"`
+		Tagline                string   `json:"tagline" example:"Your universe. Your media."`
+		Version                string   `json:"version" example:"0.1.0-dev"`
+		EdgeMode               string   `json:"edge_mode" example:"local"`
+		PublicURL              string   `json:"public_url,omitempty"`
+		SetupRequired          bool     `json:"setup_required"`
 		RequestsEnabled        bool     `json:"requests_enabled"`
 		CollectionsEnabled     bool     `json:"collections_enabled"`
 		AvailableRatingSources []string `json:"available_rating_sources"`
