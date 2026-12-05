@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
 )
 
@@ -125,7 +126,7 @@ type UpdateStreamingConfigInput struct {
 	}
 }
 
-func registerPlaybackRoutes(r chi.Router, api huma.API, streamSvc *stream.Service) {
+func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamSvc *stream.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "negotiate-playback",
 		Method:      http.MethodPost,
@@ -269,9 +270,18 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, streamSvc *stream.Servic
 		}
 		out := &ContinueWatchingResponse{}
 		out.Body.Items = make([]ContinueWatchingItemDTO, 0, len(entries))
+		keys := make([]string, 0, len(entries))
 		for _, e := range entries {
+			keys = append(keys, itemExternalRatingKey(e.Item))
+		}
+		extRatings := loadExternalRatingsForKeys(ctx, st, keys)
+		for _, e := range entries {
+			itemDTO := toMediaSummaryDTO(e.Item)
+			if extRatings != nil {
+				itemDTO.ExternalRatings = extRatings[itemExternalRatingKey(e.Item)]
+			}
 			out.Body.Items = append(out.Body.Items, ContinueWatchingItemDTO{
-				Item: toMediaSummaryDTO(e.Item),
+				Item: itemDTO,
 				Progress: ProgressDTO{
 					ItemID:       e.Progress.ItemID,
 					PositionMS:   e.Progress.PositionMS,
@@ -302,9 +312,18 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, streamSvc *stream.Servic
 		}
 		out := &NextUpResponse{}
 		out.Body.Items = make([]NextUpItemDTO, 0, len(entries))
+		keys := make([]string, 0, len(entries))
 		for _, e := range entries {
+			keys = append(keys, itemExternalRatingKey(e.Item))
+		}
+		extRatings := loadExternalRatingsForKeys(ctx, st, keys)
+		for _, e := range entries {
+			itemDTO := toMediaSummaryDTO(e.Item)
+			if extRatings != nil {
+				itemDTO.ExternalRatings = extRatings[itemExternalRatingKey(e.Item)]
+			}
 			out.Body.Items = append(out.Body.Items, NextUpItemDTO{
-				Item:         toMediaSummaryDTO(e.Item),
+				Item:         itemDTO,
 				LastPlayedAt: e.LastPlayedAt,
 				ActivityAt:   e.ActivityAt,
 				NewEpisode:   e.NewEpisode,

@@ -47,10 +47,11 @@ lune/
 │   ├── security/                # Strict CSP/COOP/CORP headers, BodyLimitMiddleware, CompressMiddleware (gzip for API/SPA, skipping /stream/* & images), EdgeGuard (sharded per-IP rate limiter, auto-ban, allowlist/blocklist), hot-reloadable ClientIPResolver, AuthRateLimiter
 │   ├── auth/                    # Argon2id passwords, pure-Go RFC 6238 TOTP 2FA + recovery codes (totp.go), web cookie & app token sessions, RFC 8628 device flow, user profiles/avatars/prefs, library ACLs, invites, watchlist/favorites, user admin, audit log
 │   ├── store/                   # SQLite WAL split writer/reader pools, FTS5 search, embedded migrations, repositories
-│   │   ├── migrations/          # Sequential embedded SQL migrations (001_init.sql .. 029_collection_custom_order.sql)
+│   │   ├── migrations/          # Sequential embedded SQL migrations (001_init.sql .. 030_external_ratings.sql)
 │   │   ├── store.go             # Open/Close/Ping/Optimize/migrate (1 IMMEDIATE writer, 4-8 query_only readers, 64MB cache, 256MB mmap)
 │   │   ├── fts.go               # Safe FTS5 prefix query sanitizer
 │   │   ├── ratings.go           # US movie/TV content rating tiers (G/TV-Y/TV-Y7/TV-G, PG/TV-PG, PG-13/TV-14, R/TV-MA, NC-17) and SQL/in-memory max_content_rating enforcement
+│   │   ├── external_ratings.go  # Cached external_ratings table (IMDb dataset + optional MDBList RT/Metacritic) keyed by imdb:<tt...> or tmdb:<kind>:<id>
 │   │   ├── auth.go              # Users (including can_request/auto_approve_requests, avatar_icon, max_content_rating, is_kids, pin_hash, household_visible, owner_id), sessions, device codes, audit events, server_settings
 │   │   ├── users.go             # User preferences/avatars/profile updates, library ACLs, invites, watchlist & favorites
 │   │   ├── introdb_cache.go     # introdb_cache lookups (get/put/prune)
@@ -82,7 +83,8 @@ lune/
 │   │   ├── sidecars.go          # Sidecar (.nfo/local artwork/subtitle) signatures so incremental scans notice sidecar edits
 │   │   ├── subtitles.go         # Local sidecar subtitle discovery (.vtt, .srt, .ass, .ssa; language/forced/Signs & Songs detection)
 │   │   └── watcher.go           # fsnotify debounced (5s) watcher + periodic fallback scan (for FUSE/Unraid)
-│   ├── maintenance/             # Guarded periodic & manual housekeeping (orphaned artwork incl. chapter stills & trickplay sheets, keyframe-only trickplay sprite sheet generation (trickplay.go, SIGSTOP-paused during playback/scans), stale transcode/sub cache, audit log pruning, sequential chapter still generation, SQLite optimize/checkpoint) with live-reconfigurable server_settings["maintenance_config"]
+│   ├── maintenance/             # Guarded periodic & manual housekeeping (orphaned artwork incl. chapter stills & trickplay sheets, keyframe-only trickplay sprite sheet generation (trickplay.go, SIGSTOP-paused during playback/scans), stale transcode/sub cache, audit log pruning, sequential chapter still generation, SQLite optimize/checkpoint, external ratings refresh) with live-reconfigurable server_settings["maintenance_config"]
+│   ├── ratings/                 # External ratings sync: zero-config IMDb non-commercial dataset (`title.ratings.tsv.gz` with ETag/If-Modified-Since caching) and optional admin-configured MDBList API (`LUNE_MDBLIST_API_KEY` or `server_settings["ratings_config"]`) for Rotten Tomatoes Critic/Audience & Metacritic
 │   ├── segments/                # Skip segments for PlaybackPlan.segments: chapter markers merged with cached TheIntroDB (theintrodb.org) and IntroDB (introdb.app) lookups (theintrodb.go / introdb.go providers, resolver.go cache/merge/parallel wait)
 │   ├── metadata/                # Technical probing & descriptive enrichment
 │   │   ├── probe.go             # ffprobe wrapper extracting container, duration, bitrate, video/audio/sub streams, MKV chapters (OP/ED/Recap/Preview), normalized audio languages
@@ -103,11 +105,12 @@ lune/
 │   │   ├── subtitles.go         # Pure-Go SRT-to-WebVTT converter + shared timestamp helpers
 │   │   └── ass.go               # Pure-Go ASS/SSA-to-WebVTT converter (batch + streaming): karaoke flattening, sign grouping, clamped placement
 │   ├── api/                     # Chi router + Huma v2 route registration & DTO mapping
-│   │   ├── api.go               # NewHandler, middleware stack, /healthz, /api/v1/system/info (including live edge_mode, public_url, requests_enabled, collections_enabled), SPA fallback
+│   │   ├── api.go               # NewHandler, middleware stack, /healthz, /api/v1/system/info (including live edge_mode, public_url, requests_enabled, collections_enabled, available_rating_sources), SPA fallback
 │   │   ├── auth_middleware.go   # Request metadata (IP/UA/HTTPS) & optional Bearer/lune_session cookie auth
 │   │   ├── auth.go              # Setup, login, refresh, logout, me, sessions (+ revoke-others), RFC 8628 device flow, household-scoped profile picker/switch & managed profile CRUD (/api/v1/profiles, /api/v1/profiles/{id}, /api/v1/profiles/switch), admin audit & alert dismissal
 │   │   ├── network.go           # Live runtimeNetwork state & admin network config endpoints (GET/PUT /api/v1/admin/network/config) with live hot-reload for local/proxy/tailscale and restart-required signaling for ACME
 │   │   ├── maintenance.go       # Admin housekeeping status, live config, and manual run endpoints (GET /api/v1/admin/maintenance, PUT /api/v1/admin/maintenance/config, POST /api/v1/admin/maintenance/run[?task=] returning `last_run.outcome` + `last_run.skipped` reasons)
+│   │   ├── ratings.go           # Admin external ratings endpoints (GET /api/v1/admin/ratings, PUT /api/v1/admin/ratings/config, POST /api/v1/admin/ratings/test-mdblist, POST /api/v1/admin/ratings/sync) and ExternalRatingsDTO attachment for items, series, Continue Watching, and Next Up
 │   │   ├── users.go             # Self-service profile/password/PIN (/api/v1/users/me/pin)/prefs/avatars/watchlist/favorites (/api/v1/users/*) & admin user/parental-controls/session management (/api/v1/admin/users/*)
 │   │   ├── invites.go           # Admin invite management (/api/v1/admin/invites) & public invite inspection/acceptance (/api/v1/invites/*)
 │   │   ├── folders.go           # Admin media folder browser (GET /api/v1/admin/media-folders?path=) listing subfolders of LUNE_MEDIA_DIR for picking a library root
@@ -149,6 +152,7 @@ All configuration is environment-driven:
 | `LUNE_CF_API_TOKEN` | *(empty)* | Required when `LUNE_ACME_DNS_PROVIDER=cloudflare` |
 | `LUNE_TMDB_API_KEY` | *(empty)* | Optional TMDB v3 key for automatic metadata/artwork enrichment |
 | `LUNE_TMDB_BASE_URL` | `https://api.themoviedb.org/3` | Optional custom TMDB proxy or base URL (allows empty API key) |
+| `LUNE_MDBLIST_API_KEY` | *(empty)* | Optional env override for MDBList API key (enables Rotten Tomatoes Critic/Audience & Metacritic ratings) |
 | `LUNE_REQUESTS_ENABLED` | *(unset)* | Optional boolean env override enabling/disabling Native Media Requests |
 | `LUNE_RADARR_URL` | *(empty)* | Optional env override for primary Radarr v3 base URL |
 | `LUNE_RADARR_API_KEY` | *(empty)* | Optional env override for primary Radarr v3 API key |

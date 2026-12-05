@@ -22,6 +22,7 @@ import (
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
 	"github.com/LuneServer/lune/internal/metadata"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/requests"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
@@ -122,6 +123,12 @@ func main() {
 	}
 	defer streamSvc.Shutdown()
 
+	ratingsSvc := ratings.NewService(db, ratings.Options{
+		DataDir:       cfg.DataDir,
+		EnvMDBListKey: cfg.MDBListAPIKey,
+		Logger:        logger,
+	})
+
 	transcoderStatus := streamSvc.TranscoderStatus()
 	maintSvc := maintenance.NewService(ctx, db, maintenance.Options{
 		DataDir:             cfg.DataDir,
@@ -130,12 +137,31 @@ func main() {
 		IsPlaybackActive:    streamSvc.HasActivePlayback,
 		HWAccel:             string(transcoderStatus.HWAccel),
 		VAAPIDevice:         transcoderStatus.VAAPIDevice,
-		Logger:              logger,
+		SyncExternalRatings: func(syncCtx context.Context) error {
+			_, err := ratingsSvc.Sync(syncCtx, false)
+			return err
+		},
+		Logger: logger,
 	})
-	// Generate chapter stills / trickplay for new media as soon as the scan ends instead of
-	// waiting for the next scheduled housekeeping pass.
-	libSvc.SetMediaChangedHook(maintSvc.NotifyMediaAdded)
+	// Generate chapter stills / trickplay and apply cached IMDb ratings for new media as soon as the scan ends.
+	libSvc.SetMediaChangedHook(func(itemIDs []string) {
+		maintSvc.NotifyMediaAdded(itemIDs)
+		go func() {
+			if _, err := ratingsSvc.SyncCachedIMDb(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Debug("post-scan cached IMDb ratings sync failed", "error", err)
+			}
+		}()
+	})
 	go maintSvc.Run(ctx)
+
+	// Perform an initial non-blocking ratings sync on first boot if IMDb is enabled and no sync has run yet.
+	if st := ratingsSvc.Status(ctx); st.LastSync == nil && st.Config.IMDbEnabled {
+		go func() {
+			if _, err := ratingsSvc.Sync(ctx, false); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, ratings.ErrAlreadyRunning) {
+				logger.Warn("initial external ratings sync failed", "error", err)
+			}
+		}()
+	}
 
 	if colCfg, err := db.GetCollectionsConfig(ctx); err == nil && colCfg.Enabled {
 		logger.Info("collections enabled", "auto_tmdb_collections", colCfg.AutoTMDBCollections)
@@ -152,6 +178,7 @@ func main() {
 		Requests:    reqSvc,
 		Maintenance: maintSvc,
 		Importer:    importerSvc,
+		Ratings:     ratingsSvc,
 		Logger:      logger,
 		StartedAt:   time.Now(),
 	})

@@ -33,6 +33,8 @@ type SeriesSummary struct {
 	PosterOverrideID   string
 	BackdropOverrideID string
 	ArtVersion         int64
+	IMDBID             string
+	TMDBID             string
 }
 
 type EpisodeWithProgress struct {
@@ -206,7 +208,9 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			MAX(m.created_at) AS latest_added,
 			COALESCE(MAX(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"poster"') > 0 AND o.poster_path != '' THEN o.id END), '') AS poster_override,
 			COALESCE(MAX(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"backdrop"') > 0 AND o.backdrop_path != '' THEN o.id END), '') AS backdrop_override,
-			COALESCE(MAX(o.updated_at), '') AS override_updated
+			COALESCE(MAX(o.updated_at), '') AS override_updated,
+			COALESCE(MAX(m.imdb_id), '') AS imdb_id,
+			COALESCE(MAX(m.tmdb_id), '') AS tmdb_id
 		FROM media_items m
 		JOIN libraries l ON l.id = m.library_id
 		` + seriesOverrideJoin + `
@@ -239,6 +243,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			&ss.SeasonCount, &ss.EpisodeCount, &ss.RepresentativeItemID,
 			&hasPoster, &hasBackdrop, &dualAudio, &latestStr,
 			&ss.PosterOverrideID, &ss.BackdropOverrideID, &overrideUpdated,
+			&ss.IMDBID, &ss.TMDBID,
 		); err != nil {
 			return nil, err
 		}

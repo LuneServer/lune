@@ -59,9 +59,10 @@ type MediaItemSummaryDTO struct {
 	DualAudio             bool      `json:"dual_audio,omitempty"`
 	PosterURL             string    `json:"poster_url,omitempty"`
 	BackdropURL           string    `json:"backdrop_url,omitempty"`
-	Overview              string    `json:"overview,omitempty"`
-	Rating                float64   `json:"rating,omitempty"`
-	ContentRating         string    `json:"content_rating,omitempty"`
+	Overview              string              `json:"overview,omitempty"`
+	Rating                float64             `json:"rating,omitempty"`
+	ExternalRatings       *ExternalRatingsDTO `json:"external_ratings,omitempty"`
+	ContentRating         string              `json:"content_rating,omitempty"`
 	Genres                []string  `json:"genres,omitempty"`
 	CreatedAt             time.Time `json:"created_at"`
 }
@@ -484,17 +485,35 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		}
 		out := &RecentlyAddedResponse{}
 		out.Body.Items = make([]RecentlyAddedEntryDTO, 0, len(entries))
+		ratingKeys := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.Series != nil {
+				ratingKeys = append(ratingKeys, seriesExternalRatingKey(*e.Series))
+			} else if e.Item != nil {
+				ratingKeys = append(ratingKeys, itemExternalRatingKey(*e.Item))
+			}
+		}
+		extRatings := loadExternalRatingsForKeys(ctx, st, ratingKeys)
 		for _, e := range entries {
 			dto := RecentlyAddedEntryDTO{AddedAt: e.AddedAt}
 			if e.Series != nil {
 				series := toSeriesSummaryDTO(*e.Series)
+				if extRatings != nil {
+					series.ExternalRatings = extRatings[seriesExternalRatingKey(*e.Series)]
+				}
 				latest := toMediaSummaryDTO(e.Episodes[0])
+				if extRatings != nil {
+					latest.ExternalRatings = extRatings[seriesExternalRatingKey(*e.Series)]
+				}
 				dto.Type = "series"
 				dto.Series = &series
 				dto.NewEpisodeCount = len(e.Episodes)
 				dto.LatestEpisode = &latest
 			} else {
 				item := toMediaSummaryDTO(*e.Item)
+				if extRatings != nil {
+					item.ExternalRatings = extRatings[itemExternalRatingKey(*e.Item)]
+				}
 				dto.Type = "item"
 				dto.Item = &item
 			}
@@ -547,11 +566,24 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list media items", err)
 		}
-		return buildItemsListResponse(items, total, in.Limit, in.Offset), nil
+		resp := buildItemsListResponse(items, total, in.Limit, in.Offset)
+		if len(items) > 0 && st != nil {
+			keys := make([]string, 0, len(items))
+			for _, it := range items {
+				keys = append(keys, itemExternalRatingKey(it))
+			}
+			if extRatings := loadExternalRatingsForKeys(ctx, st, keys); extRatings != nil {
+				for i, it := range items {
+					resp.Body.Items[i].ExternalRatings = extRatings[itemExternalRatingKey(it)]
+				}
+			}
+		}
+		return resp, nil
 	})
 
 	enrichItemDetail := func(ctx context.Context, user store.User, item store.MediaItem) MediaItemDetailDTO {
 		detail := toMediaDetailDTO(item)
+		detail.ExternalRatings = lookupExternalRating(ctx, st, item.IMDBID, item.TMDBID, item.Kind)
 		metadata.PopulateChapterThumbnails(dataDir, item.ID, detail.Chapters)
 		if user.Role == "admin" {
 			detail.FilePath = item.FilePath

@@ -1,0 +1,216 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/LuneServer/lune/internal/auth"
+	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/library"
+	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/stream"
+)
+
+func TestExternalRatingsAPIAndPreferences(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	authSvc := auth.NewService(st, nil)
+	libSvc := library.NewService(st, nil, nil)
+	streamSvc, err := stream.NewService(ctx, st, tmpDir, nil)
+	if err != nil {
+		t.Fatalf("stream service: %v", err)
+	}
+	defer streamSvc.Shutdown()
+
+	handler := NewHandler(Dependencies{
+		Config:  config.Config{DataDir: tmpDir, EdgeMode: "local"},
+		Store:   st,
+		Auth:    authSvc,
+		Library: libSvc,
+		Stream:  streamSvc,
+	})
+
+	// Setup admin user.
+	setupBody := `{"username":"admin","password":"Password123!","display_name":"Admin"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewBufferString(setupBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+		t.Fatalf("setup failed: %d %s", rec.Code, rec.Body.String())
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatalf("expected session cookie from setup")
+	}
+	addAuth := func(r *http.Request) {
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		r.Header.Set("Origin", "http://example.com")
+		r.Host = "example.com"
+	}
+
+	// 1. Default system/info exposes only ["imdb", "tmdb"].
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("system/info failed: %d", rec.Code)
+	}
+	var sysInfo struct {
+		AvailableRatingSources []string `json:"available_rating_sources"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sysInfo); err != nil {
+		t.Fatalf("decode system/info: %v", err)
+	}
+	if len(sysInfo.AvailableRatingSources) != 2 || sysInfo.AvailableRatingSources[0] != "imdb" || sysInfo.AvailableRatingSources[1] != "tmdb" {
+		t.Fatalf("unexpected default available_rating_sources: %v", sysInfo.AvailableRatingSources)
+	}
+
+	// 2. Admin saves an MDBList API key -> system/info now exposes RT + Metacritic too.
+	cfgBody := `{"imdb_enabled":true,"mdblist_api_key":"test-mdblist-key"}`
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/admin/ratings/config", bytes.NewBufferString(cfgBody))
+	addAuth(req)
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update ratings config failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	_ = json.Unmarshal(rec.Body.Bytes(), &sysInfo)
+	if len(sysInfo.AvailableRatingSources) != 5 {
+		t.Fatalf("expected 5 rating sources after MDBList key added, got %v", sysInfo.AvailableRatingSources)
+	}
+
+	// 3. Seed a movie + cached external rating and verify item detail + continue watching include it.
+	if err := st.CreateLibrary(ctx, store.Library{ID: "lib-movies", Name: "Movies", Kind: "movies", RootPath: "/media/movies"}); err != nil {
+		t.Fatalf("create library: %v", err)
+	}
+	item := store.MediaItem{
+		ID:         "item-dune",
+		LibraryID:  "lib-movies",
+		Kind:       "movie",
+		FilePath:   "/media/movies/dune.mkv",
+		FileSize:   2000,
+		DurationMS: 7200000,
+		Title:      "Dune",
+		SortTitle:  "dune",
+		TMDBID:     "438631",
+		IMDBID:     "tt1160419",
+		Rating:     7.8,
+	}
+	if err := st.UpsertMediaItem(ctx, item); err != nil {
+		t.Fatalf("upsert movie: %v", err)
+	}
+	imdbVal := 8.0
+	imdbVotes := 900000
+	rtCritic := 83
+	rtAud := 90
+	meta := 74
+	if err := st.UpsertMDBListRatings(ctx, []store.ExternalRating{{
+		LookupKey:         "imdb:tt1160419",
+		IMDbRating:        &imdbVal,
+		IMDbVotes:         &imdbVotes,
+		RTCritic:          &rtCritic,
+		RTCriticCertified: true,
+		RTAudience:        &rtAud,
+		Metacritic:        &meta,
+	}}); err != nil {
+		t.Fatalf("upsert external ratings: %v", err)
+	}
+
+	// Mark in-progress so it appears in Continue Watching.
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/items/"+item.ID+"/progress", bytes.NewBufferString(`{"position_ms":600000}`))
+	addAuth(req)
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update progress failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Check item detail.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/items/"+item.ID, nil)
+	addAuth(req)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get item failed: %d", rec.Code)
+	}
+	var detail MediaItemDetailDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("decode item detail: %v", err)
+	}
+	if detail.ExternalRatings == nil || detail.ExternalRatings.IMDb == nil || *detail.ExternalRatings.IMDb != 8.0 || detail.ExternalRatings.RTCritic == nil || *detail.ExternalRatings.RTCritic != 83 {
+		t.Fatalf("unexpected detail external_ratings: %+v", detail.ExternalRatings)
+	}
+
+	// Check continue watching.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/playback/continue", nil)
+	addAuth(req)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("continue watching failed: %d", rec.Code)
+	}
+	var cw struct {
+		Items []ContinueWatchingItemDTO `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cw); err != nil {
+		t.Fatalf("decode continue watching: %v", err)
+	}
+	if len(cw.Items) != 1 || cw.Items[0].Item.ExternalRatings == nil || *cw.Items[0].Item.ExternalRatings.IMDb != 8.0 {
+		t.Fatalf("expected external_ratings on continue watching item, got %+v", cw.Items)
+	}
+
+	// 4. Verify user preferences rating_sources default & update.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	addAuth(req)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get me failed: %d", rec.Code)
+	}
+	var me struct {
+		Preferences store.UserPreferences `json:"preferences"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil {
+		t.Fatalf("decode me: %v", err)
+	}
+	if len(me.Preferences.RatingSources) != 1 || me.Preferences.RatingSources[0] != "imdb" {
+		t.Fatalf("expected default rating_sources [imdb], got %v", me.Preferences.RatingSources)
+	}
+
+	// Update rating_sources to ["imdb", "rt_critic", "tmdb"].
+	patchBody := `{"preferences":{"subtitles_enabled":false,"autoplay_next":true,"combine_next_up":true,"show_chapter_markers":true,"rating_sources":["imdb","rt_critic","tmdb"]}}`
+	req = httptest.NewRequest(http.MethodPatch, "/api/v1/users/me", bytes.NewBufferString(patchBody))
+	addAuth(req)
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch me failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil {
+		t.Fatalf("decode patched me: %v", err)
+	}
+	if len(me.Preferences.RatingSources) != 3 || me.Preferences.RatingSources[1] != "rt_critic" {
+		t.Fatalf("unexpected updated rating_sources: %v", me.Preferences.RatingSources)
+	}
+}

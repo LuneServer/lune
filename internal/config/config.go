@@ -44,6 +44,7 @@ type Config struct {
 	CloudflareAPIToken string
 	TMDBAPIKey         string
 	TMDBBaseURL        string
+	MDBListAPIKey      string
 	RequestsEnabled    *bool
 	RadarrURL          string
 	RadarrAPIKey       string
@@ -138,6 +139,7 @@ func Load() (Config, error) {
 		CloudflareAPIToken: strings.TrimSpace(os.Getenv("LUNE_CF_API_TOKEN")),
 		TMDBAPIKey:         tmdbKey,
 		TMDBBaseURL:        tmdbBaseURL,
+		MDBListAPIKey:      strings.TrimSpace(os.Getenv("LUNE_MDBLIST_API_KEY")),
 		RequestsEnabled:    requestsEnabled,
 		RadarrURL:          strings.TrimSpace(os.Getenv("LUNE_RADARR_URL")),
 		RadarrAPIKey:       strings.TrimSpace(os.Getenv("LUNE_RADARR_API_KEY")),
