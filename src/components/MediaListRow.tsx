@@ -6,12 +6,9 @@ import {
   type PlaybackProgress,
   type SeriesSummary,
 } from '../lib/api';
+import { formatHDRLabel } from '../lib/hdr';
 import { AppLink, itemPath, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
-
-function hdrLabel(hdr?: string): string {
-  return hdr && hdr !== 'sdr' ? hdr.toUpperCase() : '';
-}
 
 interface MediaListRowProps {
   item: MediaItemSummary;
@@ -31,7 +28,7 @@ export function MediaListRow({
   removeLabel = 'Remove',
 }: MediaListRowProps) {
   const resBadge = formatResolution(item.video_width, item.video_height);
-  const hdrBadge = hdrLabel(item.video_hdr);
+  const hdrBadge = formatHDRLabel(item.video_hdr);
   const pct =
     progressPct !== undefined
       ? Math.min(100, Math.max(0, Math.round(progressPct)))
@@ -167,7 +164,7 @@ interface SeriesListRowProps {
 export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
   const isAnime = series.library_kind === 'anime';
   const resBadge = formatResolution(series.video_width, series.video_height);
-  const hdrBadge = hdrLabel(series.video_hdr);
+  const hdrBadge = formatHDRLabel(series.video_hdr);
   const summaryLine =
     series.overview ||
     (series.genres && series.genres.length > 0 ? series.genres.slice(0, 3).join(' · ') : '');

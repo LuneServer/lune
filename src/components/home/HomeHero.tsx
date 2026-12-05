@@ -7,6 +7,7 @@ import {
   type PlaybackProgress,
   type SeriesSummary,
 } from '../../lib/api';
+import { formatHDRLabel } from '../../lib/hdr';
 import { AppLink, itemPath, seriesPath } from '../AppLink';
 import { episodeCode, timeLabelFor } from './BackdropCard';
 
@@ -37,12 +38,6 @@ interface HeroContent {
   progress: number;
 }
 
-function hdrLabel(hdr?: string): string {
-  if (!hdr || hdr === 'sdr') return '';
-  if (hdr === 'dolby_vision' || hdr === 'dv') return 'Dolby Vision';
-  return hdr.toUpperCase();
-}
-
 function contentFor(feature: HeroFeature): HeroContent {
   if (feature.kind === 'series') {
     const s = feature.series;
@@ -56,7 +51,7 @@ function contentFor(feature: HeroFeature): HeroContent {
       title: s.title,
       meta,
       rating: s.content_rating,
-      pills: [formatResolution(s.video_width, s.video_height), hdrLabel(s.video_hdr)].filter(Boolean),
+      pills: [formatResolution(s.video_width, s.video_height), formatHDRLabel(s.video_hdr)].filter(Boolean),
       dualAudio: Boolean(s.dual_audio),
       overview: s.overview,
       backdrop: s.backdrop_url || s.poster_url,
@@ -82,7 +77,7 @@ function contentFor(feature: HeroFeature): HeroContent {
     title,
     meta,
     rating: item.content_rating,
-    pills: [formatResolution(item.video_width, item.video_height), hdrLabel(item.video_hdr)].filter(Boolean),
+    pills: [formatResolution(item.video_width, item.video_height), formatHDRLabel(item.video_hdr)].filter(Boolean),
     dualAudio: Boolean(item.dual_audio),
     overview: item.overview,
     backdrop: item.backdrop_url || item.poster_url,
