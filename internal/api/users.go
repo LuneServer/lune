@@ -205,7 +205,7 @@ type UserIDInput struct {
 	ID string `path:"id"`
 }
 
-func registerUserRoutes(r chi.Router, api huma.API, authSvc *auth.Service) {
+func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *auth.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "user-get-profile",
 		Method:      http.MethodGet,
@@ -491,7 +491,9 @@ func registerUserRoutes(r chi.Router, api huma.API, authSvc *auth.Service) {
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list watchlist", err)
 		}
-		return buildItemsListResponse(items, total, in.Limit, in.Offset), nil
+		resp := buildItemsListResponse(items, total, in.Limit, in.Offset)
+		attachItemRatings(ctx, st, items, resp.Body.Items)
+		return resp, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -549,7 +551,9 @@ func registerUserRoutes(r chi.Router, api huma.API, authSvc *auth.Service) {
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list favorites", err)
 		}
-		return buildItemsListResponse(items, total, in.Limit, in.Offset), nil
+		resp := buildItemsListResponse(items, total, in.Limit, in.Offset)
+		attachItemRatings(ctx, st, items, resp.Body.Items)
+		return resp, nil
 	})
 
 	huma.Register(api, huma.Operation{

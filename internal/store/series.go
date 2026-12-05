@@ -54,6 +54,7 @@ type SeriesListFilter struct {
 	Studio            string
 	ContentRating     string
 	MinRating         float64
+	RatingSource      string // source MinRating and the rating sort use (default TMDB)
 	Year              int
 	Decade            int
 	Resolution        string // "4k" | "1080p" | "720p"
@@ -139,8 +140,12 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 
 	var having []string
 	var havingArgs []any
+	scoreSQL := externalScoreSQL(f.RatingSource, "tv")
+	if scoreSQL == "" {
+		scoreSQL = seriesRatingField
+	}
 	if f.MinRating > 0 {
-		having = append(having, "MAX("+seriesRatingField+") >= ?")
+		having = append(having, "MAX("+scoreSQL+") >= ?")
 		havingArgs = append(havingArgs, f.MinRating)
 	}
 	switch strings.ToLower(strings.TrimSpace(f.Resolution)) {
@@ -182,7 +187,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 	case "year":
 		orderSQL = "ORDER BY COALESCE(min_year, 0) DESC, m.series_title COLLATE NOCASE ASC"
 	case "rating":
-		orderSQL = "ORDER BY max_rating DESC, m.series_title COLLATE NOCASE ASC"
+		orderSQL = "ORDER BY MAX(" + scoreSQL + ") DESC, m.series_title COLLATE NOCASE ASC"
 	}
 
 	sqlStr := `

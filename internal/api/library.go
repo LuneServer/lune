@@ -18,6 +18,7 @@ import (
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/metadata"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
 )
@@ -290,7 +291,7 @@ type SearchMetadataResponse struct {
 	}
 }
 
-func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, streamSvc *stream.Service, dataDir string) {
+func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, streamSvc *stream.Service, ratingsSvc *ratings.Service, dataDir string) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-libraries",
 		Method:      http.MethodGet,
@@ -553,6 +554,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			Studio:            in.Studio,
 			ContentRating:     in.ContentRating,
 			MinRating:         in.MinRating,
+			RatingSource:      userRatingSource(ctx, ratingsSvc, user),
 			Year:              in.Year,
 			Decade:            in.Decade,
 			Resolution:        in.Resolution,
@@ -567,17 +569,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			return nil, huma.Error500InternalServerError("failed to list media items", err)
 		}
 		resp := buildItemsListResponse(items, total, in.Limit, in.Offset)
-		if len(items) > 0 && st != nil {
-			keys := make([]string, 0, len(items))
-			for _, it := range items {
-				keys = append(keys, itemExternalRatingKey(it))
-			}
-			if extRatings := loadExternalRatingsForKeys(ctx, st, keys); extRatings != nil {
-				for i, it := range items {
-					resp.Body.Items[i].ExternalRatings = extRatings[itemExternalRatingKey(it)]
-				}
-			}
-		}
+		attachItemRatings(ctx, st, items, resp.Body.Items)
 		return resp, nil
 	})
 
@@ -702,6 +694,8 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		for _, ss := range simSeries {
 			out.Body.Series = append(out.Body.Series, toSeriesSummaryDTO(ss))
 		}
+		attachItemRatings(ctx, st, simItems, out.Body.Items)
+		attachSeriesRatings(ctx, st, simSeries, out.Body.Series)
 		return out, nil
 	})
 
