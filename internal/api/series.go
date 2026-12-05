@@ -16,24 +16,25 @@ import (
 )
 
 type SeriesSummaryDTO struct {
-	LibraryID     string    `json:"library_id"`
-	LibraryKind   string    `json:"library_kind,omitempty"`
-	Title         string    `json:"title"`
-	OriginalTitle string    `json:"original_title,omitempty"`
-	Year          *int      `json:"year,omitempty"`
-	Rating        float64   `json:"rating,omitempty"`
-	ContentRating string    `json:"content_rating,omitempty"`
-	Genres        []string  `json:"genres,omitempty"`
-	Overview      string    `json:"overview,omitempty"`
-	VideoWidth    int       `json:"video_width,omitempty"`
-	VideoHeight   int       `json:"video_height,omitempty"`
-	VideoHDR      string    `json:"video_hdr,omitempty"`
-	SeasonCount   int       `json:"season_count"`
-	EpisodeCount  int       `json:"episode_count"`
-	DualAudio     bool      `json:"dual_audio,omitempty"`
-	PosterURL     string    `json:"poster_url,omitempty"`
-	BackdropURL   string    `json:"backdrop_url,omitempty"`
-	LatestAddedAt time.Time `json:"latest_added_at"`
+	LibraryID       string              `json:"library_id"`
+	LibraryKind     string              `json:"library_kind,omitempty"`
+	Title           string              `json:"title"`
+	OriginalTitle   string              `json:"original_title,omitempty"`
+	Year            *int                `json:"year,omitempty"`
+	Rating          float64             `json:"rating,omitempty"`
+	ExternalRatings *ExternalRatingsDTO `json:"external_ratings,omitempty"`
+	ContentRating   string              `json:"content_rating,omitempty"`
+	Genres          []string            `json:"genres,omitempty"`
+	Overview        string              `json:"overview,omitempty"`
+	VideoWidth      int                 `json:"video_width,omitempty"`
+	VideoHeight     int                 `json:"video_height,omitempty"`
+	VideoHDR        string              `json:"video_hdr,omitempty"`
+	SeasonCount     int                 `json:"season_count"`
+	EpisodeCount    int                 `json:"episode_count"`
+	DualAudio       bool                `json:"dual_audio,omitempty"`
+	PosterURL       string              `json:"poster_url,omitempty"`
+	BackdropURL     string              `json:"backdrop_url,omitempty"`
+	LatestAddedAt   time.Time           `json:"latest_added_at"`
 }
 
 type SeriesEpisodeDTO struct {
@@ -85,6 +86,7 @@ type SeriesDetailResponse struct {
 		Tagline              string               `json:"tagline,omitempty"`
 		Year                 *int                 `json:"year,omitempty"`
 		Rating               float64              `json:"rating,omitempty"`
+		ExternalRatings      *ExternalRatingsDTO  `json:"external_ratings,omitempty"`
 		ContentRating        string               `json:"content_rating,omitempty"`
 		Genres               []string             `json:"genres"`
 		Studios              []string             `json:"studios"`
@@ -237,7 +239,7 @@ func applySeriesOverrideToDetail(out *SeriesDetailResponse, o store.SeriesOverri
 	}
 }
 
-func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.Service) {
+func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-series",
 		Method:      http.MethodGet,
@@ -281,8 +283,17 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 		}
 		out := &ListSeriesResponse{}
 		out.Body.Series = make([]SeriesSummaryDTO, 0, len(list))
+		ratingKeys := make([]string, 0, len(list))
 		for _, ss := range list {
-			out.Body.Series = append(out.Body.Series, toSeriesSummaryDTO(ss))
+			ratingKeys = append(ratingKeys, seriesExternalRatingKey(ss))
+		}
+		extRatings := loadExternalRatingsForKeys(ctx, st, ratingKeys)
+		for _, ss := range list {
+			dto := toSeriesSummaryDTO(ss)
+			if extRatings != nil {
+				dto.ExternalRatings = extRatings[seriesExternalRatingKey(ss)]
+			}
+			out.Body.Series = append(out.Body.Series, dto)
 		}
 		return out, nil
 	})
@@ -422,6 +433,7 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 		}
 
 		// If every episode is completed, default Next Up to the pilot so Play works immediately.
+		out.Body.ExternalRatings = lookupExternalRating(ctx, st, out.Body.IMDBID, out.Body.TMDBID, "show")
 		if nextUp == nil && len(eps) > 0 {
 			cp := toMediaSummaryDTO(eps[0].Item)
 			nextUp = &cp

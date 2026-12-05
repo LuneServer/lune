@@ -47,6 +47,26 @@ type UserPreferences struct {
 	// subtitles_enabled, which stay the defaults for all other media. Always returned; an update
 	// that omits it keeps the stored value.
 	AnimeAudio string `json:"anime_audio" required:"false" enum:"subbed,dubbed"`
+	// RatingSources chooses which rating providers are displayed on the Home hero banner and
+	// media pages (default ["imdb"]). Valid values: imdb, tmdb, rt_critic, rt_audience,
+	// metacritic. Omitting it (nil) on PATCH preserves the stored value; an explicit empty
+	// slice [] hides all ratings.
+	RatingSources []string `json:"rating_sources" required:"false"`
+}
+
+// ValidRatingSources lists all supported rating display sources in canonical display order.
+var ValidRatingSources = []string{
+	"imdb",
+	"rt_critic",
+	"rt_audience",
+	"metacritic",
+	"tmdb",
+}
+
+// DefaultRatingSources returns the default rating providers shown for users who have not
+// customized their rating display preferences.
+func DefaultRatingSources() []string {
+	return []string{"imdb"}
 }
 
 // Anime audio modes for UserPreferences.AnimeAudio.
@@ -117,6 +137,7 @@ func DefaultUserPreferences() UserPreferences {
 		AutoSkipRecap:      AutoSkipCountdown,
 		AutoSkipCredits:    AutoSkipOff,
 		AnimeAudio:         AnimeAudioSubbed,
+		RatingSources:      DefaultRatingSources(),
 	}
 }
 

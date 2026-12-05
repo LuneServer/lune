@@ -274,7 +274,9 @@ type Options struct {
 	HWAccel string
 	// VAAPIDevice is the DRM render node (e.g. "/dev/dri/renderD128") for VA-API/QSV.
 	VAAPIDevice string
-	Logger      *slog.Logger
+	// SyncExternalRatings refreshes external ratings (IMDb dataset / optional MDBList) during full passes.
+	SyncExternalRatings func(context.Context) error
+	Logger              *slog.Logger
 }
 
 // Service manages periodic and on-demand housekeeping with live-editable configuration.
@@ -287,6 +289,7 @@ type Service struct {
 	isScanRunning       func() bool
 	activeTranscodeDirs func() map[string]struct{}
 	isPlaybackActive    func() bool
+	syncExternalRatings func(context.Context) error
 	logger              *slog.Logger
 
 	reconfigCh chan struct{}
@@ -339,6 +342,7 @@ func NewService(ctx context.Context, s *store.Store, opts Options) *Service {
 		isScanRunning:       opts.IsScanRunning,
 		activeTranscodeDirs: opts.ActiveTranscodeDirs,
 		isPlaybackActive:    opts.IsPlaybackActive,
+		syncExternalRatings: opts.SyncExternalRatings,
 		logger:              logger,
 		reconfigCh:          make(chan struct{}, 1),
 		cfg:                 DefaultConfig(),
@@ -898,6 +902,13 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 			report.DatabaseOptimized = true
 		}
 		setProgress("optimize_db", "Optimizing SQLite database", "", 1, 1, 1)
+	}
+
+	// 7. Refresh external ratings (IMDb dataset & optional MDBList) on full housekeeping passes.
+	if runCtx.Err() == nil && task == "" && s.syncExternalRatings != nil {
+		if err := s.syncExternalRatings(runCtx); err != nil && runCtx.Err() == nil {
+			s.logger.Warn("maintenance external ratings sync failed", "error", err)
+		}
 	}
 
 	if runCtx.Err() != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/requests"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
@@ -36,6 +37,7 @@ type Dependencies struct {
 	Requests    *requests.Service
 	Maintenance *maintenance.Service
 	Importer    *importer.Service
+	Ratings     *ratings.Service
 	Logger      *slog.Logger
 	StartedAt   time.Time
 }
@@ -52,15 +54,16 @@ type HealthOutput struct {
 
 type SystemInfoOutput struct {
 	Body struct {
-		Brand              string   `json:"brand" example:"Lune"`
-		Tagline            string   `json:"tagline" example:"Your universe. Your media."`
-		Version            string   `json:"version" example:"0.1.0-dev"`
-		EdgeMode           string   `json:"edge_mode" example:"local"`
-		PublicURL          string   `json:"public_url,omitempty"`
-		SetupRequired      bool     `json:"setup_required"`
-		RequestsEnabled    bool     `json:"requests_enabled"`
-		CollectionsEnabled bool     `json:"collections_enabled"`
-		AuthMethods        []string `json:"auth_methods"`
+		Brand                  string   `json:"brand" example:"Lune"`
+		Tagline                string   `json:"tagline" example:"Your universe. Your media."`
+		Version                string   `json:"version" example:"0.1.0-dev"`
+		EdgeMode               string   `json:"edge_mode" example:"local"`
+		PublicURL              string   `json:"public_url,omitempty"`
+		SetupRequired          bool     `json:"setup_required"`
+		RequestsEnabled        bool     `json:"requests_enabled"`
+		CollectionsEnabled     bool     `json:"collections_enabled"`
+		AvailableRatingSources []string `json:"available_rating_sources"`
+		AuthMethods            []string `json:"auth_methods"`
 	}
 }
 
@@ -91,6 +94,13 @@ func NewHandler(deps Dependencies) http.Handler {
 	}
 	if deps.Importer == nil && deps.Store != nil {
 		deps.Importer = importer.NewService(deps.Store, deps.Logger)
+	}
+	if deps.Ratings == nil && deps.Store != nil {
+		deps.Ratings = ratings.NewService(deps.Store, ratings.Options{
+			DataDir:       deps.Config.DataDir,
+			EnvMDBListKey: deps.Config.MDBListAPIKey,
+			Logger:        deps.Logger,
+		})
 	}
 	ipResolver := security.NewClientIPResolver(deps.Config.TrustedProxies)
 	edgeGuard := security.NewEdgeGuard()
@@ -212,6 +222,11 @@ func NewHandler(deps Dependencies) http.Handler {
 		out.Body.SetupRequired = !hasUsers
 		out.Body.RequestsEnabled = deps.Requests != nil && deps.Requests.IsEnabled(ctx)
 		out.Body.CollectionsEnabled = deps.Store != nil && deps.Store.IsCollectionsEnabled(ctx)
+		if deps.Ratings != nil {
+			out.Body.AvailableRatingSources = deps.Ratings.AvailableSources(ctx)
+		} else {
+			out.Body.AvailableRatingSources = []string{"tmdb"}
+		}
 		out.Body.AuthMethods = []string{"password", "device_code"}
 		return out, nil
 	})
@@ -222,14 +237,15 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerInviteRoutes(api, runtimeNet, deps.Auth)
 	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet)
 	registerMaintenanceAdminRoutes(api, deps.Maintenance, deps.Store)
+	registerRatingsAdminRoutes(api, deps.Ratings, deps.Store)
 	registerLibraryRoutes(r, api, deps.Store, deps.Library, deps.Auth, deps.Stream, deps.Config.DataDir)
 	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
-	registerSeriesRoutes(api, deps.Library, deps.Auth)
+	registerSeriesRoutes(api, deps.Store, deps.Library, deps.Auth)
 	registerCollectionRoutes(r, api, deps.Store, deps.Library, deps.Auth)
 	registerRequestRoutes(api, deps.Requests)
 	registerImporterRoutes(api, deps.Importer, deps.Store)
 	if deps.Stream != nil {
-		registerPlaybackRoutes(r, api, deps.Stream)
+		registerPlaybackRoutes(r, api, deps.Store, deps.Stream)
 	}
 	if deps.Config.WebDir != "" {
 		r.NotFound(web.NewSPAHandler(deps.Config.WebDir).ServeHTTP)

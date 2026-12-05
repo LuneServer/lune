@@ -934,6 +934,23 @@ func (s *Service) UpdateSelfProfile(ctx context.Context, actor store.User, displ
 			}
 			p.SubtitleStyle = &st
 		}
+		if p.RatingSources == nil {
+			p.RatingSources = curPrefs.RatingSources
+		} else {
+			seen := make(map[string]struct{}, len(p.RatingSources))
+			cleaned := make([]string, 0, len(p.RatingSources))
+			for _, raw := range p.RatingSources {
+				src := strings.ToLower(strings.TrimSpace(raw))
+				if !slices.Contains(store.ValidRatingSources, src) {
+					return UserDetail{}, fmt.Errorf("%w: unknown rating source %q", ErrValidation, raw)
+				}
+				if _, dup := seen[src]; !dup {
+					seen[src] = struct{}{}
+					cleaned = append(cleaned, src)
+				}
+			}
+			p.RatingSources = cleaned
+		}
 		curPrefs = p
 	}
 

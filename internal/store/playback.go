@@ -202,6 +202,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 			       m.duration_ms, m.bitrate, m.video_codec, m.video_width, m.video_height, m.video_hdr,
 			       m.audio_codec, m.audio_channels, m.audio_languages, m.streams_json, m.poster_path, m.backdrop_path,
 			       m.overview, m.rating, m.content_rating, m.genres_json,
+			       m.tmdb_id, m.imdb_id,
 			       m.probed_at, m.created_at, m.updated_at,
 			       p.position_ms, p.duration_ms AS p_duration_ms, p.completed, p.play_count, p.last_played_at,
 			       ROW_NUMBER() OVER (
@@ -219,6 +220,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		       duration_ms, bitrate, video_codec, video_width, video_height, video_hdr,
 		       audio_codec, audio_channels, audio_languages, streams_json, poster_path, backdrop_path,
 		       overview, rating, content_rating, genres_json,
+		       tmdb_id, imdb_id,
 		       probed_at, created_at, updated_at,
 		       position_ms, p_duration_ms, completed, play_count, last_played_at
 		FROM cw
@@ -249,6 +251,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 			&m.DurationMS, &m.Bitrate, &m.VideoCodec, &m.VideoWidth, &m.VideoHeight, &m.VideoHDR,
 			&m.AudioCodec, &m.AudioChannels, &m.AudioLanguages, &m.StreamsJSON, &m.PosterPath, &m.BackdropPath,
 			&m.Overview, &m.Rating, &m.ContentRating, &m.GenresJSON,
+			&m.TMDBID, &m.IMDBID,
 			&probedStr, &createdStr, &updatedStr,
 			&p.PositionMS, &p.DurationMS, &completed, &p.PlayCount, &lastStr,
 		); err != nil {
