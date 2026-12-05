@@ -251,7 +251,19 @@ export interface ProfileSummary {
   is_managed?: boolean;
   max_content_rating?: string;
   current: boolean;
+  /** What switching to this profile needs from the caller: its own PIN, the household owner's PIN, or the owner's password. */
+  switch_requires?: 'pin' | 'owner_pin' | 'owner_password';
 }
+
+/** X-Lune-Profile-Auth-Error values the server sends on profile PIN / owner-approval 401s. */
+export type ProfileAuthError =
+  | 'pin_required'
+  | 'invalid_pin'
+  | 'owner_pin_required'
+  | 'owner_password_required'
+  | 'invalid_owner_password'
+  | 'current_pin_required'
+  | 'invalid_current_password';
 
 export interface CreateProfileRequest {
   display_name: string;
@@ -1128,10 +1140,12 @@ export interface ArrTestResponse {
 export class ApiError extends Error {
   status: number;
   totpRequired: boolean;
-  constructor(status: number, message: string, totpRequired = false) {
+  profileAuthError?: ProfileAuthError;
+  constructor(status: number, message: string, totpRequired = false, profileAuthError?: ProfileAuthError) {
     super(message);
     this.status = status;
     this.totpRequired = totpRequired;
+    this.profileAuthError = profileAuthError;
   }
 }
 
@@ -1180,7 +1194,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       }
     }
     const totpRequired = res.headers.get('X-Lune-TOTP-Required') === 'true';
-    throw new ApiError(res.status, msg, totpRequired);
+    const profileAuthError = (res.headers.get('X-Lune-Profile-Auth-Error') || undefined) as ProfileAuthError | undefined;
+    throw new ApiError(res.status, msg, totpRequired, profileAuthError);
   }
   return data as T;
 }
@@ -1251,6 +1266,8 @@ export const api = {
   switchProfile: (body: {
     profile_id: string;
     pin?: string;
+    /** Household owner's password, when switch_requires is owner_password. */
+    password?: string;
     client_kind?: 'web' | 'app';
     client_name?: string;
   }) =>

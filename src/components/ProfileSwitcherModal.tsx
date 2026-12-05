@@ -28,9 +28,31 @@ const CONTENT_RATINGS: { value: string; label: string }[] = [
 
 type ModalView =
   | { kind: 'grid' }
-  | { kind: 'pin'; profile: ProfileSummary }
+  | { kind: 'pin'; profile: ProfileSummary; mode: SwitchAuthMode }
   | { kind: 'create' }
   | { kind: 'edit'; profile: ProfileSummary };
+
+/** What the prompt asks for: the profile's own PIN, the household owner's PIN, or the owner's password. */
+type SwitchAuthMode = 'pin' | 'owner_pin' | 'owner_password';
+
+function switchAuthModeFor(profile: ProfileSummary): SwitchAuthMode | null {
+  if (profile.switch_requires) return profile.switch_requires;
+  return profile.has_pin ? 'pin' : null;
+}
+
+function switchAuthModeFromError(err: unknown): SwitchAuthMode | null {
+  if (!(err instanceof ApiError)) return null;
+  switch (err.profileAuthError) {
+    case 'pin_required':
+      return 'pin';
+    case 'owner_pin_required':
+      return 'owner_pin';
+    case 'owner_password_required':
+      return 'owner_password';
+    default:
+      return null;
+  }
+}
 
 interface Props {
   currentUser: User;
@@ -156,20 +178,26 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
     setView({ kind: 'edit', profile });
   }
 
-  async function performSwitch(profile: ProfileSummary, enteredPin?: string) {
+  async function performSwitch(profile: ProfileSummary, secret?: string, mode: SwitchAuthMode = 'pin') {
     setSwitchingId(profile.id);
     setError('');
     setPinError('');
     try {
       const res = await api.switchProfile({
         profile_id: profile.id,
-        ...(enteredPin ? { pin: enteredPin } : {}),
+        ...(secret ? (mode === 'owner_password' ? { password: secret } : { pin: secret }) : {}),
       });
       clearAllCaches();
       onSwitched(res.user);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Failed to switch profile';
-      if (view.kind === 'pin') {
+      // The profile list may be out of date: if the server asks for a PIN or the owner's
+      // approval we didn't expect, open the matching prompt instead of showing an error.
+      const challenge = !secret ? switchAuthModeFromError(err) : null;
+      if (challenge) {
+        setPin('');
+        setView({ kind: 'pin', profile, mode: challenge });
+      } else if (view.kind === 'pin') {
         setPinError(msg);
         setPin('');
         requestAnimationFrame(() => pinInputRef.current?.focus());
@@ -193,10 +221,11 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       onClose();
       return;
     }
-    if (profile.has_pin) {
+    const mode = switchAuthModeFor(profile);
+    if (mode) {
       setPin('');
       setPinError('');
-      setView({ kind: 'pin', profile });
+      setView({ kind: 'pin', profile, mode });
       return;
     }
     performSwitch(profile);
@@ -205,7 +234,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
   function handlePinSubmit(e: FormEvent) {
     e.preventDefault();
     if (view.kind !== 'pin' || !pin.trim() || busy) return;
-    performSwitch(view.profile, pin.trim());
+    performSwitch(view.profile, view.mode === 'owner_password' ? pin : pin.trim(), view.mode);
   }
 
   async function handleCreateSubmit(e: FormEvent) {
@@ -403,7 +432,9 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
 
   const headerTitle =
     view.kind === 'pin'
-      ? `Enter PIN for ${view.profile.display_name}`
+      ? view.mode === 'pin'
+        ? `Enter PIN for ${view.profile.display_name}`
+        : `Switch to ${view.profile.display_name}`
       : view.kind === 'create'
         ? 'Add Profile'
         : view.kind === 'edit'
@@ -488,25 +519,44 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                 </div>
                 <div>
                   <div className="text-base font-semibold text-ink">{view.profile.display_name}</div>
-                  <p className="text-xs text-ink-muted mt-0.5">This profile is protected with a PIN.</p>
+                  <p className="text-xs text-ink-muted mt-0.5">
+                    {view.mode === 'pin'
+                      ? 'This profile is protected with a PIN.'
+                      : view.mode === 'owner_pin'
+                        ? 'Ask the account owner to enter their PIN to leave this profile.'
+                        : 'Ask the account owner to enter their password to leave this profile.'}
+                  </p>
                 </div>
               </div>
 
               <div className="max-w-xs mx-auto space-y-3">
-                <input
-                  ref={pinInputRef}
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  autoComplete="one-time-code"
-                  minLength={4}
-                  maxLength={8}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                  placeholder="Enter PIN (4–8 digits)"
-                  aria-label="Profile PIN"
-                  className="w-full rounded-xl bg-canvas border border-hairline px-4 py-3 text-center text-lg tracking-[0.35em] tabular-nums text-ink placeholder:tracking-normal placeholder:text-sm placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
-                />
+                {view.mode === 'owner_password' ? (
+                  <input
+                    ref={pinInputRef}
+                    type="password"
+                    autoComplete="off"
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value)}
+                    placeholder="Account owner's password"
+                    aria-label="Account owner's password"
+                    className="w-full rounded-xl bg-canvas border border-hairline px-4 py-3 text-center text-base text-ink placeholder:text-sm placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  />
+                ) : (
+                  <input
+                    ref={pinInputRef}
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
+                    minLength={4}
+                    maxLength={8}
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                    placeholder={view.mode === 'owner_pin' ? "Owner's PIN (4–8 digits)" : 'Enter PIN (4–8 digits)'}
+                    aria-label={view.mode === 'owner_pin' ? "Account owner's PIN" : 'Profile PIN'}
+                    className="w-full rounded-xl bg-canvas border border-hairline px-4 py-3 text-center text-lg tracking-[0.35em] tabular-nums text-ink placeholder:tracking-normal placeholder:text-sm placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  />
+                )}
 
                 {pinError && (
                   <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger text-center">
@@ -525,7 +575,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                   </button>
                   <button
                     type="submit"
-                    disabled={busy || pin.length < 4}
+                    disabled={busy || (view.mode === 'owner_password' ? pin.length === 0 : pin.length < 4)}
                     className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer"
                   >
                     {switchingId === view.profile.id && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -794,15 +844,15 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                                 <Pencil className="w-3 h-3" aria-hidden="true" />
                               </span>
                             )}
-                            {!isSwitching && !manageMode && p.has_pin && (
+                            {!isSwitching && !manageMode && !p.current && switchAuthModeFor(p) && (
                               <span
-                                title="PIN protected"
+                                title={p.switch_requires && p.switch_requires !== 'pin' ? "Needs the account owner's approval" : 'PIN protected'}
                                 className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-surface border border-tone/15 grid place-items-center text-ink-secondary"
                               >
                                 <Lock className="w-3 h-3" aria-hidden="true" />
                               </span>
                             )}
-                            {!isSwitching && !manageMode && p.current && !p.has_pin && (
+                            {!isSwitching && !manageMode && p.current && (
                               <span
                                 title="Current profile"
                                 className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-accent text-on-accent grid place-items-center"

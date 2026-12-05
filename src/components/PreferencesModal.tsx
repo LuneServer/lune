@@ -297,6 +297,9 @@ export function PreferencesModal({
   const [pinMode, setPinMode] = useState<'idle' | 'set' | 'clear'>('idle');
   const [pinNew, setPinNew] = useState('');
   const [pinCurrent, setPinCurrent] = useState('');
+  // Owners who forgot their PIN can prove it's them with their password instead.
+  const [pinUsePassword, setPinUsePassword] = useState(false);
+  const [pinPassword, setPinPassword] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState('');
   const [pinNotice, setPinNotice] = useState('');
@@ -416,19 +419,70 @@ export function PreferencesModal({
     }
   }
 
+  // The server needs the current PIN (or, for owners, the account password) to change or clear an existing PIN.
+  function pinProof(): { current_pin?: string; current_password?: string } {
+    if (!hasPin) return {};
+    if (pinUsePassword && pinPassword) return { current_password: pinPassword };
+    return pinCurrent.trim() ? { current_pin: pinCurrent.trim() } : {};
+  }
+
+  const pinProofReady = !hasPin || (pinUsePassword ? pinPassword.length > 0 : pinCurrent.trim().length >= 4);
+
+  function resetPinProof() {
+    setPinCurrent('');
+    setPinPassword('');
+    setPinUsePassword(false);
+  }
+
+  const pinProofInput = (extraClass: string) =>
+    pinUsePassword ? (
+      <input
+        type="password"
+        value={pinPassword}
+        onChange={(e) => setPinPassword(e.target.value)}
+        onKeyDown={noSubmitOnEnter}
+        placeholder="Account password"
+        autoComplete="current-password"
+        className={`${inputClass} ${extraClass}`}
+      />
+    ) : (
+      <input
+        type="password"
+        inputMode="numeric"
+        value={pinCurrent}
+        onChange={(e) => setPinCurrent(e.target.value.replace(/\D/g, '').slice(0, 8))}
+        onKeyDown={noSubmitOnEnter}
+        placeholder="Current PIN"
+        autoComplete="off"
+        className={`${inputClass} ${extraClass} tabular-nums`}
+      />
+    );
+
+  const pinProofToggle = !isManaged && hasPin && (
+    <button
+      type="button"
+      onClick={() => {
+        setPinUsePassword((v) => !v);
+        setPinCurrent('');
+        setPinPassword('');
+        setPinError('');
+      }}
+      className="text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer"
+    >
+      {pinUsePassword ? 'Use current PIN instead' : 'Forgot your PIN? Use your password'}
+    </button>
+  );
+
   async function handleSavePIN() {
     setPinError('');
     setPinNotice('');
     setPinBusy(true);
     try {
-      const res = await api.setOwnPIN({
-        pin: pinNew.trim(),
-        ...(hasPin && pinCurrent.trim() ? { current_pin: pinCurrent.trim() } : {}),
-      });
+      const res = await api.setOwnPIN({ pin: pinNew.trim(), ...pinProof() });
       setHasPin(res.has_pin);
       setPinMode('idle');
       setPinNew('');
-      setPinCurrent('');
+      resetPinProof();
       setPinNotice('Profile PIN saved.');
     } catch (err) {
       setPinError(err instanceof ApiError ? err.message : 'Failed to save PIN');
@@ -442,14 +496,11 @@ export function PreferencesModal({
     setPinNotice('');
     setPinBusy(true);
     try {
-      const res = await api.setOwnPIN({
-        pin: '',
-        ...(pinCurrent.trim() ? { current_pin: pinCurrent.trim() } : {}),
-      });
+      const res = await api.setOwnPIN({ pin: '', ...pinProof() });
       setHasPin(res.has_pin);
       setPinMode('idle');
       setPinNew('');
-      setPinCurrent('');
+      resetPinProof();
       setPinNotice('Profile PIN cleared.');
     } catch (err) {
       setPinError(err instanceof ApiError ? err.message : 'Failed to clear PIN');
@@ -911,7 +962,7 @@ export function PreferencesModal({
                             onClick={() => {
                               setPinMode('set');
                               setPinNew('');
-                              setPinCurrent('');
+                              resetPinProof();
                               setPinError('');
                               setPinNotice('');
                             }}
@@ -925,7 +976,7 @@ export function PreferencesModal({
                               onClick={() => {
                                 setPinMode('clear');
                                 setPinNew('');
-                                setPinCurrent('');
+                                resetPinProof();
                                 setPinError('');
                                 setPinNotice('');
                               }}
@@ -941,18 +992,7 @@ export function PreferencesModal({
                     {pinMode === 'set' && (
                       <div className="rounded-xl bg-canvas/80 border border-tone/10 p-4 space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {hasPin && (
-                            <input
-                              type="password"
-                              inputMode="numeric"
-                              value={pinCurrent}
-                              onChange={(e) => setPinCurrent(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                              onKeyDown={noSubmitOnEnter}
-                              placeholder="Current PIN"
-                              autoComplete="off"
-                              className={`${inputClass} tabular-nums`}
-                            />
-                          )}
+                          {hasPin && pinProofInput('')}
                           <input
                             type="password"
                             inputMode="numeric"
@@ -964,12 +1004,14 @@ export function PreferencesModal({
                             className={`${inputClass} tabular-nums`}
                           />
                         </div>
+                        {pinProofToggle}
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => {
                               setPinMode('idle');
                               setPinError('');
+                              resetPinProof();
                             }}
                             className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
                           >
@@ -977,7 +1019,7 @@ export function PreferencesModal({
                           </button>
                           <button
                             type="button"
-                            disabled={pinBusy || pinNew.trim().length < 4 || (hasPin && pinCurrent.trim().length < 4)}
+                            disabled={pinBusy || pinNew.trim().length < 4 || !pinProofReady}
                             onClick={handleSavePIN}
                             className="px-3.5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm cursor-pointer"
                           >
@@ -992,22 +1034,15 @@ export function PreferencesModal({
                         <div className="text-xs text-ink-secondary">
                           Confirm your current PIN to remove PIN protection from this profile.
                         </div>
-                        <input
-                          type="password"
-                          inputMode="numeric"
-                          value={pinCurrent}
-                          onChange={(e) => setPinCurrent(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                          onKeyDown={noSubmitOnEnter}
-                          placeholder="Current PIN"
-                          autoComplete="off"
-                          className={`${inputClass} w-full sm:w-64 tabular-nums`}
-                        />
+                        {pinProofInput('w-full sm:w-64')}
+                        {pinProofToggle}
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => {
                               setPinMode('idle');
                               setPinError('');
+                              resetPinProof();
                             }}
                             className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
                           >
@@ -1015,7 +1050,7 @@ export function PreferencesModal({
                           </button>
                           <button
                             type="button"
-                            disabled={pinBusy || pinCurrent.trim().length < 4}
+                            disabled={pinBusy || !pinProofReady}
                             onClick={handleClearPIN}
                             className="px-3.5 py-2 rounded-lg bg-danger text-white font-semibold text-sm disabled:opacity-50 cursor-pointer"
                           >
