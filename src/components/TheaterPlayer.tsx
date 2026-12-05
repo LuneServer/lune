@@ -492,6 +492,7 @@ export function TheaterPlayer({
     let directStartupTimer: number | null = null;
     let silentAudioChecked = false;
     let pendingResumeSeek = false;
+    let lastTimeUpdate = 0;
 
     const isStaleSession = () =>
       disposed || renegotiatingRef.current || activeSessionIdRef.current !== plan.session_id;
@@ -685,6 +686,19 @@ export function TheaterPlayer({
     };
 
     const onTime = () => {
+      // Safety net: the playhead moving forward means playback is not starved, whatever
+      // event last turned the spinner on (`playing` does not re-fire if it never stopped).
+      const localTime = video.currentTime;
+      if (
+        !video.paused &&
+        !video.seeking &&
+        video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA &&
+        localTime > lastTimeUpdate &&
+        localTime - lastTimeUpdate < 2
+      ) {
+        setBuffering(false);
+      }
+      lastTimeUpdate = localTime;
       if (draggingRef.current) return;
       const abs = getAbsoluteTime();
       setCurrentTime(abs);
@@ -754,6 +768,9 @@ export function TheaterPlayer({
       }
       setBuffering(false);
     };
+    // Only `waiting` means playback is starved. `stalled` just means the network fetch went
+    // idle for ~3s, which Chromium reports on MSE whenever hls.js stops loading because its
+    // buffer is full, and on Direct Play when the browser pauses a range download.
     const onWaiting = () => setBuffering(true);
     const onPause = () => {
       if (isStaleSession()) return;
@@ -812,7 +829,6 @@ export function TheaterPlayer({
     video.addEventListener('playing', onPlaying);
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('waiting', onWaiting);
-    video.addEventListener('stalled', onWaiting);
     video.addEventListener('pause', onPause);
     video.addEventListener('error', onVideoError);
     video.addEventListener('ended', onEnded);
@@ -857,7 +873,6 @@ export function TheaterPlayer({
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('waiting', onWaiting);
-      video.removeEventListener('stalled', onWaiting);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('error', onVideoError);
       video.removeEventListener('ended', onEnded);
