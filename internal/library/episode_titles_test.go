@@ -42,6 +42,11 @@ func TestParseMediaPath_EpisodeTitleCleanup(t *testing.T) {
 		{"anime", "Zombie/[Group] I'm Looking for a Zombie - 01 - 001 [1080p].mkv", "I'm Looking for a Zombie", "Episode 01"},
 		{"anime", "Zombie/I'm Looking for a Zombie - 02 - Please Adopt Me +SubsPlus-.mkv", "I'm Looking for a Zombie", "Please Adopt Me"},
 		{"shows", "Show/Season 01/Show - S01E03 - 003 - Delicious Gyokuro Tea.mkv", "Show", "Delicious Gyokuro Tea"},
+		// Unpadded 3-digit absolute numbers after SxxEyy (Sonarr) are dropped too.
+		{"anime", "Black Clover/Season 02/Black Clover - S02E10 - 180 - Slash of the Unchosen.mkv", "Black Clover", "Slash of the Unchosen"},
+		{"shows", "Show/Season 05/Show - S05E01 - 113v2 - Homecoming [1080p].mkv", "Show", "Homecoming"},
+		// A title that merely starts with a number is kept.
+		{"shows", "Show/Season 01/Show - S01E04 - 100 Days Later.mkv", "Show", "100 Days Later"},
 	}
 	for _, tc := range cases {
 		got := ParseMediaPath(root, filepath.Join(root, filepath.FromSlash(tc.rel)), tc.kind)
