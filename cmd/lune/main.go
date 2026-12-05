@@ -138,6 +138,11 @@ func main() {
 		HWAccel:             string(transcoderStatus.HWAccel),
 		VAAPIDevice:         transcoderStatus.VAAPIDevice,
 		SyncExternalRatings: func(syncCtx context.Context) (maintenance.RatingsResult, error) {
+			// Pick up IDs TMDB has added since a recent episode was scanned, so this sync rates them.
+			// A failed lookup must not report the ratings sync itself as failed.
+			if _, err := libSvc.RetryEpisodeIDs(syncCtx); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Warn("episode id retry failed", "error", err)
+			}
 			rep, err := ratingsSvc.SyncWhenFree(syncCtx)
 			res := maintenance.RatingsResult{IMDbMatched: rep.IMDbMatched, MDBListFetched: rep.MDBListFetched}
 			return res, errors.Join(err, rep.Err())

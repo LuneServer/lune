@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // SetShowRating records a show's own TMDB score. Zero or negative scores are ignored.
@@ -39,12 +40,25 @@ type EpisodeIDCandidate struct {
 
 // ListEpisodeIDCandidates returns every episode bound to a TMDB show with known numbering.
 func (s *Store) ListEpisodeIDCandidates(ctx context.Context) ([]EpisodeIDCandidate, error) {
+	return s.queryEpisodeIDCandidates(ctx, "")
+}
+
+// ListRecentEpisodesMissingIMDbID returns the identified episodes without their own IMDb ID
+// that aired on or after since. An episode with no air date counts from when it was added.
+func (s *Store) ListRecentEpisodesMissingIMDbID(ctx context.Context, since time.Time) ([]EpisodeIDCandidate, error) {
+	day := since.UTC().Format("2006-01-02")
+	return s.queryEpisodeIDCandidates(ctx, `
+		AND episode_imdb_id = ''
+		AND CASE WHEN length(release_date) >= 10 THEN release_date ELSE created_at END >= ?`, day)
+}
+
+func (s *Store) queryEpisodeIDCandidates(ctx context.Context, filter string, args ...any) ([]EpisodeIDCandidate, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT id, tmdb_id, season_number, episode_number, episode_imdb_id
 		FROM media_items
-		WHERE kind = 'episode' AND tmdb_id != '' AND season_number IS NOT NULL AND episode_number > 0
+		WHERE kind = 'episode' AND tmdb_id != '' AND season_number IS NOT NULL AND episode_number > 0`+filter+`
 		ORDER BY tmdb_id, season_number, episode_number
-	`)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
