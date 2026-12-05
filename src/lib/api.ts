@@ -143,6 +143,8 @@ export interface MaintenanceConfig {
   trickplay_interval_seconds?: number;
   /** Preview thumbnail width in px (even, 160–480, default 320). */
   trickplay_width?: number;
+  /** Refresh external ratings in full passes. Server default: true; older servers omit it. */
+  sync_external_ratings?: boolean;
 }
 
 export type MaintenanceTask =
@@ -151,7 +153,8 @@ export type MaintenanceTask =
   | 'audit'
   | 'chapter_thumbnails'
   | 'trickplay'
-  | 'optimize_db';
+  | 'optimize_db'
+  | 'ratings';
 
 export interface MaintenanceProgress {
   stage: string;
@@ -192,6 +195,9 @@ export interface MaintenanceRunReport {
   trickplay_failed?: number;
   /** Total on-disk size of all current scrubbing preview sets. */
   trickplay_bytes?: number;
+  ratings_synced?: boolean;
+  ratings_imdb_matched?: number;
+  ratings_mdblist_fetched?: number;
   errors?: string[];
   /** Overall result; `skipped` means nothing requested could run (older servers omit it). */
   outcome?: 'completed' | 'partial' | 'skipped' | 'canceled' | string;
@@ -1899,10 +1905,6 @@ export const api = {
     request<MDBListTestResult>('/api/v1/admin/ratings/test-mdblist', {
       method: 'POST',
       body: JSON.stringify({ api_key: api_key ?? '' }),
-    }),
-  adminSyncRatings: (force = false) =>
-    request<RatingsStatus>(`/api/v1/admin/ratings/sync${force ? '?force=true' : ''}`, {
-      method: 'POST',
     }),
 
   // Watch State Importer & Exporter
