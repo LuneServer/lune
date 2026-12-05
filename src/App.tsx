@@ -1419,7 +1419,10 @@ export function App() {
         )}
         {/* Standard Padded Container Views */}
         <main
-          className={`flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-12 ${
+          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-12 ${
+            // The console is a working surface: let it use the whole window.
+            view.kind === 'console' ? '' : 'max-w-[1600px] '
+          }${
             showHomeHero ? 'pt-2 pb-5 sm:pb-8' : 'py-5 sm:py-8'
           }`}
         >
