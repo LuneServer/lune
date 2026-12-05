@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -160,9 +161,53 @@ type UserInvite struct {
 	CreatedAt    time.Time
 }
 
+// DefaultAvatarIcon is the default illustrated Lune celestial avatar for all profiles.
+const DefaultAvatarIcon = "lunar_horizon"
+
+// ValidAvatarIcons lists the 10 illustrated Lune celestial avatar keys accepted by the API.
+var ValidAvatarIcons = []string{
+	"lunar_horizon",
+	"crescent",
+	"eclipse",
+	"saturn",
+	"aurora",
+	"comet",
+	"astronaut",
+	"constellation",
+	"cosmic_cat",
+	"starlight_fox",
+}
+
+// NormalizeAvatarIcon normalizes an avatar icon identifier and validates it against ValidAvatarIcons.
+// Empty string normalizes to DefaultAvatarIcon ("lunar_horizon"); unknown keys return an error.
+func NormalizeAvatarIcon(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return DefaultAvatarIcon, nil
+	}
+	for _, v := range ValidAvatarIcons {
+		if s == v {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("invalid avatar_icon %q", raw)
+}
+
+// EffectiveAvatarIcon returns raw if it is in ValidAvatarIcons, otherwise DefaultAvatarIcon.
+func EffectiveAvatarIcon(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	for _, v := range ValidAvatarIcons {
+		if s == v {
+			return s
+		}
+	}
+	return DefaultAvatarIcon
+}
+
 // AdminUserUpdate specifies optional fields for an atomic admin update.
 type AdminUserUpdate struct {
 	DisplayName         *string
+	AvatarIcon          *string
 	Role                *string
 	Disabled            *bool
 	PasswordHash        *string
@@ -171,6 +216,10 @@ type AdminUserUpdate struct {
 	CanRequest          *bool
 	AutoApproveRequests *bool
 	TOTPRequired        *bool
+	MaxContentRating    *string
+	IsKids              *bool
+	PINHash             *string
+	HouseholdVisible    *bool
 }
 
 // GetSetting retrieves a value from server_settings, returning ErrNotFound if absent.
@@ -221,14 +270,34 @@ func (s *Store) CreateUserWithLibraries(ctx context.Context, u User, libraryIDs 
 	if u.TOTPRequired {
 		totpReq = 1
 	}
+	isKids := 0
+	if u.IsKids {
+		isKids = 1
+	}
+	householdVisible := 0
+	if u.HouseholdVisible {
+		householdVisible = 1
+	}
+	canRequest := 1
+	if u.IsKids || u.IsManaged() {
+		canRequest = 0
+	}
 	prefsJSON := u.PreferencesJSON
 	if prefsJSON == "" {
 		prefsJSON = "{}"
 	}
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO users (id, username, display_name, password_hash, role, disabled, all_libraries, totp_required, preferences_json)
-		VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
-	`, u.ID, u.Username, u.DisplayName, u.PasswordHash, u.Role, allLibs, totpReq, prefsJSON)
+		INSERT INTO users (
+			id, username, display_name, password_hash, role, disabled,
+			all_libraries, can_request, auto_approve_requests, totp_required,
+			avatar_icon, max_content_rating, is_kids, pin_hash, household_visible, owner_id,
+			preferences_json
+		)
+		VALUES (?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, u.ID, u.Username, u.DisplayName, u.PasswordHash, u.Role,
+		allLibs, canRequest, totpReq,
+		u.AvatarIcon, u.MaxContentRating, isKids, u.PINHash, householdVisible, u.OwnerID,
+		prefsJSON)
 	if err != nil {
 		if containsUnique(err.Error()) {
 			return ErrAlreadyExists
@@ -250,13 +319,13 @@ func (s *Store) CreateUserWithLibraries(ctx context.Context, u User, libraryIDs 
 	return tx.Commit()
 }
 
-// UpdateUserProfile updates a user's display name and preferences JSON.
-func (s *Store) UpdateUserProfile(ctx context.Context, userID, displayName, preferencesJSON string) error {
+// UpdateUserProfile updates a user's display name, preset avatar icon, and preferences JSON.
+func (s *Store) UpdateUserProfile(ctx context.Context, userID, displayName, avatarIcon, preferencesJSON string) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE users
-		SET display_name = ?, preferences_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		SET display_name = ?, avatar_icon = ?, preferences_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		WHERE id = ?
-	`, displayName, preferencesJSON, userID)
+	`, displayName, avatarIcon, preferencesJSON, userID)
 	if err != nil {
 		return err
 	}
@@ -337,6 +406,10 @@ func (s *Store) AdminUpdateUser(ctx context.Context, userID string, upd AdminUse
 		sets = append(sets, "display_name = ?")
 		args = append(args, *upd.DisplayName)
 	}
+	if upd.AvatarIcon != nil {
+		sets = append(sets, "avatar_icon = ?")
+		args = append(args, *upd.AvatarIcon)
+	}
 	if upd.Role != nil {
 		sets = append(sets, "role = ?")
 		args = append(args, *upd.Role)
@@ -385,6 +458,30 @@ func (s *Store) AdminUpdateUser(ctx context.Context, userID string, upd AdminUse
 		sets = append(sets, "totp_required = ?")
 		args = append(args, v)
 	}
+	if upd.MaxContentRating != nil {
+		sets = append(sets, "max_content_rating = ?")
+		args = append(args, *upd.MaxContentRating)
+	}
+	if upd.IsKids != nil {
+		v := 0
+		if *upd.IsKids {
+			v = 1
+		}
+		sets = append(sets, "is_kids = ?")
+		args = append(args, v)
+	}
+	if upd.PINHash != nil {
+		sets = append(sets, "pin_hash = ?")
+		args = append(args, *upd.PINHash)
+	}
+	if upd.HouseholdVisible != nil {
+		v := 0
+		if *upd.HouseholdVisible {
+			v = 1
+		}
+		sets = append(sets, "household_visible = ?")
+		args = append(args, v)
+	}
 
 	if len(sets) > 0 {
 		sets = append(sets, "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
@@ -422,6 +519,15 @@ func (s *Store) AdminUpdateUser(ctx context.Context, userID string, upd AdminUse
 			UPDATE sessions
 			SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 			WHERE user_id = ? AND revoked_at IS NULL
+		`, userID); err != nil {
+			return err
+		}
+	}
+	if upd.Disabled != nil && *upd.Disabled {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sessions
+			SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+			WHERE user_id IN (SELECT id FROM users WHERE owner_id = ?) AND revoked_at IS NULL
 		`, userID); err != nil {
 			return err
 		}
@@ -575,7 +681,18 @@ func (s *Store) ExistingLibraryIDs(ctx context.Context, ids []string) (map[strin
 }
 
 // CanUserAccessLibrary checks whether user is permitted to access libraryID.
+// For managed profiles, access is also bounded by the household owner's permissions.
 func (s *Store) CanUserAccessLibrary(ctx context.Context, user User, libraryID string) (bool, error) {
+	if user.IsManaged() {
+		owner, err := s.GetUserByID(ctx, user.OwnerID)
+		if err != nil {
+			return false, err
+		}
+		ownerAllowed, err := s.CanUserAccessLibrary(ctx, owner, libraryID)
+		if err != nil || !ownerAllowed {
+			return false, err
+		}
+	}
 	if user.HasUnrestrictedLibraryAccess() {
 		return true, nil
 	}
@@ -593,7 +710,39 @@ func (s *Store) CanUserAccessLibrary(ctx context.Context, user User, libraryID s
 }
 
 // AccessibleLibraryIDs returns (ids, unrestricted, err) for scoping queries to a user's libraries.
+// For managed profiles, access is intersected with the household owner's permitted libraries.
 func (s *Store) AccessibleLibraryIDs(ctx context.Context, user User) ([]string, bool, error) {
+	if user.IsManaged() {
+		owner, err := s.GetUserByID(ctx, user.OwnerID)
+		if err != nil {
+			return nil, false, err
+		}
+		ownerIDs, ownerUnrestricted, err := s.AccessibleLibraryIDs(ctx, owner)
+		if err != nil {
+			return nil, false, err
+		}
+		if user.HasUnrestrictedLibraryAccess() {
+			return ownerIDs, ownerUnrestricted, nil
+		}
+		userIDs, err := s.GetUserLibraryIDs(ctx, user.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		if ownerUnrestricted {
+			return userIDs, false, nil
+		}
+		ownerSet := make(map[string]bool, len(ownerIDs))
+		for _, id := range ownerIDs {
+			ownerSet[id] = true
+		}
+		intersected := make([]string, 0, len(userIDs))
+		for _, id := range userIDs {
+			if ownerSet[id] {
+				intersected = append(intersected, id)
+			}
+		}
+		return intersected, false, nil
+	}
 	if user.HasUnrestrictedLibraryAccess() {
 		return nil, true, nil
 	}
@@ -882,8 +1031,9 @@ func (s *Store) GetUserMediaMarksForItem(ctx context.Context, userID, itemID str
 	return inWatchlist, isFavorite, rows.Err()
 }
 
-// ListUserMediaMarks returns a user's watchlist or favorite items scoped to accessible libraries.
-func (s *Store) ListUserMediaMarks(ctx context.Context, userID, kind string, allowedLibraryIDs []string, restrictLibraries bool, limit, offset int) ([]MediaItem, int, error) {
+// ListUserMediaMarks returns a user's watchlist or favorite items scoped to accessible libraries
+// and optional maximum content rating.
+func (s *Store) ListUserMediaMarks(ctx context.Context, userID, kind string, allowedLibraryIDs []string, restrictLibraries bool, limit, offset int, maxContentRating ...string) ([]MediaItem, int, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -903,6 +1053,12 @@ func (s *Store) ListUserMediaMarks(ctx context.Context, userID, kind string, all
 			args = append(args, id)
 		}
 		where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
+	}
+	if len(maxContentRating) > 0 && maxContentRating[0] != "" {
+		if clause, rArgs := contentRatingSQLClause("m.content_rating", maxContentRating[0]); clause != "" {
+			where = append(where, clause)
+			args = append(args, rArgs...)
+		}
 	}
 	whereSQL := "WHERE " + strings.Join(where, " AND ")
 

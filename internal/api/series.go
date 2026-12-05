@@ -260,6 +260,7 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 			LibraryID:         in.LibraryID,
 			AllowedLibraryIDs: allowedIDs,
 			RestrictLibraries: !unrestricted,
+			MaxContentRating:  user.EffectiveMaxContentRating(),
 			UserID:            user.ID,
 			Query:             in.Query,
 			Genre:             in.Genre,
@@ -304,7 +305,7 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 		if !unrestricted && in.LibraryID != "" && !containsString(allowedIDs, in.LibraryID) {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		eps, err := libSvc.ListSeriesEpisodes(ctx, in.LibraryID, in.Title, user.ID, allowedIDs, !unrestricted)
+		eps, err := libSvc.ListSeriesEpisodes(ctx, in.LibraryID, in.Title, user.ID, allowedIDs, !unrestricted, user.EffectiveMaxContentRating())
 		if err != nil {
 			return nil, mapLibraryError(err)
 		}
@@ -542,12 +543,18 @@ func registerSeriesRoutes(api huma.API, libSvc *library.Service, authSvc *auth.S
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
+		if !user.CanAccessContentRating(cur.ContentRating) {
+			return nil, huma.Error403Forbidden("content is restricted by parental controls")
+		}
 		next, err := libSvc.GetNextEpisode(ctx, in.ID)
 		if err != nil {
 			if errors.Is(err, library.ErrNotFound) {
 				return &NextEpisodeResponse{}, nil
 			}
 			return nil, huma.Error500InternalServerError("failed to resolve next episode", err)
+		}
+		if !user.CanAccessContentRating(next.ContentRating) {
+			return &NextEpisodeResponse{}, nil
 		}
 		dto := toMediaSummaryDTO(next)
 		out := &NextEpisodeResponse{}

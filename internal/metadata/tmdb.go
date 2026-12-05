@@ -197,18 +197,24 @@ func (c *TMDBClient) EnrichMovieByTMDBID(ctx context.Context, itemID, tmdbID str
 
 func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID int, forceArtwork bool) (EnrichedInfo, error) {
 	var detail struct {
-		ID            int     `json:"id"`
-		IMDBID        string  `json:"imdb_id"`
-		Title         string  `json:"title"`
-		OriginalTitle string  `json:"original_title"`
-		Tagline       string  `json:"tagline"`
-		Overview      string  `json:"overview"`
-		ReleaseDate   string  `json:"release_date"`
-		Runtime       int     `json:"runtime"`
-		VoteAverage   float64 `json:"vote_average"`
-		PosterPath    string  `json:"poster_path"`
-		BackdropPath  string  `json:"backdrop_path"`
-		Genres        []struct {
+		ID                  int     `json:"id"`
+		IMDBID              string  `json:"imdb_id"`
+		Title               string  `json:"title"`
+		OriginalTitle       string  `json:"original_title"`
+		Tagline             string  `json:"tagline"`
+		Overview            string  `json:"overview"`
+		ReleaseDate         string  `json:"release_date"`
+		Runtime             int     `json:"runtime"`
+		VoteAverage         float64 `json:"vote_average"`
+		PosterPath          string  `json:"poster_path"`
+		BackdropPath        string  `json:"backdrop_path"`
+		BelongsToCollection *struct {
+			ID           int    `json:"id"`
+			Name         string `json:"name"`
+			PosterPath   string `json:"poster_path"`
+			BackdropPath string `json:"backdrop_path"`
+		} `json:"belongs_to_collection"`
+		Genres []struct {
 			Name string `json:"name"`
 		} `json:"genres"`
 		ProductionCompanies []struct {
@@ -332,6 +338,23 @@ func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID
 		if _, _, p, ok := c.tmdbArtworkPath("w1280", detail.BackdropPath); ok {
 			info.BackdropPath = p
 		}
+	}
+	if btc := detail.BelongsToCollection; btc != nil && btc.ID > 0 && strings.TrimSpace(btc.Name) != "" {
+		col := &TMDBCollection{
+			ID:   btc.ID,
+			Name: strings.TrimSpace(btc.Name),
+		}
+		if btc.PosterPath != "" {
+			if p, err := c.downloadTMDBArtwork(ctx, "w780", btc.PosterPath, forceArtwork); err == nil {
+				col.PosterPath = p
+			}
+		}
+		if btc.BackdropPath != "" {
+			if _, _, p, ok := c.tmdbArtworkPath("w1280", btc.BackdropPath); ok {
+				col.BackdropPath = p
+			}
+		}
+		info.Collection = col
 	}
 	return info, nil
 }

@@ -68,6 +68,16 @@ func MediaIdentityKeys(item MediaItem) []string {
 	return keys
 }
 
+// ComputeVersionGroupKey returns the primary logical grouping key for multi-version
+// deduplication of a movie or episode within a library, or "" if the item cannot be grouped.
+func ComputeVersionGroupKey(item MediaItem) string {
+	keys := MediaIdentityKeys(item)
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
+}
+
 // GetMediaItemsByIDs fetches full media item rows for the given IDs.
 func (s *Store) GetMediaItemsByIDs(ctx context.Context, ids []string) ([]MediaItem, error) {
 	if len(ids) == 0 {
@@ -122,6 +132,8 @@ const replaceMediaItemByIDSQL = `
 		episode_number          = ?,
 		absolute_episode_number = ?,
 		release_group           = ?,
+		edition                 = ?,
+		version_group_key       = ?,
 		file_path               = ?,
 		file_size               = ?,
 		file_mtime              = ?,
@@ -201,6 +213,7 @@ func (s *Store) ReplaceMediaItemByID(ctx context.Context, item MediaItem) error 
 	res, err := tx.ExecContext(ctx, replaceMediaItemByIDSQL,
 		item.LibraryID, item.Kind, item.Title, item.OriginalTitle, item.SortTitle, year,
 		item.SeriesTitle, season, episode, absEpisode, item.ReleaseGroup,
+		item.Edition, item.VersionGroupKey,
 		item.FilePath, item.FileSize, item.FileMtime, item.Container,
 		item.DurationMS, item.Bitrate, item.VideoCodec, item.VideoWidth, item.VideoHeight, item.VideoHDR,
 		item.AudioCodec, item.AudioChannels, item.AudioLanguages,

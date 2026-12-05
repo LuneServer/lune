@@ -45,6 +45,8 @@ var (
 	reOrdinalSeason       = regexp.MustCompile(`(?i)\s+(?:(\d{1,2})(?:st|nd|rd|th)\s+season|season\s+(\d{1,2})|s(\d{1,2}))\s*$`)
 	reLeadingEpToken      = regexp.MustCompile(`(?i)^(?:#|(?:e|ep\.?|episode)\s*)?(\d{1,4})(?:v\d+)?(?:\s*[-–—.:)]\s*|\s+|$)`)
 	reTechBracketTag      = regexp.MustCompile(`(?i)^(?:2160p|1080p|720p|480p|bd|bdrip|web-?dl|webrip|hevc|x265|x264|av1|10bit|8bit|hi10p|flac|aac|opus|dual[\s._-]?audio|multi[\s._-]?sub|[0-9a-f]{8})$`)
+	reCurlyEdition        = regexp.MustCompile(`(?i)\{\s*edition[-=:\s]+([^}]+?)\s*\}`)
+	reParenOrBracketToken = regexp.MustCompile(`[\[\(]([^\]\)]{2,60})[\]\)]`)
 )
 
 // ParsedFile holds metadata inferred from a media file's directory structure and filename.
@@ -58,6 +60,7 @@ type ParsedFile struct {
 	EpisodeNumber         *int
 	AbsoluteEpisodeNumber *int
 	ReleaseGroup          string
+	Edition               string
 	TMDBID                string
 	IMDBID                string
 	PosterPath            string
@@ -106,6 +109,9 @@ func ParseMediaPath(rootPath, fullPath, libraryKind string) ParsedFile {
 	}
 
 	out.TMDBID, out.IMDBID = extractPathExternalIDs(rootPath, fullPath, base, out.Kind != "movie")
+	if out.Kind == "movie" || out.Kind == "episode" {
+		out.Edition = extractEdition(rootPath, fullPath, base)
+	}
 	out.PosterPath, out.BackdropPath = findSidecarArtwork(rootPath, dir)
 	return out
 }
@@ -121,6 +127,7 @@ func parseMovie(dir, base string) ParsedFile {
 	}
 	if out.Title == "" {
 		cleaned := reQualityTail.ReplaceAllString(cleanedBase, "")
+		cleaned = stripBareMultiWordEditions(cleaned)
 		out.Title = cleanTitle(cleaned)
 	}
 	if out.Year == nil {
@@ -548,7 +555,7 @@ func inferSeriesFromDirs(rootPath, fullPath string, out *ParsedFile) {
 func extractReleaseGroup(base string) string {
 	if m := reLeadingGroup.FindStringSubmatch(base); len(m) >= 2 {
 		cand := strings.TrimSpace(m[1])
-		if cand != "" && !reTechBracketTag.MatchString(cand) {
+		if cand != "" && !reTechBracketTag.MatchString(cand) && matchKnownEdition(cand) == "" {
 			bracketed := "[" + cand + "]"
 			if !rePathTMDBID.MatchString(bracketed) && !rePathIMDBID.MatchString(bracketed) {
 				return cand
@@ -606,8 +613,138 @@ func stripAnimeMeta(raw string) string {
 	s = reCurlyTags.ReplaceAllString(s, " ")
 	s = reBrackets.ReplaceAllString(s, " ")
 	s = reParensMeta.ReplaceAllString(s, " ")
+	s = stripParenEditions(s)
 	s = reSpaces.ReplaceAllString(s, " ")
 	return strings.TrimSpace(s)
+}
+
+type editionRule struct {
+	re        *regexp.Regexp
+	canonical string
+	multiWord bool
+}
+
+// knownEditionRules are checked in order (more specific multi-word forms before single words).
+var knownEditionRules = []editionRule{
+	{regexp.MustCompile(`(?i)\bdirector'?s[\s._-]+cut\b`), "Director's Cut", true},
+	{regexp.MustCompile(`(?i)\bextended[\s._-]+edition\b`), "Extended Edition", true},
+	{regexp.MustCompile(`(?i)\bextended[\s._-]+cut\b`), "Extended Cut", true},
+	{regexp.MustCompile(`(?i)\bultimate[\s._-]+edition\b`), "Ultimate Edition", true},
+	{regexp.MustCompile(`(?i)\bultimate[\s._-]+cut\b`), "Ultimate Cut", true},
+	{regexp.MustCompile(`(?i)\bfinal[\s._-]+cut\b`), "Final Cut", true},
+	{regexp.MustCompile(`(?i)\btheatrical[\s._-]+edition\b`), "Theatrical Edition", true},
+	{regexp.MustCompile(`(?i)\btheatrical[\s._-]+cut\b`), "Theatrical Cut", true},
+	{regexp.MustCompile(`(?i)\bspecial[\s._-]+edition\b`), "Special Edition", true},
+	{regexp.MustCompile(`(?i)\bunrated[\s._-]+edition\b`), "Unrated Edition", true},
+	{regexp.MustCompile(`(?i)\bunrated[\s._-]+cut\b`), "Unrated Cut", true},
+	{regexp.MustCompile(`(?i)\bimax[\s._-]+enhanced\b`), "IMAX Enhanced", true},
+	{regexp.MustCompile(`(?i)\bimax[\s._-]+edition\b`), "IMAX Edition", true},
+	{regexp.MustCompile(`(?i)\bopen[\s._-]+matte\b`), "Open Matte", true},
+	{regexp.MustCompile(`(?i)\bcollector'?s[\s._-]+edition\b`), "Collector's Edition", true},
+	{regexp.MustCompile(`(?i)\banniversary[\s._-]+edition\b`), "Anniversary Edition", true},
+	{regexp.MustCompile(`(?i)\bcriterion[\s._-]+edition\b`), "Criterion Edition", true},
+	{regexp.MustCompile(`(?i)\bextended\b`), "Extended", false},
+	{regexp.MustCompile(`(?i)\bunrated\b`), "Unrated", false},
+	{regexp.MustCompile(`(?i)\buncut\b`), "Uncut", false},
+	{regexp.MustCompile(`(?i)\bimax\b`), "IMAX", false},
+	{regexp.MustCompile(`(?i)\bremastered\b`), "Remastered", false},
+	{regexp.MustCompile(`(?i)\btheatrical\b`), "Theatrical", false},
+	{regexp.MustCompile(`(?i)\bredux\b`), "Redux", false},
+}
+
+// matchKnownEdition returns the canonical display label if raw is a known edition token.
+func matchKnownEdition(raw string) string {
+	norm := strings.TrimSpace(reSpaces.ReplaceAllString(strings.NewReplacer(".", " ", "_", " ", "-", " ").Replace(raw), " "))
+	if norm == "" {
+		return ""
+	}
+	for _, rule := range knownEditionRules {
+		if loc := rule.re.FindStringIndex(norm); loc != nil && loc[0] == 0 && loc[1] == len(norm) {
+			return rule.canonical
+		}
+	}
+	return ""
+}
+
+func stripParenEditions(s string) string {
+	return reParenOrBracketToken.ReplaceAllStringFunc(s, func(tok string) string {
+		if !strings.HasPrefix(tok, "(") {
+			return tok
+		}
+		inner := tok[1 : len(tok)-1]
+		if matchKnownEdition(inner) != "" {
+			return " "
+		}
+		return tok
+	})
+}
+
+func stripBareMultiWordEditions(s string) string {
+	for _, rule := range knownEditionRules {
+		if !rule.multiWord {
+			continue
+		}
+		if loc := rule.re.FindStringIndex(s); loc != nil && strings.TrimSpace(s[:loc[0]]) != "" {
+			s = strings.TrimSpace(s[:loc[0]] + " " + s[loc[1]:])
+		}
+	}
+	return s
+}
+
+// extractEdition parses an edition label (e.g. "Director's Cut", "Extended", "IMAX") from:
+//  1. Explicit `{edition-...}` tag in the filename or immediate parent folder
+//  2. Bracketed or parenthesized known edition tags such as `[Director's Cut]` or `(IMAX)`
+//  3. Bare edition tokens after the release year (or multi-word edition phrases anywhere after a title)
+func extractEdition(rootPath, fullPath, base string) string {
+	// 1. Explicit {edition-...} tag in filename or immediate parent folder.
+	if m := reCurlyEdition.FindStringSubmatch(base); len(m) > 1 {
+		if ed := strings.TrimSpace(reSpaces.ReplaceAllString(m[1], " ")); ed != "" {
+			return ed
+		}
+	}
+	dir := filepath.Dir(fullPath)
+	if rel, err := filepath.Rel(rootPath, dir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		if m := reCurlyEdition.FindStringSubmatch(filepath.Base(dir)); len(m) > 1 {
+			if ed := strings.TrimSpace(reSpaces.ReplaceAllString(m[1], " ")); ed != "" {
+				return ed
+			}
+		}
+	}
+
+	// 2. Bracketed or parenthesized known edition token in filename (e.g. [Director's Cut], (IMAX)).
+	for _, m := range reParenOrBracketToken.FindAllStringSubmatch(base, -1) {
+		if len(m) > 1 {
+			if ed := matchKnownEdition(m[1]); ed != "" {
+				return ed
+			}
+		}
+	}
+
+	// 3. Bare edition token in filename: search after release year when present so title words
+	// like "Final Destination" are never mistaken for an edition.
+	cleaned := stripExternalIDTags(base)
+	cleaned = reCurlyTags.ReplaceAllString(cleaned, " ")
+	cleaned = reBrackets.ReplaceAllString(cleaned, " ")
+	if _, end, _, ok := findReleaseYear(cleaned); ok && end < len(cleaned) {
+		tail := cleaned[end:]
+		for _, rule := range knownEditionRules {
+			if rule.re.MatchString(tail) {
+				return rule.canonical
+			}
+		}
+		return ""
+	}
+
+	// Without a release year, only match unambiguous multi-word edition phrases that follow a title.
+	for _, rule := range knownEditionRules {
+		if !rule.multiWord {
+			continue
+		}
+		if loc := rule.re.FindStringIndex(cleaned); loc != nil && strings.TrimSpace(cleaned[:loc[0]]) != "" {
+			return rule.canonical
+		}
+	}
+	return ""
 }
 
 // findReleaseYear locates the release year token in a filename or folder name.

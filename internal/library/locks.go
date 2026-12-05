@@ -34,6 +34,7 @@ const (
 	FieldDirectors     = "directors"
 	FieldWriters       = "writers"
 	FieldCast          = "cast"
+	FieldEdition       = "edition"
 	// FieldPoster / FieldBackdrop lock chosen or uploaded artwork. Only the images endpoints set
 	// or clear them; a metadata edit keeps them as they are.
 	FieldPoster   = "poster"
@@ -44,7 +45,7 @@ const (
 var LockableFields = []string{
 	FieldTitle, FieldSortTitle, FieldOriginalTitle, FieldYear, FieldOverview, FieldTagline,
 	FieldRating, FieldContentRating, FieldReleaseDate, FieldGenres, FieldStudios,
-	FieldDirectors, FieldWriters, FieldCast, FieldPoster, FieldBackdrop,
+	FieldDirectors, FieldWriters, FieldCast, FieldEdition, FieldPoster, FieldBackdrop,
 }
 
 // imageLockFields are the locks the images endpoints own.
@@ -227,6 +228,8 @@ func applyLockedFields(dst *store.MediaItem, src store.MediaItem) {
 			dst.WritersJSON = src.WritersJSON
 		case FieldCast:
 			dst.CastJSON = src.CastJSON
+		case FieldEdition:
+			dst.Edition = src.Edition
 		case FieldPoster:
 			dst.PosterPath = src.PosterPath
 		case FieldBackdrop:
@@ -257,6 +260,7 @@ type MetadataEdit struct {
 	Directors     *[]string
 	Writers       *[]string
 	Cast          *[]CastEdit
+	Edition       *string
 	LockedFields  *[]string
 }
 
@@ -306,6 +310,7 @@ func (s *Service) UpdateItemMetadata(ctx context.Context, itemID string, edit Me
 		func() error { return setText(FieldOverview, edit.Overview, &item.Overview, 10000, false) },
 		func() error { return setText(FieldTagline, edit.Tagline, &item.Tagline, 500, false) },
 		func() error { return setText(FieldContentRating, edit.ContentRating, &item.ContentRating, 32, false) },
+		func() error { return setText(FieldEdition, edit.Edition, &item.Edition, 100, false) },
 		func() error { return setList(FieldGenres, edit.Genres, &item.GenresJSON) },
 		func() error { return setList(FieldStudios, edit.Studios, &item.StudiosJSON) },
 		func() error { return setList(FieldDirectors, edit.Directors, &item.DirectorsJSON) },
@@ -369,6 +374,8 @@ func (s *Service) UpdateItemMetadata(ctx context.Context, itemID string, edit Me
 	if item.LockedFields, err = NormalizeLockedFields(keepImageLocks(locks, item.LockedFields)); err != nil {
 		return store.MediaItem{}, err
 	}
+
+	item.VersionGroupKey = store.ComputeVersionGroupKey(item)
 
 	if err := s.store.UpdateMediaItemMetadata(ctx, item); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

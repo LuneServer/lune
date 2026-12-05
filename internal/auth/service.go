@@ -32,6 +32,8 @@ var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrTOTPRequired       = errors.New("two-factor authentication code required")
 	ErrInvalidTOTPCode    = errors.New("invalid two-factor authentication code")
+	ErrPINRequired        = errors.New("profile PIN required")
+	ErrInvalidPIN         = errors.New("invalid profile PIN")
 	ErrAccountDisabled    = errors.New("account is disabled")
 	ErrSetupCompleted     = errors.New("initial setup already completed")
 	ErrUnauthorized       = errors.New("unauthorized")
@@ -218,6 +220,13 @@ func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totpCod
 		return AuthResult{}, err
 	}
 
+	if user.IsManaged() || user.PasswordHash == "" {
+		// Equalize Argon2id timing against passwordless managed profiles.
+		_ = VerifyPassword(password, dummyHash)
+		s.recordLoginFailure(ctx, clientIP, username, "managed profile login rejected")
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
 	if !VerifyPassword(password, user.PasswordHash) {
 		s.recordLoginFailure(ctx, clientIP, username, "bad password")
 		return AuthResult{}, ErrInvalidCredentials
@@ -290,6 +299,9 @@ func (s *Service) verifyUserTOTPOrRecovery(ctx context.Context, user store.User,
 
 // BeginTOTPSetup generates a pending TOTP secret for the authenticated user.
 func (s *Service) BeginTOTPSetup(ctx context.Context, user store.User) (TOTPSetupResult, error) {
+	if user.IsKids || user.IsManaged() {
+		return TOTPSetupResult{}, fmt.Errorf("%w: this profile cannot manage two-factor authentication", ErrForbidden)
+	}
 	if user.TOTPEnabled {
 		return TOTPSetupResult{}, fmt.Errorf("%w: two-factor authentication is already enabled", ErrConflict)
 	}
@@ -311,6 +323,9 @@ func (s *Service) BeginTOTPSetup(ctx context.Context, user store.User) (TOTPSetu
 // EnableTOTP verifies password + 6-digit code against the pending secret, enables TOTP,
 // and returns 8 one-time recovery codes.
 func (s *Service) EnableTOTP(ctx context.Context, user store.User, password, code, clientIP string) ([]string, error) {
+	if user.IsKids || user.IsManaged() {
+		return nil, fmt.Errorf("%w: this profile cannot manage two-factor authentication", ErrForbidden)
+	}
 	fresh, err := s.store.GetUserByID(ctx, user.ID)
 	if err != nil {
 		return nil, err
@@ -349,6 +364,9 @@ func (s *Service) EnableTOTP(ctx context.Context, user store.User, password, cod
 
 // DisableTOTP disables TOTP for the authenticated user after verifying password and current code.
 func (s *Service) DisableTOTP(ctx context.Context, user store.User, password, code, clientIP string) error {
+	if user.IsKids || user.IsManaged() {
+		return fmt.Errorf("%w: this profile cannot manage two-factor authentication", ErrForbidden)
+	}
 	fresh, err := s.store.GetUserByID(ctx, user.ID)
 	if err != nil {
 		return err
@@ -424,11 +442,34 @@ func (s *Service) Authenticate(ctx context.Context, rawToken, clientIP string) (
 	if err != nil || user.Disabled {
 		return store.User{}, store.Session{}, ErrUnauthorized
 	}
+	user, err = s.enforceManagedProfileOwner(ctx, user)
+	if err != nil {
+		return store.User{}, store.Session{}, ErrUnauthorized
+	}
 
 	if now.Sub(sess.LastSeenAt) > time.Minute {
 		_ = s.store.TouchSession(ctx, sess.ID, clientIP)
 	}
 	return user, sess, nil
+}
+
+// enforceManagedProfileOwner verifies that a managed profile's owning account exists and is
+// active, and clamps the profile's effective content rating to the owner's cap.
+func (s *Service) enforceManagedProfileOwner(ctx context.Context, user store.User) (store.User, error) {
+	if !user.IsManaged() {
+		return user, nil
+	}
+	owner, err := s.store.GetUserByID(ctx, user.OwnerID)
+	if err != nil {
+		return store.User{}, err
+	}
+	if owner.Disabled {
+		return store.User{}, ErrAccountDisabled
+	}
+	if ownerMax := owner.EffectiveMaxContentRating(); ownerMax != "" {
+		user.MaxContentRating = store.StricterContentRating(user.EffectiveMaxContentRating(), ownerMax)
+	}
+	return user, nil
 }
 
 // Refresh rotates an app session's access and refresh tokens.
@@ -457,6 +498,11 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, clientIP string)
 
 	user, err := s.store.GetUserByID(ctx, sess.UserID)
 	if err != nil || user.Disabled {
+		s.limiter.RecordFailure("refresh:"+clientIP, "")
+		return AuthResult{}, ErrUnauthorized
+	}
+	user, err = s.enforceManagedProfileOwner(ctx, user)
+	if err != nil {
 		s.limiter.RecordFailure("refresh:"+clientIP, "")
 		return AuthResult{}, ErrUnauthorized
 	}
@@ -617,6 +663,10 @@ func (s *Service) PollDeviceFlow(ctx context.Context, rawDeviceCode, clientIP, u
 		if err != nil || user.Disabled {
 			return AuthResult{}, ErrUnauthorized
 		}
+		user, err = s.enforceManagedProfileOwner(ctx, user)
+		if err != nil {
+			return AuthResult{}, ErrUnauthorized
+		}
 		_ = s.store.TouchUserLastLogin(ctx, user.ID)
 		if refreshed, err := s.store.GetUserByID(ctx, user.ID); err == nil {
 			user = refreshed
@@ -730,6 +780,7 @@ func (s *Service) DeleteUser(ctx context.Context, actor store.User, targetID, cl
 			return fmt.Errorf("%w: cannot delete the last active administrator", ErrValidation)
 		}
 	}
+	managedProfiles, _ := s.store.ListManagedProfilesByOwner(ctx, targetID)
 	if err := s.store.DeleteUser(ctx, targetID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrNotFound
@@ -738,6 +789,11 @@ func (s *Service) DeleteUser(ctx context.Context, actor store.User, targetID, cl
 	}
 	if target.AvatarPath != "" {
 		_ = os.Remove(target.AvatarPath)
+	}
+	for _, mp := range managedProfiles {
+		if mp.AvatarPath != "" {
+			_ = os.Remove(mp.AvatarPath)
+		}
 	}
 	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 		EventType: "admin.user_deleted",
@@ -789,6 +845,207 @@ func (s *Service) issueSession(ctx context.Context, user store.User, clientKind,
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 	}, nil
+}
+
+// ListHouseholdProfiles returns active profiles scoped strictly to caller's household.
+func (s *Service) ListHouseholdProfiles(ctx context.Context, caller store.User) ([]store.User, error) {
+	profiles, err := s.store.ListHouseholdProfiles(ctx, caller.HouseholdOwnerID())
+	if err != nil {
+		return nil, err
+	}
+	var ownerMax string
+	for _, p := range profiles {
+		if !p.IsManaged() {
+			ownerMax = p.EffectiveMaxContentRating()
+			break
+		}
+	}
+	if ownerMax != "" {
+		for i := range profiles {
+			if profiles[i].IsManaged() {
+				profiles[i].MaxContentRating = store.StricterContentRating(profiles[i].EffectiveMaxContentRating(), ownerMax)
+			}
+		}
+	}
+	return profiles, nil
+}
+
+// SwitchProfile switches an authenticated session to another profile within the caller's household,
+// verifying its Argon2id PIN (with AuthRateLimiter protection) when configured.
+func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSession store.Session, targetID, pin, clientKind, clientName, clientIP, userAgent string) (AuthResult, error) {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return AuthResult{}, fmt.Errorf("%w: profile_id is required", ErrValidation)
+	}
+	if clientKind == "" {
+		clientKind = curSession.ClientKind
+	}
+	if clientKind == "" {
+		clientKind = "web"
+	}
+	if clientKind != "web" && clientKind != "app" {
+		return AuthResult{}, fmt.Errorf("%w: client_kind must be 'web' or 'app'", ErrValidation)
+	}
+	if clientName == "" {
+		clientName = curSession.ClientName
+	}
+	if clientName == "" {
+		if clientKind == "web" {
+			clientName = "Lune Web"
+		} else {
+			clientName = "Lune App"
+		}
+	}
+
+	limitIP := "pin:" + clientIP
+	limitTarget := "pin:" + targetID
+	if allowed, retryAfter := s.limiter.Check(limitIP, limitTarget); !allowed {
+		_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+			EventType: "auth.pin_rate_limited",
+			ActorID:   actor.ID,
+			ClientIP:  clientIP,
+			Detail:    fmt.Sprintf("blocked profile switch to %q (rate limited)", targetID),
+		})
+		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
+	}
+
+	target, err := s.store.GetUserByID(ctx, targetID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			_ = VerifyPassword(pin, dummyHash)
+			s.limiter.RecordFailure(limitIP, limitTarget)
+			return AuthResult{}, ErrNotFound
+		}
+		return AuthResult{}, err
+	}
+	if target.HouseholdOwnerID() != actor.HouseholdOwnerID() {
+		return AuthResult{}, fmt.Errorf("%w: profile does not belong to your household", ErrForbidden)
+	}
+	if target.Disabled {
+		return AuthResult{}, ErrAccountDisabled
+	}
+	target, err = s.enforceManagedProfileOwner(ctx, target)
+	if err != nil {
+		if errors.Is(err, ErrAccountDisabled) {
+			return AuthResult{}, ErrAccountDisabled
+		}
+		return AuthResult{}, err
+	}
+	if !target.HouseholdVisible && target.ID != actor.ID && target.ID != actor.HouseholdOwnerID() {
+		return AuthResult{}, fmt.Errorf("%w: profile is not available for household switching", ErrForbidden)
+	}
+
+	if target.PINHash != "" {
+		pin = strings.TrimSpace(pin)
+		if pin == "" {
+			return AuthResult{}, ErrPINRequired
+		}
+		if !VerifyPIN(pin, target.PINHash) {
+			s.recordPINFailure(ctx, clientIP, actor.ID, target)
+			return AuthResult{}, ErrInvalidPIN
+		}
+		s.limiter.RecordSuccess(limitIP, limitTarget)
+	}
+
+	_ = s.store.TouchUserLastLogin(ctx, target.ID)
+	if refreshed, err := s.store.GetUserByID(ctx, target.ID); err == nil {
+		if enforced, err := s.enforceManagedProfileOwner(ctx, refreshed); err == nil {
+			target = enforced
+		} else {
+			target = refreshed
+		}
+	}
+	res, err := s.issueSession(ctx, target, clientKind, clientName, clientIP, userAgent)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	if curSession.ID != "" {
+		_ = s.store.RevokeSession(ctx, curSession.ID)
+	}
+
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "auth.profile_switched",
+		ActorID:   actor.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("switched profile from %q to %q (%s)", actor.Username, target.Username, clientKind),
+	})
+	return res, nil
+}
+
+// SetOwnPIN sets, changes, or clears the authenticated user's profile-switch PIN.
+// Kids profiles cannot modify their PIN.
+func (s *Service) SetOwnPIN(ctx context.Context, actor store.User, newPIN, currentPassword, currentPIN, clientIP string) (bool, error) {
+	if actor.IsKids {
+		return false, fmt.Errorf("%w: kids profiles cannot modify their PIN", ErrForbidden)
+	}
+	fresh, err := s.store.GetUserByID(ctx, actor.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, ErrNotFound
+		}
+		return false, err
+	}
+	if currentPassword != "" && !VerifyPassword(currentPassword, fresh.PasswordHash) {
+		return false, ErrInvalidCredentials
+	}
+	if currentPIN != "" && !VerifyPIN(currentPIN, fresh.PINHash) {
+		return false, ErrInvalidPIN
+	}
+
+	newPIN = strings.TrimSpace(newPIN)
+	if newPIN == "" {
+		if err := s.store.UpdateUserPIN(ctx, fresh.ID, ""); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return false, ErrNotFound
+			}
+			return false, err
+		}
+		_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+			EventType: "auth.pin_cleared",
+			ActorID:   fresh.ID,
+			ClientIP:  clientIP,
+			Detail:    fmt.Sprintf("cleared profile PIN for %q", fresh.Username),
+		})
+		return false, nil
+	}
+
+	hash, err := HashPIN(newPIN)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	if err := s.store.UpdateUserPIN(ctx, fresh.ID, hash); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, ErrNotFound
+		}
+		return false, err
+	}
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "auth.pin_set",
+		ActorID:   fresh.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("updated profile PIN for %q", fresh.Username),
+	})
+	return true, nil
+}
+
+func (s *Service) recordPINFailure(ctx context.Context, clientIP, actorID string, target store.User) {
+	locked, retryAfter := s.limiter.RecordFailure("pin:"+clientIP, "pin:"+target.ID)
+	detail := fmt.Sprintf("failed profile PIN for %q", target.Username)
+	if locked {
+		detail += fmt.Sprintf("; locked for %s", retryAfter.Round(time.Second))
+		s.onLockoutMu.RLock()
+		fn := s.onLockout
+		s.onLockoutMu.RUnlock()
+		if fn != nil {
+			fn(clientIP, "repeated profile PIN lockouts")
+		}
+	}
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "auth.pin_failed",
+		ActorID:   actorID,
+		ClientIP:  clientIP,
+		Detail:    detail,
+	})
 }
 
 func (s *Service) recordLoginFailure(ctx context.Context, clientIP, username, reason string) {

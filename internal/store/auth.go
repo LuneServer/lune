@@ -28,19 +28,64 @@ type User struct {
 	CanRequest          bool
 	AutoApproveRequests bool
 	AvatarPath          string
+	AvatarIcon          string
 	PreferencesJSON     string
 	TOTPSecret          string
 	TOTPEnabled         bool
 	TOTPRequired        bool
 	TOTPRecoveryHashes  string
+	MaxContentRating    string
+	IsKids              bool
+	PINHash             string
+	HouseholdVisible    bool
+	OwnerID             string
 	LastLoginAt         *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 }
 
+// IsManaged reports whether this user is a passwordless managed profile belonging to a household owner.
+func (u User) IsManaged() bool {
+	return u.OwnerID != ""
+}
+
+// HouseholdOwnerID returns the owning account's user ID for this household.
+// For top-level accounts it returns u.ID; for managed profiles it returns u.OwnerID.
+func (u User) HouseholdOwnerID() string {
+	if u.OwnerID != "" {
+		return u.OwnerID
+	}
+	return u.ID
+}
+
 // HasUnrestrictedLibraryAccess reports whether the user can access every library.
 func (u User) HasUnrestrictedLibraryAccess() bool {
 	return u.Role == "admin" || u.AllLibraries
+}
+
+// HasPIN reports whether the user has a profile-switch PIN configured.
+func (u User) HasPIN() bool {
+	return u.PINHash != ""
+}
+
+// EffectiveMaxContentRating returns the active content-rating cap for the user.
+// Administrators are never rating-restricted; Kids profiles default to PG if unset.
+func (u User) EffectiveMaxContentRating() string {
+	if u.Role == "admin" {
+		return ""
+	}
+	if u.MaxContentRating != "" {
+		return u.MaxContentRating
+	}
+	if u.IsKids {
+		return DefaultKidsMaxContentRating
+	}
+	return ""
+}
+
+// CanAccessContentRating reports whether an item with itemRating is permitted for this user.
+func (u User) CanAccessContentRating(itemRating string) bool {
+	return IsContentRatingAllowed(itemRating, u.EffectiveMaxContentRating())
 }
 
 type Session struct {
@@ -115,21 +160,24 @@ func (s *Store) CreateUser(ctx context.Context, u User) error {
 		prefsJSON = "{}"
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO users (id, username, display_name, password_hash, role, disabled, all_libraries, preferences_json)
-		VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-	`, u.ID, u.Username, u.DisplayName, u.PasswordHash, u.Role, allLibs, prefsJSON)
+		INSERT INTO users (id, username, display_name, password_hash, role, disabled, all_libraries, owner_id, avatar_icon, preferences_json)
+		VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+	`, u.ID, u.Username, u.DisplayName, u.PasswordHash, u.Role, allLibs, u.OwnerID, u.AvatarIcon, prefsJSON)
 	if err != nil && (err.Error() != "" && (containsUnique(err.Error()))) {
 		return ErrAlreadyExists
 	}
 	return err
 }
 
+const userSelectColumns = `id, username, display_name, password_hash, role, disabled,
+		       all_libraries, can_request, auto_approve_requests,
+		       avatar_path, avatar_icon, preferences_json, totp_secret, totp_enabled, totp_required, totp_recovery_hashes,
+		       max_content_rating, is_kids, pin_hash, household_visible, owner_id,
+		       last_login_at, created_at, updated_at`
+
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT id, username, display_name, password_hash, role, disabled,
-		       all_libraries, can_request, auto_approve_requests,
-		       avatar_path, preferences_json, totp_secret, totp_enabled, totp_required, totp_recovery_hashes,
-		       last_login_at, created_at, updated_at
+		SELECT `+userSelectColumns+`
 		FROM users
 		ORDER BY created_at ASC
 	`)
@@ -147,6 +195,82 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// ListHouseholdProfiles returns active (non-disabled) profiles scoped strictly to
+// householdOwnerID: always includes the owner themselves so they can switch back,
+// plus any active managed profiles with owner_id = householdOwnerID and household_visible = 1.
+// Ordered owner first, then display_name COLLATE NOCASE.
+func (s *Store) ListHouseholdProfiles(ctx context.Context, householdOwnerID string) ([]User, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT `+userSelectColumns+`
+		FROM users
+		WHERE disabled = 0 AND (id = ? OR (owner_id = ? AND household_visible = 1))
+		ORDER BY (owner_id != '') ASC, display_name COLLATE NOCASE ASC
+	`, householdOwnerID, householdOwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// ListManagedProfilesByOwner returns all managed profiles (including disabled/hidden) owned by ownerID.
+func (s *Store) ListManagedProfilesByOwner(ctx context.Context, ownerID string) ([]User, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT `+userSelectColumns+`
+		FROM users
+		WHERE owner_id = ?
+		ORDER BY display_name COLLATE NOCASE ASC
+	`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CountManagedProfiles returns the number of managed profiles owned by ownerID.
+func (s *Store) CountManagedProfiles(ctx context.Context, ownerID string) (int, error) {
+	var n int
+	if err := s.reader.QueryRowContext(ctx, `SELECT COUNT(1) FROM users WHERE owner_id = ?`, ownerID).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// UpdateUserPIN sets or clears the Argon2id PIN hash for a user.
+func (s *Store) UpdateUserPIN(ctx context.Context, userID, pinHash string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE users
+		SET pin_hash = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE id = ?
+	`, pinHash, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
@@ -174,7 +298,11 @@ func (s *Store) SetUserDisabled(ctx context.Context, userID string, disabled boo
 		return ErrNotFound
 	}
 	if disabled {
-		_, _ = s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE user_id = ? AND revoked_at IS NULL`, userID)
+		_, _ = s.db.ExecContext(ctx, `
+			UPDATE sessions
+			SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+			WHERE (user_id = ? OR user_id IN (SELECT id FROM users WHERE owner_id = ?)) AND revoked_at IS NULL
+		`, userID, userID)
 	}
 	return nil
 }
@@ -196,15 +324,33 @@ func (s *Store) UpdateUserPassword(ctx context.Context, userID, passwordHash str
 	return nil
 }
 
+// DeleteUser removes userID and any managed profiles owned by userID in a single transaction,
+// revoking their sessions first.
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE (user_id = ? OR user_id IN (SELECT id FROM users WHERE owner_id = ?)) AND revoked_at IS NULL
+	`, userID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE owner_id = ?`, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func containsUnique(s string) bool {
@@ -218,10 +364,7 @@ func containsUnique(s string) bool {
 
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
 	row := s.reader.QueryRowContext(ctx, `
-		SELECT id, username, display_name, password_hash, role, disabled,
-		       all_libraries, can_request, auto_approve_requests,
-		       avatar_path, preferences_json, totp_secret, totp_enabled, totp_required, totp_recovery_hashes,
-		       last_login_at, created_at, updated_at
+		SELECT `+userSelectColumns+`
 		FROM users
 		WHERE username = ? COLLATE NOCASE
 	`, username)
@@ -230,10 +373,7 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, e
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (User, error) {
 	row := s.reader.QueryRowContext(ctx, `
-		SELECT id, username, display_name, password_hash, role, disabled,
-		       all_libraries, can_request, auto_approve_requests,
-		       avatar_path, preferences_json, totp_secret, totp_enabled, totp_required, totp_recovery_hashes,
-		       last_login_at, created_at, updated_at
+		SELECT `+userSelectColumns+`
 		FROM users
 		WHERE id = ?
 	`, id)
@@ -243,12 +383,14 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (User, error) {
 func scanUser(row rowScanner) (User, error) {
 	var u User
 	var disabled, allLibraries, canRequest, autoApproveRequests, totpEnabled, totpRequired int
+	var isKids, householdVisible int
 	var lastLogin sql.NullString
 	var createdStr, updatedStr string
 	if err := row.Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &disabled,
 		&allLibraries, &canRequest, &autoApproveRequests,
-		&u.AvatarPath, &u.PreferencesJSON, &u.TOTPSecret, &totpEnabled, &totpRequired, &u.TOTPRecoveryHashes,
+		&u.AvatarPath, &u.AvatarIcon, &u.PreferencesJSON, &u.TOTPSecret, &totpEnabled, &totpRequired, &u.TOTPRecoveryHashes,
+		&u.MaxContentRating, &isKids, &u.PINHash, &householdVisible, &u.OwnerID,
 		&lastLogin, &createdStr, &updatedStr,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -262,6 +404,8 @@ func scanUser(row rowScanner) (User, error) {
 	u.AutoApproveRequests = autoApproveRequests != 0
 	u.TOTPEnabled = totpEnabled != 0
 	u.TOTPRequired = totpRequired != 0
+	u.IsKids = isKids != 0
+	u.HouseholdVisible = householdVisible != 0
 	if lastLogin.Valid && lastLogin.String != "" {
 		t := parseTime(lastLogin.String)
 		u.LastLoginAt = &t

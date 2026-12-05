@@ -334,6 +334,9 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	if !allowed {
 		return PlaybackPlan{}, ErrForbidden
 	}
+	if !user.CanAccessContentRating(item.ContentRating) {
+		return PlaybackPlan{}, ErrForbidden
+	}
 
 	prefs := user.Preferences()
 	if caps.MaxBitrate == 0 && prefs.MaxBitrate > 0 {
@@ -723,6 +726,9 @@ func (s *Service) CreateDirectLink(ctx context.Context, user store.User, itemID 
 	if !allowed {
 		return DirectLink{}, ErrForbidden
 	}
+	if !user.CanAccessContentRating(item.ContentRating) {
+		return DirectLink{}, ErrForbidden
+	}
 	if _, err := os.Stat(item.FilePath); err != nil {
 		return DirectLink{}, ErrFileMissing
 	}
@@ -1107,6 +1113,9 @@ func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID st
 	if !allowed {
 		return store.PlaybackProgress{}, ErrForbidden
 	}
+	if !user.CanAccessContentRating(item.ContentRating) {
+		return store.PlaybackProgress{}, ErrForbidden
+	}
 	s.touchActiveByUserItem(user.ID, itemID)
 	return s.store.UpsertPlaybackProgress(ctx, user.ID, itemID, positionMS, item.DurationMS, completed)
 }
@@ -1124,6 +1133,9 @@ func (s *Service) GetProgress(ctx context.Context, user store.User, itemID strin
 		return store.PlaybackProgress{}, err
 	}
 	if !allowed {
+		return store.PlaybackProgress{}, ErrForbidden
+	}
+	if !user.CanAccessContentRating(item.ContentRating) {
 		return store.PlaybackProgress{}, ErrForbidden
 	}
 	p, err := s.store.GetPlaybackProgress(ctx, user.ID, itemID)
@@ -1148,6 +1160,9 @@ func (s *Service) ClearProgress(ctx context.Context, user store.User, itemID str
 	if !allowed {
 		return ErrForbidden
 	}
+	if !user.CanAccessContentRating(item.ContentRating) {
+		return ErrForbidden
+	}
 	return s.store.DeletePlaybackProgress(ctx, user.ID, itemID)
 }
 
@@ -1168,6 +1183,9 @@ func (s *Service) HideFromNextUp(ctx context.Context, user store.User, itemID st
 	if !allowed {
 		return ErrForbidden
 	}
+	if !user.CanAccessContentRating(item.ContentRating) {
+		return ErrForbidden
+	}
 	if item.Kind != "episode" || item.SeriesTitle == "" {
 		return nil
 	}
@@ -1179,7 +1197,7 @@ func (s *Service) ContinueWatching(ctx context.Context, user store.User, limit i
 	if err != nil {
 		return nil, err
 	}
-	return s.store.ListContinueWatching(ctx, user.ID, limit, allowedIDs, !unrestricted)
+	return s.store.ListContinueWatching(ctx, user.ID, limit, allowedIDs, !unrestricted, user.EffectiveMaxContentRating())
 }
 
 func (s *Service) NextUp(ctx context.Context, user store.User, limit int) ([]store.NextUpEntry, error) {
@@ -1192,7 +1210,7 @@ func (s *Service) NextUp(ctx context.Context, user store.User, limit int) ([]sto
 	} else if allowedIDs == nil {
 		allowedIDs = []string{}
 	}
-	return s.store.ListNextUp(ctx, user.ID, allowedIDs, limit)
+	return s.store.ListNextUp(ctx, user.ID, allowedIDs, limit, user.EffectiveMaxContentRating())
 }
 
 func (s *Service) touchActive(sessionID string) {

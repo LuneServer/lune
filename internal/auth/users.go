@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	MaxAvatarBytes           = 2 << 20 // 2 MiB
-	dismissedAlertsKey       = "dismissed_console_alerts"
-	maxStoredDismissedAlerts = 500
+	MaxAvatarBytes                 = 2 << 20 // 2 MiB
+	MaxManagedProfilesPerHousehold = 10
+	dismissedAlertsKey             = "dismissed_console_alerts"
+	maxStoredDismissedAlerts       = 500
 )
 
 // UserDetail combines a user record with its explicit library grants and live session count.
@@ -33,18 +34,23 @@ type UserDetail struct {
 
 // CreateUserRequest defines inputs for admin user creation with library permissions.
 type CreateUserRequest struct {
-	Username     string
-	DisplayName  string
-	Password     string
-	Role         string
-	AllLibraries *bool
-	LibraryIDs   []string
-	TOTPRequired bool
+	Username         string
+	DisplayName      string
+	Password         string
+	Role             string
+	AllLibraries     *bool
+	LibraryIDs       []string
+	TOTPRequired     bool
+	MaxContentRating string
+	IsKids           bool
+	HouseholdVisible *bool
+	PIN              string
 }
 
 // UpdateUserRequest defines inputs for admin user modification.
 type UpdateUserRequest struct {
 	DisplayName         *string
+	AvatarIcon          *string
 	Role                *string
 	Disabled            *bool
 	Password            *string
@@ -53,6 +59,32 @@ type UpdateUserRequest struct {
 	CanRequest          *bool
 	AutoApproveRequests *bool
 	TOTPRequired        *bool
+	MaxContentRating    *string
+	IsKids              *bool
+	HouseholdVisible    *bool
+	PIN                 *string
+}
+
+// CreateHouseholdProfileRequest defines inputs for a household owner creating a managed profile.
+type CreateHouseholdProfileRequest struct {
+	DisplayName      string
+	AvatarIcon       *string
+	IsKids           bool
+	MaxContentRating string
+	PIN              string
+	AllLibraries     *bool
+	LibraryIDs       []string
+}
+
+// UpdateHouseholdProfileRequest defines inputs for a household owner updating a managed profile.
+type UpdateHouseholdProfileRequest struct {
+	DisplayName      *string
+	AvatarIcon       *string
+	IsKids           *bool
+	MaxContentRating *string
+	PIN              *string
+	AllLibraries     *bool
+	LibraryIDs       *[]string
 }
 
 // CreateInviteRequest defines inputs for creating a user invitation link.
@@ -100,11 +132,18 @@ func (s *Service) GetUserDetail(ctx context.Context, userID string) (UserDetail,
 		}
 		return UserDetail{}, err
 	}
-	libIDs, err := s.store.GetUserLibraryIDs(ctx, userID)
+	if u.IsManaged() {
+		if owner, err := s.store.GetUserByID(ctx, u.OwnerID); err == nil {
+			if ownerMax := owner.EffectiveMaxContentRating(); ownerMax != "" {
+				u.MaxContentRating = store.StricterContentRating(u.EffectiveMaxContentRating(), ownerMax)
+			}
+		}
+	}
+	libIDs, unrestricted, err := s.store.AccessibleLibraryIDs(ctx, u)
 	if err != nil {
 		return UserDetail{}, err
 	}
-	if u.HasUnrestrictedLibraryAccess() {
+	if unrestricted {
 		libIDs = []string{}
 	}
 	sessions, err := s.store.CountActiveSessionsForUser(ctx, userID, s.now().UTC())
@@ -169,6 +208,33 @@ func (s *Service) CreateUserWithAccess(ctx context.Context, actor store.User, re
 	if role != "admin" && role != "member" {
 		return UserDetail{}, fmt.Errorf("%w: role must be 'admin' or 'member'", ErrValidation)
 	}
+	if req.IsKids && role == "admin" {
+		return UserDetail{}, fmt.Errorf("%w: kids profiles cannot have administrator role", ErrValidation)
+	}
+
+	maxRating, ok := store.NormalizeMaxContentRating(req.MaxContentRating)
+	if !ok {
+		return UserDetail{}, fmt.Errorf("%w: max_content_rating must be empty or one of G, PG, PG-13, R, NC-17", ErrValidation)
+	}
+	if role == "admin" {
+		maxRating = ""
+	} else if req.IsKids && maxRating == "" {
+		maxRating = store.DefaultKidsMaxContentRating
+	}
+
+	householdVisible := true
+	if req.HouseholdVisible != nil {
+		householdVisible = *req.HouseholdVisible
+	}
+
+	var pinHash string
+	if pin := strings.TrimSpace(req.PIN); pin != "" {
+		var pinErr error
+		pinHash, pinErr = HashPIN(pin)
+		if pinErr != nil {
+			return UserDetail{}, fmt.Errorf("%w: %v", ErrValidation, pinErr)
+		}
+	}
 
 	allLibraries := true
 	if req.AllLibraries != nil {
@@ -192,13 +258,17 @@ func (s *Service) CreateUserWithAccess(ctx context.Context, actor store.User, re
 	}
 
 	u := store.User{
-		ID:           uuid.NewString(),
-		Username:     username,
-		DisplayName:  displayName,
-		PasswordHash: hash,
-		Role:         role,
-		AllLibraries: allLibraries,
-		TOTPRequired: req.TOTPRequired,
+		ID:               uuid.NewString(),
+		Username:         username,
+		DisplayName:      displayName,
+		PasswordHash:     hash,
+		Role:             role,
+		AllLibraries:     allLibraries,
+		TOTPRequired:     req.TOTPRequired,
+		MaxContentRating: maxRating,
+		IsKids:           req.IsKids,
+		PINHash:          pinHash,
+		HouseholdVisible: householdVisible,
 	}
 	if err := s.store.CreateUserWithLibraries(ctx, u, libIDs); err != nil {
 		if errors.Is(err, store.ErrAlreadyExists) {
@@ -235,6 +305,13 @@ func (s *Service) UpdateUserDetailed(ctx context.Context, actor store.User, targ
 			return UserDetail{}, fmt.Errorf("%w: display_name must be between 1 and 64 characters", ErrValidation)
 		}
 		upd.DisplayName = &dn
+	}
+	if req.AvatarIcon != nil {
+		icon, err := store.NormalizeAvatarIcon(*req.AvatarIcon)
+		if err != nil {
+			return UserDetail{}, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+		upd.AvatarIcon = &icon
 	}
 
 	effectiveRole := target.Role
@@ -355,6 +432,80 @@ func (s *Service) UpdateUserDetailed(ctx context.Context, actor store.User, targ
 		upd.AutoApproveRequests = req.AutoApproveRequests
 	}
 
+	effectiveKids := target.IsKids
+	if req.IsKids != nil {
+		effectiveKids = *req.IsKids
+		upd.IsKids = req.IsKids
+	}
+	if effectiveKids && effectiveRole == "admin" {
+		return UserDetail{}, fmt.Errorf("%w: kids profiles cannot have administrator role", ErrValidation)
+	}
+
+	effectiveMaxRating := target.MaxContentRating
+	if req.MaxContentRating != nil {
+		norm, ok := store.NormalizeMaxContentRating(*req.MaxContentRating)
+		if !ok {
+			return UserDetail{}, fmt.Errorf("%w: max_content_rating must be empty or one of G, PG, PG-13, R, NC-17", ErrValidation)
+		}
+		effectiveMaxRating = norm
+		upd.MaxContentRating = &norm
+	}
+	if effectiveRole == "admin" {
+		if target.MaxContentRating != "" || upd.MaxContentRating != nil {
+			empty := ""
+			upd.MaxContentRating = &empty
+		}
+		if target.IsKids || upd.IsKids != nil {
+			f := false
+			upd.IsKids = &f
+		}
+	} else if effectiveKids {
+		if effectiveMaxRating == "" {
+			def := store.DefaultKidsMaxContentRating
+			upd.MaxContentRating = &def
+		}
+		f := false
+		upd.CanRequest = &f
+		upd.AutoApproveRequests = &f
+	}
+	if upd.MaxContentRating != nil || upd.IsKids != nil {
+		auditEvents = append(auditEvents, store.AuditEvent{
+			EventType: "admin.parental_controls_updated",
+			ActorID:   actor.ID,
+			ClientIP:  clientIP,
+			Detail:    fmt.Sprintf("updated parental controls for %q", target.Username),
+		})
+	}
+
+	if req.HouseholdVisible != nil {
+		upd.HouseholdVisible = req.HouseholdVisible
+	}
+	if req.PIN != nil {
+		pin := strings.TrimSpace(*req.PIN)
+		if pin == "" {
+			empty := ""
+			upd.PINHash = &empty
+			auditEvents = append(auditEvents, store.AuditEvent{
+				EventType: "admin.pin_cleared",
+				ActorID:   actor.ID,
+				ClientIP:  clientIP,
+				Detail:    fmt.Sprintf("cleared profile PIN for %q", target.Username),
+			})
+		} else {
+			pinHash, err := HashPIN(pin)
+			if err != nil {
+				return UserDetail{}, fmt.Errorf("%w: %v", ErrValidation, err)
+			}
+			upd.PINHash = &pinHash
+			auditEvents = append(auditEvents, store.AuditEvent{
+				EventType: "admin.pin_set",
+				ActorID:   actor.ID,
+				ClientIP:  clientIP,
+				Detail:    fmt.Sprintf("set profile PIN for %q", target.Username),
+			})
+		}
+	}
+
 	if err := s.store.AdminUpdateUser(ctx, targetID, upd); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return UserDetail{}, ErrNotFound
@@ -362,7 +513,22 @@ func (s *Service) UpdateUserDetailed(ctx context.Context, actor store.User, targ
 		return UserDetail{}, err
 	}
 
-	if len(auditEvents) == 0 && (upd.DisplayName != nil || upd.CanRequest != nil || upd.AutoApproveRequests != nil) {
+	// If an owner's content rating cap was tightened, clamp any managed profiles in their household.
+	if !target.IsManaged() && upd.MaxContentRating != nil && *upd.MaxContentRating != "" {
+		if managed, err := s.store.ListManagedProfilesByOwner(ctx, targetID); err == nil {
+			ownerCap := *upd.MaxContentRating
+			for _, mp := range managed {
+				if !store.IsContentRatingCapWithin(mp.EffectiveMaxContentRating(), ownerCap) {
+					clamped := ownerCap
+					_ = s.store.AdminUpdateUser(ctx, mp.ID, store.AdminUserUpdate{
+						MaxContentRating: &clamped,
+					})
+				}
+			}
+		}
+	}
+
+	if len(auditEvents) == 0 && (upd.DisplayName != nil || upd.AvatarIcon != nil || upd.CanRequest != nil || upd.AutoApproveRequests != nil || upd.HouseholdVisible != nil) {
 		auditEvents = append(auditEvents, store.AuditEvent{
 			EventType: "admin.user_updated",
 			ActorID:   actor.ID,
@@ -377,8 +543,299 @@ func (s *Service) UpdateUserDetailed(ctx context.Context, actor store.User, targ
 	return s.GetUserDetail(ctx, targetID)
 }
 
-// UpdateSelfProfile updates the authenticated user's own display name and preferences.
-func (s *Service) UpdateSelfProfile(ctx context.Context, actor store.User, displayName *string, prefs *store.UserPreferences, clientIP string) (UserDetail, error) {
+// CreateHouseholdProfile creates a passwordless managed profile inside owner's household.
+func (s *Service) CreateHouseholdProfile(ctx context.Context, owner store.User, req CreateHouseholdProfileRequest, clientIP string) (store.User, error) {
+	if owner.IsManaged() || owner.IsKids {
+		return store.User{}, fmt.Errorf("%w: only household owners can manage profiles", ErrForbidden)
+	}
+
+	count, err := s.store.CountManagedProfiles(ctx, owner.ID)
+	if err != nil {
+		return store.User{}, err
+	}
+	if count >= MaxManagedProfilesPerHousehold {
+		return store.User{}, fmt.Errorf("%w: maximum of %d managed profiles per household reached", ErrValidation, MaxManagedProfilesPerHousehold)
+	}
+
+	displayName := strings.TrimSpace(req.DisplayName)
+	if len(displayName) < 1 || len(displayName) > 64 {
+		return store.User{}, fmt.Errorf("%w: display_name must be between 1 and 64 characters", ErrValidation)
+	}
+
+	avatarIcon := store.DefaultAvatarIcon
+	if req.AvatarIcon != nil {
+		var err error
+		avatarIcon, err = store.NormalizeAvatarIcon(*req.AvatarIcon)
+		if err != nil {
+			return store.User{}, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+	}
+
+	ownerMax := owner.EffectiveMaxContentRating()
+	maxRating, ok := store.NormalizeMaxContentRating(req.MaxContentRating)
+	if !ok {
+		return store.User{}, fmt.Errorf("%w: max_content_rating must be empty or one of G, PG, PG-13, R, NC-17", ErrValidation)
+	}
+	if req.IsKids && maxRating == "" {
+		maxRating = store.DefaultKidsMaxContentRating
+		if ownerMax != "" {
+			maxRating = store.StricterContentRating(maxRating, ownerMax)
+		}
+	} else if maxRating == "" && ownerMax != "" {
+		maxRating = ownerMax
+	}
+	if !store.IsContentRatingCapWithin(maxRating, ownerMax) {
+		return store.User{}, fmt.Errorf("%w: max_content_rating cannot be less restrictive than household owner's cap (%s)", ErrValidation, ownerMax)
+	}
+
+	var pinHash string
+	if pin := strings.TrimSpace(req.PIN); pin != "" {
+		pinHash, err = HashPIN(pin)
+		if err != nil {
+			return store.User{}, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+	}
+
+	allLibraries, libIDs, err := s.resolveManagedLibraryAccess(ctx, owner, req.AllLibraries, req.LibraryIDs, req.LibraryIDs != nil)
+	if err != nil {
+		return store.User{}, err
+	}
+
+	id := uuid.NewString()
+	username := "profile_" + strings.ReplaceAll(id, "-", "")[:12]
+
+	u := store.User{
+		ID:                  id,
+		Username:            username,
+		DisplayName:         displayName,
+		PasswordHash:        "",
+		Role:                "member",
+		AllLibraries:        allLibraries,
+		CanRequest:          false,
+		AutoApproveRequests: false,
+		AvatarIcon:          avatarIcon,
+		MaxContentRating:    maxRating,
+		IsKids:              req.IsKids,
+		PINHash:             pinHash,
+		HouseholdVisible:    true,
+		OwnerID:             owner.ID,
+	}
+	if err := s.store.CreateUserWithLibraries(ctx, u, libIDs); err != nil {
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return store.User{}, fmt.Errorf("%w: profile username conflict", ErrConflict)
+		}
+		return store.User{}, err
+	}
+
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "household.profile_created",
+		ActorID:   owner.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("created managed profile %q (%s)", displayName, u.ID),
+	})
+
+	created, err := s.store.GetUserByID(ctx, u.ID)
+	if err != nil {
+		return store.User{}, err
+	}
+	return created, nil
+}
+
+// UpdateHouseholdProfile updates a managed profile owned by owner.
+func (s *Service) UpdateHouseholdProfile(ctx context.Context, owner store.User, profileID string, req UpdateHouseholdProfileRequest, clientIP string) (store.User, error) {
+	if owner.IsManaged() || owner.IsKids {
+		return store.User{}, fmt.Errorf("%w: only household owners can manage profiles", ErrForbidden)
+	}
+
+	target, err := s.store.GetUserByID(ctx, profileID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.User{}, ErrNotFound
+		}
+		return store.User{}, err
+	}
+	if target.OwnerID != owner.ID {
+		return store.User{}, fmt.Errorf("%w: profile does not belong to your household", ErrForbidden)
+	}
+
+	var upd store.AdminUserUpdate
+
+	if req.DisplayName != nil {
+		dn := strings.TrimSpace(*req.DisplayName)
+		if len(dn) < 1 || len(dn) > 64 {
+			return store.User{}, fmt.Errorf("%w: display_name must be between 1 and 64 characters", ErrValidation)
+		}
+		upd.DisplayName = &dn
+	}
+	if req.AvatarIcon != nil {
+		icon, err := store.NormalizeAvatarIcon(*req.AvatarIcon)
+		if err != nil {
+			return store.User{}, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+		upd.AvatarIcon = &icon
+	}
+
+	effectiveKids := target.IsKids
+	if req.IsKids != nil {
+		effectiveKids = *req.IsKids
+		upd.IsKids = req.IsKids
+	}
+
+	ownerMax := owner.EffectiveMaxContentRating()
+	effectiveMax := target.MaxContentRating
+	if req.MaxContentRating != nil {
+		norm, ok := store.NormalizeMaxContentRating(*req.MaxContentRating)
+		if !ok {
+			return store.User{}, fmt.Errorf("%w: max_content_rating must be empty or one of G, PG, PG-13, R, NC-17", ErrValidation)
+		}
+		if !store.IsContentRatingCapWithin(norm, ownerMax) {
+			return store.User{}, fmt.Errorf("%w: max_content_rating cannot be less restrictive than household owner's cap (%s)", ErrValidation, ownerMax)
+		}
+		effectiveMax = norm
+		upd.MaxContentRating = &norm
+	}
+	if effectiveKids && effectiveMax == "" {
+		def := store.DefaultKidsMaxContentRating
+		if ownerMax != "" {
+			def = store.StricterContentRating(def, ownerMax)
+		}
+		upd.MaxContentRating = &def
+	}
+
+	if req.PIN != nil {
+		pin := strings.TrimSpace(*req.PIN)
+		if pin == "" {
+			empty := ""
+			upd.PINHash = &empty
+		} else {
+			pinHash, err := HashPIN(pin)
+			if err != nil {
+				return store.User{}, fmt.Errorf("%w: %v", ErrValidation, err)
+			}
+			upd.PINHash = &pinHash
+		}
+	}
+
+	if req.AllLibraries != nil || req.LibraryIDs != nil {
+		var rawIDs []string
+		if req.LibraryIDs != nil {
+			rawIDs = *req.LibraryIDs
+		}
+		allLibs, libIDs, err := s.resolveManagedLibraryAccess(ctx, owner, req.AllLibraries, rawIDs, req.LibraryIDs != nil)
+		if err != nil {
+			return store.User{}, err
+		}
+		upd.AllLibraries = &allLibs
+		if !allLibs {
+			upd.LibraryIDs = &libIDs
+		}
+	}
+
+	if err := s.store.AdminUpdateUser(ctx, target.ID, upd); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.User{}, ErrNotFound
+		}
+		return store.User{}, err
+	}
+
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "household.profile_updated",
+		ActorID:   owner.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("updated managed profile %s", target.ID),
+	})
+
+	updated, err := s.store.GetUserByID(ctx, target.ID)
+	if err != nil {
+		return store.User{}, err
+	}
+	return updated, nil
+}
+
+// DeleteHouseholdProfile deletes a managed profile owned by owner and revokes its sessions.
+func (s *Service) DeleteHouseholdProfile(ctx context.Context, owner store.User, profileID, clientIP string) error {
+	if owner.IsManaged() || owner.IsKids {
+		return fmt.Errorf("%w: only household owners can manage profiles", ErrForbidden)
+	}
+
+	target, err := s.store.GetUserByID(ctx, profileID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if target.OwnerID != owner.ID {
+		return fmt.Errorf("%w: profile does not belong to your household", ErrForbidden)
+	}
+
+	if err := s.store.DeleteUser(ctx, target.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if target.AvatarPath != "" {
+		_ = os.Remove(target.AvatarPath)
+	}
+
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "household.profile_deleted",
+		ActorID:   owner.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("deleted managed profile %q (%s)", target.DisplayName, target.ID),
+	})
+	return nil
+}
+
+// resolveManagedLibraryAccess validates library access for a managed profile against its owner's permissions.
+func (s *Service) resolveManagedLibraryAccess(ctx context.Context, owner store.User, reqAll *bool, reqLibIDs []string, libIDsProvided bool) (bool, []string, error) {
+	if owner.HasUnrestrictedLibraryAccess() {
+		allLibs := true
+		if reqAll != nil {
+			allLibs = *reqAll
+		} else if libIDsProvided && len(reqLibIDs) > 0 {
+			allLibs = false
+		}
+		if allLibs {
+			return true, nil, nil
+		}
+		validated, err := s.validateLibraryIDs(ctx, reqLibIDs)
+		if err != nil {
+			return false, nil, err
+		}
+		return false, validated, nil
+	}
+
+	// Owner is restricted to a specific set of libraries.
+	if reqAll != nil && *reqAll {
+		return false, nil, fmt.Errorf("%w: managed profile cannot have access to all libraries when owner is restricted", ErrValidation)
+	}
+	ownerLibs, err := s.store.GetUserLibraryIDs(ctx, owner.ID)
+	if err != nil {
+		return false, nil, err
+	}
+	if !libIDsProvided {
+		return false, ownerLibs, nil
+	}
+	validated, err := s.validateLibraryIDs(ctx, reqLibIDs)
+	if err != nil {
+		return false, nil, err
+	}
+	ownerSet := make(map[string]bool, len(ownerLibs))
+	for _, id := range ownerLibs {
+		ownerSet[id] = true
+	}
+	for _, id := range validated {
+		if !ownerSet[id] {
+			return false, nil, fmt.Errorf("%w: library_id %q is not permitted for this household", ErrValidation, id)
+		}
+	}
+	return false, validated, nil
+}
+
+// UpdateSelfProfile updates the authenticated user's own display name, preset avatar icon, and preferences.
+func (s *Service) UpdateSelfProfile(ctx context.Context, actor store.User, displayName, avatarIcon *string, prefs *store.UserPreferences, clientIP string) (UserDetail, error) {
 	dn := actor.DisplayName
 	if displayName != nil {
 		trimmed := strings.TrimSpace(*displayName)
@@ -386,6 +843,15 @@ func (s *Service) UpdateSelfProfile(ctx context.Context, actor store.User, displ
 			return UserDetail{}, fmt.Errorf("%w: display_name must be between 1 and 64 characters", ErrValidation)
 		}
 		dn = trimmed
+	}
+
+	icon := actor.AvatarIcon
+	if avatarIcon != nil {
+		norm, err := store.NormalizeAvatarIcon(*avatarIcon)
+		if err != nil {
+			return UserDetail{}, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+		icon = norm
 	}
 
 	curPrefs := actor.Preferences()
@@ -466,7 +932,7 @@ func (s *Service) UpdateSelfProfile(ctx context.Context, actor store.User, displ
 		return UserDetail{}, err
 	}
 
-	if err := s.store.UpdateUserProfile(ctx, actor.ID, dn, string(prefsBytes)); err != nil {
+	if err := s.store.UpdateUserProfile(ctx, actor.ID, dn, icon, string(prefsBytes)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return UserDetail{}, ErrNotFound
 		}
@@ -485,6 +951,9 @@ func (s *Service) UpdateSelfProfile(ctx context.Context, actor store.User, displ
 // ChangeOwnPassword verifies the user's current password, sets a new Argon2id hash,
 // and revokes all other active sessions while keeping currentSessionID valid.
 func (s *Service) ChangeOwnPassword(ctx context.Context, actor store.User, currentSessionID, currentPassword, newPassword, clientIP string) error {
+	if actor.IsKids || actor.IsManaged() {
+		return fmt.Errorf("%w: this profile cannot change its password", ErrForbidden)
+	}
 	if allowed, retryAfter := s.limiter.Check("chpw:"+clientIP, "chpw:"+actor.ID); !allowed {
 		return &RateLimitError{RetryAfter: retryAfter}
 	}
@@ -560,16 +1029,16 @@ func (s *Service) RevokeAllUserSessionsAdmin(ctx context.Context, actor store.Us
 	return n, nil
 }
 
-// UploadAvatar validates and saves an avatar image (PNG, JPEG, or WebP, max 2 MiB) for actor.
-func (s *Service) UploadAvatar(ctx context.Context, actor store.User, data []byte, clientIP string) (UserDetail, error) {
+// saveAvatarFile validates and writes an avatar image (PNG, JPEG, or WebP, max 2 MiB) for target.
+func (s *Service) saveAvatarFile(ctx context.Context, target store.User, data []byte) (string, error) {
 	if s.dataDir == "" {
-		return UserDetail{}, fmt.Errorf("%w: avatar storage is not configured", ErrValidation)
+		return "", fmt.Errorf("%w: avatar storage is not configured", ErrValidation)
 	}
 	if len(data) == 0 {
-		return UserDetail{}, fmt.Errorf("%w: avatar file is empty", ErrValidation)
+		return "", fmt.Errorf("%w: avatar file is empty", ErrValidation)
 	}
 	if len(data) > MaxAvatarBytes {
-		return UserDetail{}, fmt.Errorf("%w: avatar exceeds maximum size of 2 MiB", ErrPayloadTooLarge)
+		return "", fmt.Errorf("%w: avatar exceeds maximum size of 2 MiB", ErrPayloadTooLarge)
 	}
 
 	mimeType := http.DetectContentType(data)
@@ -582,41 +1051,53 @@ func (s *Service) UploadAvatar(ctx context.Context, actor store.User, data []byt
 	case "image/webp":
 		ext = ".webp"
 	default:
-		return UserDetail{}, fmt.Errorf("%w: avatar must be a PNG, JPEG, or WebP image (detected %s)", ErrValidation, mimeType)
+		return "", fmt.Errorf("%w: avatar must be a PNG, JPEG, or WebP image (detected %s)", ErrValidation, mimeType)
 	}
 
 	avatarDir := filepath.Join(s.dataDir, "avatars")
 	if err := os.MkdirAll(avatarDir, 0o750); err != nil {
-		return UserDetail{}, fmt.Errorf("create avatar directory: %w", err)
+		return "", fmt.Errorf("create avatar directory: %w", err)
 	}
 
-	destPath := filepath.Join(avatarDir, actor.ID+ext)
-	tmpFile, err := os.CreateTemp(avatarDir, actor.ID+".*.tmp")
+	destPath := filepath.Join(avatarDir, target.ID+ext)
+	tmpFile, err := os.CreateTemp(avatarDir, target.ID+".*.tmp")
 	if err != nil {
-		return UserDetail{}, fmt.Errorf("create temp avatar: %w", err)
+		return "", fmt.Errorf("create temp avatar: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()
 		_ = os.Remove(tmpPath)
-		return UserDetail{}, err
+		return "", err
 	}
 	if err := tmpFile.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		return UserDetail{}, err
+		return "", err
 	}
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		_ = os.Remove(tmpPath)
-		return UserDetail{}, err
+		return "", err
 	}
 
 	// Remove previous avatar file if extension changed.
-	if actor.AvatarPath != "" && actor.AvatarPath != destPath {
-		_ = os.Remove(actor.AvatarPath)
+	if target.AvatarPath != "" && target.AvatarPath != destPath {
+		_ = os.Remove(target.AvatarPath)
 	}
 
-	if err := s.store.UpdateUserAvatar(ctx, actor.ID, destPath); err != nil {
+	if err := s.store.UpdateUserAvatar(ctx, target.ID, destPath); err != nil {
 		_ = os.Remove(destPath)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", ErrNotFound
+		}
+		return "", err
+	}
+	return mimeType, nil
+}
+
+// UploadAvatar validates and saves an avatar image (PNG, JPEG, or WebP, max 2 MiB) for actor.
+func (s *Service) UploadAvatar(ctx context.Context, actor store.User, data []byte, clientIP string) (UserDetail, error) {
+	mimeType, err := s.saveAvatarFile(ctx, actor, data)
+	if err != nil {
 		return UserDetail{}, err
 	}
 
@@ -649,14 +1130,91 @@ func (s *Service) DeleteAvatar(ctx context.Context, actor store.User, clientIP s
 	return s.GetUserDetail(ctx, actor.ID)
 }
 
-// GetAvatarPath resolves and verifies the on-disk avatar path for userID.
-func (s *Service) GetAvatarPath(ctx context.Context, userID string) (string, error) {
+// UploadHouseholdProfileAvatar validates and saves an avatar image for a managed profile owned by owner.
+func (s *Service) UploadHouseholdProfileAvatar(ctx context.Context, owner store.User, profileID string, data []byte, clientIP string) (store.User, error) {
+	if owner.IsManaged() || owner.IsKids {
+		return store.User{}, fmt.Errorf("%w: only household owners can manage profiles", ErrForbidden)
+	}
+	target, err := s.store.GetUserByID(ctx, profileID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.User{}, ErrNotFound
+		}
+		return store.User{}, err
+	}
+	if target.OwnerID != owner.ID {
+		return store.User{}, fmt.Errorf("%w: profile does not belong to your household", ErrForbidden)
+	}
+
+	mimeType, err := s.saveAvatarFile(ctx, target, data)
+	if err != nil {
+		return store.User{}, err
+	}
+
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "household.profile_avatar_updated",
+		ActorID:   owner.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("updated avatar for managed profile %s (%s)", target.ID, mimeType),
+	})
+	updated, err := s.store.GetUserByID(ctx, target.ID)
+	if err != nil {
+		return store.User{}, err
+	}
+	return updated, nil
+}
+
+// DeleteHouseholdProfileAvatar removes a managed profile's avatar file and clears avatar_path.
+func (s *Service) DeleteHouseholdProfileAvatar(ctx context.Context, owner store.User, profileID, clientIP string) (store.User, error) {
+	if owner.IsManaged() || owner.IsKids {
+		return store.User{}, fmt.Errorf("%w: only household owners can manage profiles", ErrForbidden)
+	}
+	target, err := s.store.GetUserByID(ctx, profileID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.User{}, ErrNotFound
+		}
+		return store.User{}, err
+	}
+	if target.OwnerID != owner.ID {
+		return store.User{}, fmt.Errorf("%w: profile does not belong to your household", ErrForbidden)
+	}
+
+	if target.AvatarPath != "" {
+		_ = os.Remove(target.AvatarPath)
+	}
+	if err := s.store.UpdateUserAvatar(ctx, target.ID, ""); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.User{}, ErrNotFound
+		}
+		return store.User{}, err
+	}
+
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "household.profile_avatar_deleted",
+		ActorID:   owner.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("removed avatar for managed profile %s", target.ID),
+	})
+	updated, err := s.store.GetUserByID(ctx, target.ID)
+	if err != nil {
+		return store.User{}, err
+	}
+	return updated, nil
+}
+
+// GetAvatarPath resolves and verifies the on-disk avatar path for userID,
+// enforcing that actor is an admin, the target user themselves, or in the same household.
+func (s *Service) GetAvatarPath(ctx context.Context, actor store.User, userID string) (string, error) {
 	u, err := s.store.GetUserByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return "", ErrNotFound
 		}
 		return "", err
+	}
+	if actor.Role != "admin" && actor.ID != u.ID && actor.HouseholdOwnerID() != u.HouseholdOwnerID() {
+		return "", ErrForbidden
 	}
 	if u.AvatarPath == "" {
 		return "", ErrNotFound
@@ -972,6 +1530,9 @@ func (s *Service) AddUserMark(ctx context.Context, user store.User, itemID, kind
 	if !allowed {
 		return ErrForbidden
 	}
+	if !user.CanAccessContentRating(item.ContentRating) {
+		return ErrForbidden
+	}
 	return s.store.AddUserMediaMark(ctx, user.ID, itemID, kind)
 }
 
@@ -1041,13 +1602,14 @@ func (s *Service) DismissAlerts(ctx context.Context, newIDs []string) ([]string,
 	return merged, nil
 }
 
-// ListUserMarks returns the user's watchlist or favorite items scoped to accessible libraries.
+// ListUserMarks returns the user's watchlist or favorite items scoped to accessible libraries
+// and the user's content-rating cap.
 func (s *Service) ListUserMarks(ctx context.Context, user store.User, kind string, limit, offset int) ([]store.MediaItem, int, error) {
 	allowedIDs, unrestricted, err := s.store.AccessibleLibraryIDs(ctx, user)
 	if err != nil {
 		return nil, 0, err
 	}
-	return s.store.ListUserMediaMarks(ctx, user.ID, kind, allowedIDs, !unrestricted, limit, offset)
+	return s.store.ListUserMediaMarks(ctx, user.ID, kind, allowedIDs, !unrestricted, limit, offset, user.EffectiveMaxContentRating())
 }
 
 func (s *Service) validateLibraryIDs(ctx context.Context, raw []string) ([]string, error) {

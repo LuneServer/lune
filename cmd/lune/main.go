@@ -18,6 +18,7 @@ import (
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/edge"
+	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
 	"github.com/LuneServer/lune/internal/metadata"
@@ -133,6 +134,12 @@ func main() {
 	libSvc.SetMediaChangedHook(maintSvc.NotifyMediaAdded)
 	go maintSvc.Run(ctx)
 
+	if colCfg, err := db.GetCollectionsConfig(ctx); err == nil && colCfg.Enabled {
+		logger.Info("collections enabled", "auto_tmdb_collections", colCfg.AutoTMDBCollections)
+	}
+
+	importerSvc := importer.NewService(db, logger)
+
 	handler := api.NewHandler(api.Dependencies{
 		Config:      cfg,
 		Store:       db,
@@ -141,6 +148,7 @@ func main() {
 		Stream:      streamSvc,
 		Requests:    reqSvc,
 		Maintenance: maintSvc,
+		Importer:    importerSvc,
 		Logger:      logger,
 		StartedAt:   time.Now(),
 	})

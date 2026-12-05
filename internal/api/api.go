@@ -15,6 +15,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
 	"github.com/LuneServer/lune/internal/requests"
@@ -34,6 +35,7 @@ type Dependencies struct {
 	Stream      *stream.Service
 	Requests    *requests.Service
 	Maintenance *maintenance.Service
+	Importer    *importer.Service
 	Logger      *slog.Logger
 	StartedAt   time.Time
 }
@@ -50,14 +52,15 @@ type HealthOutput struct {
 
 type SystemInfoOutput struct {
 	Body struct {
-		Brand           string   `json:"brand" example:"Lune"`
-		Tagline         string   `json:"tagline" example:"Your universe. Your media."`
-		Version         string   `json:"version" example:"0.1.0-dev"`
-		EdgeMode        string   `json:"edge_mode" example:"local"`
-		PublicURL       string   `json:"public_url,omitempty"`
-		SetupRequired   bool     `json:"setup_required"`
-		RequestsEnabled bool     `json:"requests_enabled"`
-		AuthMethods     []string `json:"auth_methods"`
+		Brand              string   `json:"brand" example:"Lune"`
+		Tagline            string   `json:"tagline" example:"Your universe. Your media."`
+		Version            string   `json:"version" example:"0.1.0-dev"`
+		EdgeMode           string   `json:"edge_mode" example:"local"`
+		PublicURL          string   `json:"public_url,omitempty"`
+		SetupRequired      bool     `json:"setup_required"`
+		RequestsEnabled    bool     `json:"requests_enabled"`
+		CollectionsEnabled bool     `json:"collections_enabled"`
+		AuthMethods        []string `json:"auth_methods"`
 	}
 }
 
@@ -85,6 +88,9 @@ func NewHandler(deps Dependencies) http.Handler {
 			ActiveTranscodeDirs: deps.Stream.ActiveTranscodeDirs,
 			Logger:              deps.Logger,
 		})
+	}
+	if deps.Importer == nil && deps.Store != nil {
+		deps.Importer = importer.NewService(deps.Store, deps.Logger)
 	}
 	ipResolver := security.NewClientIPResolver(deps.Config.TrustedProxies)
 	edgeGuard := security.NewEdgeGuard()
@@ -205,6 +211,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		out.Body.PublicURL = runtimeNet.PublicURL()
 		out.Body.SetupRequired = !hasUsers
 		out.Body.RequestsEnabled = deps.Requests != nil && deps.Requests.IsEnabled(ctx)
+		out.Body.CollectionsEnabled = deps.Store != nil && deps.Store.IsCollectionsEnabled(ctx)
 		out.Body.AuthMethods = []string{"password", "device_code"}
 		return out, nil
 	})
@@ -215,10 +222,12 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerInviteRoutes(api, runtimeNet, deps.Auth)
 	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet)
 	registerMaintenanceAdminRoutes(api, deps.Maintenance, deps.Store)
-	registerLibraryRoutes(r, api, deps.Library, deps.Auth, deps.Stream, deps.Config.DataDir)
+	registerLibraryRoutes(r, api, deps.Store, deps.Library, deps.Auth, deps.Stream, deps.Config.DataDir)
 	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
 	registerSeriesRoutes(api, deps.Library, deps.Auth)
+	registerCollectionRoutes(r, api, deps.Store, deps.Library, deps.Auth)
 	registerRequestRoutes(api, deps.Requests)
+	registerImporterRoutes(api, deps.Importer, deps.Store)
 	if deps.Stream != nil {
 		registerPlaybackRoutes(r, api, deps.Stream)
 	}

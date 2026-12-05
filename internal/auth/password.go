@@ -38,11 +38,36 @@ func HashPassword(password string) (string, error) {
 	if len(password) > MaxPasswordBytes {
 		return "", fmt.Errorf("password must be at most %d bytes", MaxPasswordBytes)
 	}
+	return hashArgon2id(password)
+}
+
+// HashPIN validates a 4-to-8-digit numeric PIN and hashes it using Argon2id in PHC format.
+func HashPIN(pin string) (string, error) {
+	if len(pin) < 4 || len(pin) > 8 {
+		return "", errors.New("PIN must be between 4 and 8 digits")
+	}
+	for i := 0; i < len(pin); i++ {
+		if pin[i] < '0' || pin[i] > '9' {
+			return "", errors.New("PIN must contain only digits")
+		}
+	}
+	return hashArgon2id(pin)
+}
+
+// VerifyPIN compares a plaintext PIN against a PHC-formatted Argon2id hash.
+func VerifyPIN(pin, encoded string) bool {
+	if pin == "" || encoded == "" {
+		return false
+	}
+	return VerifyPassword(pin, encoded)
+}
+
+func hashArgon2id(secret string) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate salt: %w", err)
 	}
-	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := argon2.IDKey([]byte(secret), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf(
 		"$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version,

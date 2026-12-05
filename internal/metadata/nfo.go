@@ -16,6 +16,14 @@ type CreditPerson struct {
 	ProfilePath string `json:"profile_path,omitempty"`
 }
 
+// TMDBCollection holds movie collection metadata from TMDB's belongs_to_collection.
+type TMDBCollection struct {
+	ID           int
+	Name         string
+	PosterPath   string
+	BackdropPath string
+}
+
 // EnrichedInfo holds descriptive metadata sourced from local NFO files or remote providers.
 type EnrichedInfo struct {
 	Title         string
@@ -41,6 +49,7 @@ type EnrichedInfo struct {
 	BackdropPath  string
 	MappedSeason  *int
 	MappedEpisode *int
+	Collection    *TMDBCollection
 }
 
 type nfoXML struct {

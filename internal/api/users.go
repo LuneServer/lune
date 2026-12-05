@@ -22,11 +22,17 @@ type UserProfileDTO struct {
 	DisplayName         string                `json:"display_name"`
 	Role                string                `json:"role"`
 	AvatarURL           string                `json:"avatar_url,omitempty"`
+	AvatarIcon          string                `json:"avatar_icon,omitempty"`
 	AllLibraries        bool                  `json:"all_libraries"`
 	CanRequest          bool                  `json:"can_request"`
 	AutoApproveRequests bool                  `json:"auto_approve_requests"`
 	TOTPEnabled         bool                  `json:"totp_enabled"`
 	TOTPRequired        bool                  `json:"totp_required"`
+	MaxContentRating    string                `json:"max_content_rating,omitempty"`
+	IsKids              bool                  `json:"is_kids"`
+	HasPIN              bool                  `json:"has_pin"`
+	IsManaged           bool                  `json:"is_managed"`
+	HouseholdVisible    bool                  `json:"household_visible"`
 	LibraryIDs          []string              `json:"library_ids"`
 	Preferences         store.UserPreferences `json:"preferences"`
 	ActiveSessions      int                   `json:"active_sessions"`
@@ -42,6 +48,7 @@ type UserProfileResponse struct {
 type UpdateSelfProfileInput struct {
 	Body struct {
 		DisplayName *string                `json:"display_name,omitempty" minLength:"1" maxLength:"64"`
+		AvatarIcon  *string                `json:"avatar_icon,omitempty" maxLength:"32"`
 		Preferences *store.UserPreferences `json:"preferences,omitempty"`
 	}
 }
@@ -56,6 +63,20 @@ type ChangeOwnPasswordInput struct {
 type ChangeOwnPasswordResponse struct {
 	Body struct {
 		Changed bool `json:"changed"`
+	}
+}
+
+type SetPINInput struct {
+	Body struct {
+		PIN             string `json:"pin" maxLength:"8"`
+		CurrentPassword string `json:"current_password,omitempty" maxLength:"256"`
+		CurrentPIN      string `json:"current_pin,omitempty" maxLength:"8"`
+	}
+}
+
+type SetPINResponse struct {
+	Body struct {
+		HasPIN bool `json:"has_pin"`
 	}
 }
 
@@ -119,8 +140,15 @@ type AdminUserDTO struct {
 	AutoApproveRequests bool       `json:"auto_approve_requests"`
 	TOTPEnabled         bool       `json:"totp_enabled"`
 	TOTPRequired        bool       `json:"totp_required"`
+	MaxContentRating    string     `json:"max_content_rating,omitempty"`
+	IsKids              bool       `json:"is_kids"`
+	HasPIN              bool       `json:"has_pin"`
+	IsManaged           bool       `json:"is_managed"`
+	OwnerID             string     `json:"owner_id,omitempty"`
+	HouseholdVisible    bool       `json:"household_visible"`
 	LibraryIDs          []string   `json:"library_ids"`
 	AvatarURL           string     `json:"avatar_url,omitempty"`
+	AvatarIcon          string     `json:"avatar_icon,omitempty"`
 	ActiveSessions      int        `json:"active_sessions"`
 	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
@@ -135,13 +163,17 @@ type AdminUsersListResponse struct {
 
 type CreateUserInput struct {
 	Body struct {
-		Username     string   `json:"username" minLength:"2" maxLength:"64"`
-		DisplayName  string   `json:"display_name,omitempty" maxLength:"64"`
-		Password     string   `json:"password" minLength:"8" maxLength:"128"`
-		Role         string   `json:"role,omitempty" enum:"admin,member" default:"member"`
-		AllLibraries *bool    `json:"all_libraries,omitempty"`
-		LibraryIDs   []string `json:"library_ids,omitempty"`
-		TOTPRequired bool     `json:"totp_required,omitempty"`
+		Username         string   `json:"username" minLength:"2" maxLength:"64"`
+		DisplayName      string   `json:"display_name,omitempty" maxLength:"64"`
+		Password         string   `json:"password" minLength:"8" maxLength:"128"`
+		Role             string   `json:"role,omitempty" enum:"admin,member" default:"member"`
+		AllLibraries     *bool    `json:"all_libraries,omitempty"`
+		LibraryIDs       []string `json:"library_ids,omitempty"`
+		TOTPRequired     bool     `json:"totp_required,omitempty"`
+		MaxContentRating string   `json:"max_content_rating,omitempty" maxLength:"16"`
+		IsKids           bool     `json:"is_kids,omitempty"`
+		HouseholdVisible *bool    `json:"household_visible,omitempty"`
+		PIN              string   `json:"pin,omitempty" maxLength:"8"`
 	}
 }
 
@@ -153,6 +185,7 @@ type UpdateUserInput struct {
 	ID   string `path:"id"`
 	Body struct {
 		DisplayName         *string   `json:"display_name,omitempty" minLength:"1" maxLength:"64"`
+		AvatarIcon          *string   `json:"avatar_icon,omitempty" maxLength:"32"`
 		Role                *string   `json:"role,omitempty" enum:"admin,member"`
 		Disabled            *bool     `json:"disabled,omitempty"`
 		Password            *string   `json:"password,omitempty" minLength:"8" maxLength:"128"`
@@ -161,6 +194,10 @@ type UpdateUserInput struct {
 		CanRequest          *bool     `json:"can_request,omitempty"`
 		AutoApproveRequests *bool     `json:"auto_approve_requests,omitempty"`
 		TOTPRequired        *bool     `json:"totp_required,omitempty"`
+		MaxContentRating    *string   `json:"max_content_rating,omitempty" maxLength:"16"`
+		IsKids              *bool     `json:"is_kids,omitempty"`
+		HouseholdVisible    *bool     `json:"household_visible,omitempty"`
+		PIN                 *string   `json:"pin,omitempty" maxLength:"8"`
 	}
 }
 
@@ -198,7 +235,7 @@ func registerUserRoutes(r chi.Router, api huma.API, authSvc *auth.Service) {
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		detail, err := authSvc.UpdateSelfProfile(ctx, user, in.Body.DisplayName, in.Body.Preferences, clientIPFromContext(ctx))
+		detail, err := authSvc.UpdateSelfProfile(ctx, user, in.Body.DisplayName, in.Body.AvatarIcon, in.Body.Preferences, clientIPFromContext(ctx))
 		if err != nil {
 			return nil, mapAuthError(err)
 		}
@@ -221,6 +258,26 @@ func registerUserRoutes(r chi.Router, api huma.API, authSvc *auth.Service) {
 		}
 		out := &ChangeOwnPasswordResponse{}
 		out.Body.Changed = true
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "user-set-pin",
+		Method:      http.MethodPut,
+		Path:        "/api/v1/users/me/pin",
+		Summary:     "Set, change, or clear the current user's household profile PIN",
+		Tags:        []string{"Users", "Profiles"},
+	}, func(ctx context.Context, in *SetPINInput) (*SetPINResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		hasPIN, err := authSvc.SetOwnPIN(ctx, user, in.Body.PIN, in.Body.CurrentPassword, in.Body.CurrentPIN, clientIPFromContext(ctx))
+		if err != nil {
+			return nil, mapAuthError(err)
+		}
+		out := &SetPINResponse{}
+		out.Body.HasPIN = hasPIN
 		return out, nil
 	})
 
@@ -313,36 +370,9 @@ func registerUserRoutes(r chi.Router, api huma.API, authSvc *auth.Service) {
 			return
 		}
 
-		var data []byte
-		var readErr error
-		ct := req.Header.Get("Content-Type")
-		if strings.HasPrefix(strings.ToLower(ct), "multipart/form-data") {
-			req.Body = http.MaxBytesReader(w, req.Body, auth.MaxAvatarBytes+(64<<10))
-			if err := req.ParseMultipartForm(auth.MaxAvatarBytes); err != nil {
-				writeJSONError(w, http.StatusRequestEntityTooLarge, "avatar upload too large or malformed")
-				return
-			}
-			f, _, err := req.FormFile("avatar")
-			if err != nil {
-				f, _, err = req.FormFile("file")
-			}
-			if err != nil {
-				writeJSONError(w, http.StatusUnprocessableEntity, "multipart form must include an 'avatar' or 'file' field")
-				return
-			}
-			defer f.Close()
-			data, readErr = io.ReadAll(io.LimitReader(f, auth.MaxAvatarBytes+1))
-		} else {
-			req.Body = http.MaxBytesReader(w, req.Body, auth.MaxAvatarBytes+1024)
-			data, readErr = io.ReadAll(io.LimitReader(req.Body, auth.MaxAvatarBytes+1))
-		}
-		if readErr != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(readErr, &maxBytesErr) {
-				writeJSONError(w, http.StatusRequestEntityTooLarge, "avatar upload exceeds maximum size")
-				return
-			}
-			writeJSONError(w, http.StatusBadRequest, "failed to read avatar upload")
+		data, errStatus, errMsg := readAvatarUpload(w, req)
+		if errStatus != 0 {
+			writeJSONError(w, errStatus, errMsg)
 			return
 		}
 
@@ -363,14 +393,79 @@ func registerUserRoutes(r chi.Router, api huma.API, authSvc *auth.Service) {
 		_ = json.NewEncoder(w).Encode(toUserProfileDTO(detail))
 	})
 
-	// Binary avatar download endpoint (authenticated).
+	// Binary avatar upload for a managed household profile (household owner only).
+	r.Put("/api/v1/profiles/{id}/avatar", func(w http.ResponseWriter, req *http.Request) {
+		user, _, ok := currentPrincipal(req.Context())
+		if !ok {
+			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+
+		data, errStatus, errMsg := readAvatarUpload(w, req)
+		if errStatus != 0 {
+			writeJSONError(w, errStatus, errMsg)
+			return
+		}
+
+		updated, err := authSvc.UploadHouseholdProfileAvatar(req.Context(), user, chi.URLParam(req, "id"), data, clientIPFromContext(req.Context()))
+		if err != nil {
+			switch {
+			case errors.Is(err, auth.ErrForbidden):
+				writeJSONError(w, http.StatusForbidden, err.Error())
+			case errors.Is(err, auth.ErrNotFound):
+				writeJSONError(w, http.StatusNotFound, "resource not found")
+			case errors.Is(err, auth.ErrPayloadTooLarge):
+				writeJSONError(w, http.StatusRequestEntityTooLarge, err.Error())
+			case errors.Is(err, auth.ErrValidation):
+				writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+			default:
+				writeJSONError(w, http.StatusInternalServerError, "failed to store avatar")
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(toProfileSummaryDTO(updated, user.ID))
+	})
+
+	// Remove a managed household profile's avatar image (household owner only).
+	r.Delete("/api/v1/profiles/{id}/avatar", func(w http.ResponseWriter, req *http.Request) {
+		user, _, ok := currentPrincipal(req.Context())
+		if !ok {
+			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+
+		updated, err := authSvc.DeleteHouseholdProfileAvatar(req.Context(), user, chi.URLParam(req, "id"), clientIPFromContext(req.Context()))
+		if err != nil {
+			switch {
+			case errors.Is(err, auth.ErrForbidden):
+				writeJSONError(w, http.StatusForbidden, err.Error())
+			case errors.Is(err, auth.ErrNotFound):
+				writeJSONError(w, http.StatusNotFound, "resource not found")
+			default:
+				writeJSONError(w, http.StatusInternalServerError, "failed to remove avatar")
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(toProfileSummaryDTO(updated, user.ID))
+	})
+
+	// Binary avatar download endpoint (authenticated: self, same household, or admin).
 	r.Get("/api/v1/users/{id}/avatar", func(w http.ResponseWriter, req *http.Request) {
-		if _, _, ok := currentPrincipal(req.Context()); !ok {
+		user, _, ok := currentPrincipal(req.Context())
+		if !ok {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
-		avatarPath, err := authSvc.GetAvatarPath(req.Context(), chi.URLParam(req, "id"))
+		avatarPath, err := authSvc.GetAvatarPath(req.Context(), user, chi.URLParam(req, "id"))
 		if err != nil {
+			if errors.Is(err, auth.ErrForbidden) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
 			http.NotFound(w, req)
 			return
 		}
@@ -561,13 +656,17 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
 		detail, err := authSvc.CreateUserWithAccess(ctx, actor, auth.CreateUserRequest{
-			Username:     in.Body.Username,
-			DisplayName:  in.Body.DisplayName,
-			Password:     in.Body.Password,
-			Role:         in.Body.Role,
-			AllLibraries: in.Body.AllLibraries,
-			LibraryIDs:   in.Body.LibraryIDs,
-			TOTPRequired: in.Body.TOTPRequired,
+			Username:         in.Body.Username,
+			DisplayName:      in.Body.DisplayName,
+			Password:         in.Body.Password,
+			Role:             in.Body.Role,
+			AllLibraries:     in.Body.AllLibraries,
+			LibraryIDs:       in.Body.LibraryIDs,
+			TOTPRequired:     in.Body.TOTPRequired,
+			MaxContentRating: in.Body.MaxContentRating,
+			IsKids:           in.Body.IsKids,
+			HouseholdVisible: in.Body.HouseholdVisible,
+			PIN:              in.Body.PIN,
 		}, clientIPFromContext(ctx))
 		if err != nil {
 			return nil, mapAuthError(err)
@@ -591,6 +690,7 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
 		}
 		detail, err := authSvc.UpdateUserDetailed(ctx, actor, in.ID, auth.UpdateUserRequest{
 			DisplayName:         in.Body.DisplayName,
+			AvatarIcon:          in.Body.AvatarIcon,
 			Role:                in.Body.Role,
 			Disabled:            in.Body.Disabled,
 			Password:            in.Body.Password,
@@ -599,6 +699,10 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
 			CanRequest:          in.Body.CanRequest,
 			AutoApproveRequests: in.Body.AutoApproveRequests,
 			TOTPRequired:        in.Body.TOTPRequired,
+			MaxContentRating:    in.Body.MaxContentRating,
+			IsKids:              in.Body.IsKids,
+			HouseholdVisible:    in.Body.HouseholdVisible,
+			PIN:                 in.Body.PIN,
 		}, clientIPFromContext(ctx))
 		if err != nil {
 			return nil, mapAuthError(err)
@@ -710,11 +814,17 @@ func toUserProfileDTO(d auth.UserDetail) UserProfileDTO {
 		DisplayName:         d.User.DisplayName,
 		Role:                d.User.Role,
 		AvatarURL:           avatarURLFor(d.User),
+		AvatarIcon:          store.EffectiveAvatarIcon(d.User.AvatarIcon),
 		AllLibraries:        d.User.HasUnrestrictedLibraryAccess(),
-		CanRequest:          d.User.Role == "admin" || d.User.CanRequest,
-		AutoApproveRequests: d.User.Role == "admin" || d.User.AutoApproveRequests,
+		CanRequest:          d.User.Role == "admin" || (!d.User.IsKids && d.User.CanRequest),
+		AutoApproveRequests: d.User.Role == "admin" || (!d.User.IsKids && d.User.AutoApproveRequests),
 		TOTPEnabled:         d.User.TOTPEnabled,
 		TOTPRequired:        d.User.TOTPRequired,
+		MaxContentRating:    d.User.EffectiveMaxContentRating(),
+		IsKids:              d.User.IsKids,
+		HasPIN:              d.User.HasPIN(),
+		IsManaged:           d.User.IsManaged(),
+		HouseholdVisible:    d.User.HouseholdVisible,
 		LibraryIDs:          libIDs,
 		Preferences:         d.User.Preferences(),
 		ActiveSessions:      d.ActiveSessions,
@@ -736,12 +846,19 @@ func toAdminUserDTO(d auth.UserDetail) AdminUserDTO {
 		Role:                d.User.Role,
 		Disabled:            d.User.Disabled,
 		AllLibraries:        d.User.HasUnrestrictedLibraryAccess(),
-		CanRequest:          d.User.Role == "admin" || d.User.CanRequest,
-		AutoApproveRequests: d.User.Role == "admin" || d.User.AutoApproveRequests,
+		CanRequest:          d.User.Role == "admin" || (!d.User.IsKids && d.User.CanRequest),
+		AutoApproveRequests: d.User.Role == "admin" || (!d.User.IsKids && d.User.AutoApproveRequests),
 		TOTPEnabled:         d.User.TOTPEnabled,
 		TOTPRequired:        d.User.TOTPRequired,
+		MaxContentRating:    d.User.EffectiveMaxContentRating(),
+		IsKids:              d.User.IsKids,
+		HasPIN:              d.User.HasPIN(),
+		IsManaged:           d.User.IsManaged(),
+		OwnerID:             d.User.OwnerID,
+		HouseholdVisible:    d.User.HouseholdVisible,
 		LibraryIDs:          libIDs,
 		AvatarURL:           avatarURLFor(d.User),
+		AvatarIcon:          store.EffectiveAvatarIcon(d.User.AvatarIcon),
 		ActiveSessions:      d.ActiveSessions,
 		LastLoginAt:         d.User.LastLoginAt,
 		CreatedAt:           d.User.CreatedAt,
@@ -759,6 +876,38 @@ func buildItemsListResponse(items []store.MediaItem, total, limit, offset int) *
 		out.Body.Items = append(out.Body.Items, toMediaSummaryDTO(m))
 	}
 	return out
+}
+
+func readAvatarUpload(w http.ResponseWriter, req *http.Request) ([]byte, int, string) {
+	var data []byte
+	var readErr error
+	ct := req.Header.Get("Content-Type")
+	if strings.HasPrefix(strings.ToLower(ct), "multipart/form-data") {
+		req.Body = http.MaxBytesReader(w, req.Body, auth.MaxAvatarBytes+(64<<10))
+		if err := req.ParseMultipartForm(auth.MaxAvatarBytes); err != nil {
+			return nil, http.StatusRequestEntityTooLarge, "avatar upload too large or malformed"
+		}
+		f, _, err := req.FormFile("avatar")
+		if err != nil {
+			f, _, err = req.FormFile("file")
+		}
+		if err != nil {
+			return nil, http.StatusUnprocessableEntity, "multipart form must include an 'avatar' or 'file' field"
+		}
+		defer f.Close()
+		data, readErr = io.ReadAll(io.LimitReader(f, auth.MaxAvatarBytes+1))
+	} else {
+		req.Body = http.MaxBytesReader(w, req.Body, auth.MaxAvatarBytes+1024)
+		data, readErr = io.ReadAll(io.LimitReader(req.Body, auth.MaxAvatarBytes+1))
+	}
+	if readErr != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(readErr, &maxBytesErr) {
+			return nil, http.StatusRequestEntityTooLarge, "avatar upload exceeds maximum size"
+		}
+		return nil, http.StatusBadRequest, "failed to read avatar upload"
+	}
+	return data, 0, ""
 }
 
 func writeJSONError(w http.ResponseWriter, status int, detail string) {
