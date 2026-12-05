@@ -294,3 +294,37 @@ func TestMDBListSyncAndConfigMasking(t *testing.T) {
 	}
 	_ = json.Marshal // keep import check tidy
 }
+
+// A fresh install syncs before anything is scanned, so no dataset is cached yet; the
+// post-scan step must download it.
+func TestSyncNewMediaDownloadsDatasetAfterEmptyFirstSync(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	dataset := gzipTSV(t, "tconst\taverageRating\tnumVotes\ntt1375666\t8.8\t2500000\n")
+	var downloads atomic.Int32
+	svc := NewService(st, Options{
+		DataDir:        t.TempDir(),
+		IMDbDatasetURL: "http://imdb.test/title.ratings.tsv.gz",
+		HTTPClient: &http.Client{Transport: handlerTransport{handler: func(w http.ResponseWriter, _ *http.Request) {
+			downloads.Add(1)
+			_, _ = w.Write(dataset)
+		}}},
+	})
+
+	if _, err := svc.Sync(ctx, false); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	seedLibraryAndItems(t, st)
+
+	matched, err := svc.SyncNewMedia(ctx)
+	if err != nil {
+		t.Fatalf("post-scan sync: %v", err)
+	}
+	if matched != 1 || downloads.Load() != 1 {
+		t.Fatalf("matched=%d downloads=%d, want 1 and 1", matched, downloads.Load())
+	}
+	// The cached file is reused afterwards.
+	if _, err := svc.SyncNewMedia(ctx); err != nil || downloads.Load() != 1 {
+		t.Fatalf("second post-scan sync: err=%v downloads=%d", err, downloads.Load())
+	}
+}

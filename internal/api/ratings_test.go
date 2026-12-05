@@ -4,17 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/library"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
 )
+
+type offlineTransport struct{}
+
+func (offlineTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("offline test")
+}
 
 func TestExternalRatingsAPIAndPreferences(t *testing.T) {
 	ctx := context.Background()
@@ -39,6 +48,11 @@ func TestExternalRatingsAPIAndPreferences(t *testing.T) {
 		Auth:    authSvc,
 		Library: libSvc,
 		Stream:  streamSvc,
+		// Saving ratings settings starts a background sync; keep it off the network.
+		Ratings: ratings.NewService(st, ratings.Options{
+			DataDir:    tmpDir,
+			HTTPClient: &http.Client{Transport: offlineTransport{}},
+		}),
 	})
 
 	// Setup admin user.
@@ -212,5 +226,66 @@ func TestExternalRatingsAPIAndPreferences(t *testing.T) {
 	}
 	if len(me.Preferences.RatingSources) != 3 || me.Preferences.RatingSources[1] != "rt_critic" {
 		t.Fatalf("unexpected updated rating_sources: %v", me.Preferences.RatingSources)
+	}
+}
+
+func TestRatingsSettingsChangeStartsSync(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	svc := ratings.NewService(st, ratings.Options{DataDir: tmpDir, HTTPClient: &http.Client{Transport: offlineTransport{}}})
+	authSvc := auth.NewService(st, nil)
+	handler := NewHandler(Dependencies{
+		Config:  config.Config{DataDir: tmpDir, EdgeMode: "local"},
+		Store:   st,
+		Auth:    authSvc,
+		Library: library.NewService(st, nil, nil),
+		Ratings: svc,
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewBufferString(`{"username":"admin","password":"Password123!","display_name":"Admin"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatalf("setup failed: %d %s", rec.Code, rec.Body.String())
+	}
+	put := func(body string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/ratings/config", bytes.NewBufferString(body))
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		req.Header.Set("Origin", "http://example.com")
+		req.Header.Set("Content-Type", "application/json")
+		req.Host = "example.com"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("update ratings config: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	synced := func(wait time.Duration) bool {
+		for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if st := svc.Status(ctx); st.LastSync != nil && !st.Running {
+				return true
+			}
+		}
+		return false
+	}
+
+	put(`{"imdb_enabled":false}`)
+	if synced(200 * time.Millisecond) {
+		t.Fatal("turning IMDb off should not start a sync")
+	}
+	put(`{"imdb_enabled":true}`)
+	if !synced(5 * time.Second) {
+		t.Fatal("turning IMDb on should start a sync")
 	}
 }

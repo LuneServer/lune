@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -131,6 +132,7 @@ func registerRatingsAdminRoutes(api huma.API, ratingsSvc *ratings.Service, db *s
 		if user.Role != "admin" {
 			return nil, huma.Error403Forbidden("admin privileges required")
 		}
+		before := ratingsSvc.Config(ctx)
 		st, err := ratingsSvc.UpdateConfig(ctx, in.Body)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to save ratings settings", err)
@@ -142,6 +144,13 @@ func registerRatingsAdminRoutes(api huma.API, ratingsSvc *ratings.Service, db *s
 				ClientIP:  clientIPFromContext(ctx),
 				Detail:    fmt.Sprintf("imdb_enabled=%t has_mdblist_key=%t", st.Config.IMDbEnabled, st.Config.HasMDBListAPIKey),
 			})
+		}
+		// Fetch scores a settings change just made available, without waiting for housekeeping.
+		newKey := strings.TrimSpace(in.Body.MDBListAPIKey) != "" && !in.Body.ClearMDBListAPIKey && !st.Config.MDBListFromEnv
+		if newKey || st.Config.IMDbEnabled && !before.IMDbEnabled {
+			go func(ctx context.Context) {
+				_, _ = ratingsSvc.SyncWhenFree(ctx)
+			}(context.WithoutCancel(ctx))
 		}
 		return &RatingsStatusResponse{Body: st}, nil
 	})

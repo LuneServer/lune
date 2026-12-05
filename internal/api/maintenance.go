@@ -68,13 +68,13 @@ func registerMaintenanceAdminRoutes(api huma.API, maintSvc *maintenance.Service,
 				EventType: "admin.maintenance_config_updated",
 				ActorID:   user.ID,
 				ClientIP:  clientIPFromContext(ctx),
-				Detail: fmt.Sprintf("enabled=%t interval=%dh time=%s artwork=%t(%dh) transcode=%t(%dd) audit=%t(%dd) db_opt=%t chapters=%t trickplay=%t(%ds,%dpx)",
+				Detail: fmt.Sprintf("enabled=%t interval=%dh time=%s artwork=%t(%dh) transcode=%t(%dd) audit=%t(%dd) db_opt=%t chapters=%t trickplay=%t(%ds,%dpx) ratings=%t",
 					in.Body.Enabled, in.Body.IntervalHours, in.Body.ScheduleTime,
 					in.Body.CleanupOrphanedArtwork, in.Body.ArtworkGraceHours,
 					in.Body.CleanupTranscodeCache, in.Body.SubtitleCacheDays,
 					in.Body.PruneAuditLogs, in.Body.AuditRetentionDays,
 					in.Body.OptimizeDatabase, in.Body.GenerateChapterThumbnails,
-					st.Config.GenerateTrickplay, st.Config.TrickplayIntervalSeconds, st.Config.TrickplayWidth),
+					st.Config.GenerateTrickplay, st.Config.TrickplayIntervalSeconds, st.Config.TrickplayWidth, *st.Config.SyncExternalRatings),
 			})
 		}
 		return &MaintenanceStatusResponse{Body: st}, nil
@@ -88,7 +88,7 @@ func registerMaintenanceAdminRoutes(api huma.API, maintSvc *maintenance.Service,
 		Description: "Runs synchronously and returns the updated status. A task that could not run (for example while a library scan or playback is active, or when FFmpeg is missing) is listed in `last_run.skipped` with its reason, and `last_run.outcome` is `skipped` (nothing ran), `partial`, `completed` or `canceled`.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, in *struct {
-		Task string `query:"task" doc:"Optional single task to run: artwork, transcode_cache, audit, chapter_thumbnails, trickplay, or optimize_db"`
+		Task string `query:"task" doc:"Optional single task to run: artwork, transcode_cache, audit, chapter_thumbnails, trickplay, optimize_db, or ratings"`
 	}) (*MaintenanceStatusResponse, error) {
 		user, _, ok := currentPrincipal(ctx)
 		if !ok {
@@ -110,7 +110,7 @@ func registerMaintenanceAdminRoutes(api huma.API, maintSvc *maintenance.Service,
 		if db != nil {
 			detail := "manual housekeeping completed"
 			if st.LastRun != nil {
-				detail = fmt.Sprintf("task=%s outcome=%s canceled=%t artwork=%d transcode=%d audit_pruned=%d chapters=%d trickplay=%d db_opt=%t",
+				detail = fmt.Sprintf("task=%s outcome=%s canceled=%t artwork=%d transcode=%d audit_pruned=%d chapters=%d trickplay=%d db_opt=%t ratings=%t",
 					in.Task,
 					st.LastRun.Outcome,
 					st.LastRun.Canceled,
@@ -119,7 +119,8 @@ func registerMaintenanceAdminRoutes(api huma.API, maintSvc *maintenance.Service,
 					st.LastRun.AuditEventsPruned,
 					st.LastRun.ChapterThumbnailsGenerated,
 					st.LastRun.TrickplayGenerated,
-					st.LastRun.DatabaseOptimized)
+					st.LastRun.DatabaseOptimized,
+					st.LastRun.RatingsSynced)
 			}
 			_ = db.InsertAuditEvent(ctx, store.AuditEvent{
 				EventType: "admin.maintenance_run",
