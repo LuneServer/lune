@@ -54,6 +54,17 @@ export function MediaCard({
       : '';
   const hasBadges = Boolean(resBadge || hdrBadge || showDual || ratingBadge);
 
+  // "S01E05 · Title"; just the code when the title is only a placeholder copy of it.
+  const code =
+    item.series_title && item.season_number != null && item.episode_number != null
+      ? `S${String(item.season_number).padStart(2, '0')}E${String(item.episode_number).padStart(2, '0')}`
+      : '';
+  const episodeLine = code
+    ? item.title && item.title.toUpperCase() !== code
+      ? `${code} · ${item.title}`
+      : code
+    : '';
+
   const pct =
     progress && progress.duration_ms > 0
       ? Math.min(100, Math.round((progress.position_ms / progress.duration_ms) * 100))
@@ -130,8 +141,8 @@ export function MediaCard({
           </div>
           <div className="flex items-center justify-between text-[11px] text-ink-secondary gap-2 tabular-nums">
             <span className="truncate">
-              {item.series_title && item.season_number != null && item.episode_number != null
-                ? `S${String(item.season_number).padStart(2, '0')}E${String(item.episode_number).padStart(2, '0')} · ${item.title}`
+              {episodeLine
+                ? episodeLine
                 : [
                     item.year ?? item.container?.toUpperCase() ?? 'Media',
                     item.version_count && item.version_count > 1

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
   FolderKanban,
   FolderOpen,
@@ -35,6 +35,7 @@ import {
   type NextUpItem,
   type PlaybackLaunchOptions,
   type PlaybackProgress,
+  type RecentlyAddedEntry,
   type SeriesSummary,
   type SortOption,
   type SystemInfo,
@@ -99,10 +100,13 @@ function extractInviteToken(pathname: string): string | undefined {
   return undefined;
 }
 
+function recentEntryKey(entry: RecentlyAddedEntry): string {
+  return entry.type === 'series' ? `series:${entry.series.library_id}:${entry.series.title}` : entry.item.id;
+}
+
 interface HomeShelf {
   library: Library;
-  series: SeriesSummary[];
-  items: MediaItemSummary[];
+  entries: RecentlyAddedEntry[];
 }
 
 function viewToPath(v: View): string {
@@ -392,6 +396,8 @@ export function App() {
     itemsTotal?: number;
     /** Raw rows fetched so far, used as the next page's `offset`. */
     itemsOffset?: number;
+    /** Recently Added cards in server order (the "Recently Added in <Library>" page). */
+    recent?: RecentlyAddedEntry[];
   }>({ key: '', series: [], items: [] });
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
@@ -671,33 +677,10 @@ export function App() {
             api.listWatchlist(30, signal).catch(() => ({ items: [], total: 0 })),
             Promise.all(
               libs.map(async (lib): Promise<HomeShelf> => {
-                if (lib.kind === 'shows') {
-                  const sRes = await api
-                    .listSeries({ library_id: lib.id, sort: 'recent' }, signal)
-                    .catch(() => ({ series: [] }));
-                  return { library: lib, series: sRes.series.slice(0, 15), items: [] };
-                }
-                if (lib.kind === 'anime') {
-                  const [sRes, iRes] = await Promise.all([
-                    api.listSeries({ library_id: lib.id, sort: 'recent' }, signal).catch(() => ({ series: [] })),
-                    api
-                      .listItems({ library_id: lib.id, kind: 'movie', sort: 'recent', limit: 15 }, signal)
-                      .catch(() => ({ items: [], total: 0 })),
-                  ]);
-                  return {
-                    library: lib,
-                    series: sRes.series.slice(0, 15),
-                    items: iRes.items.slice(0, 15),
-                  };
-                }
-                const iRes = await api
-                  .listItems({ library_id: lib.id, sort: 'recent', limit: 15 }, signal)
-                  .catch(() => ({ items: [], total: 0 }));
-                return {
-                  library: lib,
-                  series: [],
-                  items: iRes.items.filter((m) => m.kind !== 'episode'),
-                };
+                const res = await api
+                  .listRecentlyAdded(lib.id, 15, signal)
+                  .catch(() => ({ items: [] as RecentlyAddedEntry[] }));
+                return { library: lib, entries: res.items };
               }),
             ),
           ]);
@@ -741,35 +724,15 @@ export function App() {
       if (view.kind === 'recent' && gKey) {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
-          if (cached) setGridState({ key: gKey, series: cached.series, items: cached.items });
+          if (cached) setGridState({ key: gKey, series: [], items: [], recent: cached.recent ?? [] });
           return;
         }
-        const recentLibObj = libs.find((l) => l.id === view.libraryId);
-        let series: SeriesSummary[] = [];
-        let items: MediaItemSummary[] = [];
-        if (recentLibObj?.kind === 'shows') {
-          const sRes = await api
-            .listSeries({ library_id: view.libraryId, sort: 'recent' }, signal)
-            .catch(() => ({ series: [] }));
-          series = sRes.series.slice(0, 30);
-        } else if (recentLibObj?.kind === 'anime') {
-          const [sRes, iRes] = await Promise.all([
-            api.listSeries({ library_id: view.libraryId, sort: 'recent' }, signal).catch(() => ({ series: [] })),
-            api
-              .listItems({ library_id: view.libraryId, kind: 'movie', sort: 'recent', limit: 30 }, signal)
-              .catch(() => ({ items: [], total: 0 })),
-          ]);
-          series = sRes.series.slice(0, 30);
-          items = iRes.items.slice(0, 30);
-        } else {
-          const iRes = await api
-            .listItems({ library_id: view.libraryId, sort: 'recent', limit: 30 }, signal)
-            .catch(() => ({ items: [], total: 0 }));
-          items = iRes.items.filter((m) => m.kind !== 'episode').slice(0, 30);
-        }
+        const res = await api
+          .listRecentlyAdded(view.libraryId, 30, signal)
+          .catch(() => ({ items: [] as RecentlyAddedEntry[] }));
         if (signal?.aborted) return;
-        viewCache.setGrid(gKey, { series, items });
-        setGridState({ key: gKey, series, items });
+        viewCache.setGrid(gKey, { series: [], items: [], recent: res.items });
+        setGridState({ key: gKey, series: [], items: [], recent: res.items });
         return;
       }
 
@@ -1090,6 +1053,8 @@ export function App() {
     (activeGridKey && gridState.key === activeGridKey ? gridState.series : cachedGrid?.series) ?? [];
   const libItems =
     (activeGridKey && gridState.key === activeGridKey ? gridState.items : cachedGrid?.items) ?? [];
+  const recentEntries =
+    (activeGridKey && gridState.key === activeGridKey ? gridState.recent : cachedGrid?.recent) ?? [];
 
   const activeLibrary =
     view.kind === 'library' ? libraries.find((l) => l.id === view.libraryId) ?? null : null;
@@ -1158,7 +1123,8 @@ export function App() {
       merged.push({
         item: nu.item,
         hasProgress: false,
-        sortTime: Date.parse(nu.last_played_at) || Date.parse(nu.item.created_at) || 0,
+        sortTime:
+          Date.parse(nu.activity_at ?? nu.last_played_at) || Date.parse(nu.item.created_at) || 0,
       });
     }
     merged.sort((a, b) => b.sortTime - a.sortTime);
@@ -1208,13 +1174,35 @@ export function App() {
         ...continueItems.map((e) => ({ item: e.item, progress: e.progress, isNextUp: false })),
         ...separateNextUpItems.map((e) => ({ item: e.item, isNextUp: true })),
       ];
+  const openSeries = (ser: SeriesSummary) =>
+    navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser });
+  const openItem = (it: MediaItemSummary) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it });
+  // A series card for a batch of new episodes, otherwise the single item (an episode added on its own
+  // shows its S01E05 · title line).
+  const renderRecentCard = (entry: RecentlyAddedEntry) =>
+    entry.type === 'series' ? (
+      <SeriesCard series={entry.series} newEpisodeCount={entry.new_episode_count} onSelect={openSeries} />
+    ) : (
+      <MediaCard item={entry.item} onSelect={openItem} />
+    );
+  const renderRecentRow = (entry: RecentlyAddedEntry) =>
+    entry.type === 'series' ? (
+      <SeriesListRow key={recentEntryKey(entry)} series={entry.series} onSelect={openSeries} />
+    ) : (
+      <MediaListRow key={recentEntryKey(entry)} item={entry.item} onSelect={openItem} />
+    );
+
   const heroFeature: HeroFeature | null = (() => {
     const featured = heroItemId ? upNextEntries.find((e) => e.item.id === heroItemId) : undefined;
     const entry = featured ?? upNextEntries[0];
     if (entry) return { kind: 'item', item: entry.item, progress: entry.progress, isNextUp: entry.isNextUp };
     for (const shelf of homeShelves) {
-      if (shelf.series[0]) return { kind: 'series', series: shelf.series[0], eyebrow: `New in ${shelf.library.name}` };
-      if (shelf.items[0]) return { kind: 'item', item: shelf.items[0], eyebrow: `New in ${shelf.library.name}` };
+      const first = shelf.entries[0];
+      if (!first) continue;
+      const eyebrow = `New in ${shelf.library.name}`;
+      return first.type === 'series'
+        ? { kind: 'series', series: first.series, eyebrow }
+        : { kind: 'item', item: first.item, eyebrow };
     }
     return null;
   })();
@@ -1726,8 +1714,8 @@ export function App() {
                   <span>Loading your library…</span>
                 </div>
               ) : (
-                homeShelves.map(({ library, series, items }) => {
-                  const count = series.length + items.length;
+                homeShelves.map(({ library, entries }) => {
+                  const count = entries.length;
                   if (count === 0) return null;
                   return (
                     <MediaShelf
@@ -1744,29 +1732,9 @@ export function App() {
                         </button>
                       }
                     >
-                      {series.map((s) => (
-                        <div key={`${s.library_id}:${s.title}`} className={SHELF_CARD_CLASS}>
-                          <SeriesCard
-                            series={s}
-                            onSelect={(ser) =>
-                              navigateTo({
-                                kind: 'series',
-                                libraryId: ser.library_id,
-                                title: ser.title,
-                                initialSeries: ser,
-                              })
-                            }
-                          />
-                        </div>
-                      ))}
-                      {items.map((item) => (
-                        <div key={item.id} className={SHELF_CARD_CLASS}>
-                          <MediaCard
-                            item={item}
-                            onSelect={(it) =>
-                              navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                            }
-                          />
+                      {entries.map((entry) => (
+                        <div key={recentEntryKey(entry)} className={SHELF_CARD_CLASS}>
+                          {renderRecentCard(entry)}
                         </div>
                       ))}
                     </MediaShelf>
@@ -1908,8 +1876,8 @@ export function App() {
                       Recently Added in {recentLibrary.name}
                     </h1>
                     <div className="text-xs tabular-nums text-ink-secondary">
-                      Latest {libSeries.length + libItems.length}{' '}
-                      {libSeries.length + libItems.length === 1 ? 'addition' : 'additions'}
+                      Latest {recentEntries.length}{' '}
+                      {recentEntries.length === 1 ? 'addition' : 'additions'}
                     </div>
                   </div>
                 </div>
@@ -1927,60 +1895,16 @@ export function App() {
                 </div>
               </div>
 
-              {libSeries.length === 0 && libItems.length === 0 ? (
+              {recentEntries.length === 0 ? (
                 <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center text-xs text-ink-secondary">
                   No indexed media in {recentLibrary.name} yet. Run a scan in Console.
                 </div>
               ) : viewMode === 'list' ? (
-                <div className="flex flex-col gap-2">
-                  {libSeries.map((s) => (
-                    <SeriesListRow
-                      key={`${s.library_id}:${s.title}`}
-                      series={s}
-                      onSelect={(ser) =>
-                        navigateTo({
-                          kind: 'series',
-                          libraryId: ser.library_id,
-                          title: ser.title,
-                          initialSeries: ser,
-                        })
-                      }
-                    />
-                  ))}
-                  {libItems.map((item) => (
-                    <MediaListRow
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) =>
-                        navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                      }
-                    />
-                  ))}
-                </div>
+                <div className="flex flex-col gap-2">{recentEntries.map(renderRecentRow)}</div>
               ) : (
                 <div className="lune-poster-grid">
-                  {libSeries.map((s) => (
-                    <SeriesCard
-                      key={`${s.library_id}:${s.title}`}
-                      series={s}
-                      onSelect={(ser) =>
-                        navigateTo({
-                          kind: 'series',
-                          libraryId: ser.library_id,
-                          title: ser.title,
-                          initialSeries: ser,
-                        })
-                      }
-                    />
-                  ))}
-                  {libItems.map((item) => (
-                    <MediaCard
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) =>
-                        navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                      }
-                    />
+                  {recentEntries.map((entry) => (
+                    <Fragment key={recentEntryKey(entry)}>{renderRecentCard(entry)}</Fragment>
                   ))}
                 </div>
               )}
