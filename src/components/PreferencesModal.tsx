@@ -11,6 +11,7 @@ import {
   ArrowLeftRight,
   Check,
   Copy,
+  Info,
   KeyRound,
   Languages,
   Palette,
@@ -38,6 +39,7 @@ import { resolveSubtitleStyle } from '../lib/subtitleStyle';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { AUTO_SKIP_DEFAULTS, SKIP_COUNTDOWN_SECONDS, normalizeAutoSkip } from '../lib/skipSegments';
 import { copyText } from '../lib/clipboard';
+import { LuneMark } from './LuneMark';
 import { ProfileIconPicker } from './ProfileAvatar';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -50,6 +52,8 @@ interface Props {
   avatarIcon?: string;
   initialPrefs?: UserPreferences;
   isManaged?: boolean;
+  serverVersion?: string;
+  tagline?: string;
   onClose: () => void;
   onSaved: (displayName: string, prefs: UserPreferences) => void;
   onAvatarChanged?: (avatar: { avatar_url?: string; avatar_icon?: string }) => void;
@@ -70,7 +74,7 @@ const LANGUAGES = [
   { code: 'it', label: 'Italian' },
 ];
 
-type SectionId = 'playback' | 'languages' | 'appearance' | 'account';
+type SectionId = 'playback' | 'languages' | 'appearance' | 'account' | 'about';
 
 const SECTIONS: { id: SectionId; label: string; description: string; icon: LucideIcon }[] = [
   {
@@ -96,6 +100,12 @@ const SECTIONS: { id: SectionId; label: string; description: string; icon: Lucid
     label: 'Account & Security',
     description: 'Display name, profile icon & photo, PIN, two-factor authentication, and watch history.',
     icon: UserRound,
+  },
+  {
+    id: 'about',
+    label: 'About',
+    description: 'Version information, metadata sources, and third-party credits.',
+    icon: Info,
   },
 ];
 
@@ -235,6 +245,8 @@ export function PreferencesModal({
   avatarIcon: initialAvatarIcon,
   initialPrefs,
   isManaged: initialIsManaged = false,
+  serverVersion,
+  tagline,
   onClose,
   onSaved,
   onAvatarChanged,
@@ -1327,6 +1339,61 @@ export function PreferencesModal({
                       </button>
                     }
                   />
+                </SettingsGroup>
+              </>
+            )}
+
+            {section === 'about' && (
+              <>
+                <SettingsGroup>
+                  <div className="px-4 py-5 flex items-center gap-4">
+                    <div className="shrink-0">
+                      <LuneMark alt="Lune" className="w-12 h-12" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-base font-semibold text-ink">Lune</div>
+                      <div className="text-xs text-ink-secondary mt-0.5">
+                        {tagline || 'Your universe. Your media.'}
+                      </div>
+                    </div>
+                  </div>
+                  {serverVersion && (
+                    <SettingRow
+                      title="Server Version"
+                      control={<span className="text-sm text-ink-secondary tabular-nums">{serverVersion}</span>}
+                    />
+                  )}
+                  <SettingRow
+                    title="Source & Licence"
+                    description="Free and open-source software under AGPL-3.0."
+                    control={
+                      <a
+                        href="https://github.com/LuneServer"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm text-ink-secondary hover:text-ink transition-colors"
+                      >
+                        GitHub
+                      </a>
+                    }
+                  />
+                </SettingsGroup>
+
+                <SettingsGroup title="Data & Credits">
+                  <div className="px-4 py-4 space-y-3">
+                    <a
+                      href="https://www.themoviedb.org/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block"
+                      aria-label="The Movie Database (TMDB)"
+                    >
+                      <img src="/tmdb-logo.svg" alt="TMDB" className="h-3.5 w-auto" />
+                    </a>
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      This product uses the TMDB API but is not endorsed or certified by TMDB.
+                    </p>
+                  </div>
                 </SettingsGroup>
               </>
             )}

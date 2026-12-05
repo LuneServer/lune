@@ -358,12 +358,6 @@ export function AdminConsole({
           {section === 'maintenance' && <ConsoleMaintenance />}
 
           {section === 'activity' && <ConsoleActivity events={events} />}
-
-          <footer className="mt-8 pt-5 border-t border-tone/[0.08] text-center">
-            <p className="max-w-2xl mx-auto text-[13px] leading-relaxed text-ink-muted">
-              Metadata and artwork may be provided by TMDB. Lune uses the TMDB API but is not endorsed or certified by TMDB.
-            </p>
-          </footer>
         </div>
       </div>
     </div>
