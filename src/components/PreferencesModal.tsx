@@ -28,6 +28,7 @@ import {
   ApiError,
   withCacheBust,
   type PosterBadge,
+  type RatingSource,
   type SubtitleStyle,
   type TOTPSetupResponse,
   type AutoSkipMode,
@@ -35,6 +36,11 @@ import {
   type UserPreferences,
 } from '../lib/api';
 import { POSTER_BADGE_OPTIONS } from '../lib/posterBadges';
+import {
+  DEFAULT_RATING_SOURCES,
+  RATING_SOURCE_OPTIONS,
+  useAvailableRatingSources,
+} from '../lib/ratingSources';
 import { resolveSubtitleStyle } from '../lib/subtitleStyle';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { AUTO_SKIP_DEFAULTS, SKIP_COUNTDOWN_SECONDS, normalizeAutoSkip } from '../lib/skipSegments';
@@ -274,6 +280,10 @@ export function PreferencesModal({
     initialPrefs?.show_chapter_markers ?? true,
   );
   const [posterBadges, setPosterBadges] = useState<PosterBadge[]>(initialPrefs?.poster_badges ?? []);
+  const [ratingSources, setRatingSources] = useState<RatingSource[]>(
+    initialPrefs?.rating_sources ?? DEFAULT_RATING_SOURCES,
+  );
+  const availableRatingSources = useAvailableRatingSources();
   const [autoSkipIntro, setAutoSkipIntro] = useState<AutoSkipMode>(
     normalizeAutoSkip(initialPrefs?.auto_skip_intro, AUTO_SKIP_DEFAULTS.intro),
   );
@@ -369,6 +379,7 @@ export function PreferencesModal({
         setCombineNextUp(profile.preferences.combine_next_up ?? true);
         setShowChapterMarkers(profile.preferences.show_chapter_markers ?? true);
         setPosterBadges(profile.preferences.poster_badges ?? []);
+        setRatingSources(profile.preferences.rating_sources ?? DEFAULT_RATING_SOURCES);
         setAutoSkipIntro(normalizeAutoSkip(profile.preferences.auto_skip_intro, AUTO_SKIP_DEFAULTS.intro));
         setAutoSkipRecap(normalizeAutoSkip(profile.preferences.auto_skip_recap, AUTO_SKIP_DEFAULTS.recap));
         setAutoSkipCredits(normalizeAutoSkip(profile.preferences.auto_skip_credits, AUTO_SKIP_DEFAULTS.credits));
@@ -588,6 +599,7 @@ export function PreferencesModal({
         combine_next_up: combineNextUp,
         show_chapter_markers: showChapterMarkers,
         poster_badges: posterBadges,
+        rating_sources: ratingSources,
         auto_skip_intro: autoSkipIntro,
         auto_skip_recap: autoSkipRecap,
         auto_skip_credits: autoSkipCredits,
@@ -839,6 +851,52 @@ export function PreferencesModal({
                     checked={combineNextUp}
                     onChange={setCombineNextUp}
                   />
+                </SettingsGroup>
+
+                <SettingsGroup title="Ratings">
+                  <SettingRow
+                    stacked
+                    title="Rating sources"
+                    description="Choose which ratings appear on the Home banner and media pages."
+                    control={
+                      ratingSources.some((r) => availableRatingSources.includes(r)) ? (
+                        <button
+                          type="button"
+                          onClick={() => setRatingSources([])}
+                          className="text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer"
+                        >
+                          Hide all
+                        </button>
+                      ) : undefined
+                    }
+                  >
+                    <div className="flex flex-wrap gap-2">
+                      {RATING_SOURCE_OPTIONS.filter((opt) => availableRatingSources.includes(opt.id)).map((opt) => {
+                        const active = ratingSources.includes(opt.id);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              setRatingSources((prev) =>
+                                prev.includes(opt.id) ? prev.filter((r) => r !== opt.id) : [...prev, opt.id],
+                              )
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-tone/12 border-tone/40 text-ink font-medium'
+                                : 'bg-canvas/70 border-hairline text-ink-secondary hover:text-ink'
+                            }`}
+                          >
+                            {active && <Check className="w-3.5 h-3.5 text-ink shrink-0" />}
+                            <span>{opt.label}</span>
+                            <span className="text-xs text-ink-muted tabular-nums">{opt.example}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SettingRow>
                 </SettingsGroup>
 
                 <SettingsGroup title="Posters">

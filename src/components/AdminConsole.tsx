@@ -9,6 +9,7 @@ import {
   type Invite,
   type Library,
   type NetworkConfig,
+  type RatingSource,
 } from '../lib/api';
 import { ConsoleOverview } from './console/ConsoleOverview';
 import { ConsoleLibraries } from './console/ConsoleLibraries';
@@ -56,6 +57,7 @@ interface Props {
   onLibrariesChanged: () => void;
   onRequestsConfigChange?: (enabled: boolean) => void;
   onCollectionsConfigChange?: (enabled: boolean) => void;
+  onRatingsSourcesChange?: (sources: RatingSource[]) => void;
   onNetworkConfigChange?: (cfg: NetworkConfig) => void;
   /** Section badges (live streams, pending requests, alerts…) for the app sidebar, which lists the sections on md+. */
   onBadgesChange?: (badges: ConsoleBadges) => void;
@@ -109,6 +111,7 @@ export function AdminConsole({
   onLibrariesChanged,
   onRequestsConfigChange,
   onCollectionsConfigChange,
+  onRatingsSourcesChange,
   onNetworkConfigChange,
   onBadgesChange,
 }: Props) {
@@ -316,6 +319,7 @@ export function AdminConsole({
               onLibrariesChanged={onLibrariesChanged}
               onRefreshTelemetry={refreshTelemetry}
               onCollectionsConfigChange={onCollectionsConfigChange}
+              onRatingsSourcesChange={onRatingsSourcesChange}
             />
           )}
 

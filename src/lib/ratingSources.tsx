@@ -1,0 +1,59 @@
+import { createContext, useContext, useMemo } from 'react';
+import type { RatingSource } from './api';
+
+export interface RatingSourceOption {
+  id: RatingSource;
+  label: string;
+  description: string;
+  example: string;
+}
+
+export const RATING_SOURCE_OPTIONS: RatingSourceOption[] = [
+  { id: 'imdb', label: 'IMDb', description: 'IMDb community rating', example: 'IMDb 8.4' },
+  {
+    id: 'rt_critic',
+    label: 'Rotten Tomatoes (Critics)',
+    description: 'Tomatometer critic score',
+    example: '92%',
+  },
+  {
+    id: 'rt_audience',
+    label: 'Rotten Tomatoes (Audience)',
+    description: 'Popcornmeter audience score',
+    example: '88%',
+  },
+  { id: 'metacritic', label: 'Metacritic', description: 'Metascore critic average', example: '78' },
+  { id: 'tmdb', label: 'TMDB', description: 'The Movie Database community score', example: '★ 7.9' },
+];
+
+export const DEFAULT_RATING_SOURCES: RatingSource[] = ['imdb'];
+export const DEFAULT_AVAILABLE_RATING_SOURCES: RatingSource[] = ['imdb', 'tmdb'];
+
+export interface RatingSourcesState {
+  enabled: RatingSource[];
+  available: RatingSource[];
+}
+
+export const RatingSourcesContext = createContext<RatingSourcesState>({
+  enabled: DEFAULT_RATING_SOURCES,
+  available: DEFAULT_AVAILABLE_RATING_SOURCES,
+});
+
+/**
+ * Returns the ordered list of rating sources that are both available on this server
+ * and enabled in the current user's preferences.
+ */
+export function useActiveRatingSources(): RatingSource[] {
+  const { enabled, available } = useContext(RatingSourcesContext);
+  return useMemo(() => {
+    const availSet = new Set(available);
+    const enabledSet = new Set(enabled);
+    return RATING_SOURCE_OPTIONS.map((o) => o.id).filter(
+      (id) => availSet.has(id) && enabledSet.has(id),
+    );
+  }, [enabled, available]);
+}
+
+export function useAvailableRatingSources(): RatingSource[] {
+  return useContext(RatingSourcesContext).available;
+}
