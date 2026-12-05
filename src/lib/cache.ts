@@ -69,6 +69,65 @@ function isFresh<T>(entry: CacheEntry<T> | undefined, freshMs = DEFAULT_FRESH_MS
   return Date.now() - entry.fetchedAt < freshMs;
 }
 
+// ---------------------------------------------------------------------------
+// Reload persistence: libraries + Home are mirrored to localStorage for the signed-in user,
+// so a browser refresh paints the last Home immediately and revalidates in the background.
+// Restored entries are always stale (fetchedAt 0). Nothing is restored until the caller has
+// confirmed the session (GET /auth/me) and the snapshot belongs to that same user.
+// ---------------------------------------------------------------------------
+
+const SNAPSHOT_KEY = 'lune_home_snapshot';
+const SNAPSHOT_VERSION = 1;
+/** Snapshots older than this are discarded rather than shown. */
+const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface HomeSnapshot {
+  v: number;
+  userId: string;
+  savedAt: number;
+  libraries?: Library[];
+  home?: HomeData;
+}
+
+let persistUserId: string | null = null;
+
+function readSnapshot(): HomeSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(SNAPSHOT_KEY);
+    if (!raw) return null;
+    const snap = JSON.parse(raw) as HomeSnapshot;
+    if (!snap || snap.v !== SNAPSHOT_VERSION || typeof snap.userId !== 'string') return null;
+    return snap;
+  } catch {
+    return null;
+  }
+}
+
+function removeSnapshot(): void {
+  try {
+    window.localStorage.removeItem(SNAPSHOT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function writeSnapshot(): void {
+  if (!persistUserId) return;
+  const snap: HomeSnapshot = {
+    v: SNAPSHOT_VERSION,
+    userId: persistUserId,
+    savedAt: Date.now(),
+    libraries: librariesCache?.value,
+    home: homeCache?.value,
+  };
+  try {
+    window.localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap));
+  } catch {
+    // Quota exceeded or storage disabled: drop the snapshot rather than keep a stale one.
+    removeSnapshot();
+  }
+}
+
 let librariesCache: CacheEntry<Library[]> | undefined;
 let homeCache: CacheEntry<HomeData> | undefined;
 let myListCache: CacheEntry<MyListData> | undefined;
@@ -90,9 +149,11 @@ export function invalidateCatalogCache(): void {
   catalogEpoch += 1;
 }
 
-/** Completely clears all caches (call on sign-out). */
+/** Completely clears all caches, including the reload snapshot (call on sign-out / profile switch). */
 export function clearAllCaches(): void {
   catalogEpoch += 1;
+  persistUserId = null;
+  removeSnapshot();
   librariesCache = undefined;
   homeCache = undefined;
   myListCache = undefined;
@@ -104,6 +165,37 @@ export function clearAllCaches(): void {
 }
 
 export const viewCache = {
+  /**
+   * Binds reload persistence to the confirmed signed-in user. When the stored snapshot belongs
+   * to that user (and nothing is cached in memory yet), it is restored as stale entries and its
+   * data returned so the caller can hydrate state; a snapshot of anyone else is deleted.
+   */
+  bindUser(userId: string): { libraries?: Library[]; home?: HomeData } | undefined {
+    persistUserId = userId;
+    const snap = readSnapshot();
+    if (!snap) return undefined;
+    if (snap.userId !== userId || Date.now() - snap.savedAt > SNAPSHOT_MAX_AGE_MS) {
+      removeSnapshot();
+      return undefined;
+    }
+    const restored: { libraries?: Library[]; home?: HomeData } = {};
+    if (!librariesCache && Array.isArray(snap.libraries)) {
+      librariesCache = { value: snap.libraries, fetchedAt: 0, epoch: catalogEpoch };
+      restored.libraries = snap.libraries;
+    }
+    if (!homeCache && snap.home && Array.isArray(snap.home.homeShelves)) {
+      const home: HomeData = {
+        continueItems: snap.home.continueItems ?? [],
+        nextUpItems: snap.home.nextUpItems ?? [],
+        watchlistItems: snap.home.watchlistItems ?? [],
+        homeShelves: snap.home.homeShelves,
+      };
+      homeCache = { value: home, fetchedAt: 0, epoch: catalogEpoch };
+      restored.home = home;
+    }
+    return restored;
+  },
+
   getLibraries(): Library[] | undefined {
     return librariesCache?.value;
   },
@@ -112,6 +204,7 @@ export const viewCache = {
   },
   setLibraries(libs: Library[]): void {
     librariesCache = { value: libs, fetchedAt: Date.now(), epoch: catalogEpoch };
+    writeSnapshot();
   },
 
   getHome(): HomeData | undefined {
@@ -122,6 +215,7 @@ export const viewCache = {
   },
   setHome(data: HomeData): void {
     homeCache = { value: data, fetchedAt: Date.now(), epoch: catalogEpoch };
+    writeSnapshot();
   },
 
   getMyList(): MyListData | undefined {

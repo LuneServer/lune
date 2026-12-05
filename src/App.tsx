@@ -391,6 +391,9 @@ export function App() {
     () => viewCache.getHome()?.homeShelves ?? [],
   );
   const [homeLoading, setHomeLoading] = useState(false);
+  // Read by loadData without making it re-run whenever a shelf lands.
+  const homeShelvesRef = useRef(homeShelves);
+  homeShelvesRef.current = homeShelves;
 
   // Per-view keyed grid state so Back/Forward never flashes another view's items
   const [gridState, setGridState] = useState<{
@@ -573,20 +576,39 @@ export function App() {
 
   const bootstrap = useCallback(async () => {
     try {
+      // Fetch both at once: /auth/me simply fails (401) while setup is required or signed out.
+      const mePromise = api.getMe().catch(() => null);
       const info = await api.getSystemInfo();
       setSystemInfo(info);
       if (!info.setup_required) {
-        try {
-          const me = await api.getMe();
-          setUser(me.user);
-        } catch {
-          setUser(null);
+        const me = await mePromise;
+        if (me) {
+          // The session is confirmed: paint this user's last Home from the reload snapshot
+          // (stale, so loadData revalidates it straight away).
+          const restored = viewCache.bindUser(me.user.id);
+          if (restored?.libraries) {
+            librariesRef.current = restored.libraries;
+            setLibraries(restored.libraries);
+          }
+          if (restored?.home) {
+            setContinueItems(restored.home.continueItems);
+            setNextUpItems(restored.home.nextUpItems);
+            setWatchlistItems(restored.home.watchlistItems);
+            setHomeShelves(restored.home.homeShelves);
+          }
         }
+        setUser(me?.user ?? null);
       }
     } finally {
       setBooting(false);
     }
   }, []);
+
+  // Keep reload persistence bound to whoever is signed in (login, invite acceptance, profile switch).
+  const userId = user?.id;
+  useEffect(() => {
+    if (userId) viewCache.bindUser(userId);
+  }, [userId]);
 
   useEffect(() => {
     bootstrap();
@@ -597,6 +619,18 @@ export function App() {
       if (!user || (user.totp_required && !user.totp_enabled)) return;
       const force = opts?.force ?? false;
       const signal = opts?.signal;
+
+      // Home's personal shelves don't depend on the library list: start them before it is fetched.
+      const homeNeedsFetch =
+        view.kind === 'home' && search.trim() === '' && (force || !viewCache.isHomeFresh());
+      const personalPromise = homeNeedsFetch
+        ? Promise.all([
+            api.getContinueWatching(signal).catch(() => ({ items: [] as ContinueWatchingItem[] })),
+            api.getNextUp(20, signal).catch(() => ({ items: [] as NextUpItem[] })),
+            api.listWatchlist(30, signal).catch(() => ({ items: [] as MediaItemSummary[], total: 0 })),
+          ])
+        : null;
+      if (homeNeedsFetch) setHomeLoading(true);
 
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
       let libs = librariesRef.current;
@@ -674,21 +708,42 @@ export function App() {
           setHomeLoading(false);
           return;
         }
-        setHomeLoading(true);
+        if (!personalPromise) return;
         try {
-          const [cwRes, nuRes, wlRes, shelves] = await Promise.all([
-            api.getContinueWatching(signal).catch(() => ({ items: [] })),
-            api.getNextUp(20, signal).catch(() => ({ items: [] })),
-            api.listWatchlist(30, signal).catch(() => ({ items: [], total: 0 })),
-            Promise.all(
-              libs.map(async (lib): Promise<HomeShelf> => {
-                const res = await api
+          // Continue Watching / Next Up / Watchlist (and with them the hero) land together.
+          const personal = personalPromise.then((res) => {
+            if (signal?.aborted) return res;
+            setContinueItems(res[0].items);
+            setNextUpItems(res[1].items);
+            setWatchlistItems(res[2].items);
+            return res;
+          });
+          // Recently Added shelves fill in one by one as each library answers (never before the
+          // personal shelves, so the hero doesn't switch from a recent title to Continue Watching).
+          // Until a library answers, its last known shelf (if any) stays on screen.
+          const previous = new Map(homeShelvesRef.current.map((sh) => [sh.library.id, sh]));
+          const slots: (HomeShelf | undefined)[] = libs.map((lib) => {
+            const prev = previous.get(lib.id);
+            return prev ? { library: lib, entries: prev.entries } : undefined;
+          });
+          const publish = () => setHomeShelves(slots.filter((sh): sh is HomeShelf => sh !== undefined));
+          const shelves = await Promise.all(
+            libs.map(async (lib, i): Promise<HomeShelf> => {
+              const [res] = await Promise.all([
+                api
                   .listRecentlyAdded(lib.id, 15, signal)
-                  .catch(() => ({ items: [] as RecentlyAddedEntry[] }));
-                return { library: lib, entries: res.items };
-              }),
-            ),
-          ]);
+                  .catch(() => ({ items: [] as RecentlyAddedEntry[] })),
+                personal,
+              ]);
+              const shelf = { library: lib, entries: res.items };
+              if (!signal?.aborted) {
+                slots[i] = shelf;
+                publish();
+              }
+              return shelf;
+            }),
+          );
+          const [cwRes, nuRes, wlRes] = await personal;
           if (signal?.aborted) return;
           viewCache.setHome({
             continueItems: cwRes.items,
@@ -696,9 +751,6 @@ export function App() {
             watchlistItems: wlRes.items,
             homeShelves: shelves,
           });
-          setContinueItems(cwRes.items);
-          setNextUpItems(nuRes.items);
-          setWatchlistItems(wlRes.items);
           setHomeShelves(shelves);
         } finally {
           if (!signal?.aborted) setHomeLoading(false);
