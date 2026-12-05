@@ -120,6 +120,11 @@ func TestMultiVersionDeduplicationAndSiblings(t *testing.T) {
 	}
 
 	// 5. Continue Watching deduplicates multiple in-progress versions of the same group.
+	// The most recently played one wins. Play times are stored to the millisecond, so age the
+	// earlier play: two writes in the same millisecond would fall back to the ID tie-break.
+	if _, err := s.db.ExecContext(ctx, `UPDATE playback_progress SET last_played_at = '2000-01-01T00:00:00.000Z' WHERE item_id = 'br-1080p'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.UpsertPlaybackProgress(ctx, "u-1", "br-4k", 2_000_000, 7_000_000, nil); err != nil {
 		t.Fatal(err)
 	}
