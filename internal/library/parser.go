@@ -164,7 +164,8 @@ func parseEpisode(rootPath, fullPath, base string) ParsedFile {
 		}
 		prefix := cleanTitle(rawPrefix)
 		out.AbsoluteEpisodeNumber = absoluteAfterSeasonEpisode(stripAnimeMeta(base[m[1]:]))
-		suffix := cleanEpisodeTitle(base[m[1]:], out.EpisodeNumber)
+		// Sonarr's "S02E10 - 180 - Title": the absolute number is not part of the title either.
+		suffix := cleanEpisodeTitle(base[m[1]:], out.EpisodeNumber, out.AbsoluteEpisodeNumber)
 		if prefix != "" {
 			out.SeriesTitle = prefix
 		}
@@ -233,7 +234,7 @@ func parseAnime(rootPath, fullPath, base string) ParsedFile {
 		}
 		prefix := stripYearFromTitle(cleanWork[:m[0]])
 		out.AbsoluteEpisodeNumber = absoluteAfterSeasonEpisode(cleanWork[m[1]:])
-		suffix := cleanEpisodeTitle(cleanWork[m[1]:], out.EpisodeNumber)
+		suffix := cleanEpisodeTitle(cleanWork[m[1]:], out.EpisodeNumber, out.AbsoluteEpisodeNumber)
 		out.SeriesTitle = cleanAnimeSeriesTitle(prefix)
 		if suffix != "" {
 			out.Title = suffix
