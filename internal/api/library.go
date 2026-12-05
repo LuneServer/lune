@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,6 +44,9 @@ type MediaItemSummaryDTO struct {
 	EpisodeNumber         *int      `json:"episode_number,omitempty"`
 	AbsoluteEpisodeNumber *int      `json:"absolute_episode_number,omitempty"`
 	ReleaseGroup          string    `json:"release_group,omitempty"`
+	Edition               string    `json:"edition,omitempty"`
+	VersionLabel          string    `json:"version_label,omitempty"`
+	VersionCount          int       `json:"version_count,omitempty"`
 	Container             string    `json:"container,omitempty"`
 	DurationMS            int64     `json:"duration_ms"`
 	VideoCodec            string    `json:"video_codec,omitempty"`
@@ -67,6 +71,22 @@ type CreditPersonDTO struct {
 	Role       string `json:"role,omitempty"`
 	Department string `json:"department,omitempty"`
 	PhotoURL   string `json:"photo_url,omitempty"`
+}
+
+type MediaVersionSummaryDTO struct {
+	ID            string `json:"id"`
+	Edition       string `json:"edition,omitempty"`
+	VersionLabel  string `json:"version_label"`
+	Container     string `json:"container,omitempty"`
+	VideoCodec    string `json:"video_codec,omitempty"`
+	VideoWidth    int    `json:"video_width,omitempty"`
+	VideoHeight   int    `json:"video_height,omitempty"`
+	VideoHDR      string `json:"video_hdr,omitempty"`
+	AudioCodec    string `json:"audio_codec,omitempty"`
+	AudioChannels int    `json:"audio_channels,omitempty"`
+	Bitrate       int64  `json:"bitrate,omitempty"`
+	FileSize      int64  `json:"file_size,omitempty"`
+	DurationMS    int64  `json:"duration_ms,omitempty"`
 }
 
 type MediaItemDetailDTO struct {
@@ -95,6 +115,8 @@ type MediaItemDetailDTO struct {
 	Progress              *ProgressDTO               `json:"progress,omitempty"`
 	InWatchlist           bool                       `json:"in_watchlist"`
 	IsFavorite            bool                       `json:"is_favorite"`
+	Versions              []MediaVersionSummaryDTO   `json:"versions"`
+	Collections           []CollectionRefDTO         `json:"collections,omitempty"`
 }
 
 type CreateLibraryInput struct {
@@ -208,6 +230,7 @@ type UpdateItemMetadataInput struct {
 		Directors     *[]string      `json:"directors,omitempty" maxItems:"50"`
 		Writers       *[]string      `json:"writers,omitempty" maxItems:"50"`
 		Cast          *[]CastEditDTO `json:"cast,omitempty" maxItems:"100" doc:"Replaces the cast in order; members keep their TMDB headshot when the name is unchanged"`
+		Edition       *string        `json:"edition,omitempty" maxLength:"100"`
 		LockedFields  *[]string      `json:"locked_fields,omitempty" maxItems:"20" doc:"When given, replaces the item's lock list exactly (send [] to unlock everything); when omitted, every field in this request is added to the existing locks"`
 	}
 }
@@ -243,7 +266,7 @@ type SearchMetadataResponse struct {
 	}
 }
 
-func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, authSvc *auth.Service, streamSvc *stream.Service, dataDir string) {
+func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, streamSvc *stream.Service, dataDir string) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-libraries",
 		Method:      http.MethodGet,
@@ -427,6 +450,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 			LibraryID:         in.LibraryID,
 			AllowedLibraryIDs: allowedIDs,
 			RestrictLibraries: !unrestricted,
+			MaxContentRating:  user.EffectiveMaxContentRating(),
 			UserID:            user.ID,
 			Kind:              in.Kind,
 			Query:             in.Query,
@@ -478,6 +502,26 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 			detail.SelectedAudioIndex = tracks.SelectedAudioIndex
 			detail.SelectedSubtitleIndex = tracks.SelectedSubtitleIndex
 		}
+		if siblings, err := libSvc.ListItemVersions(ctx, item.LibraryID, item.VersionGroupKey); err == nil && len(siblings) > 0 {
+			detail.Versions = make([]MediaVersionSummaryDTO, 0, len(siblings))
+			for _, s := range siblings {
+				detail.Versions = append(detail.Versions, toMediaVersionSummaryDTO(s))
+			}
+			detail.VersionCount = len(siblings)
+		} else {
+			detail.Versions = []MediaVersionSummaryDTO{toMediaVersionSummaryDTO(item)}
+			detail.VersionCount = 1
+		}
+		if st != nil && st.IsCollectionsEnabled(ctx) {
+			if allowedIDs, unrestricted, err := authSvc.LibraryScope(ctx, user); err == nil {
+				if cols, err := st.ListCollectionsForItem(ctx, item.ID, allowedIDs, !unrestricted, user.EffectiveMaxContentRating()); err == nil && len(cols) > 0 {
+					detail.Collections = make([]CollectionRefDTO, 0, len(cols))
+					for _, c := range cols {
+						detail.Collections = append(detail.Collections, toCollectionRefDTO(c))
+					}
+				}
+			}
+		}
 		return detail
 	}
 
@@ -502,6 +546,9 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 		}
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
+		}
+		if !canAccessItemRating(ctx, authSvc, user, item) {
+			return nil, huma.Error403Forbidden("content is restricted by parental controls")
 		}
 		return &ItemDetailResponse{Body: enrichItemDetail(ctx, user, item)}, nil
 	})
@@ -528,11 +575,14 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
+		if !canAccessItemRating(ctx, authSvc, user, item) {
+			return nil, huma.Error403Forbidden("content is restricted by parental controls")
+		}
 		allowedIDs, unrestricted, err := authSvc.LibraryScope(ctx, user)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to resolve library permissions", err)
 		}
-		simItems, simSeries, err := libSvc.FindSimilarMedia(ctx, item, allowedIDs, !unrestricted, in.Limit)
+		simItems, simSeries, err := libSvc.FindSimilarMedia(ctx, item, allowedIDs, !unrestricted, in.Limit, user.EffectiveMaxContentRating())
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to find similar media", err)
 		}
@@ -623,7 +673,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 			Title: b.Title, SortTitle: b.SortTitle, OriginalTitle: b.OriginalTitle, Year: b.Year,
 			Overview: b.Overview, Tagline: b.Tagline, Rating: b.Rating, ContentRating: b.ContentRating,
 			ReleaseDate: b.ReleaseDate, Genres: b.Genres, Studios: b.Studios, Directors: b.Directors,
-			Writers: b.Writers, Cast: toCastEdits(b.Cast), LockedFields: b.LockedFields,
+			Writers: b.Writers, Cast: toCastEdits(b.Cast), Edition: b.Edition, LockedFields: b.LockedFields,
 		})
 		if err != nil {
 			return nil, mapLibraryError(err)
@@ -654,6 +704,10 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 		allowed, err := authSvc.CanAccessLibrary(req.Context(), user, item.LibraryID)
 		if err != nil || !allowed {
 			http.Error(w, "access to this library is restricted", http.StatusForbidden)
+			return
+		}
+		if !canAccessItemRating(req.Context(), authSvc, user, item) {
+			http.Error(w, "content is restricted by parental controls", http.StatusForbidden)
 			return
 		}
 		if dataDir == "" {
@@ -694,6 +748,10 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 			http.Error(w, "access to this library is restricted", http.StatusForbidden)
 			return
 		}
+		if !canAccessItemRating(req.Context(), authSvc, user, item) {
+			http.Error(w, "content is restricted by parental controls", http.StatusForbidden)
+			return
+		}
 		if dataDir == "" {
 			http.NotFound(w, req)
 			return
@@ -724,6 +782,10 @@ func registerLibraryRoutes(r chi.Router, api huma.API, libSvc *library.Service, 
 		allowed, err := authSvc.CanAccessLibrary(req.Context(), user, item.LibraryID)
 		if err != nil || !allowed {
 			http.Error(w, "access to this library is restricted", http.StatusForbidden)
+			return
+		}
+		if !canAccessItemRating(req.Context(), authSvc, user, item) {
+			http.Error(w, "content is restricted by parental controls", http.StatusForbidden)
 			return
 		}
 		var artPath string
@@ -826,6 +888,9 @@ func toMediaSummaryDTO(m store.MediaItem) MediaItemSummaryDTO {
 		EpisodeNumber:         m.EpisodeNumber,
 		AbsoluteEpisodeNumber: m.AbsoluteEpisodeNumber,
 		ReleaseGroup:          m.ReleaseGroup,
+		Edition:               m.Edition,
+		VersionLabel:          formatVersionLabel(m),
+		VersionCount:          m.VersionCount,
 		Container:             m.Container,
 		DurationMS:            m.DurationMS,
 		VideoCodec:            m.VideoCodec,
@@ -897,7 +962,104 @@ func toMediaDetailDTO(item store.MediaItem) MediaItemDetailDTO {
 		Chapters:            chapters,
 		AudioTracks:         []stream.AudioTrackDTO{},
 		Subtitles:           []stream.SubtitleStreamDTO{},
+		Versions:            []MediaVersionSummaryDTO{},
 	}
+}
+
+func toMediaVersionSummaryDTO(m store.MediaItem) MediaVersionSummaryDTO {
+	return MediaVersionSummaryDTO{
+		ID:            m.ID,
+		Edition:       m.Edition,
+		VersionLabel:  formatVersionLabel(m),
+		Container:     m.Container,
+		VideoCodec:    m.VideoCodec,
+		VideoWidth:    m.VideoWidth,
+		VideoHeight:   m.VideoHeight,
+		VideoHDR:      m.VideoHDR,
+		AudioCodec:    m.AudioCodec,
+		AudioChannels: m.AudioChannels,
+		Bitrate:       m.Bitrate,
+		FileSize:      m.FileSize,
+		DurationMS:    m.DurationMS,
+	}
+}
+
+// formatVersionLabel builds a concise human-readable technical label for a media file,
+// e.g. "4K HDR10 · HEVC · 24.5 Mbps" or "1080p · H.264".
+func formatVersionLabel(m store.MediaItem) string {
+	var parts []string
+
+	res := ""
+	switch {
+	case m.VideoWidth >= 3200 || m.VideoHeight >= 2000:
+		res = "4K"
+	case m.VideoWidth >= 1800 || m.VideoHeight >= 1000:
+		res = "1080p"
+	case m.VideoWidth >= 1200 || m.VideoHeight >= 700:
+		res = "720p"
+	case m.VideoWidth >= 700 || m.VideoHeight >= 460:
+		res = "480p"
+	case m.VideoHeight > 0:
+		res = fmt.Sprintf("%dp", m.VideoHeight)
+	}
+
+	hdr := ""
+	switch strings.ToLower(strings.TrimSpace(m.VideoHDR)) {
+	case "", "sdr":
+	case "dolby_vision", "dovi", "dv", "dolby vision":
+		hdr = "Dolby Vision"
+	case "hdr10+", "hdr10plus":
+		hdr = "HDR10+"
+	case "hdr10":
+		hdr = "HDR10"
+	case "hlg":
+		hdr = "HLG"
+	case "hdr":
+		hdr = "HDR"
+	default:
+		hdr = strings.TrimSpace(m.VideoHDR)
+	}
+
+	if res != "" && hdr != "" {
+		parts = append(parts, res+" "+hdr)
+	} else if res != "" {
+		parts = append(parts, res)
+	} else if hdr != "" {
+		parts = append(parts, hdr)
+	}
+
+	codec := ""
+	switch strings.ToLower(strings.TrimSpace(m.VideoCodec)) {
+	case "":
+	case "hevc", "h265", "h.265", "x265":
+		codec = "HEVC"
+	case "h264", "h.264", "avc", "x264":
+		codec = "H.264"
+	case "av1":
+		codec = "AV1"
+	case "vp9":
+		codec = "VP9"
+	case "mpeg2video", "mpeg2":
+		codec = "MPEG-2"
+	case "vc1":
+		codec = "VC-1"
+	default:
+		codec = strings.ToUpper(strings.TrimSpace(m.VideoCodec))
+	}
+	if codec != "" {
+		parts = append(parts, codec)
+	}
+
+	if m.Bitrate >= 1_000_000 {
+		parts = append(parts, fmt.Sprintf("%.1f Mbps", float64(m.Bitrate)/1_000_000.0))
+	} else if m.Bitrate >= 1_000 {
+		parts = append(parts, fmt.Sprintf("%d kbps", m.Bitrate/1_000))
+	}
+
+	if len(parts) == 0 && m.Container != "" {
+		parts = append(parts, strings.ToUpper(strings.TrimSpace(m.Container)))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func lockedFieldsOrEmpty(fields []string) []string {
@@ -962,4 +1124,11 @@ func mapLibraryError(err error) error {
 	default:
 		return huma.Error500InternalServerError("internal library error", err)
 	}
+}
+
+// canAccessItemRating applies parental controls to a single item using its effective content
+// rating. Lookup errors deny access (fail closed).
+func canAccessItemRating(ctx context.Context, authSvc *auth.Service, user store.User, item store.MediaItem) bool {
+	ok, err := authSvc.CanAccessItemRating(ctx, user, item)
+	return err == nil && ok
 }

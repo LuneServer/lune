@@ -208,7 +208,7 @@ func (s *Service) Discover(ctx context.Context, user store.User, tab, query stri
 	if !s.IsEnabled(ctx) {
 		return DiscoverResult{}, ErrDisabled
 	}
-	if user.Role != "admin" && !user.CanRequest {
+	if user.IsKids || (user.Role != "admin" && !user.CanRequest) {
 		return DiscoverResult{}, ErrForbidden
 	}
 	if page < 1 {
@@ -309,7 +309,7 @@ func (s *Service) CreateRequest(ctx context.Context, user store.User, mediaType 
 	if !s.IsEnabled(ctx) {
 		return store.MediaRequestWithUser{}, ErrDisabled
 	}
-	if user.Role != "admin" && !user.CanRequest {
+	if user.IsKids || (user.Role != "admin" && !user.CanRequest) {
 		return store.MediaRequestWithUser{}, ErrForbidden
 	}
 

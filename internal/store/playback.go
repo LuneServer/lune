@@ -162,7 +162,7 @@ func (s *Store) HideSeriesFromNextUp(ctx context.Context, userID, libraryID, ser
 	return err
 }
 
-func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit int, allowedLibraryIDs []string, restrictLibraries bool) ([]ContinueWatchingEntry, error) {
+func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit int, allowedLibraryIDs []string, restrictLibraries bool, maxContentRating ...string) ([]ContinueWatchingEntry, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
@@ -180,21 +180,45 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		}
 		libClause = "AND m.library_id IN (" + strings.Join(placeholders, ",") + ")"
 	}
+	if len(maxContentRating) > 0 && maxContentRating[0] != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
+			libClause += " AND " + clause
+			args = append(args, rArgs...)
+		}
+	}
 	args = append(args, limit)
 
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT m.id, m.library_id, m.kind, m.title, m.original_title, m.sort_title, m.year,
-		       m.series_title, m.season_number, m.episode_number, m.absolute_episode_number, m.release_group,
-		       m.file_path, m.file_size, m.file_mtime, m.container,
-		       m.duration_ms, m.bitrate, m.video_codec, m.video_width, m.video_height, m.video_hdr,
-		       m.audio_codec, m.audio_channels, m.audio_languages, m.streams_json, m.poster_path, m.backdrop_path,
-		       m.overview, m.rating, m.content_rating, m.genres_json,
-		       m.probed_at, m.created_at, m.updated_at,
-		       p.position_ms, p.duration_ms, p.completed, p.play_count, p.last_played_at
-		FROM playback_progress p
-		JOIN media_items m ON m.id = p.item_id
-		WHERE p.user_id = ? AND p.completed = 0 AND p.position_ms > 0 `+libClause+`
-		ORDER BY p.last_played_at DESC
+		WITH cw AS (
+			SELECT m.id, m.library_id, m.kind, m.title, m.original_title, m.sort_title, m.year,
+			       m.series_title, m.season_number, m.episode_number, m.absolute_episode_number, m.release_group,
+			       m.edition, m.version_group_key,
+			       m.file_path, m.file_size, m.file_mtime, m.container,
+			       m.duration_ms, m.bitrate, m.video_codec, m.video_width, m.video_height, m.video_hdr,
+			       m.audio_codec, m.audio_channels, m.audio_languages, m.streams_json, m.poster_path, m.backdrop_path,
+			       m.overview, m.rating, m.content_rating, m.genres_json,
+			       m.probed_at, m.created_at, m.updated_at,
+			       p.position_ms, p.duration_ms AS p_duration_ms, p.completed, p.play_count, p.last_played_at,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END
+			           ORDER BY p.last_played_at DESC, m.id ASC
+			       ) AS _rn
+			FROM playback_progress p
+			JOIN media_items m ON m.id = p.item_id
+			WHERE p.user_id = ? AND p.completed = 0 AND p.position_ms > 0 `+libClause+`
+		)
+		SELECT id, library_id, kind, title, original_title, sort_title, year,
+		       series_title, season_number, episode_number, absolute_episode_number, release_group,
+		       edition, version_group_key,
+		       file_path, file_size, file_mtime, container,
+		       duration_ms, bitrate, video_codec, video_width, video_height, video_hdr,
+		       audio_codec, audio_channels, audio_languages, streams_json, poster_path, backdrop_path,
+		       overview, rating, content_rating, genres_json,
+		       probed_at, created_at, updated_at,
+		       position_ms, p_duration_ms, completed, play_count, last_played_at
+		FROM cw
+		WHERE _rn = 1
+		ORDER BY last_played_at DESC
 		LIMIT ?
 	`, args...)
 	if err != nil {
@@ -215,6 +239,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		if err := rows.Scan(
 			&m.ID, &m.LibraryID, &m.Kind, &m.Title, &m.OriginalTitle, &m.SortTitle, &year,
 			&m.SeriesTitle, &season, &episode, &absEpisode, &m.ReleaseGroup,
+			&m.Edition, &m.VersionGroupKey,
 			&m.FilePath, &m.FileSize, &m.FileMtime, &m.Container,
 			&m.DurationMS, &m.Bitrate, &m.VideoCodec, &m.VideoWidth, &m.VideoHeight, &m.VideoHDR,
 			&m.AudioCodec, &m.AudioChannels, &m.AudioLanguages, &m.StreamsJSON, &m.PosterPath, &m.BackdropPath,
@@ -259,12 +284,16 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 // ListNextUp returns the next unwatched episode for each series the user has recently watched,
 // ordered by the series's most recent playback timestamp. Series hidden with HideSeriesFromNextUp
 // are skipped until an episode is played again. allowedLibraryIDs == nil means unrestricted.
-func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs []string, limit int) ([]NextUpEntry, error) {
+func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs []string, limit int, maxContentRating ...string) ([]NextUpEntry, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
 	if allowedLibraryIDs != nil && len(allowedLibraryIDs) == 0 {
 		return []NextUpEntry{}, nil
+	}
+	maxRating := ""
+	if len(maxContentRating) > 0 {
+		maxRating = maxContentRating[0]
 	}
 
 	args := []any{userID}
@@ -276,6 +305,12 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 			args = append(args, id)
 		}
 		libClause = "AND m.library_id IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	if maxRating != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
+			libClause += " AND " + clause
+			args = append(args, rArgs...)
+		}
 	}
 
 	rows, err := s.reader.QueryContext(ctx, `
@@ -333,7 +368,7 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 		if len(out) >= limit {
 			break
 		}
-		eps, err := s.ListSeriesEpisodes(ctx, sr.libraryID, sr.seriesTitle, userID, nil, false)
+		eps, err := s.ListSeriesEpisodes(ctx, sr.libraryID, sr.seriesTitle, userID, nil, false, maxRating)
 		if err != nil {
 			return nil, err
 		}

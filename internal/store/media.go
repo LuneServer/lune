@@ -33,6 +33,9 @@ type MediaItem struct {
 	EpisodeNumber         *int
 	AbsoluteEpisodeNumber *int
 	ReleaseGroup          string
+	Edition               string
+	VersionGroupKey       string
+	VersionCount          int // populated on deduplicated list queries; not stored in DB
 	FilePath              string
 	FileSize              int64
 	FileMtime             int64
@@ -99,6 +102,7 @@ type MediaListFilter struct {
 	LibraryID         string
 	AllowedLibraryIDs []string
 	RestrictLibraries bool
+	MaxContentRating  string
 	UserID            string
 	Kind              string
 	Query             string
@@ -264,6 +268,7 @@ const upsertMediaItemSQL = `
 	INSERT INTO media_items (
 		id, library_id, kind, title, original_title, sort_title, year,
 		series_title, season_number, episode_number, absolute_episode_number, release_group,
+		edition, version_group_key,
 		file_path, file_size, file_mtime, container,
 		duration_ms, bitrate, video_codec, video_width, video_height, video_hdr,
 		audio_codec, audio_channels, audio_languages, streams_json, subtitles_json, chapters_json,
@@ -277,7 +282,7 @@ const upsertMediaItemSQL = `
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-		?, ?, ?, ?, ?, ?, ?, ?
+		?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 	)
 	ON CONFLICT(file_path) DO UPDATE SET
 		library_id              = excluded.library_id,
@@ -291,6 +296,8 @@ const upsertMediaItemSQL = `
 		episode_number          = excluded.episode_number,
 		absolute_episode_number = excluded.absolute_episode_number,
 		release_group           = excluded.release_group,
+		edition                 = excluded.edition,
+		version_group_key       = excluded.version_group_key,
 		file_size               = excluded.file_size,
 		file_mtime              = excluded.file_mtime,
 		container               = excluded.container,
@@ -365,6 +372,7 @@ func mediaItemUpsertArgs(item MediaItem) []any {
 	return []any{
 		item.ID, item.LibraryID, item.Kind, item.Title, item.OriginalTitle, item.SortTitle, year,
 		item.SeriesTitle, season, episode, absEpisode, item.ReleaseGroup,
+		item.Edition, item.VersionGroupKey,
 		item.FilePath, item.FileSize, item.FileMtime, item.Container,
 		item.DurationMS, item.Bitrate, item.VideoCodec, item.VideoWidth, item.VideoHeight, item.VideoHDR,
 		item.AudioCodec, item.AudioChannels, item.AudioLanguages, streamsJSON, subtitlesJSON, chaptersJSON,
@@ -486,12 +494,14 @@ func (s *Store) UpdateMediaItemMetadata(ctx context.Context, item MediaItem) err
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE media_items SET
 			title = ?, sort_title = ?, original_title = ?, year = ?,
+			edition = ?, version_group_key = ?,
 			overview = ?, tagline = ?, rating = ?, content_rating = ?, release_date = ?,
 			genres_json = ?, studios_json = ?, directors_json = ?, writers_json = ?, cast_json = ?,
 			locked_fields = ?,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		WHERE id = ?
 	`, item.Title, item.SortTitle, item.OriginalTitle, year,
+		item.Edition, item.VersionGroupKey,
 		item.Overview, item.Tagline, item.Rating, item.ContentRating, item.ReleaseDate,
 		defaultJSONArray(item.GenresJSON), defaultJSONArray(item.StudiosJSON),
 		defaultJSONArray(item.DirectorsJSON), defaultJSONArray(item.WritersJSON), defaultJSONArray(item.CastJSON),
@@ -538,6 +548,7 @@ func (s *Store) DeleteMediaItemsByIDs(ctx context.Context, ids []string) (int64,
 
 const mediaItemColumns = `id, library_id, kind, title, original_title, sort_title, year,
 		       series_title, season_number, episode_number, absolute_episode_number, release_group,
+		       edition, version_group_key,
 		       file_path, file_size, file_mtime, container,
 		       duration_ms, bitrate, video_codec, video_width, video_height, video_hdr,
 		       audio_codec, audio_channels, audio_languages, streams_json, subtitles_json, chapters_json,
@@ -549,6 +560,7 @@ const mediaItemColumns = `id, library_id, kind, title, original_title, sort_titl
 
 const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title, m.sort_title, m.year,
 		       m.series_title, m.season_number, m.episode_number, m.absolute_episode_number, m.release_group,
+		       m.edition, m.version_group_key,
 		       m.file_path, m.file_size, m.file_mtime, m.container,
 		       m.duration_ms, m.bitrate, m.video_codec, m.video_width, m.video_height, m.video_hdr,
 		       m.audio_codec, m.audio_channels, m.audio_languages, m.streams_json, m.subtitles_json, m.chapters_json,
@@ -582,7 +594,7 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 	var where []string
 	var args []any
 	if f.LibraryID != "" {
-		where = append(where, "library_id = ?")
+		where = append(where, "m.library_id = ?")
 		args = append(args, f.LibraryID)
 	}
 	if f.RestrictLibraries {
@@ -591,71 +603,97 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 			placeholders[i] = "?"
 			args = append(args, id)
 		}
-		where = append(where, "library_id IN ("+strings.Join(placeholders, ",")+")")
+		where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if f.Kind != "" {
-		where = append(where, "kind = ?")
+		where = append(where, "m.kind = ?")
 		args = append(args, f.Kind)
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		if ftsQ := buildFTSQuery(q); ftsQ != "" {
-			where = append(where, "rowid IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ?)")
+			where = append(where, "m.rowid IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ?)")
 			args = append(args, ftsQ)
 		} else {
 			like := "%" + q + "%"
-			where = append(where, "(title LIKE ? COLLATE NOCASE OR original_title LIKE ? COLLATE NOCASE OR series_title LIKE ? COLLATE NOCASE)")
+			where = append(where, "(m.title LIKE ? COLLATE NOCASE OR m.original_title LIKE ? COLLATE NOCASE OR m.series_title LIKE ? COLLATE NOCASE)")
 			args = append(args, like, like, like)
 		}
 	}
 	if genre := strings.TrimSpace(f.Genre); genre != "" {
-		where = append(where, `genres_json LIKE ? COLLATE NOCASE`)
+		where = append(where, `m.genres_json LIKE ? COLLATE NOCASE`)
 		args = append(args, `%"`+escapeJSONLike(genre)+`"%`)
 	}
 	if studio := strings.TrimSpace(f.Studio); studio != "" {
-		where = append(where, `studios_json LIKE ? COLLATE NOCASE`)
+		where = append(where, `m.studios_json LIKE ? COLLATE NOCASE`)
 		args = append(args, `%"`+escapeJSONLike(studio)+`"%`)
 	}
 	if person := strings.TrimSpace(f.Person); person != "" {
 		pat := `%"` + escapeJSONLike(person) + `"%`
-		where = append(where, `(cast_json LIKE ? COLLATE NOCASE OR directors_json LIKE ? COLLATE NOCASE OR writers_json LIKE ? COLLATE NOCASE)`)
+		where = append(where, `(m.cast_json LIKE ? COLLATE NOCASE OR m.directors_json LIKE ? COLLATE NOCASE OR m.writers_json LIKE ? COLLATE NOCASE)`)
 		args = append(args, pat, pat, pat)
 	}
 	if cr := strings.TrimSpace(f.ContentRating); cr != "" {
-		where = append(where, "content_rating = ? COLLATE NOCASE")
+		where = append(where, "m.content_rating = ? COLLATE NOCASE")
 		args = append(args, cr)
 	}
+	if f.MaxContentRating != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), f.MaxContentRating); clause != "" {
+			where = append(where, clause)
+			args = append(args, rArgs...)
+		}
+	}
 	if f.MinRating > 0 {
-		where = append(where, "rating >= ?")
+		where = append(where, "m.rating >= ?")
 		args = append(args, f.MinRating)
 	}
 	if f.Year > 0 {
-		where = append(where, "year = ?")
+		where = append(where, "m.year = ?")
 		args = append(args, f.Year)
 	} else if f.Decade > 0 {
-		where = append(where, "year >= ? AND year <= ?")
+		where = append(where, "m.year >= ? AND m.year <= ?")
 		args = append(args, f.Decade, f.Decade+9)
 	}
 	switch strings.ToLower(strings.TrimSpace(f.Resolution)) {
 	case "4k":
-		where = append(where, "(video_width >= 3200 OR video_height >= 2000)")
+		where = append(where, "(m.video_width >= 3200 OR m.video_height >= 2000)")
 	case "1080p":
-		where = append(where, "NOT (video_width >= 3200 OR video_height >= 2000) AND (video_width >= 1800 OR video_height >= 1000)")
+		where = append(where, "NOT (m.video_width >= 3200 OR m.video_height >= 2000) AND (m.video_width >= 1800 OR m.video_height >= 1000)")
 	case "720p":
-		where = append(where, "NOT (video_width >= 3200 OR video_height >= 2000) AND NOT (video_width >= 1800 OR video_height >= 1000) AND (video_width >= 1200 OR video_height >= 700)")
+		where = append(where, "NOT (m.video_width >= 3200 OR m.video_height >= 2000) AND NOT (m.video_width >= 1800 OR m.video_height >= 1000) AND (m.video_width >= 1200 OR m.video_height >= 700)")
 	}
 	if f.HDR {
-		where = append(where, "video_hdr != '' AND lower(video_hdr) != 'sdr'")
+		where = append(where, "m.video_hdr != '' AND lower(m.video_hdr) != 'sdr'")
 	}
 	if f.DualAudio {
-		where = append(where, "instr(audio_languages, ',') > 0")
+		where = append(where, "instr(m.audio_languages, ',') > 0")
 	}
 	if f.UserID != "" {
 		switch strings.ToLower(strings.TrimSpace(f.Watched)) {
 		case "watched":
-			where = append(where, "EXISTS (SELECT 1 FROM playback_progress p WHERE p.item_id = media_items.id AND p.user_id = ? AND p.completed = 1)")
+			where = append(where, `EXISTS (
+				SELECT 1 FROM playback_progress p
+				WHERE p.user_id = ? AND p.completed = 1 AND (
+					p.item_id = m.id OR (
+						m.version_group_key != '' AND p.item_id IN (
+							SELECT s.id FROM media_items s
+							WHERE s.library_id = m.library_id AND s.version_group_key = m.version_group_key
+						)
+					)
+				)
+			)`)
 			args = append(args, f.UserID)
 		case "unwatched":
-			where = append(where, "NOT EXISTS (SELECT 1 FROM playback_progress p WHERE p.item_id = media_items.id AND p.user_id = ? AND p.completed = 1)")
+			where = append(where, `NOT EXISTS (
+				SELECT 1 FROM playback_progress p
+				WHERE p.user_id = ? AND p.completed = 1 AND (
+					p.item_id = m.id OR (
+						m.version_group_key != '' AND p.item_id IN (
+							SELECT s.id FROM media_items s
+							WHERE s.library_id = m.library_id AND s.version_group_key = m.version_group_key
+						)
+					)
+				)
+			)`)
 			args = append(args, f.UserID)
 		}
 	}
@@ -666,7 +704,10 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 	}
 
 	var total int
-	if err := s.reader.QueryRowContext(ctx, "SELECT COUNT(1) FROM media_items "+whereSQL, args...).Scan(&total); err != nil {
+	countSQL := `
+		SELECT COUNT(DISTINCT CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END)
+		FROM media_items m ` + whereSQL
+	if err := s.reader.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
@@ -680,11 +721,44 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		orderSQL = "ORDER BY rating DESC, sort_title COLLATE NOCASE ASC"
 	}
 
-	querySQL := `
-		SELECT ` + mediaItemColumns + `
-		FROM media_items ` + whereSQL + " " + orderSQL + " LIMIT ? OFFSET ?"
+	queryArgs := append([]any{}, args...)
+	userProgressOrder := ""
+	if f.UserID != "" {
+		userProgressOrder = `CASE WHEN EXISTS (
+			SELECT 1 FROM playback_progress p
+			WHERE p.item_id = filtered.id AND p.user_id = ? AND p.completed = 0 AND p.position_ms > 0
+		) THEN 0 ELSE 1 END ASC,`
+		queryArgs = append(queryArgs, f.UserID)
+	}
 
-	queryArgs := append(append([]any{}, args...), f.Limit, f.Offset)
+	querySQL := `
+		WITH filtered AS (
+			SELECT ` + mediaItemColumnsM + `,
+			       CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END AS _vgroup
+			FROM media_items m ` + whereSQL + `
+		),
+		ranked AS (
+			SELECT *,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY _vgroup
+			           ORDER BY
+			               ` + userProgressOrder + `
+			               (video_width * video_height) DESC,
+			               bitrate DESC,
+			               file_size DESC,
+			               CASE WHEN edition = '' THEN 0 ELSE 1 END ASC,
+			               id ASC
+			       ) AS _rn,
+			       COUNT(*) OVER (PARTITION BY _vgroup) AS _vcount
+			FROM filtered
+		)
+		SELECT ` + mediaItemColumns + `, _vcount
+		FROM ranked
+		WHERE _rn = 1
+		` + orderSQL + `
+		LIMIT ? OFFSET ?`
+
+	queryArgs = append(queryArgs, f.Limit, f.Offset)
 	rows, err := s.reader.QueryContext(ctx, querySQL, queryArgs...)
 	if err != nil {
 		return nil, 0, err
@@ -693,13 +767,48 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 
 	var items []MediaItem
 	for rows.Next() {
-		item, err := scanMediaItem(rows)
+		item, err := scanMediaItemWithVersionCount(rows)
 		if err != nil {
 			return nil, 0, err
 		}
 		items = append(items, item)
 	}
 	return items, total, rows.Err()
+}
+
+// ListMediaItemVersions returns all media items sharing the same non-empty version_group_key
+// within libraryID, ordered by edition (standard/unlabelled first, then alphabetically) and
+// resolution/bitrate descending.
+func (s *Store) ListMediaItemVersions(ctx context.Context, libraryID, versionGroupKey string) ([]MediaItem, error) {
+	if libraryID == "" || versionGroupKey == "" {
+		return nil, nil
+	}
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT `+mediaItemColumns+`
+		FROM media_items
+		WHERE library_id = ? AND version_group_key = ?
+		ORDER BY
+			CASE WHEN edition = '' THEN 0 ELSE 1 END ASC,
+			edition COLLATE NOCASE ASC,
+			(video_width * video_height) DESC,
+			bitrate DESC,
+			file_size DESC,
+			id ASC
+	`, libraryID, versionGroupKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []MediaItem
+	for rows.Next() {
+		item, err := scanMediaItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func escapeJSONLike(s string) string {
@@ -815,12 +924,16 @@ func scoreSimilarity(seed similaritySeed, candLibID, candLibKind, genresJSON, di
 
 // FindSimilarMedia scores local movies and series in accessible libraries by shared genres,
 // directors, writers, studios, and cast without making any external network requests.
-func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLibraryIDs []string, restrictLibraries bool, limit int) ([]MediaItem, []SeriesSummary, error) {
+func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLibraryIDs []string, restrictLibraries bool, limit int, maxContentRating ...string) ([]MediaItem, []SeriesSummary, error) {
 	if limit <= 0 || limit > 24 {
 		limit = 12
 	}
 	if restrictLibraries && len(allowedLibraryIDs) == 0 {
 		return []MediaItem{}, []SeriesSummary{}, nil
+	}
+	maxRating := ""
+	if len(maxContentRating) > 0 {
+		maxRating = maxContentRating[0]
 	}
 
 	libKinds := make(map[string]string)
@@ -860,6 +973,12 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 				args = append(args, id)
 			}
 			where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
+		}
+		if maxRating != "" {
+			if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxRating); clause != "" {
+				where = append(where, clause)
+				args = append(args, rArgs...)
+			}
 		}
 
 		rows, err := s.reader.QueryContext(ctx, `
@@ -950,6 +1069,10 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 	var args []any
 	where = append(where, "kind = ?", "id != ?")
 	args = append(args, seed.Kind, seed.ID)
+	if seed.VersionGroupKey != "" {
+		where = append(where, "NOT (library_id = ? AND version_group_key = ?)")
+		args = append(args, seed.LibraryID, seed.VersionGroupKey)
+	}
 	if restrictLibraries {
 		placeholders := make([]string, len(allowedLibraryIDs))
 		for i, id := range allowedLibraryIDs {
@@ -957,6 +1080,12 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 			args = append(args, id)
 		}
 		where = append(where, "library_id IN ("+strings.Join(placeholders, ",")+")")
+	}
+	if maxRating != "" {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("media_items"), maxRating); clause != "" {
+			where = append(where, clause)
+			args = append(args, rArgs...)
+		}
 	}
 
 	rows, err := s.reader.QueryContext(ctx, `
@@ -976,10 +1105,18 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 		score int
 	}
 	var scored []scoredItem
+	seenGroups := make(map[string]struct{})
 	for rows.Next() {
 		cand, err := scanMediaItem(rows)
 		if err != nil {
 			return nil, nil, err
+		}
+		if cand.VersionGroupKey != "" {
+			gk := cand.LibraryID + "\x00" + cand.VersionGroupKey
+			if _, dup := seenGroups[gk]; dup {
+				continue
+			}
+			seenGroups[gk] = struct{}{}
 		}
 		sc := scoreSimilarity(simSeed, cand.LibraryID, libKinds[cand.LibraryID], cand.GenresJSON, cand.DirectorsJSON, cand.WritersJSON, cand.StudiosJSON, cand.CastJSON)
 		if sc > 0 {
@@ -1220,13 +1357,22 @@ func scanLibrary(row rowScanner) (Library, error) {
 }
 
 func scanMediaItem(row rowScanner) (MediaItem, error) {
+	return scanMediaItemCols(row, false)
+}
+
+func scanMediaItemWithVersionCount(row rowScanner) (MediaItem, error) {
+	return scanMediaItemCols(row, true)
+}
+
+func scanMediaItemCols(row rowScanner, withVersionCount bool) (MediaItem, error) {
 	var m MediaItem
 	var year, season, episode, absEpisode sql.NullInt64
 	var probedStr sql.NullString
 	var createdStr, updatedStr, lockedJSON, pendingStr string
-	if err := row.Scan(
+	dest := []any{
 		&m.ID, &m.LibraryID, &m.Kind, &m.Title, &m.OriginalTitle, &m.SortTitle, &year,
 		&m.SeriesTitle, &season, &episode, &absEpisode, &m.ReleaseGroup,
+		&m.Edition, &m.VersionGroupKey,
 		&m.FilePath, &m.FileSize, &m.FileMtime, &m.Container,
 		&m.DurationMS, &m.Bitrate, &m.VideoCodec, &m.VideoWidth, &m.VideoHeight, &m.VideoHDR,
 		&m.AudioCodec, &m.AudioChannels, &m.AudioLanguages, &m.StreamsJSON, &m.SubtitlesJSON, &m.ChaptersJSON,
@@ -1235,7 +1381,11 @@ func scanMediaItem(row rowScanner) (MediaItem, error) {
 		&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
 		&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON, &m.SidecarSig,
 		&pendingStr, &probedStr, &createdStr, &updatedStr,
-	); err != nil {
+	}
+	if withVersionCount {
+		dest = append(dest, &m.VersionCount)
+	}
+	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return MediaItem{}, ErrNotFound
 		}

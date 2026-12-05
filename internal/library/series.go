@@ -15,8 +15,8 @@ func (s *Service) ListSeriesFiltered(ctx context.Context, f store.SeriesListFilt
 	return s.store.ListSeriesFiltered(ctx, f)
 }
 
-func (s *Service) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, userID string, allowedLibraryIDs []string, restrictLibraries bool) ([]store.EpisodeWithProgress, error) {
-	eps, err := s.store.ListSeriesEpisodes(ctx, libraryID, seriesTitle, userID, allowedLibraryIDs, restrictLibraries)
+func (s *Service) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, userID string, allowedLibraryIDs []string, restrictLibraries bool, maxContentRating ...string) ([]store.EpisodeWithProgress, error) {
+	eps, err := s.store.ListSeriesEpisodes(ctx, libraryID, seriesTitle, userID, allowedLibraryIDs, restrictLibraries, maxContentRating...)
 	if err != nil {
 		return nil, err
 	}
@@ -34,8 +34,8 @@ func (s *Service) GetNextEpisode(ctx context.Context, itemID string) (store.Medi
 	return next, err
 }
 
-func (s *Service) FindSimilarMedia(ctx context.Context, seed store.MediaItem, allowedLibraryIDs []string, restrictLibraries bool, limit int) ([]store.MediaItem, []store.SeriesSummary, error) {
-	return s.store.FindSimilarMedia(ctx, seed, allowedLibraryIDs, restrictLibraries, limit)
+func (s *Service) FindSimilarMedia(ctx context.Context, seed store.MediaItem, allowedLibraryIDs []string, restrictLibraries bool, limit int, maxContentRating ...string) ([]store.MediaItem, []store.SeriesSummary, error) {
+	return s.store.FindSimilarMedia(ctx, seed, allowedLibraryIDs, restrictLibraries, limit, maxContentRating...)
 }
 
 func (s *Service) SetSeriesWatched(ctx context.Context, userID, libraryID, seriesTitle string, seasonNumber *int, completed bool) (int, error) {

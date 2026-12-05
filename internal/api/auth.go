@@ -19,12 +19,83 @@ type UserDTO struct {
 	DisplayName         string                `json:"display_name"`
 	Role                string                `json:"role"`
 	AvatarURL           string                `json:"avatar_url,omitempty"`
+	AvatarIcon          string                `json:"avatar_icon,omitempty"`
 	AllLibraries        bool                  `json:"all_libraries"`
 	CanRequest          bool                  `json:"can_request"`
 	AutoApproveRequests bool                  `json:"auto_approve_requests"`
 	TOTPEnabled         bool                  `json:"totp_enabled"`
 	TOTPRequired        bool                  `json:"totp_required"`
+	MaxContentRating    string                `json:"max_content_rating,omitempty"`
+	IsKids              bool                  `json:"is_kids"`
+	HasPIN              bool                  `json:"has_pin"`
+	IsManaged           bool                  `json:"is_managed"`
+	HouseholdVisible    bool                  `json:"household_visible"`
 	Preferences         store.UserPreferences `json:"preferences"`
+}
+
+type ProfileSummaryDTO struct {
+	ID               string `json:"id"`
+	DisplayName      string `json:"display_name"`
+	AvatarURL        string `json:"avatar_url,omitempty"`
+	AvatarIcon       string `json:"avatar_icon,omitempty"`
+	IsKids           bool   `json:"is_kids"`
+	HasPIN           bool   `json:"has_pin"`
+	IsManaged        bool   `json:"is_managed"`
+	MaxContentRating string `json:"max_content_rating,omitempty"`
+	Current          bool   `json:"current"`
+	// SwitchRequires says what the caller must send to switch to this profile: "" (nothing),
+	// "pin" (this profile's PIN), "owner_pin" (the household owner's PIN, sent as pin) or
+	// "owner_password" (the household owner's password).
+	SwitchRequires string `json:"switch_requires,omitempty" enum:"pin,owner_pin,owner_password"`
+}
+
+type ProfileSummaryResponse struct {
+	Body ProfileSummaryDTO
+}
+
+type ProfilesListResponse struct {
+	Body struct {
+		Profiles []ProfileSummaryDTO `json:"profiles"`
+	}
+}
+
+type CreateHouseholdProfileInput struct {
+	Body struct {
+		DisplayName      string   `json:"display_name" minLength:"1" maxLength:"64"`
+		AvatarIcon       *string  `json:"avatar_icon,omitempty" maxLength:"32"`
+		IsKids           bool     `json:"is_kids,omitempty"`
+		MaxContentRating string   `json:"max_content_rating,omitempty" maxLength:"16"`
+		PIN              string   `json:"pin,omitempty" maxLength:"8"`
+		AllLibraries     *bool    `json:"all_libraries,omitempty"`
+		LibraryIDs       []string `json:"library_ids,omitempty"`
+	}
+}
+
+type UpdateHouseholdProfileInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		DisplayName      *string   `json:"display_name,omitempty" minLength:"1" maxLength:"64"`
+		AvatarIcon       *string   `json:"avatar_icon,omitempty" maxLength:"32"`
+		IsKids           *bool     `json:"is_kids,omitempty"`
+		MaxContentRating *string   `json:"max_content_rating,omitempty" maxLength:"16"`
+		PIN              *string   `json:"pin,omitempty" maxLength:"8"`
+		AllLibraries     *bool     `json:"all_libraries,omitempty"`
+		LibraryIDs       *[]string `json:"library_ids,omitempty"`
+	}
+}
+
+type ProfileIDInput struct {
+	ID string `path:"id"`
+}
+
+type SwitchProfileInput struct {
+	Body struct {
+		ProfileID  string `json:"profile_id" minLength:"1"`
+		PIN        string `json:"pin,omitempty" maxLength:"8"`
+		Password   string `json:"password,omitempty" maxLength:"1024" doc:"Household owner's password, when switch_requires is owner_password"`
+		ClientKind string `json:"client_kind,omitempty" enum:"web,app"`
+		ClientName string `json:"client_name,omitempty" maxLength:"64"`
+	}
 }
 
 type SessionDTO struct {
@@ -384,6 +455,127 @@ func registerAuthRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "profiles-list",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/profiles",
+		Summary:     "List household profiles available for fast switching",
+		Tags:        []string{"Profiles"},
+	}, func(ctx context.Context, _ *struct{}) (*ProfilesListResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		profiles, err := authSvc.ListHouseholdProfiles(ctx, user)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to list household profiles", err)
+		}
+		var owner store.User
+		for _, p := range profiles {
+			if !p.IsManaged() {
+				owner = p
+				break
+			}
+		}
+		out := &ProfilesListResponse{}
+		out.Body.Profiles = make([]ProfileSummaryDTO, 0, len(profiles))
+		for _, p := range profiles {
+			dto := toProfileSummaryDTO(p, user.ID)
+			dto.SwitchRequires = auth.SwitchRequirementFor(user, owner, p)
+			out.Body.Profiles = append(out.Body.Profiles, dto)
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "profiles-create",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/profiles",
+		Summary:       "Create a managed profile in the current user's household",
+		DefaultStatus: http.StatusCreated,
+		Tags:          []string{"Profiles"},
+	}, func(ctx context.Context, in *CreateHouseholdProfileInput) (*ProfileSummaryResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		created, err := authSvc.CreateHouseholdProfile(ctx, user, auth.CreateHouseholdProfileRequest{
+			DisplayName:      in.Body.DisplayName,
+			AvatarIcon:       in.Body.AvatarIcon,
+			IsKids:           in.Body.IsKids,
+			MaxContentRating: in.Body.MaxContentRating,
+			PIN:              in.Body.PIN,
+			AllLibraries:     in.Body.AllLibraries,
+			LibraryIDs:       in.Body.LibraryIDs,
+		}, clientIPFromContext(ctx))
+		if err != nil {
+			return nil, mapAuthError(err)
+		}
+		return &ProfileSummaryResponse{Body: toProfileSummaryDTO(created, user.ID)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "profiles-update",
+		Method:      http.MethodPatch,
+		Path:        "/api/v1/profiles/{id}",
+		Summary:     "Update a managed profile in the current user's household",
+		Tags:        []string{"Profiles"},
+	}, func(ctx context.Context, in *UpdateHouseholdProfileInput) (*ProfileSummaryResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		updated, err := authSvc.UpdateHouseholdProfile(ctx, user, in.ID, auth.UpdateHouseholdProfileRequest{
+			DisplayName:      in.Body.DisplayName,
+			AvatarIcon:       in.Body.AvatarIcon,
+			IsKids:           in.Body.IsKids,
+			MaxContentRating: in.Body.MaxContentRating,
+			PIN:              in.Body.PIN,
+			AllLibraries:     in.Body.AllLibraries,
+			LibraryIDs:       in.Body.LibraryIDs,
+		}, clientIPFromContext(ctx))
+		if err != nil {
+			return nil, mapAuthError(err)
+		}
+		return &ProfileSummaryResponse{Body: toProfileSummaryDTO(updated, user.ID)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "profiles-delete",
+		Method:        http.MethodDelete,
+		Path:          "/api/v1/profiles/{id}",
+		Summary:       "Delete a managed profile in the current user's household",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"Profiles"},
+	}, func(ctx context.Context, in *ProfileIDInput) (*struct{}, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if err := authSvc.DeleteHouseholdProfile(ctx, user, in.ID, clientIPFromContext(ctx)); err != nil {
+			return nil, mapAuthError(err)
+		}
+		return nil, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "profiles-switch",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/profiles/switch",
+		Summary:     "Switch the current session to another household profile",
+		Tags:        []string{"Profiles"},
+	}, func(ctx context.Context, in *SwitchProfileInput) (*AuthResponse, error) {
+		user, sess, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		res, err := authSvc.SwitchProfile(ctx, user, sess, in.Body.ProfileID, in.Body.PIN, in.Body.Password, in.Body.ClientKind, in.Body.ClientName, clientIPFromContext(ctx), userAgentFromContext(ctx))
+		if err != nil {
+			return nil, mapAuthError(err)
+		}
+		return buildAuthResponse(res, res.Session.ClientKind == "web", useSecureCookie(ctx, runtimeNet)), nil
+	})
+
+	huma.Register(api, huma.Operation{
 		OperationID: "admin-list-audit",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/admin/audit",
@@ -503,6 +695,20 @@ func avatarURLFor(u store.User) string {
 	return "/api/v1/users/" + u.ID + "/avatar"
 }
 
+func toProfileSummaryDTO(p store.User, currentID string) ProfileSummaryDTO {
+	return ProfileSummaryDTO{
+		ID:               p.ID,
+		DisplayName:      p.DisplayName,
+		AvatarURL:        avatarURLFor(p),
+		AvatarIcon:       store.EffectiveAvatarIcon(p.AvatarIcon),
+		IsKids:           p.IsKids,
+		HasPIN:           p.HasPIN(),
+		IsManaged:        p.IsManaged(),
+		MaxContentRating: p.EffectiveMaxContentRating(),
+		Current:          p.ID == currentID,
+	}
+}
+
 func toUserDTO(u store.User) UserDTO {
 	return UserDTO{
 		ID:                  u.ID,
@@ -510,11 +716,17 @@ func toUserDTO(u store.User) UserDTO {
 		DisplayName:         u.DisplayName,
 		Role:                u.Role,
 		AvatarURL:           avatarURLFor(u),
+		AvatarIcon:          store.EffectiveAvatarIcon(u.AvatarIcon),
 		AllLibraries:        u.HasUnrestrictedLibraryAccess(),
-		CanRequest:          u.Role == "admin" || u.CanRequest,
-		AutoApproveRequests: u.Role == "admin" || u.AutoApproveRequests,
+		CanRequest:          u.Role == "admin" || (!u.IsKids && u.CanRequest),
+		AutoApproveRequests: u.Role == "admin" || (!u.IsKids && u.AutoApproveRequests),
 		TOTPEnabled:         u.TOTPEnabled,
 		TOTPRequired:        u.TOTPRequired,
+		MaxContentRating:    u.EffectiveMaxContentRating(),
+		IsKids:              u.IsKids,
+		HasPIN:              u.HasPIN(),
+		IsManaged:           u.IsManaged(),
+		HouseholdVisible:    u.HouseholdVisible,
 		Preferences:         u.Preferences(),
 	}
 }
@@ -529,6 +741,22 @@ func toSessionDTO(s store.Session, currentID string) SessionDTO {
 		LastSeenAt: s.LastSeenAt,
 		Current:    s.ID == currentID,
 	}
+}
+
+// profileAuthError is a 401 for a profile PIN/owner-approval challenge. X-Lune-Profile-Auth-Error
+// names the case (pin_required, invalid_pin, owner_pin_required, owner_password_required,
+// invalid_owner_password, current_pin_required, invalid_current_password) so clients never
+// mistake it for an expired session; X-Lune-PIN-Required and X-Lune-Owner-Auth-Required are
+// kept for older clients.
+func profileAuthError(detail, code, pinRequired, ownerAuth string) error {
+	h := http.Header{"X-Lune-Profile-Auth-Error": []string{code}}
+	if pinRequired != "" {
+		h.Set("X-Lune-PIN-Required", pinRequired)
+	}
+	if ownerAuth != "" {
+		h.Set("X-Lune-Owner-Auth-Required", ownerAuth)
+	}
+	return huma.ErrorWithHeaders(huma.Error401Unauthorized(detail), h)
 }
 
 func mapAuthError(err error) error {
@@ -556,6 +784,20 @@ func mapAuthError(err error) error {
 		)
 	case errors.Is(err, auth.ErrInvalidTOTPCode):
 		return huma.Error401Unauthorized("invalid two-factor authentication code")
+	case errors.Is(err, auth.ErrOwnerPINRequired):
+		return profileAuthError("household owner PIN required", "owner_pin_required", "true", "pin")
+	case errors.Is(err, auth.ErrOwnerPasswordRequired):
+		return profileAuthError("household owner password required", "owner_password_required", "", "password")
+	case errors.Is(err, auth.ErrInvalidOwnerPassword):
+		return profileAuthError("invalid household owner password", "invalid_owner_password", "", "")
+	case errors.Is(err, auth.ErrCurrentPINRequired):
+		return profileAuthError("current PIN or password required to change the PIN", "current_pin_required", "true", "")
+	case errors.Is(err, auth.ErrInvalidCurrentPassword):
+		return profileAuthError("invalid current password", "invalid_current_password", "", "")
+	case errors.Is(err, auth.ErrPINRequired):
+		return profileAuthError("profile PIN required", "pin_required", "true", "")
+	case errors.Is(err, auth.ErrInvalidPIN):
+		return profileAuthError("invalid profile PIN", "invalid_pin", "", "")
 	case errors.Is(err, auth.ErrAccountDisabled):
 		return huma.Error403Forbidden("account is disabled")
 	case errors.Is(err, auth.ErrUnauthorized):

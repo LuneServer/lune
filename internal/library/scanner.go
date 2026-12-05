@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,6 +65,8 @@ const (
 	// so incremental scans and startup backfill automatically upgrade previously indexed items.
 	// v4: TMDB episode names replace filename-derived episode titles, and fallback titles drop
 	// release junk and leading episode numbers.
+	// (Editions and version_group_key are filled in by BackfillVersionGroups, a path-only pass,
+	// rather than a metadata version bump, which would re-probe and re-enrich every file.)
 	CurrentMetadataVersion = 4
 )
 
@@ -83,6 +87,8 @@ type Service struct {
 	artworkDir string
 	// now overrides the clock for TMDB title re-checks in tests; nil is time.Now.
 	now func() time.Time
+	// collectionBackfillRunning keeps BackfillTMDBCollections to one run at a time.
+	collectionBackfillRunning atomic.Bool
 }
 
 // NewService creates a library & scanning service.
@@ -131,6 +137,45 @@ func (s *Service) BackfillStaleLibraries(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// versionGroupsBackfillKey records in server_settings which version of the edition /
+// version_group_key rules the catalog was last backfilled with. Bump versionGroupsBackfillRev
+// when ParseMediaPath's edition parsing or store.ComputeVersionGroupKey changes.
+const (
+	versionGroupsBackfillKey = "version_groups_backfill"
+	versionGroupsBackfillRev = "2"
+)
+
+// BackfillVersionGroups recomputes edition and version_group_key for every movie and episode
+// from the stored path and IDs (no ffprobe, no TMDB), once per rules revision. Scans and
+// refreshes keep them current afterwards. A locked edition is kept.
+func (s *Service) BackfillVersionGroups(ctx context.Context) error {
+	if rev, err := s.store.GetSetting(ctx, versionGroupsBackfillKey); err == nil && rev == versionGroupsBackfillRev {
+		return nil
+	}
+	rows, err := s.store.ListVersionGroupBackfillRows(ctx)
+	if err != nil {
+		return err
+	}
+	var updates []store.VersionGroupUpdate
+	for _, r := range rows {
+		item := r.Item
+		if !slices.Contains(item.LockedFields, FieldEdition) {
+			item.Edition = ParseMediaPath(r.RootPath, item.FilePath, r.LibKind).Edition
+		}
+		key := store.ComputeVersionGroupKey(item)
+		if item.Edition != r.OldEdition || key != r.OldKey {
+			updates = append(updates, store.VersionGroupUpdate{ID: item.ID, Edition: item.Edition, Key: key})
+		}
+	}
+	if err := s.store.ApplyVersionGroupUpdates(ctx, updates); err != nil {
+		return err
+	}
+	if len(updates) > 0 {
+		s.logger.Info("backfilled editions and version groups", "items", len(rows), "updated", len(updates))
+	}
+	return s.store.SetSetting(ctx, versionGroupsBackfillKey, versionGroupsBackfillRev)
 }
 
 // SetMediaChangedHook registers fn to run (on the scan goroutine, after the scan has finished)
@@ -223,6 +268,10 @@ func (s *Service) GetItem(ctx context.Context, id string) (store.MediaItem, erro
 		return store.MediaItem{}, ErrNotFound
 	}
 	return item, err
+}
+
+func (s *Service) ListItemVersions(ctx context.Context, libraryID, versionGroupKey string) ([]store.MediaItem, error) {
+	return s.store.ListMediaItemVersions(ctx, libraryID, versionGroupKey)
 }
 
 // GetPersonPhoto lazily fetches and caches a cast/crew headshot via the configured enricher.
@@ -532,6 +581,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	)
 	type scannedItem struct {
 		item        store.MediaItem
+		collection  *metadata.TMDBCollection
 		isNew       bool
 		fileChanged bool
 		replaced    bool
@@ -546,6 +596,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 		defer writerWG.Done()
 		batch := make([]store.MediaItem, 0, batchSize)
 		var newInBatch []store.MediaItem
+		var colsInBatch []itemCollectionLink
 		addedInBatch := 0
 		updatedInBatch := 0
 		var changedInBatch []string
@@ -566,6 +617,9 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 						s.logger.Warn("failed to restore archived user state", "library", lib.Name, "error", err)
 					}
 				}
+				if len(colsInBatch) > 0 {
+					s.syncTMDBCollections(ctx, colsInBatch)
+				}
 				s.markRequestsAvailableForItems(ctx, batch)
 				changedMu.Lock()
 				changedIDs = append(changedIDs, changedInBatch...)
@@ -578,6 +632,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 			}
 			batch = batch[:0]
 			newInBatch = newInBatch[:0]
+			colsInBatch = colsInBatch[:0]
 			addedInBatch = 0
 			updatedInBatch = 0
 			changedInBatch = changedInBatch[:0]
@@ -599,6 +654,9 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 						s.recordItemErr(lib.ID, res.item.FilePath, fmt.Errorf("replace item: %w", err), 1)
 						continue
 					}
+					if res.collection != nil {
+						s.syncTMDBCollections(ctx, []itemCollectionLink{{itemID: res.item.ID, col: res.collection}})
+					}
 					s.markRequestsAvailableForItems(ctx, []store.MediaItem{res.item})
 					if res.fileChanged {
 						changedMu.Lock()
@@ -609,6 +667,9 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 					continue
 				}
 				batch = append(batch, res.item)
+				if res.collection != nil {
+					colsInBatch = append(colsInBatch, itemCollectionLink{itemID: res.item.ID, col: res.collection})
+				}
 				if res.fileChanged {
 					changedInBatch = append(changedInBatch, res.item.ID)
 				}
@@ -636,7 +697,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 				if ctx.Err() != nil {
 					return
 				}
-				item, ok := s.buildScannedItem(ctx, lib, job)
+				item, remoteCol, ok := s.buildScannedItem(ctx, lib, job)
 				s.incScan(lib.ID, func(st *ScanStatus) { st.Scanned++ })
 				if ok {
 					replaced := false
@@ -649,10 +710,11 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 							if len(oldItem.LockedFields) > 0 {
 								applyLockedFields(&item, oldItem)
 							}
+							item.VersionGroupKey = store.ComputeVersionGroupKey(item)
 							replaced = true
 						}
 					}
-					results <- scannedItem{item: item, isNew: job.isNew, fileChanged: job.fileChanged, replaced: replaced}
+					results <- scannedItem{item: item, collection: remoteCol, isNew: job.isNew, fileChanged: job.fileChanged, replaced: replaced}
 				}
 			}
 		}()
@@ -706,7 +768,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	return nil
 }
 
-func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job discoveredFile) (store.MediaItem, bool) {
+func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job discoveredFile) (store.MediaItem, *metadata.TMDBCollection, bool) {
 	parsed := ParseMediaPath(lib.RootPath, job.path, lib.Kind)
 
 	probeRes, probeErr := s.prober.Probe(ctx, job.path)
@@ -762,6 +824,7 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 		EpisodeNumber:         parsed.EpisodeNumber,
 		AbsoluteEpisodeNumber: parsed.AbsoluteEpisodeNumber,
 		ReleaseGroup:          parsed.ReleaseGroup,
+		Edition:               parsed.Edition,
 		FilePath:              job.path,
 		FileSize:              job.size,
 		FileMtime:             job.mtime,
@@ -870,6 +933,7 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 	}
 
 	// 2. Optional remote enricher (TMDB) when configured.
+	var remoteCol *metadata.TMDBCollection
 	if item.Kind != "movie" && item.Kind != "episode" {
 		item.MetadataVersion = CurrentMetadataVersion
 	} else if s.enricher != nil {
@@ -977,6 +1041,9 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 				if item.BackdropPath == "" && remote.BackdropPath != "" {
 					item.BackdropPath = remote.BackdropPath
 				}
+				if remote.Collection != nil {
+					remoteCol = remote.Collection
+				}
 			} else {
 				s.logger.Warn("remote metadata enrichment failed", "title", item.Title, "error", err)
 			}
@@ -993,7 +1060,8 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 	if locked != nil {
 		applyLockedFields(&item, *locked)
 	}
-	return item, true
+	item.VersionGroupKey = store.ComputeVersionGroupKey(item)
+	return item, remoteCol, true
 }
 
 func (s *Service) incScan(libraryID string, fn func(*ScanStatus)) {
@@ -1073,6 +1141,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 	}
 
 	parsed := ParseMediaPath(lib.RootPath, item.FilePath, lib.Kind)
+	item.Edition = parsed.Edition
 	// Episode numbers come from the filename, as in a scan, rather than the stored ones: those
 	// may be TMDB's remapped numbers, or from an older parser that missed some (such as the
 	// absolute number in "S02E01 - 013 - Title"), which TMDB matching needs. Matching below
@@ -1126,6 +1195,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 		item.Year = overrideYear
 	}
 
+	var remoteCol *metadata.TMDBCollection
 	if s.enricher != nil {
 		var (
 			remote metadata.EnrichedInfo
@@ -1239,19 +1309,103 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 			if remote.BackdropPath != "" {
 				item.BackdropPath = remote.BackdropPath
 			}
+			if remote.Collection != nil {
+				remoteCol = remote.Collection
+			}
 		}
 		markTitlePending(&item, stored.LockedFields, eErr, stored.TitlePendingSince, s.clock())
 	}
 
 	applyLockedFields(&item, stored)
+	item.VersionGroupKey = store.ComputeVersionGroupKey(item)
 	if err := s.store.UpsertMediaItem(ctx, item); err != nil {
 		return store.MediaItem{}, err
+	}
+	if remoteCol != nil {
+		s.syncTMDBCollections(ctx, []itemCollectionLink{{itemID: item.ID, col: remoteCol}})
 	}
 	if _, err := s.store.RestoreArchivedUserState(ctx, item.LibraryID, []store.MediaItem{item}); err != nil {
 		s.logger.Warn("failed to restore archived user state after refresh", "item_id", item.ID, "error", err)
 	}
 	s.markRequestsAvailableForItems(ctx, []store.MediaItem{item})
 	return s.GetItem(ctx, item.ID)
+}
+
+type itemCollectionLink struct {
+	itemID string
+	col    *metadata.TMDBCollection
+}
+
+func (s *Service) syncTMDBCollections(ctx context.Context, links []itemCollectionLink) {
+	if len(links) == 0 {
+		return
+	}
+	cfg, err := s.store.GetCollectionsConfig(ctx)
+	if err != nil || !cfg.Enabled || !cfg.AutoTMDBCollections {
+		return
+	}
+	for _, link := range links {
+		if link.col == nil || link.col.ID <= 0 || strings.TrimSpace(link.col.Name) == "" {
+			continue
+		}
+		col, err := s.store.UpsertTMDBCollection(ctx, link.col.ID, link.col.Name, link.col.PosterPath, link.col.BackdropPath)
+		if err != nil {
+			s.logger.Warn("failed to upsert tmdb collection", "tmdb_collection_id", link.col.ID, "name", link.col.Name, "error", err)
+			continue
+		}
+		if err := s.store.AddItemsToCollection(ctx, col.ID, []string{link.itemID}); err != nil {
+			s.logger.Warn("failed to add item to tmdb collection", "collection_id", col.ID, "item_id", link.itemID, "error", err)
+		}
+	}
+}
+
+// BackfillTMDBCollections sorts already-indexed movies into their TMDB collections (one light
+// TMDB request per distinct movie ID), for when Collections or auto TMDB collections are turned
+// on after the library was scanned. Scans only sync collections for files they re-process.
+// Runs at most once at a time; returns how many movies were added to a collection.
+func (s *Service) BackfillTMDBCollections(ctx context.Context) (int, error) {
+	finder, ok := s.enricher.(metadata.CollectionFinder)
+	if !ok {
+		return 0, nil
+	}
+	if !s.collectionBackfillRunning.CompareAndSwap(false, true) {
+		return 0, nil
+	}
+	defer s.collectionBackfillRunning.Store(false)
+
+	cfg, err := s.store.GetCollectionsConfig(ctx)
+	if err != nil || !cfg.Enabled || !cfg.AutoTMDBCollections {
+		return 0, err
+	}
+	movies, err := s.store.ListMoviesForCollectionBackfill(ctx)
+	if err != nil {
+		return 0, err
+	}
+	cache := make(map[string]*metadata.TMDBCollection)
+	added := 0
+	for _, m := range movies {
+		if ctx.Err() != nil {
+			return added, ctx.Err()
+		}
+		col, seen := cache[m.TMDBID]
+		if !seen {
+			col, err = finder.MovieCollection(ctx, m.TMDBID)
+			if err != nil {
+				s.logger.Warn("tmdb collection lookup failed", "tmdb_id", m.TMDBID, "error", err)
+				continue
+			}
+			cache[m.TMDBID] = col
+		}
+		if col == nil {
+			continue
+		}
+		s.syncTMDBCollections(ctx, []itemCollectionLink{{itemID: m.ItemID, col: col}})
+		added++
+	}
+	if added > 0 {
+		s.logger.Info("backfilled tmdb collections", "movies_checked", len(movies), "movies_added", added)
+	}
+	return added, nil
 }
 
 func (s *Service) markRequestsAvailableForItems(ctx context.Context, items []store.MediaItem) {

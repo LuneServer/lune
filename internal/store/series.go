@@ -44,6 +44,7 @@ type SeriesListFilter struct {
 	LibraryID         string
 	AllowedLibraryIDs []string
 	RestrictLibraries bool
+	MaxContentRating  string
 	UserID            string
 	Query             string
 	Genre             string
@@ -119,6 +120,12 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 	if cr := strings.TrimSpace(f.ContentRating); cr != "" {
 		where = append(where, seriesField("content_rating", "content_rating")+" = ? COLLATE NOCASE")
 		args = append(args, cr)
+	}
+	if f.MaxContentRating != "" {
+		if clause, rArgs := contentRatingSQLClause(seriesField("content_rating", "content_rating"), f.MaxContentRating); clause != "" {
+			where = append(where, clause)
+			args = append(args, rArgs...)
+		}
 	}
 	if f.Year > 0 {
 		where = append(where, seriesField("year", "year")+" = ?")
@@ -262,8 +269,9 @@ func seriesField(field, column string) string {
 }
 
 // ListSeriesEpisodes returns all episodes for a series ordered by season and episode number,
-// joined with the requesting user's playback progress and scoped to accessible libraries.
-func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, userID string, allowedLibraryIDs []string, restrictLibraries bool) ([]EpisodeWithProgress, error) {
+// joined with the requesting user's playback progress and scoped to accessible libraries
+// and optional maximum content rating.
+func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, userID string, allowedLibraryIDs []string, restrictLibraries bool, maxContentRating ...string) ([]EpisodeWithProgress, error) {
 	if restrictLibraries && len(allowedLibraryIDs) == 0 {
 		return []EpisodeWithProgress{}, nil
 	}
@@ -281,12 +289,21 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 		}
 		extraClauses = append(extraClauses, "AND m.library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
+	overrideJoin := ""
+	if len(maxContentRating) > 0 && maxContentRating[0] != "" {
+		overrideJoin = seriesOverrideJoin
+		if clause, rArgs := contentRatingSQLClause(seriesField("content_rating", "content_rating"), maxContentRating[0]); clause != "" {
+			extraClauses = append(extraClauses, "AND "+clause)
+			args = append(args, rArgs...)
+		}
+	}
 	libClause := strings.Join(extraClauses, " ")
 
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+mediaItemColumnsM+`,
 		       p.position_ms, p.duration_ms, p.completed, p.play_count, p.last_played_at
 		FROM media_items m
+		`+overrideJoin+`
 		LEFT JOIN playback_progress p ON p.item_id = m.id AND p.user_id = ?
 		WHERE m.kind = 'episode' AND m.series_title = ? COLLATE NOCASE `+libClause+`
 		ORDER BY COALESCE(m.season_number, 1) ASC, COALESCE(m.episode_number, m.absolute_episode_number, 0) ASC, m.sort_title COLLATE NOCASE ASC
@@ -308,6 +325,7 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 		if err := rows.Scan(
 			&m.ID, &m.LibraryID, &m.Kind, &m.Title, &m.OriginalTitle, &m.SortTitle, &year,
 			&m.SeriesTitle, &season, &episode, &absEpisode, &m.ReleaseGroup,
+			&m.Edition, &m.VersionGroupKey,
 			&m.FilePath, &m.FileSize, &m.FileMtime, &m.Container,
 			&m.DurationMS, &m.Bitrate, &m.VideoCodec, &m.VideoWidth, &m.VideoHeight, &m.VideoHDR,
 			&m.AudioCodec, &m.AudioChannels, &m.AudioLanguages, &m.StreamsJSON, &m.SubtitlesJSON, &m.ChaptersJSON,
