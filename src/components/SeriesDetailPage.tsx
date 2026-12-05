@@ -36,6 +36,8 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { viewCache } from '../lib/cache';
+import { useActiveRatingSources } from '../lib/ratingSources';
+import { RatingBadges, hasVisibleRating } from './RatingBadges';
 import { CastShelf } from './CastShelf';
 import { IdentifyModal } from './IdentifyModal';
 import { LuneMark } from './LuneMark';
@@ -143,6 +145,7 @@ export function SeriesDetailPage({
   onMetadataUpdated,
 }: Props) {
   const cachedSeries = viewCache.getSeriesDetail(libraryId, title) ?? null;
+  const activeRatingSources = useActiveRatingSources();
   const [detail, setDetail] = useState<SeriesDetail | null>(cachedSeries);
   const [similar, setSimilar] = useState<SimilarMediaResponse | null>(() =>
     cachedSeries?.representative_item_id
@@ -509,6 +512,18 @@ export function SeriesDetailPage({
                   );
                 }
                 if (displayYear) metaParts.push(<span key="year">{displayYear}</span>);
+                const seriesRating = detail?.rating ?? initialSeries?.rating;
+                const seriesExternalRatings = detail?.external_ratings ?? initialSeries?.external_ratings;
+                if (hasVisibleRating(seriesRating, seriesExternalRatings, activeRatingSources)) {
+                  metaParts.push(
+                    <RatingBadges
+                      key="rating"
+                      rating={seriesRating}
+                      externalRatings={seriesExternalRatings}
+                      sources={activeRatingSources}
+                    />,
+                  );
+                }
                 if (seasonCount > 0) {
                   metaParts.push(
                     <span key="seasons">

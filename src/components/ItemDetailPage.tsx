@@ -50,6 +50,8 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { viewCache } from '../lib/cache';
+import { useActiveRatingSources } from '../lib/ratingSources';
+import { RatingBadges, hasVisibleRating } from './RatingBadges';
 import { CastShelf } from './CastShelf';
 import { IdentifyModal } from './IdentifyModal';
 import { LuneMark } from './LuneMark';
@@ -297,6 +299,7 @@ export function ItemDetailPage({
   onMetadataUpdated,
 }: Props) {
   const cachedDetail = viewCache.getItemDetail(itemId) ?? null;
+  const activeRatingSources = useActiveRatingSources();
   const [detail, setDetail] = useState<MediaItemDetail | null>(cachedDetail);
   const [seriesDetail, setSeriesDetail] = useState<SeriesDetail | null>(() => {
     const libId = cachedDetail?.library_id || initialItem?.library_id || '';
@@ -879,11 +882,14 @@ export function ItemDetailPage({
                 if (activeItem.year) {
                   metaParts.push(<span key="year">{activeItem.year}</span>);
                 }
-                if (activeItem.rating) {
+                if (hasVisibleRating(activeItem.rating, activeItem.external_ratings, activeRatingSources)) {
                   metaParts.push(
-                    <span key="rating" className="text-warning font-medium">
-                      ★ {activeItem.rating.toFixed(1)}
-                    </span>,
+                    <RatingBadges
+                      key="rating"
+                      rating={activeItem.rating}
+                      externalRatings={activeItem.external_ratings}
+                      sources={activeRatingSources}
+                    />,
                   );
                 }
                 if (activeItem.duration_ms > 0) {

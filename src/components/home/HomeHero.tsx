@@ -3,12 +3,15 @@ import { Info, Play } from 'lucide-react';
 import {
   formatDuration,
   formatResolution,
+  type ExternalRatings,
   type MediaItemSummary,
   type PlaybackProgress,
   type SeriesSummary,
 } from '../../lib/api';
 import { formatHDRLabel } from '../../lib/hdr';
 import { AppLink, itemPath, seriesPath } from '../AppLink';
+import { RatingBadges, hasVisibleRating } from '../RatingBadges';
+import { useActiveRatingSources } from '../../lib/ratingSources';
 import { episodeCode, timeLabelFor } from './BackdropCard';
 
 /** What the Home hero features: an up-next entry, or a recently added title when there is none. */
@@ -30,6 +33,8 @@ interface HeroContent {
   meta: string[];
   /** Age rating, shown boxed first like the detail pages. */
   rating?: string;
+  tmdbRating?: number;
+  externalRatings?: ExternalRatings;
   pills: string[];
   dualAudio: boolean;
   overview?: string;
@@ -51,6 +56,8 @@ function contentFor(feature: HeroFeature): HeroContent {
       title: s.title,
       meta,
       rating: s.content_rating,
+      tmdbRating: s.rating,
+      externalRatings: s.external_ratings,
       pills: [formatResolution(s.video_width, s.video_height), formatHDRLabel(s.video_hdr)].filter(Boolean),
       dualAudio: Boolean(s.dual_audio),
       overview: s.overview,
@@ -77,6 +84,8 @@ function contentFor(feature: HeroFeature): HeroContent {
     title,
     meta,
     rating: item.content_rating,
+    tmdbRating: item.rating,
+    externalRatings: item.external_ratings,
     pills: [formatResolution(item.video_width, item.video_height), formatHDRLabel(item.video_hdr)].filter(Boolean),
     dualAudio: Boolean(item.dual_audio),
     overview: item.overview,
@@ -93,6 +102,8 @@ function contentFor(feature: HeroFeature): HeroContent {
  */
 export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
   const c = contentFor(feature);
+  const activeRatingSources = useActiveRatingSources();
+  const showRatings = hasVisibleRating(c.tmdbRating, c.externalRatings, activeRatingSources);
 
   // Keep the previous backdrop underneath while the new one loads, then fade it in.
   const [layers, setLayers] = useState<{ key: string; src?: string; ready: boolean }[]>(() => [
@@ -142,16 +153,19 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em] leading-[1.08] pb-[0.06em] text-ink line-clamp-2">
             {c.title}
           </h1>
-          {(c.rating || c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
+          {(c.rating || showRatings || c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-secondary tabular-nums">
               {c.rating && (
                 <span className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[11px] font-semibold text-ink tracking-wide">
                   {c.rating}
                 </span>
               )}
+              {showRatings && (
+                <RatingBadges rating={c.tmdbRating} externalRatings={c.externalRatings} sources={activeRatingSources} />
+              )}
               {c.meta.map((m, i) => (
                 <span key={`${m}-${i}`} className="inline-flex items-center gap-2">
-                  {i > 0 && <span aria-hidden="true">·</span>}
+                  {(i > 0 || showRatings) && <span aria-hidden="true">·</span>}
                   {m}
                 </span>
               ))}

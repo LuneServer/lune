@@ -43,6 +43,11 @@ import {
 } from './lib/api';
 import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
 import { PosterBadgesContext } from './lib/posterBadges';
+import {
+  DEFAULT_AVAILABLE_RATING_SOURCES,
+  DEFAULT_RATING_SOURCES,
+  RatingSourcesContext,
+} from './lib/ratingSources';
 import { AuthScreen } from './components/AuthScreen';
 import { TotpEnrollmentScreen } from './components/TotpEnrollmentScreen';
 import { MediaCard } from './components/MediaCard';
@@ -1318,6 +1323,12 @@ export function App() {
 
   return (
     <PosterBadgesContext.Provider value={user.preferences?.poster_badges ?? []}>
+    <RatingSourcesContext.Provider
+      value={{
+        enabled: user.preferences?.rating_sources ?? DEFAULT_RATING_SOURCES,
+        available: systemInfo.available_rating_sources ?? DEFAULT_AVAILABLE_RATING_SOURCES,
+      }}
+    >
     <div className="lune-backdrop min-h-dvh flex">
       {!isWatchView && <AppSidebar {...shellNav} />}
 
@@ -1428,6 +1439,9 @@ export function App() {
               }
               onCollectionsConfigChange={(enabled) =>
                 setSystemInfo((prev) => (prev ? { ...prev, collections_enabled: enabled } : prev))
+              }
+              onRatingsSourcesChange={(sources) =>
+                setSystemInfo((prev) => (prev ? { ...prev, available_rating_sources: sources } : prev))
               }
               onNetworkConfigChange={(cfg) =>
                 setSystemInfo((prev) => {
@@ -2319,6 +2333,7 @@ export function App() {
         />
       )}
     </div>
+    </RatingSourcesContext.Provider>
     </PosterBadgesContext.Provider>
   );
 }

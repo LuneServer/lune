@@ -8,6 +8,62 @@ export interface SystemInfo {
   auth_methods: string[];
   requests_enabled?: boolean;
   collections_enabled?: boolean;
+  available_rating_sources?: RatingSource[];
+}
+
+export type RatingSource = 'imdb' | 'rt_critic' | 'rt_audience' | 'metacritic' | 'tmdb';
+
+export interface ExternalRatings {
+  imdb?: number;
+  imdb_votes?: number;
+  rt_critic?: number;
+  rt_critic_certified?: boolean;
+  rt_audience?: number;
+  metacritic?: number;
+}
+
+export interface RatingsConfig {
+  imdb_enabled: boolean;
+  mdblist_api_key?: string;
+  has_mdblist_api_key: boolean;
+  mdblist_from_env?: boolean;
+}
+
+export interface RatingsSyncReport {
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  imdb_downloaded?: boolean;
+  imdb_not_modified?: boolean;
+  imdb_matched: number;
+  imdb_error?: string;
+  mdblist_fetched: number;
+  mdblist_rate_limited?: boolean;
+  mdblist_error?: string;
+}
+
+export interface RatingsStats {
+  total: number;
+  imdb: number;
+  rt_critic: number;
+  rt_audience: number;
+  metacritic: number;
+}
+
+export interface RatingsStatus {
+  config: RatingsConfig;
+  available_sources: RatingSource[];
+  running: boolean;
+  stats: RatingsStats;
+  last_sync?: RatingsSyncReport;
+}
+
+export interface MDBListTestResult {
+  ok: boolean;
+  message: string;
+  daily_limit?: number;
+  requests_used?: number;
+  patron_status?: string;
 }
 
 export type EdgeMode = 'local' | 'acme' | 'proxy' | 'tailscale';
@@ -206,6 +262,8 @@ export interface UserPreferences {
    * Always returned by current servers; omitting it on update keeps the stored value.
    */
   anime_audio?: AnimeAudioMode;
+  /** Rating sources shown on the Home hero banner and media pages (default ['imdb']). */
+  rating_sources?: RatingSource[];
 }
 
 export type AnimeAudioMode = 'subbed' | 'dubbed';
@@ -393,6 +451,7 @@ export interface MediaItemSummary {
   backdrop_url?: string;
   overview?: string;
   rating?: number;
+  external_ratings?: ExternalRatings;
   content_rating?: string;
   genres?: string[];
   created_at: string;
@@ -831,6 +890,7 @@ export interface SeriesSummary {
   original_title?: string;
   year?: number;
   rating?: number;
+  external_ratings?: ExternalRatings;
   content_rating?: string;
   genres?: string[];
   overview?: string;
@@ -880,6 +940,7 @@ export interface SeriesDetail {
   tagline?: string;
   year?: number;
   rating?: number;
+  external_ratings?: ExternalRatings;
   content_rating?: string;
   genres: string[];
   studios: string[];
@@ -1821,6 +1882,27 @@ export const api = {
     request<CollectionsConfig>('/api/v1/admin/collections/config', {
       method: 'PUT',
       body: JSON.stringify(cfg),
+    }),
+
+  // Admin External Ratings
+  adminGetRatings: () => request<RatingsStatus>('/api/v1/admin/ratings'),
+  adminUpdateRatingsConfig: (body: {
+    imdb_enabled: boolean;
+    mdblist_api_key?: string;
+    clear_mdblist_api_key?: boolean;
+  }) =>
+    request<RatingsStatus>('/api/v1/admin/ratings/config', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  adminTestMDBList: (api_key?: string) =>
+    request<MDBListTestResult>('/api/v1/admin/ratings/test-mdblist', {
+      method: 'POST',
+      body: JSON.stringify({ api_key: api_key ?? '' }),
+    }),
+  adminSyncRatings: (force = false) =>
+    request<RatingsStatus>(`/api/v1/admin/ratings/sync${force ? '?force=true' : ''}`, {
+      method: 'POST',
     }),
 
   // Watch State Importer & Exporter

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FolderKanban, FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { FolderKanban, FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Star, Trash2 } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -7,6 +7,8 @@ import {
   type CollectionsConfig,
   type Library,
   type MediaFolder,
+  type RatingSource,
+  type RatingsStatus,
 } from '../../lib/api';
 import { MediaFolderInput } from './MediaFolderInput';
 
@@ -25,6 +27,7 @@ interface Props {
   onLibrariesChanged: () => void;
   onRefreshTelemetry: () => void;
   onCollectionsConfigChange?: (enabled: boolean) => void;
+  onRatingsSourcesChange?: (sources: RatingSource[]) => void;
 }
 
 export function ConsoleLibraries({
@@ -32,6 +35,7 @@ export function ConsoleLibraries({
   onLibrariesChanged,
   onRefreshTelemetry,
   onCollectionsConfigChange,
+  onRatingsSourcesChange,
 }: Props) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Library['kind']>('movies');
@@ -52,6 +56,15 @@ export function ConsoleLibraries({
   const [collectionsMsg, setCollectionsMsg] = useState('');
   const [collectionsErr, setCollectionsErr] = useState('');
 
+  // External ratings configuration (IMDb zero-config + optional MDBList API key)
+  const [ratingsStatus, setRatingsStatus] = useState<RatingsStatus | null>(null);
+  const [mdblistKeyInput, setMdblistKeyInput] = useState('');
+  const [savingRatings, setSavingRatings] = useState(false);
+  const [testingMDBList, setTestingMDBList] = useState(false);
+  const [syncingRatings, setSyncingRatings] = useState(false);
+  const [ratingsMsg, setRatingsMsg] = useState('');
+  const [ratingsErr, setRatingsErr] = useState('');
+
   useEffect(() => {
     let active = true;
     api
@@ -60,10 +73,84 @@ export function ConsoleLibraries({
         if (active) setCollectionsCfg(cfg);
       })
       .catch(() => {});
+    api
+      .adminGetRatings()
+      .then((st) => {
+        if (active) setRatingsStatus(st);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
+
+  async function saveRatingsConfig(opts: {
+    imdb_enabled: boolean;
+    mdblist_api_key?: string;
+    clear_mdblist_api_key?: boolean;
+  }) {
+    if (savingRatings) return;
+    setSavingRatings(true);
+    setRatingsErr('');
+    setRatingsMsg('');
+    try {
+      const updated = await api.adminUpdateRatingsConfig(opts);
+      setRatingsStatus(updated);
+      setMdblistKeyInput('');
+      onRatingsSourcesChange?.(updated.available_sources);
+      setRatingsMsg('Ratings settings saved.');
+    } catch (err) {
+      setRatingsErr(err instanceof ApiError ? err.message : 'Failed to save ratings settings');
+    } finally {
+      setSavingRatings(false);
+    }
+  }
+
+  async function handleTestMDBList() {
+    if (testingMDBList) return;
+    setTestingMDBList(true);
+    setRatingsErr('');
+    setRatingsMsg('');
+    try {
+      const res = await api.adminTestMDBList(mdblistKeyInput.trim() || undefined);
+      if (res.ok) {
+        setRatingsMsg(res.message || 'Connected to MDBList.');
+      } else {
+        setRatingsErr(res.message || 'MDBList connection failed.');
+      }
+    } catch (err) {
+      setRatingsErr(err instanceof ApiError ? err.message : 'Failed to test MDBList API key');
+    } finally {
+      setTestingMDBList(false);
+    }
+  }
+
+  async function handleSyncRatings(force = false) {
+    if (syncingRatings) return;
+    setSyncingRatings(true);
+    setRatingsErr('');
+    setRatingsMsg('');
+    try {
+      const updated = await api.adminSyncRatings(force);
+      setRatingsStatus(updated);
+      const rep = updated.last_sync;
+      if (rep) {
+        const parts: string[] = [];
+        if (updated.config.imdb_enabled) parts.push(`IMDb: ${rep.imdb_matched} matched`);
+        if (updated.config.has_mdblist_api_key) parts.push(`MDBList: ${rep.mdblist_fetched} fetched`);
+        setRatingsMsg(parts.length > 0 ? `Ratings synced (${parts.join(' · ')}).` : 'Ratings sync completed.');
+        if (rep.imdb_error || rep.mdblist_error) {
+          setRatingsErr([rep.imdb_error, rep.mdblist_error].filter(Boolean).join(' · '));
+        }
+      } else {
+        setRatingsMsg('Ratings sync completed.');
+      }
+    } catch (err) {
+      setRatingsErr(err instanceof ApiError ? err.message : 'Failed to sync ratings');
+    } finally {
+      setSyncingRatings(false);
+    }
+  }
 
   async function updateCollectionsConfig(patch: Partial<CollectionsConfig>) {
     if (savingCollections) return;
@@ -573,6 +660,155 @@ export function ConsoleLibraries({
           {collectionsErr && (
             <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
               {collectionsErr}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+
+    {/* External Ratings Card (IMDb dataset + optional MDBList API key) */}
+    <div className="rounded-2xl bg-surface border border-hairline p-5 sm:p-6 space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-canvas border border-tone/10 text-ink-secondary shrink-0">
+            <Star className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-ink">External Ratings</h2>
+            <p className="text-sm text-ink-secondary mt-0.5">
+              IMDb ratings sync automatically from IMDb’s daily non-commercial dataset with no API key. Add a free
+              MDBList API key to unlock Rotten Tomatoes (Critics &amp; Audience) and Metacritic options for users.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={syncingRatings || !ratingsStatus}
+          onClick={() => handleSyncRatings(false)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer shrink-0"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncingRatings ? 'animate-spin' : ''}`} />
+          {syncingRatings ? 'Syncing…' : 'Sync now'}
+        </button>
+      </div>
+
+      {ratingsStatus && (
+        <div className="pt-3 border-t border-hairline/70 space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm font-medium text-ink">IMDb Ratings</div>
+              <p className="text-[13px] text-ink-secondary mt-0.5">
+                Zero-config daily sync from IMDb’s public dataset ({ratingsStatus.stats.imdb} titles cached).
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={ratingsStatus.config.imdb_enabled}
+              disabled={savingRatings}
+              onClick={() =>
+                saveRatingsConfig({
+                  imdb_enabled: !ratingsStatus.config.imdb_enabled,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                ratingsStatus.config.imdb_enabled ? 'bg-accent' : 'bg-elevated border border-hairline'
+              }`}
+            >
+              <span className="sr-only">Enable IMDb Ratings</span>
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                  ratingsStatus.config.imdb_enabled
+                    ? 'translate-x-6 bg-on-accent'
+                    : 'translate-x-1 bg-ink-secondary'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="pt-3 border-t border-hairline/50 space-y-2.5">
+            <div>
+              <div className="text-sm font-medium text-ink">MDBList API Key (Optional)</div>
+              <p className="text-[13px] text-ink-secondary mt-0.5">
+                Enables Rotten Tomatoes (Critics &amp; Audience) and Metacritic toggles in user settings. Free tier
+                supports 1,000 requests/day.
+                {ratingsStatus.config.has_mdblist_api_key && (
+                  <span className="text-ink-muted">
+                    {' '}
+                    ({ratingsStatus.stats.rt_critic} RT Critic · {ratingsStatus.stats.rt_audience} RT Audience ·{' '}
+                    {ratingsStatus.stats.metacritic} Metacritic cached)
+                  </span>
+                )}
+              </p>
+            </div>
+
+            {ratingsStatus.config.mdblist_from_env ? (
+              <div className="text-xs text-ink-muted">
+                Configured via <code className="font-mono text-ink-secondary">LUNE_MDBLIST_API_KEY</code> environment
+                variable.
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="password"
+                  value={mdblistKeyInput}
+                  onChange={(e) => setMdblistKeyInput(e.target.value)}
+                  placeholder={ratingsStatus.config.has_mdblist_api_key ? '•••••••• (saved — enter new key to replace)' : 'Paste MDBList API key'}
+                  autoComplete="off"
+                  className="flex-1 min-w-[220px] rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40"
+                />
+                <button
+                  type="button"
+                  disabled={savingRatings || !mdblistKeyInput.trim()}
+                  onClick={() =>
+                    saveRatingsConfig({
+                      imdb_enabled: ratingsStatus.config.imdb_enabled,
+                      mdblist_api_key: mdblistKeyInput.trim(),
+                    })
+                  }
+                  className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-45 text-on-accent text-sm font-semibold px-3.5 py-2 transition-colors cursor-pointer"
+                >
+                  Save key
+                </button>
+                <button
+                  type="button"
+                  disabled={testingMDBList || (!mdblistKeyInput.trim() && !ratingsStatus.config.has_mdblist_api_key)}
+                  onClick={handleTestMDBList}
+                  className="rounded-lg bg-elevated hover:bg-hairline disabled:opacity-45 text-sm font-medium text-ink px-3 py-2 transition-colors cursor-pointer"
+                >
+                  {testingMDBList ? 'Testing…' : 'Test'}
+                </button>
+                {ratingsStatus.config.has_mdblist_api_key && (
+                  <button
+                    type="button"
+                    disabled={savingRatings}
+                    onClick={() =>
+                      saveRatingsConfig({
+                        imdb_enabled: ratingsStatus.config.imdb_enabled,
+                        clear_mdblist_api_key: true,
+                      })
+                    }
+                    className="rounded-lg bg-danger/10 hover:bg-danger/20 disabled:opacity-45 text-sm font-medium text-danger px-3 py-2 transition-colors cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            )}
+
+            <p className="text-[11px] text-ink-muted">
+              IMDb data courtesy of IMDb (imdb.com). Used with permission for personal, non-commercial use.
+            </p>
+          </div>
+
+          {ratingsMsg && (
+            <div className="rounded-lg bg-canvas border border-tone/12 px-3 py-2 text-sm text-ink-secondary">
+              {ratingsMsg}
+            </div>
+          )}
+          {ratingsErr && (
+            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+              {ratingsErr}
             </div>
           )}
         </div>
