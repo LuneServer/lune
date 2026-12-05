@@ -795,10 +795,6 @@ export function ConsoleLibraries({
                 )}
               </div>
             )}
-
-            <p className="text-[11px] text-ink-muted">
-              Information courtesy of IMDb (https://www.imdb.com). Used with permission.
-            </p>
           </div>
 
           {ratingsMsg && (
