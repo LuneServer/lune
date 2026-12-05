@@ -26,7 +26,7 @@ type RatingTarget struct {
 	LookupKey string
 	IMDBID    string
 	TMDBID    string
-	MediaType string // "movie" | "show"
+	MediaType string // "movie" | "show" | "episode" (IMDb only)
 }
 
 // ExternalRatingsStats summarizes cached external ratings coverage.
@@ -64,6 +64,10 @@ func (s *Store) ListDistinctRatingTargets(ctx context.Context) ([]RatingTarget, 
 		FROM media_items
 		WHERE TRIM(imdb_id) != '' OR TRIM(tmdb_id) != ''
 		GROUP BY media_type, LOWER(TRIM(imdb_id)), TRIM(tmdb_id)
+		UNION ALL
+		SELECT DISTINCT 'episode', LOWER(TRIM(episode_imdb_id)), ''
+		FROM media_items
+		WHERE kind = 'episode' AND TRIM(episode_imdb_id) != ''
 	`)
 	if err != nil {
 		return nil, err

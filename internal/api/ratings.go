@@ -54,7 +54,12 @@ func loadExternalRatingsForKeys(ctx context.Context, st *store.Store, keys []str
 	return out
 }
 
+// itemExternalRatingKey is the item's own rating key. An episode's catalog IDs identify its
+// series, so only its own IMDb ID counts: without one it has no rating.
 func itemExternalRatingKey(item store.MediaItem) string {
+	if item.Kind == "episode" {
+		return store.ExternalRatingKey(item.EpisodeIMDBID, "", item.Kind)
+	}
 	return store.ExternalRatingKey(item.IMDBID, item.TMDBID, item.Kind)
 }
 

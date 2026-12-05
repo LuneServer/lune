@@ -154,6 +154,16 @@ func main() {
 		}()
 	})
 	go maintSvc.Run(ctx)
+	// Episodes indexed earlier need their own IMDb IDs before they can be rated.
+	go func() {
+		added, err := libSvc.BackfillEpisodeIDs(ctx)
+		if err == nil && added > 0 {
+			_, err = ratingsSvc.SyncNewMedia(ctx)
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
+			logger.Warn("episode id backfill failed", "error", err)
+		}
+	}()
 
 	// Perform an initial non-blocking ratings sync on first boot if IMDb is enabled and no sync has run yet.
 	if st := ratingsSvc.Status(ctx); st.LastSync == nil && st.Config.IMDbEnabled {

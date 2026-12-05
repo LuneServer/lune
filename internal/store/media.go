@@ -328,7 +328,13 @@ const upsertMediaItemSQL = `
 		tmdb_id                 = excluded.tmdb_id,
 		imdb_id                 = excluded.imdb_id,
 		episode_tmdb_id         = excluded.episode_tmdb_id,
-		episode_imdb_id         = excluded.episode_imdb_id,
+		episode_imdb_id         = CASE
+				WHEN excluded.episode_imdb_id != '' THEN excluded.episode_imdb_id
+				WHEN media_items.tmdb_id = excluded.tmdb_id
+					AND media_items.season_number IS excluded.season_number
+					AND media_items.episode_number IS excluded.episode_number THEN media_items.episode_imdb_id
+				ELSE ''
+			END,
 		metadata_version        = excluded.metadata_version,
 		sidecar_sig             = CASE WHEN excluded.sidecar_sig = '' THEN media_items.sidecar_sig ELSE excluded.sidecar_sig END,
 		probed_at               = excluded.probed_at,

@@ -488,7 +488,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		ratingKeys := make([]string, 0, len(entries))
 		for _, e := range entries {
 			if e.Series != nil {
-				ratingKeys = append(ratingKeys, seriesExternalRatingKey(*e.Series))
+				ratingKeys = append(ratingKeys, seriesExternalRatingKey(*e.Series), itemExternalRatingKey(e.Episodes[0]))
 			} else if e.Item != nil {
 				ratingKeys = append(ratingKeys, itemExternalRatingKey(*e.Item))
 			}
@@ -503,7 +503,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 				}
 				latest := toMediaSummaryDTO(e.Episodes[0])
 				if extRatings != nil {
-					latest.ExternalRatings = extRatings[seriesExternalRatingKey(*e.Series)]
+					latest.ExternalRatings = extRatings[itemExternalRatingKey(e.Episodes[0])]
 				}
 				dto.Type = "series"
 				dto.Series = &series
@@ -583,7 +583,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 
 	enrichItemDetail := func(ctx context.Context, user store.User, item store.MediaItem) MediaItemDetailDTO {
 		detail := toMediaDetailDTO(item)
-		detail.ExternalRatings = lookupExternalRating(ctx, st, item.IMDBID, item.TMDBID, item.Kind)
+		detail.ExternalRatings = loadExternalRatingsForKeys(ctx, st, []string{itemExternalRatingKey(item)})[itemExternalRatingKey(item)]
 		metadata.PopulateChapterThumbnails(dataDir, item.ID, detail.Chapters)
 		if user.Role == "admin" {
 			detail.FilePath = item.FilePath

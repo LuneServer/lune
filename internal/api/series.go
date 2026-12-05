@@ -342,8 +342,15 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		var nextUp *MediaItemSummaryDTO
 		watchedCount := 0
 
+		episodeKeys := make([]string, 0, len(eps))
+		for _, ep := range eps {
+			episodeKeys = append(episodeKeys, itemExternalRatingKey(ep.Item))
+		}
+		episodeRatings := loadExternalRatingsForKeys(ctx, st, episodeKeys)
+
 		for _, ep := range eps {
 			summary := toMediaSummaryDTO(ep.Item)
+			summary.ExternalRatings = episodeRatings[itemExternalRatingKey(ep.Item)]
 			if out.Body.OriginalTitle == "" && ep.Item.OriginalTitle != "" {
 				out.Body.OriginalTitle = ep.Item.OriginalTitle
 			}
@@ -433,9 +440,15 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		}
 
 		// If every episode is completed, default Next Up to the pilot so Play works immediately.
+		if st != nil {
+			if rating, err := st.GetShowRating(ctx, out.Body.TMDBID); err == nil && rating > 0 {
+				out.Body.Rating = rating
+			}
+		}
 		out.Body.ExternalRatings = lookupExternalRating(ctx, st, out.Body.IMDBID, out.Body.TMDBID, "show")
 		if nextUp == nil && len(eps) > 0 {
 			cp := toMediaSummaryDTO(eps[0].Item)
+			cp.ExternalRatings = episodeRatings[itemExternalRatingKey(eps[0].Item)]
 			nextUp = &cp
 		}
 
@@ -569,6 +582,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 			return &NextEpisodeResponse{}, nil
 		}
 		dto := toMediaSummaryDTO(next)
+		dto.ExternalRatings = loadExternalRatingsForKeys(ctx, st, []string{itemExternalRatingKey(next)})[itemExternalRatingKey(next)]
 		out := &NextEpisodeResponse{}
 		out.Body.NextItem = &dto
 		return out, nil

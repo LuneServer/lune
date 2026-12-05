@@ -45,6 +45,36 @@ type CollectionFinder interface {
 	MovieCollection(ctx context.Context, tmdbID string) (*TMDBCollection, error)
 }
 
+// EpisodeIDFinder looks up the IMDb ID of an already-identified episode and its show's score.
+// A title TMDB does not have is not an error.
+type EpisodeIDFinder interface {
+	EpisodeIMDBID(ctx context.Context, showTMDBID string, season, episode int) (string, error)
+	ShowRating(ctx context.Context, showTMDBID string) (float64, error)
+}
+
+// EpisodeIMDBID implements EpisodeIDFinder.
+func (c *TMDBClient) EpisodeIMDBID(ctx context.Context, showTMDBID string, season, episode int) (string, error) {
+	var ids struct {
+		IMDBID string `json:"imdb_id"`
+	}
+	endpoint := fmt.Sprintf("/tv/%s/season/%d/episode/%d/external_ids", url.PathEscape(showTMDBID), season, episode)
+	if err := c.getJSON(ctx, endpoint, nil, &ids); err != nil && !errors.Is(err, errTMDBNotFound) {
+		return "", err
+	}
+	return strings.TrimSpace(ids.IMDBID), nil
+}
+
+// ShowRating implements EpisodeIDFinder.
+func (c *TMDBClient) ShowRating(ctx context.Context, showTMDBID string) (float64, error) {
+	var show struct {
+		VoteAverage float64 `json:"vote_average"`
+	}
+	if err := c.getJSON(ctx, "/tv/"+url.PathEscape(showTMDBID), nil, &show); err != nil && !errors.Is(err, errTMDBNotFound) {
+		return 0, err
+	}
+	return show.VoteAverage, nil
+}
+
 // PersonArtFetcher lazily fetches and caches cast/crew portrait images on disk.
 type PersonArtFetcher interface {
 	FetchPersonPhoto(ctx context.Context, profilePath string) (string, error)
@@ -433,6 +463,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 		OriginalTitle: show.originalName,
 		Overview:      show.overview,
 		Rating:        show.rating,
+		SeriesRating:  show.rating,
 		ContentRating: show.contentRating,
 		ReleaseDate:   show.firstAirDate,
 		Genres:        append([]string(nil), show.genres...),
@@ -489,7 +520,10 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 			Runtime     int     `json:"runtime"`
 			VoteAverage float64 `json:"vote_average"`
 			StillPath   string  `json:"still_path"`
-			Crew        []struct {
+			ExternalIDs struct {
+				IMDBID string `json:"imdb_id"`
+			} `json:"external_ids"`
+			Crew []struct {
 				Name string `json:"name"`
 				Job  string `json:"job"`
 			} `json:"crew"`
@@ -500,7 +534,8 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 			} `json:"guest_stars"`
 		}
 		epEndpoint := fmt.Sprintf("/tv/%d/season/%d/episode/%d", show.id, targetSeason, targetEpisode)
-		epErr := c.getJSON(ctx, epEndpoint, nil, &epDetail)
+		epQuery := func() url.Values { return url.Values{"append_to_response": {"external_ids"}} }
+		epErr := c.getJSON(ctx, epEndpoint, epQuery(), &epDetail)
 		// If the direct lookup failed and absolute mapping hasn't been tried yet, map an absolute
 		// number onto TMDB's seasons: the file's own absolute number when it has one (a TVDB-style
 		// "S02E08 - 020" is TMDB's S01E20 when TMDB keeps the show in one season), otherwise a
@@ -514,7 +549,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 				targetSeason, targetEpisode = ms, me
 				mapped = true
 				epEndpoint = fmt.Sprintf("/tv/%d/season/%d/episode/%d", show.id, targetSeason, targetEpisode)
-				epErr = c.getJSON(ctx, epEndpoint, nil, &epDetail)
+				epErr = c.getJSON(ctx, epEndpoint, epQuery(), &epDetail)
 			}
 		}
 		if epErr == nil {
@@ -535,6 +570,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 			if epDetail.Runtime > 0 {
 				info.RuntimeMS = int64(epDetail.Runtime) * 60_000
 			}
+			info.EpisodeIMDBID = strings.TrimSpace(epDetail.ExternalIDs.IMDBID)
 			if epDetail.VoteAverage > 0 {
 				info.Rating = epDetail.VoteAverage
 			}

@@ -33,6 +33,7 @@ type EnrichedInfo struct {
 	Tagline       string
 	Year          *int
 	Rating        float64
+	SeriesRating  float64 // the show's own score, set on episode lookups
 	RuntimeMS     int64
 	ContentRating string
 	ReleaseDate   string

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -287,5 +288,119 @@ func TestRatingsSettingsChangeStartsSync(t *testing.T) {
 	put(`{"imdb_enabled":true}`)
 	if !synced(5 * time.Second) {
 		t.Fatal("turning IMDb on should start a sync")
+	}
+}
+
+// An episode is rated by its own IMDb ID, never by its series', and a series' TMDB score is
+// the show's rather than its best episode's.
+func TestEpisodesAreRatedByTheirOwnID(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	handler := NewHandler(Dependencies{
+		Config:  config.Config{DataDir: tmpDir, EdgeMode: "local"},
+		Store:   st,
+		Auth:    auth.NewService(st, nil),
+		Library: library.NewService(st, nil, nil),
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewBufferString(`{"username":"admin","password":"Password123!","display_name":"Admin"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	cookies := rec.Result().Cookies()
+
+	if err := st.CreateLibrary(ctx, store.Library{ID: "tv", Name: "TV", Kind: "shows", RootPath: "/media/tv"}); err != nil {
+		t.Fatal(err)
+	}
+	season := 1
+	for i, own := range []string{"tt0000001", "tt0000002", ""} {
+		number := i + 1
+		if err := st.UpsertMediaItem(ctx, store.MediaItem{
+			ID: fmt.Sprintf("e%d", number), LibraryID: "tv", Kind: "episode",
+			FilePath: fmt.Sprintf("/media/tv/e%d.mkv", number), Title: "Episode", SortTitle: "episode",
+			SeriesTitle: "Show", SeasonNumber: &season, EpisodeNumber: &number,
+			TMDBID: "100", IMDBID: "tt9999999", EpisodeIMDBID: own, Rating: 9.9,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	score := func(v float64) *float64 { return &v }
+	if err := st.UpsertIMDbRatings(ctx, []store.ExternalRating{
+		{LookupKey: "imdb:tt9999999", IMDbRating: score(8.0)},
+		{LookupKey: "imdb:tt0000001", IMDbRating: score(6.1)},
+		{LookupKey: "imdb:tt0000002", IMDbRating: score(7.2)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetShowRating(ctx, "100", 7.5); err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(path string, out any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imdb := func(r *ExternalRatingsDTO) float64 {
+		if r == nil || r.IMDb == nil {
+			return 0
+		}
+		return *r.IMDb
+	}
+
+	var detail struct {
+		Rating          float64             `json:"rating"`
+		ExternalRatings *ExternalRatingsDTO `json:"external_ratings"`
+		Seasons         []SeriesSeasonDTO   `json:"seasons"`
+	}
+	get("/api/v1/series/detail?library_id=tv&title=Show", &detail)
+	if imdb(detail.ExternalRatings) != 8.0 || detail.Rating != 7.5 {
+		t.Fatalf("series: imdb=%v tmdb=%v", imdb(detail.ExternalRatings), detail.Rating)
+	}
+	eps := detail.Seasons[0].Episodes
+	for i, want := range []float64{6.1, 7.2, 0} {
+		if got := imdb(eps[i].Item.ExternalRatings); got != want {
+			t.Fatalf("episode %d imdb=%v, want %v", i+1, got, want)
+		}
+	}
+
+	var next struct {
+		NextItem MediaItemSummaryDTO `json:"next_item"`
+	}
+	get("/api/v1/items/e1/next", &next)
+	if imdb(next.NextItem.ExternalRatings) != 7.2 {
+		t.Fatalf("next episode imdb=%v", imdb(next.NextItem.ExternalRatings))
+	}
+	var item MediaItemDetailDTO
+	get("/api/v1/items/e3", &item)
+	if item.ExternalRatings != nil {
+		t.Fatalf("episode without its own ID borrowed a rating: %+v", item.ExternalRatings)
+	}
+
+	var list struct {
+		Series []SeriesSummaryDTO `json:"series"`
+	}
+	get("/api/v1/series?library_id=tv", &list)
+	if len(list.Series) != 1 || list.Series[0].Rating != 7.5 {
+		t.Fatalf("series list: %+v", list.Series)
+	}
+
+	targets, err := st.ListDistinctRatingTargets(ctx)
+	if err != nil || len(targets) != 3 {
+		t.Fatalf("targets=%+v err=%v", targets, err)
 	}
 }

@@ -138,6 +138,9 @@ func (s *Service) syncMDBList(ctx context.Context, apiKey string, targets []stor
 	cutoff := time.Now().UTC().Add(-mdblistRefreshTTL)
 	var imdbMovies, imdbShows, tmdbMovies, tmdbShows []store.RatingTarget
 	for _, t := range targets {
+		if t.MediaType == "episode" {
+			continue // MDBList scores movies and shows only
+		}
 		if !force {
 			if cur, ok := existing[t.LookupKey]; ok && cur.MDBListUpdatedAt != nil && cur.MDBListUpdatedAt.After(cutoff) {
 				continue
