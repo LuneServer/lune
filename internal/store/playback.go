@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 )
@@ -26,6 +27,10 @@ type ContinueWatchingEntry struct {
 type NextUpEntry struct {
 	Item         MediaItem
 	LastPlayedAt time.Time
+	// ActivityAt orders Next Up: the later of LastPlayedAt and, when the next episode was added
+	// after the user last watched the series, that episode's CreatedAt. NewEpisode reports the latter.
+	ActivityAt time.Time
+	NewEpisode bool
 }
 
 // GetOrCreateSetting atomically retrieves a server setting or initializes it with generate().
@@ -314,7 +319,7 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 	}
 
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT a.library_id, a.series_title, a.last_played
+		SELECT a.library_id, a.series_title, a.last_played, COALESCE(n.newest_added, '')
 		FROM (
 			SELECT p.user_id, m.library_id, m.series_title, MAX(p.last_played_at) AS last_played
 			FROM playback_progress p
@@ -322,6 +327,12 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 			WHERE p.user_id = ? AND m.kind = 'episode' AND m.series_title != '' `+libClause+`
 			GROUP BY m.library_id, m.series_title COLLATE NOCASE
 		) a
+		LEFT JOIN (
+			SELECT e.library_id, e.series_title COLLATE NOCASE AS series_title, MAX(e.created_at) AS newest_added
+			FROM media_items e
+			WHERE e.kind = 'episode' AND e.series_title != ''
+			GROUP BY e.library_id, e.series_title COLLATE NOCASE
+		) n ON n.library_id = a.library_id AND n.series_title = a.series_title COLLATE NOCASE
 		WHERE NOT EXISTS (
 			SELECT 1 FROM next_up_hidden h
 			WHERE h.user_id = a.user_id AND h.library_id = a.library_id
@@ -338,16 +349,23 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 		libraryID    string
 		seriesTitle  string
 		lastPlayedAt time.Time
+		// bound is the latest ActivityAt this series can have: its newest episode's added
+		// time when that is after the last play, else the last play.
+		bound time.Time
 	}
 	var activeSeries []seriesActivity
 	for rows.Next() {
 		var sr seriesActivity
-		var lastStr string
-		if err := rows.Scan(&sr.libraryID, &sr.seriesTitle, &lastStr); err != nil {
+		var lastStr, newestStr string
+		if err := rows.Scan(&sr.libraryID, &sr.seriesTitle, &lastStr, &newestStr); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		sr.lastPlayedAt = parseTime(lastStr)
+		sr.bound = sr.lastPlayedAt
+		if newest := parseTime(newestStr); newest.After(sr.bound) {
+			sr.bound = newest
+		}
 		activeSeries = append(activeSeries, sr)
 	}
 	if err := rows.Err(); err != nil {
@@ -363,9 +381,16 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 		return 1
 	}
 
+	// A newly added next episode brings its series to the front, so series are visited by
+	// their upper bound and the walk stops once no remaining series can beat the limit-th entry.
+	sort.SliceStable(activeSeries, func(i, j int) bool { return activeSeries[i].bound.After(activeSeries[j].bound) })
+	byActivity := func(out []NextUpEntry) {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].ActivityAt.After(out[j].ActivityAt) })
+	}
+
 	out := make([]NextUpEntry, 0, min(len(activeSeries), limit))
 	for _, sr := range activeSeries {
-		if len(out) >= limit {
+		if len(out) >= limit && !out[limit-1].ActivityAt.Before(sr.bound) {
 			break
 		}
 		eps, err := s.ListSeriesEpisodes(ctx, sr.libraryID, sr.seriesTitle, userID, nil, false, maxRating)
@@ -412,12 +437,22 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 			if lastPlayed.IsZero() {
 				lastPlayed = ep.Item.CreatedAt
 			}
-			out = append(out, NextUpEntry{
+			entry := NextUpEntry{
 				Item:         ep.Item,
 				LastPlayedAt: lastPlayed,
-			})
+				ActivityAt:   lastPlayed,
+			}
+			if ep.Item.CreatedAt.After(lastPlayed) {
+				entry.ActivityAt = ep.Item.CreatedAt
+				entry.NewEpisode = true
+			}
+			out = append(out, entry)
+			byActivity(out)
 			break
 		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }

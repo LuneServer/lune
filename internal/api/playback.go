@@ -79,6 +79,11 @@ type ContinueWatchingResponse struct {
 type NextUpItemDTO struct {
 	Item         MediaItemSummaryDTO `json:"item"`
 	LastPlayedAt time.Time           `json:"last_played_at"`
+	// ActivityAt is when the series was last active for the user: the later of the last play and,
+	// when the next episode arrived after it, that episode's added time. Next Up is sorted by it.
+	ActivityAt time.Time `json:"activity_at"`
+	// NewEpisode is true when the next episode was added after the user last watched the series.
+	NewEpisode bool `json:"new_episode,omitempty"`
 }
 
 type NextUpInput struct {
@@ -301,6 +306,8 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, streamSvc *stream.Servic
 			out.Body.Items = append(out.Body.Items, NextUpItemDTO{
 				Item:         toMediaSummaryDTO(e.Item),
 				LastPlayedAt: e.LastPlayedAt,
+				ActivityAt:   e.ActivityAt,
+				NewEpisode:   e.NewEpisode,
 			})
 		}
 		return out, nil

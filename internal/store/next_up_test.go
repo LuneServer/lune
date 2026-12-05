@@ -175,3 +175,101 @@ func TestUserPreferencesShowChapterMarkers(t *testing.T) {
 		t.Fatal("expected show_chapter_markers:false to decode as false")
 	}
 }
+
+func TestListNextUpNewEpisodeComesFirst(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	user := User{ID: "u", Username: "u", DisplayName: "U", PasswordHash: "h", Role: "member", AllLibraries: true}
+	if err := s.CreateUserWithLibraries(ctx, user, nil); err != nil {
+		t.Fatalf("CreateUserWithLibraries: %v", err)
+	}
+	if err := s.CreateLibrary(ctx, Library{ID: "lib", Name: "Shows", Kind: "shows", RootPath: "/s"}); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	intPtr := func(v int) *int { return &v }
+	done := true
+	ep := func(id, series string, n int) MediaItem {
+		return MediaItem{ID: id, LibraryID: "lib", Kind: "episode", Title: id, SortTitle: id, SeriesTitle: series,
+			SeasonNumber: intPtr(1), EpisodeNumber: intPtr(n), FilePath: "/s/" + id + ".mkv", DurationMS: 1000}
+	}
+	setAdded := func(id string, at time.Time) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, `UPDATE media_items SET created_at = ? WHERE id = ?`, formatTime(at), id); err != nil {
+			t.Fatalf("set created_at %s: %v", id, err)
+		}
+	}
+	setPlayed := func(id string, at time.Time) {
+		t.Helper()
+		if _, err := s.UpsertPlaybackProgress(ctx, user.ID, id, 1000, 1000, &done); err != nil {
+			t.Fatalf("progress %s: %v", id, err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE playback_progress SET last_played_at = ? WHERE user_id = ? AND item_id = ?`, formatTime(at), user.ID, id); err != nil {
+			t.Fatalf("set last_played_at %s: %v", id, err)
+		}
+	}
+
+	now := time.Now().UTC()
+	if err := s.UpsertMediaItemsBatch(ctx, []MediaItem{
+		ep("caught-e1", "Caught Up", 1), ep("backlog-e1", "Backlog", 1), ep("backlog-e2", "Backlog", 2),
+		ep("recent-e1", "Recent", 1), ep("recent-e2", "Recent", 2),
+	}); err != nil {
+		t.Fatalf("UpsertMediaItemsBatch: %v", err)
+	}
+	for _, id := range []string{"caught-e1", "backlog-e1", "backlog-e2", "recent-e1", "recent-e2"} {
+		setAdded(id, now.Add(-60*24*time.Hour))
+	}
+	setPlayed("caught-e1", now.Add(-7*24*time.Hour)) // caught up a week ago
+	setPlayed("backlog-e1", now.Add(-5*24*time.Hour))
+	setPlayed("recent-e1", now.Add(-1*time.Hour))
+
+	before, err := s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp: %v", err)
+	}
+	if len(before) != 2 || before[0].Item.ID != "recent-e2" || before[1].Item.ID != "backlog-e2" || before[0].NewEpisode {
+		t.Fatalf("expected recent-e2, backlog-e2 by last play, got %+v", before)
+	}
+
+	// A new episode of the caught-up show arrives: it goes to the front.
+	if err := s.UpsertMediaItem(ctx, ep("caught-e2", "Caught Up", 2)); err != nil {
+		t.Fatalf("UpsertMediaItem: %v", err)
+	}
+	added := now.Add(-10 * time.Minute)
+	setAdded("caught-e2", added)
+	after, err := s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp: %v", err)
+	}
+	if len(after) != 3 || after[0].Item.ID != "caught-e2" || after[1].Item.ID != "recent-e2" || after[2].Item.ID != "backlog-e2" {
+		t.Fatalf("expected caught-e2 first, got %+v", after)
+	}
+	if !after[0].NewEpisode || !after[0].ActivityAt.Equal(added.Truncate(time.Millisecond)) {
+		t.Fatalf("expected caught-e2 marked new with ActivityAt %v, got %+v", added, after[0])
+	}
+	if after[0].LastPlayedAt.After(after[1].LastPlayedAt) {
+		t.Fatalf("LastPlayedAt should stay the last play, got %+v", after[0])
+	}
+
+	// With limit 1 the walk still finds the new episode even though its series was played least recently.
+	one, err := s.ListNextUp(ctx, user.ID, nil, 1)
+	if err != nil {
+		t.Fatalf("ListNextUp limit 1: %v", err)
+	}
+	if len(one) != 1 || one[0].Item.ID != "caught-e2" {
+		t.Fatalf("expected caught-e2 with limit 1, got %+v", one)
+	}
+
+	// An older backlog episode added before the last play does not count as new.
+	setAdded("backlog-e2", now.Add(-6*24*time.Hour))
+	again, err := s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp: %v", err)
+	}
+	if again[2].Item.ID != "backlog-e2" || again[2].NewEpisode {
+		t.Fatalf("expected backlog-e2 unchanged, got %+v", again[2])
+	}
+}

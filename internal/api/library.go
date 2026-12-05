@@ -200,6 +200,29 @@ type ItemIDInput struct {
 	ID string `path:"id"`
 }
 
+type RecentlyAddedInput struct {
+	ID    string `path:"id"`
+	Limit int    `query:"limit" default:"20" minimum:"1" maximum:"50"`
+}
+
+// RecentlyAddedEntryDTO is one Recently Added card. type "item" carries item (a movie, other
+// video, or an episode added on its own); type "series" carries series plus the number of
+// episodes in its latest batch and the newest of them.
+type RecentlyAddedEntryDTO struct {
+	Type            string               `json:"type" enum:"item,series"`
+	AddedAt         time.Time            `json:"added_at"`
+	Item            *MediaItemSummaryDTO `json:"item,omitempty"`
+	Series          *SeriesSummaryDTO    `json:"series,omitempty"`
+	NewEpisodeCount int                  `json:"new_episode_count,omitempty"`
+	LatestEpisode   *MediaItemSummaryDTO `json:"latest_episode,omitempty"`
+}
+
+type RecentlyAddedResponse struct {
+	Body struct {
+		Items []RecentlyAddedEntryDTO `json:"items"`
+	}
+}
+
 type ItemDetailResponse struct {
 	Body MediaItemDetailDTO
 }
@@ -426,6 +449,58 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			return nil, huma.Error500InternalServerError("failed to compute library facets", err)
 		}
 		return &LibraryFacetsResponse{Body: facets}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-recently-added",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/libraries/{id}/recent",
+		Summary:     "List a library's newest additions, grouping episodes of a series added together into one series card",
+		Tags:        []string{"Libraries"},
+	}, func(ctx context.Context, in *RecentlyAddedInput) (*RecentlyAddedResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if _, err := libSvc.GetLibrary(ctx, in.ID); err != nil {
+			return nil, mapLibraryError(err)
+		}
+		allowedIDs, unrestricted, err := authSvc.LibraryScope(ctx, user)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to resolve library permissions", err)
+		}
+		if !unrestricted && !containsString(allowedIDs, in.ID) {
+			return nil, huma.Error403Forbidden("access to this library is restricted")
+		}
+		entries, err := libSvc.RecentlyAdded(ctx, store.MediaListFilter{
+			LibraryID:         in.ID,
+			AllowedLibraryIDs: allowedIDs,
+			RestrictLibraries: !unrestricted,
+			MaxContentRating:  user.EffectiveMaxContentRating(),
+			UserID:            user.ID,
+		}, in.Limit)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to list recently added media", err)
+		}
+		out := &RecentlyAddedResponse{}
+		out.Body.Items = make([]RecentlyAddedEntryDTO, 0, len(entries))
+		for _, e := range entries {
+			dto := RecentlyAddedEntryDTO{AddedAt: e.AddedAt}
+			if e.Series != nil {
+				series := toSeriesSummaryDTO(*e.Series)
+				latest := toMediaSummaryDTO(e.Episodes[0])
+				dto.Type = "series"
+				dto.Series = &series
+				dto.NewEpisodeCount = len(e.Episodes)
+				dto.LatestEpisode = &latest
+			} else {
+				item := toMediaSummaryDTO(*e.Item)
+				dto.Type = "item"
+				dto.Item = &item
+			}
+			out.Body.Items = append(out.Body.Items, dto)
+		}
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{
