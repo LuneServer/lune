@@ -26,6 +26,7 @@ const TASK_LABELS: Record<MaintenanceTask, string> = {
   chapter_thumbnails: 'Chapter Stills',
   trickplay: 'Scrubbing Previews',
   optimize_db: 'SQLite Optimization',
+  ratings: 'External Ratings',
 };
 
 function taskLabel(task: string): string {
@@ -47,6 +48,9 @@ function describeRun(label: string, run: MaintenanceRunReport | undefined): { te
   if (!run) return { text: `${label} completed.`, warn: false };
   if (run.canceled || run.outcome === 'canceled') return { text: `${label} canceled.`, warn: true };
   const skipped = skippedTasks(run);
+  if (skipped.length === 0 && run.errors?.length) {
+    return { text: `${label} finished with errors (${run.errors.join('; ')}).`, warn: true };
+  }
   if (skipped.length === 0) return { text: `${label} completed.`, warn: false };
   const reasons = skipped.map((s) => `${taskLabel(s.task)}: ${s.reason}`).join('; ');
   const allSkipped = run.outcome ? run.outcome === 'skipped' : Boolean(run.task);
@@ -71,6 +75,7 @@ const DEFAULT_CONFIG: MaintenanceConfig = {
   generate_trickplay: true,
   trickplay_interval_seconds: 10,
   trickplay_width: 320,
+  sync_external_ratings: true,
 };
 
 const TRICKPLAY_INTERVALS = [5, 10, 20, 30];
@@ -509,6 +514,12 @@ export function ConsoleMaintenance() {
                 {lastRun.skipped_trickplay_busy && (
                   <span className="text-warning">
                     Scrubbing previews paused too long (playback never stopped); next pass continues
+                  </span>
+                )}
+                {lastRun.ratings_synced && (
+                  <span className="text-ink-muted tabular-nums">
+                    Ratings synced (IMDb {lastRun.ratings_imdb_matched ?? 0}
+                    {lastRun.ratings_mdblist_fetched ? ` · MDBList ${lastRun.ratings_mdblist_fetched}` : ''})
                   </span>
                 )}
                 {(lastRun.trickplay_total ?? 0) > 0 && (
@@ -1065,6 +1076,41 @@ export function ConsoleMaintenance() {
                   className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
                 >
                   {runningTask === 'trickplay' || status?.progress?.stage === 'trickplay' ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                  )}
+                  Run
+                </button>
+              </div>
+            </div>
+
+            {/* External Ratings */}
+            <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="space-y-1 max-w-lg">
+                <div className="text-sm font-medium text-ink">External Ratings</div>
+                <p className="text-[13px] leading-relaxed text-ink-muted">
+                  Refreshes IMDb ratings, plus Rotten Tomatoes and Metacritic when an MDBList key is set. Sources are
+                  configured under Libraries.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <TogglePill
+                  checked={cfg.sync_external_ratings ?? true}
+                  onChange={(v) => {
+                    setCfg((prev) => ({ ...prev, sync_external_ratings: v }));
+                    clearFeedback();
+                  }}
+                  label="Toggle external ratings sync"
+                />
+                <button
+                  type="button"
+                  disabled={runningNow || status?.running}
+                  onClick={() => void handleRunNow('ratings')}
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                >
+                  {runningTask === 'ratings' || status?.progress?.stage === 'ratings' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   ) : (
                     <Play className="w-2.5 h-2.5 fill-current" />

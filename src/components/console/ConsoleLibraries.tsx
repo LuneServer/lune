@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FolderKanban, FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Star, Trash2 } from 'lucide-react';
+import { FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -52,8 +52,6 @@ export function ConsoleLibraries({
   // Collections feature configuration (off by default)
   const [collectionsCfg, setCollectionsCfg] = useState<CollectionsConfig | null>(null);
   const [savingCollections, setSavingCollections] = useState(false);
-  const [syncingCollections, setSyncingCollections] = useState(false);
-  const [collectionsMsg, setCollectionsMsg] = useState('');
   const [collectionsErr, setCollectionsErr] = useState('');
 
   // External ratings configuration (IMDb zero-config + optional MDBList API key)
@@ -61,7 +59,6 @@ export function ConsoleLibraries({
   const [mdblistKeyInput, setMdblistKeyInput] = useState('');
   const [savingRatings, setSavingRatings] = useState(false);
   const [testingMDBList, setTestingMDBList] = useState(false);
-  const [syncingRatings, setSyncingRatings] = useState(false);
   const [ratingsMsg, setRatingsMsg] = useState('');
   const [ratingsErr, setRatingsErr] = useState('');
 
@@ -98,7 +95,12 @@ export function ConsoleLibraries({
       setRatingsStatus(updated);
       setMdblistKeyInput('');
       onRatingsSourcesChange?.(updated.available_sources);
-      setRatingsMsg('Ratings settings saved.');
+      // The server syncs on its own after a new key or after IMDb is turned on.
+      const startsSync =
+        Boolean(opts.mdblist_api_key) || (opts.imdb_enabled && !ratingsStatus?.config.imdb_enabled);
+      setRatingsMsg(
+        startsSync ? 'Ratings settings saved. Syncing in the background.' : 'Ratings settings saved.',
+      );
     } catch (err) {
       setRatingsErr(err instanceof ApiError ? err.message : 'Failed to save ratings settings');
     } finally {
@@ -125,38 +127,10 @@ export function ConsoleLibraries({
     }
   }
 
-  async function handleSyncRatings(force = false) {
-    if (syncingRatings) return;
-    setSyncingRatings(true);
-    setRatingsErr('');
-    setRatingsMsg('');
-    try {
-      const updated = await api.adminSyncRatings(force);
-      setRatingsStatus(updated);
-      const rep = updated.last_sync;
-      if (rep) {
-        const parts: string[] = [];
-        if (updated.config.imdb_enabled) parts.push(`IMDb: ${rep.imdb_matched} matched`);
-        if (updated.config.has_mdblist_api_key) parts.push(`MDBList: ${rep.mdblist_fetched} fetched`);
-        setRatingsMsg(parts.length > 0 ? `Ratings synced (${parts.join(' · ')}).` : 'Ratings sync completed.');
-        if (rep.imdb_error || rep.mdblist_error) {
-          setRatingsErr([rep.imdb_error, rep.mdblist_error].filter(Boolean).join(' · '));
-        }
-      } else {
-        setRatingsMsg('Ratings sync completed.');
-      }
-    } catch (err) {
-      setRatingsErr(err instanceof ApiError ? err.message : 'Failed to sync ratings');
-    } finally {
-      setSyncingRatings(false);
-    }
-  }
-
   async function updateCollectionsConfig(patch: Partial<CollectionsConfig>) {
     if (savingCollections) return;
     setSavingCollections(true);
     setCollectionsErr('');
-    setCollectionsMsg('');
     try {
       const updated = await api.adminSaveCollectionsConfig(patch);
       setCollectionsCfg(updated);
@@ -166,26 +140,6 @@ export function ConsoleLibraries({
       setCollectionsErr(err instanceof ApiError ? err.message : 'Failed to save collections settings');
     } finally {
       setSavingCollections(false);
-    }
-  }
-
-  async function handleSyncTMDBCollections() {
-    const movieLibs = libraries.filter((l) => l.kind === 'movies');
-    if (movieLibs.length === 0 || syncingCollections) return;
-    setSyncingCollections(true);
-    setCollectionsErr('');
-    setCollectionsMsg('');
-    try {
-      for (const lib of movieLibs) {
-        await startScan(lib.id, false);
-      }
-      setCollectionsMsg(
-        `Started scan on ${movieLibs.length} movie ${movieLibs.length === 1 ? 'library' : 'libraries'} to sync TMDB collections.`,
-      );
-    } catch (err) {
-      setCollectionsErr(err instanceof ApiError ? err.message : 'Failed to start collection sync');
-    } finally {
-      setSyncingCollections(false);
     }
   }
 
@@ -312,7 +266,6 @@ export function ConsoleLibraries({
     }
   }
 
-  const movieLibrariesCount = libraries.filter((l) => l.kind === 'movies').length;
 
   return (
     <div className="space-y-6">
@@ -568,10 +521,7 @@ export function ConsoleLibraries({
     <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <FolderKanban className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-ink">Collections</h2>
-          </div>
+          <h2 className="text-base font-semibold text-ink">Collections</h2>
           <p className="text-sm text-ink-secondary">
             Group movies into trilogies, sagas, or custom curated sets. Off by default until enabled.
           </p>
@@ -633,30 +583,6 @@ export function ConsoleLibraries({
             </button>
           </div>
 
-          {collectionsCfg.enabled && collectionsCfg.auto_tmdb_collections && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <p className="text-[13px] text-ink-muted">
-                {movieLibrariesCount > 0
-                  ? 'Run a scan on your movie libraries to populate TMDB collections immediately.'
-                  : 'Add a Movies library to sync TMDB collections.'}
-              </p>
-              <button
-                type="button"
-                disabled={syncingCollections || movieLibrariesCount === 0}
-                onClick={handleSyncTMDBCollections}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingCollections ? 'animate-spin' : ''}`} />
-                {syncingCollections ? 'Syncing…' : 'Sync TMDB Collections'}
-              </button>
-            </div>
-          )}
-
-          {collectionsMsg && (
-            <div className="rounded-lg bg-canvas border border-tone/12 px-3 py-2 text-sm text-ink-secondary">
-              {collectionsMsg}
-            </div>
-          )}
           {collectionsErr && (
             <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
               {collectionsErr}
@@ -667,29 +593,27 @@ export function ConsoleLibraries({
     </div>
 
     {/* External Ratings Card (IMDb dataset + optional MDBList API key) */}
-    <div className="rounded-2xl bg-surface border border-hairline p-5 sm:p-6 space-y-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="p-2 rounded-xl bg-canvas border border-tone/10 text-ink-secondary shrink-0">
-            <Star className="w-4 h-4" />
-          </div>
-          <div>
-            <h2 className="text-base font-semibold text-ink">External Ratings</h2>
-            <p className="text-sm text-ink-secondary mt-0.5">
-              IMDb ratings sync automatically from IMDb’s daily non-commercial dataset with no API key. Add a free
-              MDBList API key to unlock Rotten Tomatoes (Critics &amp; Audience) and Metacritic options for users.
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          disabled={syncingRatings || !ratingsStatus}
-          onClick={() => handleSyncRatings(false)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer shrink-0"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${syncingRatings ? 'animate-spin' : ''}`} />
-          {syncingRatings ? 'Syncing…' : 'Sync now'}
-        </button>
+    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+      <div className="space-y-1">
+        <h2 className="text-base font-semibold text-ink">External Ratings</h2>
+        <p className="text-sm text-ink-secondary">
+          IMDb ratings come from IMDb’s daily non-commercial dataset with no API key. Add a free MDBList API key to
+          unlock Rotten Tomatoes (Critics &amp; Audience) and Metacritic options for users. Scheduled syncs are set up
+          under Maintenance.
+        </p>
+        {ratingsStatus && (
+          <p className="text-[13px] text-ink-muted">
+            {ratingsStatus.last_sync
+              ? `Last synced ${new Date(ratingsStatus.last_sync.finished_at).toLocaleString()}`
+              : 'Not synced yet'}
+          </p>
+        )}
+        {(ratingsStatus?.last_sync?.imdb_error || ratingsStatus?.last_sync?.mdblist_error) && (
+          <p className="text-[13px] text-danger">
+            Last sync failed:{' '}
+            {[ratingsStatus.last_sync.imdb_error, ratingsStatus.last_sync.mdblist_error].filter(Boolean).join(' · ')}
+          </p>
+        )}
       </div>
 
       {ratingsStatus && (
@@ -698,7 +622,7 @@ export function ConsoleLibraries({
             <div>
               <div className="text-sm font-medium text-ink">IMDb Ratings</div>
               <p className="text-[13px] text-ink-secondary mt-0.5">
-                Zero-config daily sync from IMDb’s public dataset ({ratingsStatus.stats.imdb} titles cached).
+                Zero-config, from IMDb’s public dataset ({ratingsStatus.stats.imdb} titles cached).
               </p>
             </div>
             <button
