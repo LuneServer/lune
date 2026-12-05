@@ -140,7 +140,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 	var having []string
 	var havingArgs []any
 	if f.MinRating > 0 {
-		having = append(having, "MAX("+seriesField("rating", "rating")+") >= ?")
+		having = append(having, "MAX("+seriesRatingField+") >= ?")
 		havingArgs = append(havingArgs, f.MinRating)
 	}
 	switch strings.ToLower(strings.TrimSpace(f.Resolution)) {
@@ -192,7 +192,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			m.series_title,
 			MAX(` + seriesField("original_title", "original_title") + `) AS original_title,
 			MIN(` + seriesField("year", "year") + `) AS min_year,
-			MAX(` + seriesField("rating", "rating") + `) AS max_rating,
+			MAX(` + seriesRatingField + `) AS max_rating,
 			MAX(` + seriesField("content_rating", "content_rating") + `) AS content_rating,
 			MAX(` + seriesField("genres", "genres_json") + `) AS genres_json,
 			MAX(` + seriesField("overview", "overview") + `) AS overview,
@@ -272,6 +272,11 @@ const seriesOverrideJoin = `LEFT JOIN series_overrides o ON o.library_id = m.lib
 func seriesField(field, column string) string {
 	return `(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"` + field + `"') > 0 THEN o.` + column + ` ELSE m.` + column + ` END)`
 }
+
+// seriesRatingField is a series' score on an episode row: a locked override, else the show's
+// own TMDB score, else (for shows without one) the row's rating.
+const seriesRatingField = `(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"rating"') > 0 THEN o.rating ` +
+	`ELSE COALESCE((SELECT sr.rating FROM tmdb_show_ratings sr WHERE sr.tmdb_id = m.tmdb_id), m.rating) END)`
 
 // ListSeriesEpisodes returns all episodes for a series ordered by season and episode number,
 // joined with the requesting user's playback progress and scoped to accessible libraries

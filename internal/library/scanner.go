@@ -995,6 +995,12 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 				if item.Rating == 0 && remote.Rating > 0 {
 					item.Rating = remote.Rating
 				}
+				if item.Kind == "episode" {
+					if item.EpisodeIMDBID == "" {
+						item.EpisodeIMDBID = remote.EpisodeIMDBID
+					}
+					s.saveShowRating(ctx, remote)
+				}
 				if item.DurationMS == 0 && remote.RuntimeMS > 0 {
 					item.DurationMS = remote.RuntimeMS
 				}
@@ -1259,6 +1265,14 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 			}
 			if remote.Rating > 0 {
 				item.Rating = remote.Rating
+			}
+			if item.Kind == "episode" {
+				if remote.EpisodeIMDBID != "" {
+					item.EpisodeIMDBID = remote.EpisodeIMDBID
+				} else if !sameEpisode(stored, item, remote.TMDBID) {
+					item.EpisodeIMDBID = ""
+				}
+				s.saveShowRating(ctx, remote)
 			}
 			if item.DurationMS == 0 && remote.RuntimeMS > 0 {
 				item.DurationMS = remote.RuntimeMS
