@@ -437,6 +437,18 @@ func (s *Store) ReorderCollectionItems(ctx context.Context, collectionID string,
 // ListCollections returns collections visible to the caller, filtered by optional search query,
 // library ACLs, and maximum content rating. Restricted users only see collections containing at
 // least one accessible item; unrestricted users see all collections.
+// distinctTitlesExpr counts the titles in a collection join, so several versions of one film
+// (same non-empty version_group_key) count once.
+const distinctTitlesExpr = "COUNT(DISTINCT COALESCE(NULLIF(m.version_group_key, ''), m.id))"
+
+// MinTMDBCollectionTitles is how many distinct titles an automatic TMDB collection needs before
+// users see it: a "collection" of one film is just that film. Manual collections always show.
+const MinTMDBCollectionTitles = 2
+
+// visibleCollectionHaving is the HAVING condition that hides TMDB collections with fewer than
+// MinTMDBCollectionTitles titles the caller can see.
+var visibleCollectionHaving = fmt.Sprintf("(c.source != 'tmdb' OR %s >= %d)", distinctTitlesExpr, MinTMDBCollectionTitles)
+
 func (s *Store) ListCollections(ctx context.Context, query string, allowedLibraryIDs []string, restrictLibraries bool, limit, offset int, maxContentRating ...string) ([]Collection, int, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -484,9 +496,9 @@ func (s *Store) ListCollections(ctx context.Context, query string, allowedLibrar
 	if len(whereClauses) > 0 {
 		whereSQL = "WHERE " + strings.Join(whereClauses, " AND ")
 	}
-	havingSQL := ""
+	havingSQL := "HAVING " + visibleCollectionHaving
 	if restrictLibraries || maxRating != "" {
-		havingSQL = "HAVING COUNT(m.id) > 0"
+		havingSQL += " AND COUNT(m.id) > 0"
 	}
 
 	countSQL := `
@@ -634,6 +646,7 @@ func (s *Store) ListCollectionsForItem(ctx context.Context, mediaItemID string, 
 		LEFT JOIN media_items m ON m.id = ci.media_item_id`+joinFilter+`
 		WHERE ci_target.media_item_id = ?
 		GROUP BY c.id
+		HAVING `+visibleCollectionHaving+`
 		ORDER BY c.sort_name COLLATE NOCASE ASC, c.name COLLATE NOCASE ASC`,
 		args...,
 	)

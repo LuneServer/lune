@@ -168,3 +168,94 @@ func TestCollectionsCRUDAndACL(t *testing.T) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
 }
+
+func TestTMDBCollectionsNeedTwoTitles(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+
+	lib := Library{ID: "lib", Name: "Movies", Kind: "movies", RootPath: "/media"}
+	if err := s.CreateLibrary(ctx, lib); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+	// Two versions of one film, plus its sequel and an unrelated film.
+	items := []MediaItem{
+		{ID: "br-4k", LibraryID: lib.ID, Kind: "movie", Title: "Blade Runner", SortTitle: "Blade Runner", FilePath: "/media/br-4k.mkv", VersionGroupKey: "movie:tmdb:78"},
+		{ID: "br-hd", LibraryID: lib.ID, Kind: "movie", Title: "Blade Runner", SortTitle: "Blade Runner", FilePath: "/media/br-hd.mkv", VersionGroupKey: "movie:tmdb:78"},
+		{ID: "br2049", LibraryID: lib.ID, Kind: "movie", Title: "Blade Runner 2049", SortTitle: "Blade Runner 2049", FilePath: "/media/br2049.mkv", VersionGroupKey: "movie:tmdb:335984"},
+		{ID: "solo", LibraryID: lib.ID, Kind: "movie", Title: "Solo", SortTitle: "Solo", FilePath: "/media/solo.mkv"},
+	}
+	if err := s.UpsertMediaItemsBatch(ctx, items); err != nil {
+		t.Fatalf("UpsertMediaItemsBatch: %v", err)
+	}
+
+	tmdbCol, err := s.UpsertTMDBCollection(ctx, 422837, "Blade Runner Collection", "", "")
+	if err != nil {
+		t.Fatalf("UpsertTMDBCollection: %v", err)
+	}
+	manual, err := s.CreateCollection(ctx, Collection{Name: "Favourite", Source: "manual", CreatedBy: "admin"})
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+	if err := s.AddItemsToCollection(ctx, manual.ID, []string{"solo"}); err != nil {
+		t.Fatal(err)
+	}
+
+	listIDs := func() []string {
+		t.Helper()
+		cols, total, err := s.ListCollections(ctx, "", nil, false, 50, 0)
+		if err != nil || total != len(cols) {
+			t.Fatalf("ListCollections: total=%d len=%d err=%v", total, len(cols), err)
+		}
+		ids := make([]string, 0, len(cols))
+		for _, c := range cols {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	forItem := func(id string) int {
+		t.Helper()
+		cols, err := s.ListCollectionsForItem(ctx, id, nil, false)
+		if err != nil {
+			t.Fatalf("ListCollectionsForItem: %v", err)
+		}
+		return len(cols)
+	}
+
+	// Two files of one film are still one title: the TMDB collection stays hidden, while a
+	// one-film manual collection shows.
+	if err := s.AddItemsToCollection(ctx, tmdbCol.ID, []string{"br-4k", "br-hd"}); err != nil {
+		t.Fatal(err)
+	}
+	if ids := listIDs(); len(ids) != 1 || ids[0] != manual.ID {
+		t.Fatalf("expected only the manual collection, got %v", ids)
+	}
+	if n := forItem("br-4k"); n != 0 {
+		t.Fatalf("expected no collections on a lone film, got %d", n)
+	}
+	if n := forItem("solo"); n != 1 {
+		t.Fatalf("expected the manual collection on solo, got %d", n)
+	}
+
+	// The sequel makes it a collection.
+	if err := s.AddItemsToCollection(ctx, tmdbCol.ID, []string{"br2049"}); err != nil {
+		t.Fatal(err)
+	}
+	if ids := listIDs(); len(ids) != 2 {
+		t.Fatalf("expected both collections, got %v", ids)
+	}
+	if n := forItem("br-4k"); n != 1 {
+		t.Fatalf("expected the TMDB collection on br-4k, got %d", n)
+	}
+
+	// Losing the sequel hides it again.
+	if err := s.RemoveItemFromCollection(ctx, tmdbCol.ID, "br2049"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := listIDs(); len(ids) != 1 || ids[0] != manual.ID {
+		t.Fatalf("expected only the manual collection after removal, got %v", ids)
+	}
+}
