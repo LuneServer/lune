@@ -330,13 +330,15 @@ func TestCollectionsOffByDefaultToggleAutoTMDBManualCRUDAndACL(t *testing.T) {
 		t.Fatalf("expected 403 for member on create, got %d", rec.Code)
 	}
 
-	// Restricted member sees ONLY LOTR (item_count=1), NOT "Only Lib B Updated".
+	// Restricted member sees neither "Only Lib B Updated" nor LOTR: only one LOTR film is in a
+	// library they can open, and a TMDB collection needs two titles the caller can see.
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/collections", nil, memberCookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("member list collections status = %d", rec.Code)
 	}
+	listCols.Collections = nil
 	_ = json.Unmarshal(rec.Body.Bytes(), &listCols)
-	if listCols.Total != 1 || len(listCols.Collections) != 1 || listCols.Collections[0].ID != lotrCol.ID || listCols.Collections[0].ItemCount != 1 {
+	if listCols.Total != 0 || len(listCols.Collections) != 0 {
 		t.Fatalf("unexpected member collections list: %+v", listCols)
 	}
 
@@ -356,11 +358,12 @@ func TestCollectionsOffByDefaultToggleAutoTMDBManualCRUDAndACL(t *testing.T) {
 		t.Fatalf("expected 404 for member on forbidden collection, got %d", rec.Code)
 	}
 
-	// Restricted member's item detail shows LOTR with ACL-filtered item_count=1.
+	// ...and their item detail does not link to the one-film LOTR collection either.
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/items/"+itemA.ID, nil, memberCookie, "")
+	itemDetail.Collections = nil
 	_ = json.Unmarshal(rec.Body.Bytes(), &itemDetail)
-	if len(itemDetail.Collections) != 1 || itemDetail.Collections[0].ItemCount != 1 {
-		t.Fatalf("expected member item detail collection item_count=1, got %+v", itemDetail.Collections)
+	if len(itemDetail.Collections) != 0 {
+		t.Fatalf("expected no collections on member item detail, got %+v", itemDetail.Collections)
 	}
 
 	// Delete manual collection as admin.
