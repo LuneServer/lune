@@ -1452,6 +1452,21 @@ export function PreferencesModal({
                       This product uses the TMDB API but is not endorsed or certified by TMDB.
                     </p>
                   </div>
+                  <div className="px-4 py-3.5 border-t border-hairline/70 space-y-1.5">
+                    <div className="text-xs font-semibold text-ink">IMDb</div>
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      Information courtesy of IMDb (
+                      <a
+                        href="https://www.imdb.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline underline-offset-2 hover:text-ink"
+                      >
+                        https://www.imdb.com
+                      </a>
+                      ). Used with permission.
+                    </p>
+                  </div>
                 </SettingsGroup>
               </>
             )}

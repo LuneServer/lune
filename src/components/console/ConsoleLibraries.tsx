@@ -797,7 +797,7 @@ export function ConsoleLibraries({
             )}
 
             <p className="text-[11px] text-ink-muted">
-              IMDb data courtesy of IMDb (imdb.com). Used with permission for personal, non-commercial use.
+              Information courtesy of IMDb (https://www.imdb.com). Used with permission.
             </p>
           </div>
 
