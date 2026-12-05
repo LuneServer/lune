@@ -1,10 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import {
+  ArrowLeftRight,
   Ban,
   CheckCircle,
   KeyRound,
   Laptop,
+  Lock,
+  LockOpen,
   Pencil,
+  Shield,
   ShieldCheck,
   ShieldOff,
   Trash2,
@@ -17,6 +21,17 @@ import {
   type Library,
   type SessionInfo,
 } from '../../lib/api';
+import { ProfileAvatar } from '../ProfileAvatar';
+import { WatchStateImportModal } from '../WatchStateImportModal';
+
+const CONTENT_RATINGS: { value: string; label: string }[] = [
+  { value: '', label: 'Unrestricted' },
+  { value: 'G', label: 'G (All Ages)' },
+  { value: 'PG', label: 'PG' },
+  { value: 'PG-13', label: 'PG-13' },
+  { value: 'R', label: 'R' },
+  { value: 'NC-17', label: 'NC-17' },
+];
 
 interface Props {
   currentUserId: string;
@@ -34,6 +49,9 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
   const [newAllLibs, setNewAllLibs] = useState(true);
   const [newLibIds, setNewLibIds] = useState<string[]>([]);
   const [newRequireTOTP, setNewRequireTOTP] = useState(false);
+  const [newMaxRating, setNewMaxRating] = useState('');
+  const [newIsKids, setNewIsKids] = useState(false);
+  const [newHouseholdVisible, setNewHouseholdVisible] = useState(true);
   const [userErr, setUserErr] = useState('');
 
   // Inline panels per user
@@ -45,6 +63,11 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
   const [editCanRequest, setEditCanRequest] = useState(true);
   const [editAutoApprove, setEditAutoApprove] = useState(false);
   const [editRequireTOTP, setEditRequireTOTP] = useState(false);
+  const [editMaxRating, setEditMaxRating] = useState('');
+  const [editIsKids, setEditIsKids] = useState(false);
+  const [editHouseholdVisible, setEditHouseholdVisible] = useState(true);
+
+  const [importTarget, setImportTarget] = useState<AdminUser | null>(null);
 
   const [resetUserId, setResetUserId] = useState('');
   const [resetPassword, setResetPassword] = useState('');
@@ -69,6 +92,9 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
         all_libraries: newRole === 'admin' ? true : newAllLibs,
         library_ids: newRole === 'admin' || newAllLibs ? undefined : newLibIds,
         totp_required: newRequireTOTP,
+        max_content_rating: newRole === 'admin' ? '' : newMaxRating,
+        is_kids: newRole === 'admin' ? false : newIsKids,
+        household_visible: newHouseholdVisible,
       });
       setNewUsername('');
       setNewDisplay('');
@@ -77,6 +103,9 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
       setNewAllLibs(true);
       setNewLibIds([]);
       setNewRequireTOTP(false);
+      setNewMaxRating('');
+      setNewIsKids(false);
+      setNewHouseholdVisible(true);
       onChanged();
     } catch (err) {
       setUserErr(err instanceof ApiError ? err.message : 'Failed to create user');
@@ -98,6 +127,9 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
     setEditCanRequest(u.can_request ?? true);
     setEditAutoApprove(u.auto_approve_requests ?? false);
     setEditRequireTOTP(Boolean(u.totp_required));
+    setEditMaxRating(u.max_content_rating ?? '');
+    setEditIsKids(Boolean(u.is_kids));
+    setEditHouseholdVisible(u.household_visible !== false);
   }
 
   async function handleSaveEdit(e: FormEvent, u: AdminUser) {
@@ -112,6 +144,9 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
         can_request: editRole === 'admin' ? true : editCanRequest,
         auto_approve_requests: editRole === 'admin' ? true : editAutoApprove,
         totp_required: editRequireTOTP,
+        max_content_rating: editRole === 'admin' ? '' : editMaxRating,
+        is_kids: editRole === 'admin' ? false : editIsKids,
+        household_visible: editHouseholdVisible,
       });
       setEditUserId('');
       onChanged();
@@ -193,14 +228,26 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
     }
   }
 
+  async function handleClearPIN(u: AdminUser) {
+    setUserErr('');
+    try {
+      await api.updateUser(u.id, { pin: '' });
+      onChanged();
+    } catch (err) {
+      setUserErr(err instanceof ApiError ? err.message : 'Failed to clear PIN');
+    }
+  }
+
+  const ownerById = new Map(users.map((u) => [u.id, u]));
+
   return (
     <div className="space-y-6">
       {/* Create User */}
       <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
         <div>
-          <h2 className="text-base font-semibold text-ink">Create User</h2>
+          <h2 className="text-base font-semibold text-ink">Create Household Account</h2>
           <p className="text-sm text-ink-secondary mt-0.5">
-            Add family or member accounts with separate watch progress, preferences, and library permissions.
+            Users are standalone household accounts with their own login and library permissions. Each user can add and manage their own Kids and family profiles from the profile switcher.
           </p>
         </div>
 
@@ -251,12 +298,56 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
             <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
               <input
                 type="checkbox"
+                checked={newHouseholdVisible}
+                onChange={(e) => setNewHouseholdVisible(e.target.checked)}
+                className="accent-accent"
+              />
+              Show in household switcher
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
+              <input
+                type="checkbox"
                 checked={newRequireTOTP}
                 onChange={(e) => setNewRequireTOTP(e.target.checked)}
                 className="accent-accent"
               />
               Require 2FA on first sign-in
             </label>
+
+            {newRole === 'member' && (
+              <>
+                <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newIsKids}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setNewIsKids(next);
+                      if (next && !newMaxRating) setNewMaxRating('PG');
+                    }}
+                    className="accent-accent"
+                  />
+                  Kids profile
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-ink">
+                  <span className="text-ink-secondary text-xs">Max rating</span>
+                  <select
+                    value={newMaxRating}
+                    onChange={(e) => setNewMaxRating(e.target.value)}
+                    aria-label="Max content rating"
+                    className="rounded-md bg-surface border border-hairline px-2 py-1 text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
+                  >
+                    {CONTENT_RATINGS.map((r) => (
+                      <option key={r.value || 'unrestricted'} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
 
             {newRole === 'member' && libraries.length > 0 && (
               <>
@@ -308,6 +399,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
         <div className="divide-y divide-tone/[0.08]">
           {users.map((u) => {
             const isSelf = u.id === currentUserId;
+            const owner = u.is_managed && u.owner_id ? ownerById.get(u.owner_id) : undefined;
             const libSummary = u.all_libraries
               ? 'All libraries'
               : `${u.library_ids?.length ?? 0} of ${libraries.length} libraries`;
@@ -315,24 +407,48 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
               <div key={u.id} className="py-3.5 flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    {u.avatar_url ? (
-                      <img
-                        src={u.avatar_url}
-                        alt={u.display_name}
-                        className="w-8 h-8 rounded-full object-cover border border-tone/14 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full bg-elevated border border-tone/10 flex items-center justify-center text-base font-semibold text-ink shrink-0">
-                        {u.display_name.slice(0, 1).toUpperCase()}
-                      </div>
-                    )}
+                    <ProfileAvatar
+                      displayName={u.display_name}
+                      username={u.username}
+                      avatarUrl={u.avatar_url}
+                      avatarIcon={u.avatar_icon}
+                      size="sm"
+                    />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-sm text-ink">{u.display_name}</span>
-                        <span className="text-sm text-ink-muted">@{u.username}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium uppercase tracking-wide text-ink">
-                          {u.role}
-                        </span>
+                        {!u.is_managed && <span className="text-sm text-ink-muted">@{u.username}</span>}
+                        {u.is_managed ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-elevated border border-tone/10 text-xs font-medium text-ink-secondary">
+                            Profile{owner ? ` · @${owner.username}` : ''}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium uppercase tracking-wide text-ink">
+                            {u.role}
+                          </span>
+                        )}
+                        {u.is_kids && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/15 text-xs font-medium uppercase tracking-wide text-telemetry">
+                            <Shield className="w-3 h-3" />
+                            Kids
+                          </span>
+                        )}
+                        {u.max_content_rating && (
+                          <span className="px-2 py-0.5 rounded-full bg-elevated border border-tone/10 text-xs font-medium tabular-nums text-ink-secondary">
+                            ≤ {u.max_content_rating}
+                          </span>
+                        )}
+                        {u.has_pin && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-elevated text-xs font-medium text-ink-secondary">
+                            <Lock className="w-3 h-3" />
+                            PIN
+                          </span>
+                        )}
+                        {u.household_visible === false && (
+                          <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium text-ink-muted">
+                            hidden
+                          </span>
+                        )}
                         {u.totp_enabled && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium uppercase tracking-wide text-healthy">
                             <ShieldCheck className="w-3 h-3" />
@@ -390,19 +506,41 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                       <Laptop className="w-3.5 h-3.5" />
                       Sessions
                     </button>
+                    {!u.is_managed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditUserId('');
+                          setSessionsUserId('');
+                          setResetUserId(resetUserId === u.id ? '' : u.id);
+                          setResetPassword('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Reset PW
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditUserId('');
-                        setSessionsUserId('');
-                        setResetUserId(resetUserId === u.id ? '' : u.id);
-                        setResetPassword('');
-                      }}
+                      onClick={() => setImportTarget(u)}
+                      title="Import watch state for this user"
                       className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
                     >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      Reset PW
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      Import
                     </button>
+                    {u.has_pin && (
+                      <button
+                        type="button"
+                        onClick={() => handleClearPIN(u)}
+                        title="Clear profile PIN for this account"
+                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                      >
+                        <LockOpen className="w-3.5 h-3.5 text-warning" />
+                        Clear PIN
+                      </button>
+                    )}
                     {u.totp_enabled && (
                       <button
                         type="button"
@@ -463,7 +601,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                       <div>
                         <label className="block text-[13px] text-ink-secondary mb-1">Role</label>
                         <select
-                          disabled={isSelf}
+                          disabled={isSelf || Boolean(u.is_managed)}
                           value={editRole}
                           onChange={(e) => setEditRole(e.target.value as 'member' | 'admin')}
                           className="w-full rounded-lg bg-canvas border border-hairline disabled:opacity-60 px-3 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
@@ -493,13 +631,57 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                       <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={editRequireTOTP}
-                          onChange={(e) => setEditRequireTOTP(e.target.checked)}
+                          checked={editHouseholdVisible}
+                          onChange={(e) => setEditHouseholdVisible(e.target.checked)}
                           className="accent-accent"
                         />
-                        Require Two-Factor Authentication (2FA)
+                        Show in household switcher
                       </label>
+                      {!u.is_managed && (
+                        <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editRequireTOTP}
+                            onChange={(e) => setEditRequireTOTP(e.target.checked)}
+                            className="accent-accent"
+                          />
+                          Require Two-Factor Authentication (2FA)
+                        </label>
+                      )}
                     </div>
+
+                    {editRole === 'member' && (
+                      <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+                        <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editIsKids}
+                            onChange={(e) => {
+                              const next = e.target.checked;
+                              setEditIsKids(next);
+                              if (next && !editMaxRating) setEditMaxRating('PG');
+                            }}
+                            className="accent-accent"
+                          />
+                          Kids profile
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-ink">
+                          <span className="text-ink-secondary text-[13px]">Max content rating</span>
+                          <select
+                            value={editMaxRating}
+                            onChange={(e) => setEditMaxRating(e.target.value)}
+                            aria-label="Max content rating"
+                            className="rounded-lg bg-canvas border border-hairline px-2.5 py-1 text-sm text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
+                          >
+                            {CONTENT_RATINGS.map((r) => (
+                              <option key={r.value || 'unrestricted'} value={r.value}>
+                                {r.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
 
                     {editRole === 'member' && (
                       <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
@@ -635,6 +817,18 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
           })}
         </div>
       </div>
+
+      {importTarget && (
+        <WatchStateImportModal
+          targetUser={{
+            id: importTarget.id,
+            display_name: importTarget.display_name,
+            username: importTarget.username,
+          }}
+          onClose={() => setImportTarget(null)}
+          onImported={onChanged}
+        />
+      )}
     </div>
   );
 }

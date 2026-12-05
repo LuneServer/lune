@@ -3,6 +3,7 @@ import { ArrowRight, Search } from 'lucide-react';
 import {
   api,
   formatDuration,
+  type CollectionSummary,
   type Library,
   type MediaItemSummary,
   type SeriesSummary,
@@ -28,9 +29,11 @@ interface Props {
   libraries: Library[];
   /** The library being browsed, if any: offers a "Show all results in <library>" row. */
   activeLibrary: Library | null;
+  collectionsEnabled?: boolean;
   commands: PaletteCommand[];
   onSelectSeries: (series: SeriesSummary) => void;
   onSelectItem: (item: MediaItemSummary) => void;
+  onSelectCollection?: (collectionId: string) => void;
   /** Opens the full results grid, scoped to a library or (null) everything. */
   onShowAllResults: (query: string, libraryId: string | null) => void;
 }
@@ -63,17 +66,25 @@ function PaletteDialog({
   onClose,
   libraries,
   activeLibrary,
+  collectionsEnabled = false,
   commands,
   onSelectSeries,
   onSelectItem,
+  onSelectCollection,
   onShowAllResults,
 }: Props) {
   useBodyScrollLock(true);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<{ q: string; series: SeriesSummary[]; items: MediaItemSummary[] }>({
+  const [results, setResults] = useState<{
+    q: string;
+    series: SeriesSummary[];
+    items: MediaItemSummary[];
+    collections: CollectionSummary[];
+  }>({
     q: '',
     series: [],
     items: [],
+    collections: [],
   });
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
@@ -103,9 +114,17 @@ function PaletteDialog({
       Promise.all([
         api.listSeries({ q }, controller.signal).catch(() => null),
         api.listItems({ q, limit: 30 }, controller.signal).catch(() => null),
-      ]).then(([sRes, iRes]) => {
+        collectionsEnabled
+          ? api.listCollections({ q, limit: 6 }, controller.signal).catch(() => null)
+          : Promise.resolve(null),
+      ]).then(([sRes, iRes, cRes]) => {
         if (controller.signal.aborted) return;
-        setResults({ q, series: sRes?.series ?? [], items: iRes?.items ?? [] });
+        setResults({
+          q,
+          series: sRes?.series ?? [],
+          items: iRes?.items ?? [],
+          collections: cRes?.collections ?? [],
+        });
         setLoading(false);
       });
     }, SEARCH_DEBOUNCE_MS);
@@ -113,7 +132,7 @@ function PaletteDialog({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [q]);
+  }, [q, collectionsEnabled]);
 
   const libraryName = useMemo(() => {
     const names = new Map(libraries.map((l) => [l.id, l.name]));
@@ -176,6 +195,19 @@ function PaletteDialog({
           run: close(() => onSelectItem(ep)),
         });
       }
+
+      if (collectionsEnabled && onSelectCollection && results.collections.length > 0) {
+        for (const col of results.collections.slice(0, 4)) {
+          out.push({
+            key: `collection:${col.id}`,
+            group: 'Collections',
+            title: col.name,
+            detail: `${col.item_count} ${col.item_count === 1 ? 'title' : 'titles'}`,
+            thumb: { url: col.poster_url, shape: 'poster' },
+            run: close(() => onSelectCollection(col.id)),
+          });
+        }
+      }
     }
 
     const needle = q.toLowerCase();
@@ -213,7 +245,7 @@ function PaletteDialog({
       });
     }
     return out;
-  }, [q, results, commands, activeLibrary, libraryName, onClose, onSelectItem, onSelectSeries, onShowAllResults]);
+  }, [q, results, commands, activeLibrary, collectionsEnabled, libraryName, onClose, onSelectCollection, onSelectItem, onSelectSeries, onShowAllResults]);
 
   // Keep the highlight on the first row whenever the list changes under it.
   useEffect(() => setActive(0), [q, results]);

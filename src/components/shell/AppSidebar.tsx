@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, Bookmark, Home, Inbox, Search, Server, Smartphone } from 'lucide-react';
+import { ArrowLeft, Bookmark, FolderKanban, Home, Inbox, Search, Server, Smartphone } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
@@ -13,7 +13,7 @@ import { isApplePlatform, LibraryIcon, type ShellNavProps, type ShellTarget } fr
  * open (`consoleNav`), the main list is swapped for "Back to Lune" and the Console's sections.
  */
 export function AppSidebar(props: ShellNavProps) {
-  const { user, libraries, activeKey, canAccessRequests, hrefFor, onNavigate, onOpenSearch, consoleNav } = props;
+  const { user, libraries, activeKey, canAccessRequests, collectionsEnabled, hrefFor, onNavigate, onOpenSearch, consoleNav } = props;
   const shortcut = isApplePlatform() ? '⌘K' : 'Ctrl K';
 
   const link = (target: ShellTarget, key: string, icon: ReactNode, label: string, trailing?: ReactNode, dot?: ReactNode) => (
@@ -95,6 +95,13 @@ export function AppSidebar(props: ShellNavProps) {
               <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />,
               'My List',
             )}
+            {collectionsEnabled &&
+              link(
+                { kind: 'collections' },
+                'collections',
+                <FolderKanban className="w-[18px] h-[18px]" aria-hidden="true" />,
+                'Collections',
+              )}
             {canAccessRequests &&
               link({ kind: 'requests' }, 'requests', <Inbox className="w-[18px] h-[18px]" aria-hidden="true" />, 'Requests')}
           </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  FolderKanban,
   FolderOpen,
   Home,
   Smartphone,
@@ -12,6 +13,7 @@ import {
   LayoutGrid,
   List,
   Server,
+  Users,
 } from 'lucide-react';
 import { useTheme } from './lib/theme';
 import { LuneMark } from './components/LuneMark';
@@ -55,11 +57,16 @@ import { TheaterPlayer } from './components/TheaterPlayer';
 import { AdminConsole, type ConsoleSection } from './components/AdminConsole';
 import { DevicePair } from './components/DevicePair';
 import { PreferencesModal } from './components/PreferencesModal';
+import { ProfileSwitcherModal } from './components/ProfileSwitcherModal';
 import { RequestsPage } from './components/RequestsPage';
+import { CollectionsPage } from './components/CollectionsPage';
+import { CollectionDetailPage } from './components/CollectionDetailPage';
 
 type View =
   | { kind: 'home' }
   | { kind: 'mylist'; tab: 'watchlist' | 'favorites' }
+  | { kind: 'collections' }
+  | { kind: 'collection'; collectionId: string }
   | { kind: 'requests' }
   | { kind: 'library'; libraryId: string }
   | { kind: 'recent'; libraryId: string }
@@ -104,6 +111,10 @@ function viewToPath(v: View): string {
       return '/';
     case 'mylist':
       return v.tab === 'favorites' ? '/my-list/favorites' : '/my-list';
+    case 'collections':
+      return '/collections';
+    case 'collection':
+      return `/collections/${encodeURIComponent(v.collectionId)}`;
     case 'requests':
       return '/requests';
     case 'library':
@@ -132,6 +143,7 @@ function pathToView(pathname: string): View {
   if (clean === '/my-list/favorites' || clean === '/favorites') {
     return { kind: 'mylist', tab: 'favorites' };
   }
+  if (clean === '/collections') return { kind: 'collections' };
   if (clean === '/requests') return { kind: 'requests' };
   if (clean === '/pair') return { kind: 'pair' };
   if (clean === '/console') return { kind: 'console', section: 'overview' };
@@ -143,6 +155,9 @@ function pathToView(pathname: string): View {
       kind: 'console',
       section: VALID_CONSOLE_SECTIONS.has(sec) ? sec : 'overview',
     };
+  }
+  if (parts[0] === 'collections' && parts[1]) {
+    return { kind: 'collection', collectionId: decodeURIComponent(parts[1]) };
   }
   if (parts[0] === 'libraries' && parts[1]) {
     if (parts[2] === 'recent') {
@@ -385,6 +400,7 @@ export function App() {
   const [animeFilter, setAnimeFilter] = useState<'all' | 'series' | 'movies'>('all');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
+  const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [consoleBadges, setConsoleBadges] = useState<ConsoleBadges>({});
   // Home hero follows the Continue Watching card under the pointer or keyboard focus (after a short
@@ -1004,6 +1020,28 @@ export function App() {
     bootstrap();
   }
 
+  function handleProfileSwitched(nextUser: User) {
+    clearAllCaches();
+    librariesRef.current = [];
+    setLibraries([]);
+    setContinueItems([]);
+    setNextUpItems([]);
+    setWatchlistItems([]);
+    setFavoriteItems([]);
+    setHomeShelves([]);
+    setGridState({ key: '', series: [], items: [] });
+    setFacetsState({ libraryId: '', facets: null });
+    setHeroItemId(null);
+    setFavoritesOnly(false);
+    setSearch('');
+    setFilters({});
+    setShowProfileSwitcher(false);
+    setShowPrefs(false);
+    setDetailRefreshKey((k) => k + 1);
+    setUser(nextUser);
+    navigateTo({ kind: 'home' });
+  }
+
   if (booting || !systemInfo) {
     return (
       <div className="lune-backdrop min-h-screen flex items-center justify-center">
@@ -1144,20 +1182,25 @@ export function App() {
           : '';
   const isWatchView = view.kind === 'watch';
   const isSearching = search.trim() !== '' && (view.kind === 'home' || view.kind === 'library');
-  const isFullBleedPage = view.kind === 'item' || view.kind === 'series' || isWatchView;
+  const isFullBleedPage =
+    view.kind === 'item' || view.kind === 'series' || view.kind === 'collection' || isWatchView;
   const requestsEnabled = Boolean(systemInfo.requests_enabled);
   const canAccessRequests = requestsEnabled && (user.role === 'admin' || user.can_request !== false);
+  const collectionsEnabled = systemInfo.collections_enabled === true;
 
   const activeShellKey: string =
     view.kind === 'home' ||
     view.kind === 'mylist' ||
+    view.kind === 'collections' ||
     view.kind === 'requests' ||
     view.kind === 'pair' ||
     view.kind === 'console'
       ? view.kind
-      : activeNavLibId
-        ? `library:${activeNavLibId}`
-        : '';
+      : view.kind === 'collection'
+        ? 'collections'
+        : activeNavLibId
+          ? `library:${activeNavLibId}`
+          : '';
 
   const upNextEntries: { item: MediaItemSummary; progress?: PlaybackProgress; isNextUp: boolean }[] = combineNextUp
     ? combinedContinueEntries.map((e) => ({ item: e.item, progress: e.progress, isNextUp: !e.hasProgress }))
@@ -1182,10 +1225,12 @@ export function App() {
     libraries,
     activeKey: activeShellKey,
     canAccessRequests,
+    collectionsEnabled,
     hrefFor: (t: ShellTarget) => viewToPath(t),
     onNavigate: (t: ShellTarget) => navigateTo(t),
     onOpenSearch: () => setPaletteOpen(true),
     onOpenPreferences: () => setShowPrefs(true),
+    onOpenProfileSwitcher: () => setShowProfileSwitcher(true),
     onSignOut: handleLogout,
     consoleNav:
       view.kind === 'console' && user.role === 'admin'
@@ -1220,6 +1265,18 @@ export function App() {
         run: () => navigateTo({ kind: 'library', libraryId: lib.id }),
       }),
     ),
+    ...(collectionsEnabled
+      ? [
+          {
+            id: 'collections',
+            label: 'Collections',
+            detail: 'Movie sagas and curated sets',
+            keywords: 'sets sagas trilogies groups',
+            icon: <FolderKanban className={iconClass} />,
+            run: () => navigateTo({ kind: 'collections' }),
+          },
+        ]
+      : []),
     ...(canAccessRequests
       ? [
           {
@@ -1233,10 +1290,18 @@ export function App() {
         ]
       : []),
     {
+      id: 'switch-profile',
+      label: 'Switch Profile',
+      detail: 'Change household profile',
+      keywords: 'profile user account kids household pin',
+      icon: <Users className={iconClass} />,
+      run: () => setShowProfileSwitcher(true),
+    },
+    {
       id: 'settings',
       label: 'Settings',
       detail: 'Playback, audio & subtitles, appearance, account',
-      keywords: 'preferences subtitle audio anime sub dub skip intro theme password 2fa totp',
+      keywords: 'preferences subtitle audio anime sub dub skip intro theme password 2fa totp pin import export',
       icon: <SlidersHorizontal className={iconClass} />,
       run: () => setShowPrefs(true),
     },
@@ -1280,6 +1345,7 @@ export function App() {
               itemId={view.itemId}
               initialItem={view.initialItem}
               isAdmin={user.role === 'admin'}
+              collectionsEnabled={collectionsEnabled}
               refreshKey={detailRefreshKey}
               backLabel="Back"
               onBack={() => goBack({ kind: 'home' })}
@@ -1288,11 +1354,35 @@ export function App() {
               onSelectSeries={(libraryId, title, initialSeries) =>
                 goToTargetOrBack({ kind: 'series', libraryId, title, initialSeries })
               }
+              onSelectCollection={(collectionId) =>
+                navigateTo({ kind: 'collection', collectionId })
+              }
               onDiscover={(filter: DiscoverFilter) =>
                 navigateTo({ kind: 'discover', filterKind: filter.kind, value: filter.value })
               }
               onMetadataUpdated={handleCatalogMutated}
             />
+          )}
+          {view.kind === 'collection' && (
+            collectionsEnabled ? (
+              <CollectionDetailPage
+                key={view.collectionId}
+                collectionId={view.collectionId}
+                isAdmin={user.role === 'admin'}
+                onBack={() => goBack({ kind: 'collections' })}
+                onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                onDeleted={() => navigateTo({ kind: 'collections' })}
+              />
+            ) : (
+              <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12">
+                <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
+                  <div className="text-sm font-medium text-ink">Collections are disabled</div>
+                  <p className="text-xs text-ink-secondary">
+                    Collections are currently turned off on this server.
+                  </p>
+                </div>
+              </div>
+            )
           )}
           {view.kind === 'series' && (
             <SeriesDetailPage
@@ -1345,6 +1435,9 @@ export function App() {
               onRequestsConfigChange={(enabled) =>
                 setSystemInfo((prev) => (prev ? { ...prev, requests_enabled: enabled } : prev))
               }
+              onCollectionsConfigChange={(enabled) =>
+                setSystemInfo((prev) => (prev ? { ...prev, collections_enabled: enabled } : prev))
+              }
               onNetworkConfigChange={(cfg) =>
                 setSystemInfo((prev) => {
                   if (!prev) return prev;
@@ -1367,6 +1460,24 @@ export function App() {
                 })
               }
             />
+          )}
+
+          {view.kind === 'collections' && (
+            collectionsEnabled ? (
+              <CollectionsPage
+                isAdmin={user.role === 'admin'}
+                onSelectCollection={(collectionId) =>
+                  navigateTo({ kind: 'collection', collectionId })
+                }
+              />
+            ) : (
+              <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
+                <div className="text-sm font-medium text-ink">Collections are disabled</div>
+                <p className="text-xs text-ink-secondary">
+                  Collections are currently turned off on this server.
+                </p>
+              </div>
+            )
           )}
 
           {view.kind === 'requests' && (
@@ -2192,11 +2303,15 @@ export function App() {
         onClose={() => setPaletteOpen(false)}
         libraries={libraries}
         activeLibrary={activeLibrary}
+        collectionsEnabled={collectionsEnabled}
         commands={paletteCommands}
         onSelectSeries={(ser) =>
           navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
         }
         onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+        onSelectCollection={(collectionId) =>
+          navigateTo({ kind: 'collection', collectionId })
+        }
         onShowAllResults={(q, libraryId) => {
           if (libraryId) {
             if (view.kind !== 'library' || view.libraryId !== libraryId) {
@@ -2243,11 +2358,35 @@ export function App() {
       {showPrefs && (
         <PreferencesModal
           displayName={user.display_name}
+          username={user.username}
+          avatarUrl={user.avatar_url}
+          avatarIcon={user.avatar_icon}
           initialPrefs={user.preferences}
+          isManaged={Boolean(user.is_managed)}
           onClose={() => setShowPrefs(false)}
           onSaved={(displayName, preferences) =>
             setUser((prev) => (prev ? { ...prev, display_name: displayName, preferences } : prev))
           }
+          onAvatarChanged={({ avatar_url, avatar_icon }) =>
+            setUser((prev) => (prev ? { ...prev, avatar_url, avatar_icon } : prev))
+          }
+          onWatchStateImported={() => {
+            handleCatalogMutated();
+            setDetailRefreshKey((k) => k + 1);
+          }}
+          onOpenProfiles={() => {
+            setShowPrefs(false);
+            setShowProfileSwitcher(true);
+          }}
+        />
+      )}
+
+      {showProfileSwitcher && (
+        <ProfileSwitcherModal
+          currentUser={user}
+          onClose={() => setShowProfileSwitcher(false)}
+          onSwitched={handleProfileSwitched}
+          onUserUpdated={setUser}
         />
       )}
     </div>

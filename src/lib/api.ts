@@ -7,6 +7,7 @@ export interface SystemInfo {
   setup_required: boolean;
   auth_methods: string[];
   requests_enabled?: boolean;
+  collections_enabled?: boolean;
 }
 
 export type EdgeMode = 'local' | 'acme' | 'proxy' | 'tailscale';
@@ -226,12 +227,62 @@ export interface User {
   display_name: string;
   role: 'admin' | 'member';
   avatar_url?: string;
+  avatar_icon?: string;
   all_libraries?: boolean;
   can_request?: boolean;
   auto_approve_requests?: boolean;
   totp_enabled?: boolean;
   totp_required?: boolean;
+  max_content_rating?: string;
+  is_kids?: boolean;
+  has_pin?: boolean;
+  is_managed?: boolean;
+  household_visible?: boolean;
   preferences?: UserPreferences;
+}
+
+export interface ProfileSummary {
+  id: string;
+  display_name: string;
+  avatar_url?: string;
+  avatar_icon?: string;
+  is_kids: boolean;
+  has_pin: boolean;
+  is_managed?: boolean;
+  max_content_rating?: string;
+  current: boolean;
+  /** What switching to this profile needs from the caller: its own PIN, the household owner's PIN, or the owner's password. */
+  switch_requires?: 'pin' | 'owner_pin' | 'owner_password';
+}
+
+/** X-Lune-Profile-Auth-Error values the server sends on profile PIN / owner-approval 401s. */
+export type ProfileAuthError =
+  | 'pin_required'
+  | 'invalid_pin'
+  | 'owner_pin_required'
+  | 'owner_password_required'
+  | 'invalid_owner_password'
+  | 'current_pin_required'
+  | 'invalid_current_password';
+
+export interface CreateProfileRequest {
+  display_name: string;
+  avatar_icon?: string;
+  is_kids?: boolean;
+  max_content_rating?: string;
+  pin?: string;
+  all_libraries?: boolean;
+  library_ids?: string[];
+}
+
+export interface UpdateProfileRequest {
+  display_name?: string;
+  avatar_icon?: string;
+  is_kids?: boolean;
+  max_content_rating?: string;
+  pin?: string;
+  all_libraries?: boolean;
+  library_ids?: string[];
 }
 
 export interface UserProfile extends User {
@@ -325,6 +376,9 @@ export interface MediaItemSummary {
   episode_number?: number;
   absolute_episode_number?: number;
   release_group?: string;
+  edition?: string;
+  version_label?: string;
+  version_count?: number;
   container?: string;
   duration_ms: number;
   video_codec?: string;
@@ -367,6 +421,148 @@ export interface CreditPerson {
   photo_url?: string;
 }
 
+export interface MediaVersionSummary {
+  id: string;
+  edition?: string;
+  version_label: string;
+  container?: string;
+  video_codec?: string;
+  video_width?: number;
+  video_height?: number;
+  video_hdr?: string;
+  audio_codec?: string;
+  audio_channels?: number;
+  bitrate?: number;
+  file_size?: number;
+  duration_ms?: number;
+}
+
+export interface CollectionRef {
+  id: string;
+  name: string;
+  poster_url?: string;
+  item_count: number;
+}
+
+export interface CollectionSummary {
+  id: string;
+  name: string;
+  sort_name?: string;
+  overview?: string;
+  poster_url?: string;
+  backdrop_url?: string;
+  tmdb_collection_id?: number;
+  source: 'manual' | 'tmdb' | string;
+  item_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollectionDetail extends CollectionSummary {
+  items: MediaItemSummary[];
+}
+
+export interface CollectionsConfig {
+  enabled: boolean;
+  auto_tmdb_collections: boolean;
+}
+
+export type ImportSource = 'plex' | 'jellyfin' | 'emby' | 'json';
+
+export interface TestImportConnectionRequest {
+  source: 'plex' | 'jellyfin' | 'emby';
+  server_url: string;
+  token?: string;
+  username?: string;
+  password?: string;
+}
+
+export interface RemoteImportUser {
+  id: string;
+  name: string;
+  is_admin?: boolean;
+}
+
+export interface TestImportConnectionResult {
+  ok: boolean;
+  source: string;
+  server_name?: string;
+  version?: string;
+  section_count?: number;
+  users?: RemoteImportUser[];
+  message?: string;
+}
+
+export interface WatchStateItem {
+  kind: 'movie' | 'episode';
+  title: string;
+  year?: number;
+  series_title?: string;
+  season_number?: number;
+  episode_number?: number;
+  tmdb_id?: string;
+  imdb_id?: string;
+  episode_tmdb_id?: string;
+  episode_imdb_id?: string;
+  position_ms: number;
+  duration_ms?: number;
+  completed: boolean;
+  play_count?: number;
+  last_played_at?: string;
+  is_favorite?: boolean;
+  in_watchlist?: boolean;
+}
+
+export interface WatchStateExport {
+  version: number;
+  exported_at: string;
+  server_version?: string;
+  username?: string;
+  items: WatchStateItem[];
+}
+
+export interface WatchStateImportRequest {
+  source: ImportSource;
+  server_url?: string;
+  token?: string;
+  username?: string;
+  password?: string;
+  remote_user_id?: string;
+  data?: WatchStateExport;
+  dry_run?: boolean;
+  overwrite?: boolean;
+}
+
+export interface WatchStateMatchDetail {
+  kind: string;
+  title: string;
+  series_title?: string;
+  season_number?: number;
+  episode_number?: number;
+  year?: number;
+  status: 'applied' | 'would_apply' | 'skipped' | 'unmatched' | string;
+  matched_item_id?: string;
+  matched_title?: string;
+  matched_by?: string;
+  reason?: string;
+}
+
+export interface WatchStateImportResult {
+  source: string;
+  dry_run: boolean;
+  overwrite: boolean;
+  total_source_items: number;
+  matched: number;
+  unmatched: number;
+  applied: number;
+  skipped: number;
+  progress_updated: number;
+  favorites_added: number;
+  watchlist_added: number;
+  details: WatchStateMatchDetail[];
+  details_truncated?: boolean;
+}
+
 export interface MediaItemDetail extends MediaItemSummary {
   overview?: string;
   tagline?: string;
@@ -395,6 +591,8 @@ export interface MediaItemDetail extends MediaItemSummary {
   progress?: PlaybackProgress;
   in_watchlist?: boolean;
   is_favorite?: boolean;
+  versions?: MediaVersionSummary[];
+  collections?: CollectionRef[];
 }
 
 export interface DirectLink {
@@ -552,7 +750,14 @@ export interface AdminUser {
   auto_approve_requests?: boolean;
   totp_enabled?: boolean;
   totp_required?: boolean;
+  max_content_rating?: string;
+  is_kids?: boolean;
+  has_pin?: boolean;
+  is_managed?: boolean;
+  owner_id?: string;
+  household_visible?: boolean;
   avatar_url?: string;
+  avatar_icon?: string;
   active_sessions: number;
   last_login_at?: string;
   created_at: string;
@@ -692,6 +897,7 @@ export const ITEM_LOCKABLE_FIELDS = [
   'directors',
   'writers',
   'cast',
+  'edition',
 ] as const;
 /** Image locks: set and cleared only through the images endpoints (Edit Images). */
 export type ImageLockField = 'poster' | 'backdrop';
@@ -780,6 +986,7 @@ export interface ItemMetadataEdit {
   directors?: string[];
   writers?: string[];
   cast?: CastEdit[];
+  edition?: string;
   /** Replaces the lock list (image locks are kept as they are). */
   locked_fields?: ItemLockableField[];
 }
@@ -933,10 +1140,12 @@ export interface ArrTestResponse {
 export class ApiError extends Error {
   status: number;
   totpRequired: boolean;
-  constructor(status: number, message: string, totpRequired = false) {
+  profileAuthError?: ProfileAuthError;
+  constructor(status: number, message: string, totpRequired = false, profileAuthError?: ProfileAuthError) {
     super(message);
     this.status = status;
     this.totpRequired = totpRequired;
+    this.profileAuthError = profileAuthError;
   }
 }
 
@@ -985,7 +1194,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       }
     }
     const totpRequired = res.headers.get('X-Lune-TOTP-Required') === 'true';
-    throw new ApiError(res.status, msg, totpRequired);
+    const profileAuthError = (res.headers.get('X-Lune-Profile-Auth-Error') || undefined) as ProfileAuthError | undefined;
+    throw new ApiError(res.status, msg, totpRequired, profileAuthError);
   }
   return data as T;
 }
@@ -1006,12 +1216,64 @@ export const api = {
   logout: () => request<{ revoked: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
   getMe: () => request<{ user: User; session: SessionInfo }>('/api/v1/auth/me'),
   getUserProfile: () => request<UserProfile>('/api/v1/users/me'),
-  updateUserProfile: (body: { display_name?: string; preferences?: UserPreferences }) =>
-    request<UserProfile>('/api/v1/users/me', { method: 'PATCH', body: JSON.stringify(body) }),
+  updateUserProfile: (body: {
+    display_name?: string;
+    avatar_icon?: string;
+    preferences?: UserPreferences;
+  }) => request<UserProfile>('/api/v1/users/me', { method: 'PATCH', body: JSON.stringify(body) }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ changed: boolean }>('/api/v1/users/me/password', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  setOwnPIN: (body: { pin: string; current_password?: string; current_pin?: string }) =>
+    request<{ has_pin: boolean }>('/api/v1/users/me/pin', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  uploadAvatar: (file: File) =>
+    request<UserProfile>('/api/v1/users/me/avatar', {
+      method: 'PUT',
+      body: file,
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
+  deleteAvatar: () => request<UserProfile>('/api/v1/users/me/avatar', { method: 'DELETE' }),
+  listProfiles: () => request<{ profiles: ProfileSummary[] }>('/api/v1/profiles'),
+  createProfile: (body: CreateProfileRequest) =>
+    request<ProfileSummary>('/api/v1/profiles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateProfile: (id: string, body: UpdateProfileRequest) =>
+    request<ProfileSummary>(`/api/v1/profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteProfile: (id: string) =>
+    request<void>(`/api/v1/profiles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  uploadProfileAvatar: (profileId: string, file: File) =>
+    request<ProfileSummary>(`/api/v1/profiles/${encodeURIComponent(profileId)}/avatar`, {
+      method: 'PUT',
+      body: file,
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    }),
+  deleteProfileAvatar: (profileId: string) =>
+    request<ProfileSummary>(`/api/v1/profiles/${encodeURIComponent(profileId)}/avatar`, {
+      method: 'DELETE',
+    }),
+  switchProfile: (body: {
+    profile_id: string;
+    pin?: string;
+    /** Household owner's password, when switch_requires is owner_password. */
+    password?: string;
+    client_kind?: 'web' | 'app';
+    client_name?: string;
+  }) =>
+    request<{ user: User }>('/api/v1/profiles/switch', {
+      method: 'POST',
+      body: JSON.stringify({ client_kind: 'web', client_name: 'Lune Web', ...body }),
     }),
   beginTOTPSetup: () =>
     request<TOTPSetupResponse>('/api/v1/users/me/totp/setup', { method: 'POST' }),
@@ -1309,11 +1571,16 @@ export const api = {
     all_libraries?: boolean;
     library_ids?: string[];
     totp_required?: boolean;
+    max_content_rating?: string;
+    is_kids?: boolean;
+    household_visible?: boolean;
+    pin?: string;
   }) => request<AdminUser>('/api/v1/admin/users', { method: 'POST', body: JSON.stringify(body) }),
   updateUser: (
     id: string,
     body: {
       display_name?: string;
+      avatar_icon?: string;
       role?: 'admin' | 'member';
       disabled?: boolean;
       password?: string;
@@ -1322,6 +1589,10 @@ export const api = {
       can_request?: boolean;
       auto_approve_requests?: boolean;
       totp_required?: boolean;
+      max_content_rating?: string;
+      is_kids?: boolean;
+      household_visible?: boolean;
+      pin?: string;
     },
   ) => request<AdminUser>(`/api/v1/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteUser: (id: string) => request<void>(`/api/v1/admin/users/${id}`, { method: 'DELETE' }),
@@ -1468,6 +1739,86 @@ export const api = {
     request<MaintenanceStatus>('/api/v1/admin/maintenance/cancel', {
       method: 'POST',
     }),
+
+  // Collections (feature-flagged, off by default)
+  listCollections: (params?: { q?: string; limit?: number; offset?: number }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.offset) qs.set('offset', String(params.offset));
+    const qStr = qs.toString();
+    return request<{ collections: CollectionSummary[]; total: number; limit: number; offset: number }>(
+      `/api/v1/collections${qStr ? `?${qStr}` : ''}`,
+      signal ? { signal } : undefined,
+    );
+  },
+  getCollection: (id: string, signal?: AbortSignal) =>
+    request<CollectionDetail>(
+      `/api/v1/collections/${encodeURIComponent(id)}`,
+      signal ? { signal } : undefined,
+    ),
+  createCollection: (body: {
+    name: string;
+    sort_name?: string;
+    overview?: string;
+    item_ids?: string[];
+  }) =>
+    request<CollectionDetail>('/api/v1/collections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateCollection: (
+    id: string,
+    body: { name?: string; sort_name?: string; overview?: string },
+  ) =>
+    request<CollectionDetail>(`/api/v1/collections/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteCollection: (id: string) =>
+    request<void>(`/api/v1/collections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  addCollectionItems: (id: string, item_ids: string[]) =>
+    request<CollectionDetail>(`/api/v1/collections/${encodeURIComponent(id)}/items`, {
+      method: 'POST',
+      body: JSON.stringify({ item_ids }),
+    }),
+  removeCollectionItem: (id: string, itemId: string) =>
+    request<void>(
+      `/api/v1/collections/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' },
+    ),
+  reorderCollectionItems: (id: string, item_ids: string[]) =>
+    request<CollectionDetail>(`/api/v1/collections/${encodeURIComponent(id)}/items/order`, {
+      method: 'PUT',
+      body: JSON.stringify({ item_ids }),
+    }),
+  adminGetCollectionsConfig: () => request<CollectionsConfig>('/api/v1/admin/collections/config'),
+  adminSaveCollectionsConfig: (cfg: Partial<CollectionsConfig>) =>
+    request<CollectionsConfig>('/api/v1/admin/collections/config', {
+      method: 'PUT',
+      body: JSON.stringify(cfg),
+    }),
+
+  // Watch State Importer & Exporter
+  testImportConnection: (body: TestImportConnectionRequest) =>
+    request<TestImportConnectionResult>('/api/v1/users/me/import/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  importOwnWatchState: (body: WatchStateImportRequest) =>
+    request<WatchStateImportResult>('/api/v1/users/me/import/watch-state', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminImportUserWatchState: (userId: string, body: WatchStateImportRequest) =>
+    request<WatchStateImportResult>(
+      `/api/v1/admin/users/${encodeURIComponent(userId)}/import/watch-state`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  exportOwnWatchState: () => request<WatchStateExport>('/api/v1/users/me/watch-state/export'),
 };
 
 export function detectBrowserCapabilities() {

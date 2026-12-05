@@ -29,6 +29,10 @@ export function recentPath(libraryId: string): string {
   return `/libraries/${encodeURIComponent(libraryId)}/recent`;
 }
 
+export function collectionPath(collectionId: string): string {
+  return `/collections/${encodeURIComponent(collectionId)}`;
+}
+
 export function consolePath(section: string): string {
   return section === 'overview' ? '/console' : `/console/${encodeURIComponent(section)}`;
 }

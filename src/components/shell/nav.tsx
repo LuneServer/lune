@@ -6,13 +6,14 @@ import type { ConsoleBadges, ConsoleSection } from '../console/sections';
 export type ShellTarget =
   | { kind: 'home' }
   | { kind: 'mylist'; tab: 'watchlist' | 'favorites' }
+  | { kind: 'collections' }
   | { kind: 'requests' }
   | { kind: 'library'; libraryId: string }
   | { kind: 'pair' }
   | { kind: 'console'; section: ConsoleSection };
 
 /**
- * Which shell entry is highlighted: `home`, `mylist`, `requests`, `pair`, `console`,
+ * Which shell entry is highlighted: `home`, `mylist`, `collections`, `requests`, `pair`, `console`,
  * `library:<id>` (also while viewing a series/item of that library), or '' for none.
  */
 export type ShellActiveKey = string;
@@ -22,10 +23,12 @@ export interface ShellNavProps {
   libraries: Library[];
   activeKey: ShellActiveKey;
   canAccessRequests: boolean;
+  collectionsEnabled: boolean;
   hrefFor: (target: ShellTarget) => string;
   onNavigate: (target: ShellTarget) => void;
   onOpenSearch: () => void;
   onOpenPreferences: () => void;
+  onOpenProfileSwitcher: () => void;
   onSignOut: () => void;
   /** Set while the Console is open: the sidebar then lists its sections instead of the libraries. */
   consoleNav?: { section: ConsoleSection; badges: ConsoleBadges };

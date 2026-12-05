@@ -24,6 +24,8 @@ import {
   Trash2,
   Pencil,
   ImageIcon,
+  Layers,
+  FolderKanban,
 } from 'lucide-react';
 import {
   api,
@@ -68,6 +70,7 @@ const ITEM_EDITOR_FIELDS: MetadataFieldDef<ItemEditableField>[] = [
   { key: 'title', label: 'Title', kind: 'text' },
   { key: 'sort_title', label: 'Sort title', kind: 'text', placeholder: 'Derived from the title' },
   { key: 'original_title', label: 'Original title', kind: 'text' },
+  { key: 'edition', label: 'Edition', kind: 'text', placeholder: "e.g. Director's Cut, Extended, IMAX" },
   { key: 'year', label: 'Year', kind: 'year' },
   { key: 'release_date', label: 'Release date', kind: 'date', placeholder: 'YYYY-MM-DD' },
   { key: 'content_rating', label: 'Content rating', kind: 'text', placeholder: 'e.g. PG-13' },
@@ -86,6 +89,7 @@ function itemEditorValues(d: MediaItemDetail): Record<ItemEditableField, string>
     title: d.title ?? '',
     sort_title: d.sort_title ?? '',
     original_title: d.original_title ?? '',
+    edition: d.edition ?? '',
     year: d.year ? String(d.year) : '',
     release_date: d.release_date ?? '',
     content_rating: d.content_rating ?? '',
@@ -132,12 +136,14 @@ interface Props {
   itemId: string;
   initialItem?: MediaItemSummary;
   isAdmin?: boolean;
+  collectionsEnabled?: boolean;
   refreshKey?: number;
   backLabel: string;
   onBack: () => void;
   onPlay: (item: MediaItemSummary, opts?: PlaybackLaunchOptions) => void;
   onSelectItem: (item: MediaItemSummary) => void;
   onSelectSeries: (libraryId: string, title: string, initialSeries?: SeriesSummary) => void;
+  onSelectCollection?: (collectionId: string) => void;
   onDiscover: (filter: DiscoverFilter) => void;
   onMetadataUpdated: () => void;
 }
@@ -277,12 +283,14 @@ export function ItemDetailPage({
   itemId,
   initialItem,
   isAdmin = false,
+  collectionsEnabled = false,
   refreshKey = 0,
   backLabel,
   onBack,
   onPlay,
   onSelectItem,
   onSelectSeries,
+  onSelectCollection,
   onDiscover,
   onMetadataUpdated,
 }: Props) {
@@ -846,6 +854,16 @@ export function ItemDetailPage({
 
               {(() => {
                 const metaParts: ReactNode[] = [];
+                if (activeItem.edition) {
+                  metaParts.push(
+                    <span
+                      key="edition"
+                      className="px-2 py-0.5 rounded bg-surface/90 border border-tone/22 text-[12px] font-semibold text-ink tracking-wide"
+                    >
+                      {activeItem.edition}
+                    </span>,
+                  );
+                }
                 if (detail?.content_rating) {
                   metaParts.push(
                     <span
@@ -1204,9 +1222,45 @@ export function ItemDetailPage({
               )}
             </div>
 
-            {/* Pre-play audio & subtitle choice: one compact row, only when there is a choice to make */}
-            {detail && (audioTracks.length > 1 || subtitleTracks.length > 0) && (
+            {/* Pre-play version, audio & subtitle choice: one compact row, only when there is a choice to make */}
+            {detail && ((detail.versions?.length ?? 0) > 1 || audioTracks.length > 1 || subtitleTracks.length > 0) && (
               <div className="flex flex-wrap items-center gap-2.5">
+                {detail.versions && detail.versions.length > 1 && (
+                  <label className="relative inline-flex items-center">
+                    <span className="sr-only">Version or Edition</span>
+                    <Layers className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
+                    <select
+                      aria-label="Version or Edition"
+                      value={detail.id}
+                      onChange={(e) => {
+                        const target = detail.versions?.find((v) => v.id === e.target.value);
+                        if (!target || target.id === detail.id) return;
+                        onSelectItem({
+                          ...activeItem,
+                          id: target.id,
+                          edition: target.edition,
+                          version_label: target.version_label,
+                          container: target.container ?? activeItem.container,
+                          video_codec: target.video_codec ?? activeItem.video_codec,
+                          video_width: target.video_width ?? activeItem.video_width,
+                          video_height: target.video_height ?? activeItem.video_height,
+                          video_hdr: target.video_hdr ?? activeItem.video_hdr,
+                          audio_codec: target.audio_codec ?? activeItem.audio_codec,
+                          audio_channels: target.audio_channels ?? activeItem.audio_channels,
+                          duration_ms: target.duration_ms ?? activeItem.duration_ms,
+                        });
+                      }}
+                      className="appearance-none h-10 max-w-[20rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
+                    >
+                      {detail.versions.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.version_label || v.edition || formatResolution(v.video_width, v.video_height, true) || 'Default'}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3" aria-hidden="true" />
+                  </label>
+                )}
                 {audioTracks.length > 1 && (
                   <label className="relative inline-flex items-center">
                     <span className="sr-only">Audio</span>
@@ -1335,6 +1389,27 @@ export function ItemDetailPage({
                   </div>
                 )}
               </dl>
+            )}
+
+            {/* Collections (only when Collections are enabled and item belongs to 1+) */}
+            {collectionsEnabled && detail?.collections && detail.collections.length > 0 && onSelectCollection && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted mr-1">
+                  Part of
+                </span>
+                {detail.collections.map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => onSelectCollection(col.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 text-xs font-medium text-ink transition-colors cursor-pointer"
+                  >
+                    <FolderKanban className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
+                    <span>{col.name}</span>
+                    <span className="text-ink-muted tabular-nums">({col.item_count})</span>
+                  </button>
+                ))}
+              </div>
             )}
 
             {/* Media Info Modal Trigger */}

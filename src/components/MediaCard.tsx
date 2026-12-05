@@ -133,7 +133,14 @@ export function MediaCard({
             <span className="truncate">
               {item.series_title && item.season_number != null && item.episode_number != null
                 ? `S${String(item.season_number).padStart(2, '0')}E${String(item.episode_number).padStart(2, '0')} · ${item.title}`
-                : item.year ?? item.container?.toUpperCase() ?? 'Media'}
+                : [
+                    item.year ?? item.container?.toUpperCase() ?? 'Media',
+                    item.version_count && item.version_count > 1
+                      ? `${item.version_count} versions`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
             </span>
             {timeLabel && (
               <span className="tabular-nums text-[10.5px] text-ink-muted shrink-0">
