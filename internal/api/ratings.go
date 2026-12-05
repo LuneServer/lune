@@ -67,6 +67,39 @@ func seriesExternalRatingKey(ss store.SeriesSummary) string {
 	return store.ExternalRatingKey(ss.IMDBID, ss.TMDBID, "show")
 }
 
+// attachItemRatings fills each DTO's external ratings; dtos[i] must describe items[i].
+func attachItemRatings(ctx context.Context, st *store.Store, items []store.MediaItem, dtos []MediaItemSummaryDTO) {
+	keys := make([]string, len(items))
+	for i, it := range items {
+		keys[i] = itemExternalRatingKey(it)
+	}
+	found := loadExternalRatingsForKeys(ctx, st, keys)
+	for i, key := range keys {
+		dtos[i].ExternalRatings = found[key]
+	}
+}
+
+// attachSeriesRatings is attachItemRatings for series cards.
+func attachSeriesRatings(ctx context.Context, st *store.Store, list []store.SeriesSummary, dtos []SeriesSummaryDTO) {
+	keys := make([]string, len(list))
+	for i, ss := range list {
+		keys[i] = seriesExternalRatingKey(ss)
+	}
+	found := loadExternalRatingsForKeys(ctx, st, keys)
+	for i, key := range keys {
+		dtos[i].ExternalRatings = found[key]
+	}
+}
+
+// userRatingSource is the source the user's rating filter and sort use.
+func userRatingSource(ctx context.Context, ratingsSvc *ratings.Service, user store.User) string {
+	available := []string{"tmdb"}
+	if ratingsSvc != nil {
+		available = ratingsSvc.AvailableSources(ctx)
+	}
+	return store.PrimaryRatingSource(store.ParseUserPreferences(user.PreferencesJSON).RatingSources, available)
+}
+
 func lookupExternalRating(ctx context.Context, st *store.Store, imdbID, tmdbID, kind string) *ExternalRatingsDTO {
 	key := store.ExternalRatingKey(imdbID, tmdbID, kind)
 	if key == "" {

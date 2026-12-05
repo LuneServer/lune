@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -323,7 +324,7 @@ func TestEpisodesAreRatedByTheirOwnID(t *testing.T) {
 			ID: fmt.Sprintf("e%d", number), LibraryID: "tv", Kind: "episode",
 			FilePath: fmt.Sprintf("/media/tv/e%d.mkv", number), Title: "Episode", SortTitle: "episode",
 			SeriesTitle: "Show", SeasonNumber: &season, EpisodeNumber: &number,
-			TMDBID: "100", IMDBID: "tt9999999", EpisodeIMDBID: own, Rating: 9.9,
+			TMDBID: "100", IMDBID: "tt9999999", EpisodeIMDBID: own, Rating: 9.9, GenresJSON: `["Drama"]`,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -399,8 +400,78 @@ func TestEpisodesAreRatedByTheirOwnID(t *testing.T) {
 		t.Fatalf("series list: %+v", list.Series)
 	}
 
+	// Every list a client draws a score on carries the ratings, not only the browse grids.
+	if err := st.UpsertMediaItem(ctx, store.MediaItem{
+		ID: "other", LibraryID: "tv", Kind: "episode", FilePath: "/media/tv/other.mkv",
+		Title: "Pilot", SortTitle: "pilot", SeriesTitle: "Other", SeasonNumber: &season, EpisodeNumber: &season,
+		TMDBID: "200", IMDBID: "tt8888888", Rating: 5, GenresJSON: `["Drama"]`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var similar struct {
+		Series []SeriesSummaryDTO `json:"series"`
+	}
+	get("/api/v1/items/other/similar", &similar)
+	if len(similar.Series) != 1 || similar.Series[0].Rating != 7.5 || imdb(similar.Series[0].ExternalRatings) != 8.0 {
+		t.Fatalf("similar series: %+v", similar.Series)
+	}
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/users/me/watchlist/e1", nil)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var watchlist struct {
+		Items []MediaItemSummaryDTO `json:"items"`
+	}
+	get("/api/v1/users/me/watchlist", &watchlist)
+	if len(watchlist.Items) != 1 || imdb(watchlist.Items[0].ExternalRatings) != 6.1 {
+		t.Fatalf("watchlist (put %d): %+v", rec.Code, watchlist.Items)
+	}
+
+	// Rating filters and sorting use the user's source (IMDb by default), not the TMDB score.
+	titles := func(path string) string {
+		var page struct {
+			Items  []MediaItemSummaryDTO `json:"items"`
+			Series []SeriesSummaryDTO    `json:"series"`
+		}
+		get(path, &page)
+		var got []string
+		for _, it := range page.Items {
+			got = append(got, it.ID)
+		}
+		for _, s := range page.Series {
+			got = append(got, s.Title)
+		}
+		return strings.Join(got, ",")
+	}
+	if err := st.UpsertIMDbRatings(ctx, []store.ExternalRating{{LookupKey: "imdb:tt8888888", IMDbRating: score(9.1)}}); err != nil {
+		t.Fatal(err)
+	}
+	// Show: IMDb 8.0, TMDB 7.5. Other: IMDb 9.1, TMDB 5.
+	for path, want := range map[string]string{
+		"/api/v1/series?min_rating=7.8&sort=rating":           "Other,Show",
+		"/api/v1/series?min_rating=9":                         "Other",
+		"/api/v1/items?kind=episode&min_rating=7":             "e2",
+		"/api/v1/items?kind=episode&min_rating=6&sort=rating": "e2,e1", // the pilot has no score of its own
+	} {
+		if got := titles(path); got != want {
+			t.Fatalf("%s = %q, want %q", path, got, want)
+		}
+	}
+	req = httptest.NewRequest(http.MethodPatch, "/api/v1/users/me", strings.NewReader(`{"preferences":{"autoplay_next":true,"subtitles_enabled":false,"rating_sources":["tmdb"]}}`))
+	req.Header.Set("Content-Type", "application/json")
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if got := titles("/api/v1/series?min_rating=7"); got != "Show" {
+		t.Fatalf("TMDB filter = %q (patch %d %s)", got, rec.Code, rec.Body.String())
+	}
+
 	targets, err := st.ListDistinctRatingTargets(ctx)
-	if err != nil || len(targets) != 3 {
+	if err != nil || len(targets) != 4 {
 		t.Fatalf("targets=%+v err=%v", targets, err)
 	}
 }

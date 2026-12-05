@@ -111,6 +111,7 @@ type MediaListFilter struct {
 	Studio            string
 	ContentRating     string
 	MinRating         float64
+	RatingSource      string // source MinRating and the rating sort use (default TMDB)
 	Year              int
 	Decade            int
 	Resolution        string // "4k" | "1080p" | "720p"
@@ -648,8 +649,13 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 			args = append(args, rArgs...)
 		}
 	}
+	scoreSQL := externalScoreSQL(f.RatingSource, "movie")
 	if f.MinRating > 0 {
-		where = append(where, "m.rating >= ?")
+		score := scoreSQL
+		if score == "" {
+			score = "m.rating"
+		}
+		where = append(where, score+" >= ?")
 		args = append(args, f.MinRating)
 	}
 	if f.Year > 0 {
@@ -725,6 +731,14 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		orderSQL = "ORDER BY COALESCE(year, 0) DESC, sort_title COLLATE NOCASE ASC"
 	case "rating":
 		orderSQL = "ORDER BY rating DESC, sort_title COLLATE NOCASE ASC"
+		if scoreSQL != "" {
+			orderSQL = "ORDER BY _score DESC, sort_title COLLATE NOCASE ASC"
+		}
+	}
+
+	scoreColumn := scoreSQL
+	if scoreColumn == "" {
+		scoreColumn = "m.rating"
 	}
 
 	queryArgs := append([]any{}, args...)
@@ -740,6 +754,7 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 	querySQL := `
 		WITH filtered AS (
 			SELECT ` + mediaItemColumnsM + `,
+			       ` + scoreColumn + ` AS _score,
 			       CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END AS _vgroup
 			FROM media_items m ` + whereSQL + `
 		),
@@ -1005,7 +1020,10 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 				COALESCE(MAX(NULLIF(m.directors_json, '[]')), '[]') AS directors_json,
 				COALESCE(MAX(NULLIF(m.writers_json, '[]')), '[]') AS writers_json,
 				COALESCE(MAX(NULLIF(m.studios_json, '[]')), '[]') AS studios_json,
-				COALESCE(MAX(NULLIF(m.cast_json, '[]')), '[]') AS cast_json
+				COALESCE(MAX(NULLIF(m.cast_json, '[]')), '[]') AS cast_json,
+				MAX(COALESCE((SELECT sr.rating FROM tmdb_show_ratings sr WHERE sr.tmdb_id = m.tmdb_id), m.rating)) AS rating,
+				COALESCE(MAX(m.imdb_id), '') AS imdb_id,
+				COALESCE(MAX(m.tmdb_id), '') AS tmdb_id
 			FROM media_items m
 			JOIN libraries l ON l.id = m.library_id
 			WHERE `+strings.Join(where, " AND ")+`
@@ -1032,6 +1050,7 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 				&ss.SeasonCount, &ss.EpisodeCount, &ss.RepresentativeItemID,
 				&hasPoster, &hasBackdrop, &dualAudio, &latestStr,
 				&genresJSON, &directorsJSON, &writersJSON, &studiosJSON, &castJSON,
+				&ss.Rating, &ss.IMDBID, &ss.TMDBID,
 			); err != nil {
 				return nil, nil, err
 			}

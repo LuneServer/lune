@@ -151,6 +151,7 @@ func registerCollectionRoutes(r chi.Router, api huma.API, st *store.Store, libSv
 		for _, it := range items {
 			dto.Items = append(dto.Items, toMediaSummaryDTO(it))
 		}
+		attachItemRatings(ctx, st, items, dto.Items)
 		return dto, nil
 	}
 

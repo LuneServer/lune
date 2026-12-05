@@ -12,6 +12,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/library"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -239,7 +240,7 @@ func applySeriesOverrideToDetail(out *SeriesDetailResponse, o store.SeriesOverri
 	}
 }
 
-func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service) {
+func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, ratingsSvc *ratings.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-series",
 		Method:      http.MethodGet,
@@ -270,6 +271,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 			Studio:            in.Studio,
 			ContentRating:     in.ContentRating,
 			MinRating:         in.MinRating,
+			RatingSource:      userRatingSource(ctx, ratingsSvc, user),
 			Year:              in.Year,
 			Decade:            in.Decade,
 			Resolution:        in.Resolution,
