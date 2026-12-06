@@ -25,6 +25,7 @@ import {
   type RequestStatus,
 } from '../lib/api';
 import { minRatingOptions, primaryRatingSource, RatingSourcesContext } from '../lib/ratingSources';
+import { viewCache } from '../lib/cache';
 import { LuneMark } from './LuneMark';
 import { PosterRatingBadge, RatingBadges } from './RatingBadges';
 import { RequestConfirmDialog } from './RequestConfirmDialog';
@@ -186,25 +187,41 @@ export function RequestsPage({
   onSelectItem,
   onSelectSeries,
 }: Props) {
-  const [activeTab, setActiveTab] = useState<PageTab>('discover');
+  const initialCache = useRef(viewCache.getRequestsState()).current;
 
-  // Discover state
-  const [discoverTab, setDiscoverTab] = useState<DiscoverTab>('trending');
-  const [sort, setSort] = useState<DiscoverSort>('popularity');
-  const [genre, setGenre] = useState<number>(0);
-  const [year, setYear] = useState<number>(0);
-  const [dateFrom, setDateFrom] = useState<string>('');
-  const [dateTo, setDateTo] = useState<string>('');
-  const [datePopoverOpen, setDatePopoverOpen] = useState(false);
-  const datePopoverRef = useRef<HTMLDivElement | null>(null);
-  const [minRating, setMinRating] = useState<number>(0);
   // The server filters and sorts by each title's effective score (this source, else TMDB),
   // like library grids, so the options are worded in this source's scale.
   const { enabled: enabledRatingSources, available: availableRatingSources } =
     useContext(RatingSourcesContext);
   const ratingSource = primaryRatingSource(enabledRatingSources, availableRatingSources);
-  const [language, setLanguage] = useState<string>('');
-  const [availability, setAvailability] = useState<AvailabilityFilter>('all');
+  const canRestoreDiscover = Boolean(
+    initialCache &&
+      initialCache.discoverItems.length > 0 &&
+      initialCache.ratingSource === ratingSource,
+  );
+
+  const [activeTab, setActiveTab] = useState<PageTab>(() =>
+    initialCache && (initialCache.activeTab !== 'all' || isAdmin)
+      ? initialCache.activeTab
+      : 'discover',
+  );
+
+  // Discover state
+  const [discoverTab, setDiscoverTab] = useState<DiscoverTab>(
+    initialCache?.discoverTab ?? 'trending',
+  );
+  const [sort, setSort] = useState<DiscoverSort>(initialCache?.sort ?? 'popularity');
+  const [genre, setGenre] = useState<number>(initialCache?.genre ?? 0);
+  const [year, setYear] = useState<number>(initialCache?.year ?? 0);
+  const [dateFrom, setDateFrom] = useState<string>(initialCache?.dateFrom ?? '');
+  const [dateTo, setDateTo] = useState<string>(initialCache?.dateTo ?? '');
+  const [datePopoverOpen, setDatePopoverOpen] = useState(false);
+  const datePopoverRef = useRef<HTMLDivElement | null>(null);
+  const [minRating, setMinRating] = useState<number>(initialCache?.minRating ?? 0);
+  const [language, setLanguage] = useState<string>(initialCache?.language ?? '');
+  const [availability, setAvailability] = useState<AvailabilityFilter>(
+    initialCache?.availability ?? 'all',
+  );
   const [viewMode, setViewMode] = useState<'poster' | 'list'>(() => {
     try {
       return localStorage.getItem('lune_view_mode') === 'list' ? 'list' : 'poster';
@@ -212,14 +229,20 @@ export function RequestsPage({
       return 'poster';
     }
   });
-  const [searchInput, setSearchInput] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([]);
+  const [searchInput, setSearchInput] = useState(initialCache?.searchInput ?? '');
+  const [debouncedQuery, setDebouncedQuery] = useState(initialCache?.debouncedQuery ?? '');
+  const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>(() =>
+    canRestoreDiscover ? initialCache!.discoverItems : [],
+  );
   const discoverItemsRef = useRef(discoverItems);
   discoverItemsRef.current = discoverItems;
   // The page to request next (the server's `next_page`, which can skip pages it already read).
-  const [nextPage, setNextPage] = useState(2);
-  const [serverHasMore, setServerHasMore] = useState(false);
+  const [nextPage, setNextPage] = useState(() =>
+    canRestoreDiscover ? initialCache!.nextPage : 2,
+  );
+  const [serverHasMore, setServerHasMore] = useState(() =>
+    canRestoreDiscover ? initialCache!.serverHasMore : false,
+  );
   const [discoverLoading, setDiscoverLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
@@ -381,8 +404,8 @@ export function RequestsPage({
   };
 
   // Requests list state
-  const [requests, setRequests] = useState<MediaRequest[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [requests, setRequests] = useState<MediaRequest[]>(() => initialCache?.requests ?? []);
+  const [pendingCount, setPendingCount] = useState(() => initialCache?.pendingCount ?? 0);
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [requestsErr, setRequestsErr] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -483,14 +506,74 @@ export function RequestsPage({
     [discoverTab, debouncedQuery, sort, genre, year, dateFrom, dateTo, minRating, language, ratingSource],
   );
 
+  const discoverQueryKey = JSON.stringify([
+    discoverTab,
+    debouncedQuery,
+    sort,
+    genre,
+    year,
+    dateFrom,
+    dateTo,
+    minRating,
+    language,
+    ratingSource,
+  ]);
+  const restoredDiscoverKeyRef = useRef<string | null>(
+    canRestoreDiscover ? discoverQueryKey : null,
+  );
+
+  useEffect(() => {
+    viewCache.setRequestsState({
+      activeTab,
+      discoverTab,
+      sort,
+      genre,
+      year,
+      dateFrom,
+      dateTo,
+      minRating,
+      language,
+      availability,
+      searchInput,
+      debouncedQuery,
+      discoverItems,
+      nextPage,
+      serverHasMore,
+      ratingSource,
+      requests,
+      pendingCount,
+    });
+  }, [
+    activeTab,
+    discoverTab,
+    sort,
+    genre,
+    year,
+    dateFrom,
+    dateTo,
+    minRating,
+    language,
+    availability,
+    searchInput,
+    debouncedQuery,
+    discoverItems,
+    nextPage,
+    serverHasMore,
+    ratingSource,
+    requests,
+    pendingCount,
+  ]);
+
   useEffect(() => {
     if (activeTab !== 'discover') return;
+    if (restoredDiscoverKeyRef.current === discoverQueryKey) return;
+    restoredDiscoverKeyRef.current = null;
     loadDiscover(1, false);
     return () => {
       searchAbortRef.current?.abort();
       loadMoreInFlightRef.current = false;
     };
-  }, [activeTab, loadDiscover]);
+  }, [activeTab, discoverQueryKey, loadDiscover]);
 
   const discoverHasMore = activeTab === 'discover' && serverHasMore;
 
@@ -834,7 +917,7 @@ export function RequestsPage({
                     aria-label="Filter by release date or year"
                     aria-expanded={datePopoverOpen}
                     onClick={() => setDatePopoverOpen((v) => !v)}
-                    className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-xs tabular-nums transition-colors cursor-pointer ${
+                    className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-base sm:text-xs tabular-nums transition-colors cursor-pointer ${
                       year > 0 || dateFrom !== '' || dateTo !== ''
                         ? 'bg-tone/12 border-tone/35 text-ink font-medium'
                         : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-tone/25'
@@ -989,7 +1072,7 @@ export function RequestsPage({
               onClick={() =>
                 setAvailability((prev) => (prev === 'requestable' ? 'all' : 'requestable'))
               }
-              className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+              className={`h-8 px-2.5 rounded-lg border text-base sm:text-xs font-medium transition-colors cursor-pointer ${
                 availability === 'requestable'
                   ? 'bg-tone/12 border-tone/40 text-ink'
                   : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-tone/25'
