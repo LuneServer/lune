@@ -214,6 +214,7 @@ func applyLockedFields(dst *store.MediaItem, src store.MediaItem) {
 			dst.Tagline = src.Tagline
 		case FieldRating:
 			dst.Rating = src.Rating
+			dst.RatingVotes = src.RatingVotes
 		case FieldContentRating:
 			dst.ContentRating = src.ContentRating
 		case FieldReleaseDate:

@@ -75,6 +75,8 @@ type Service struct {
 
 	mu      sync.Mutex
 	running bool
+
+	warm discoverWarmer // on-demand ratings for Requests Discover titles (discover.go)
 }
 
 // NewService constructs a ratings Service.

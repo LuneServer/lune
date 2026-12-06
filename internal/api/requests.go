@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/LuneServer/lune/internal/metadata"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/requests"
 	"github.com/LuneServer/lune/internal/store"
 )
@@ -119,7 +120,7 @@ type TestArrResponse struct {
 	Body requests.ArrTestResult
 }
 
-func registerRequestRoutes(api huma.API, reqSvc *requests.Service) {
+func registerRequestRoutes(api huma.API, reqSvc *requests.Service, ratingsSvc *ratings.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "requests-discover",
 		Method:      http.MethodGet,
@@ -142,7 +143,7 @@ func registerRequestRoutes(api huma.API, reqSvc *requests.Service) {
 			DateTo:    in.DateTo,
 			MinRating: in.MinRating,
 			Language:  in.Language,
-		})
+		}, userRatingSource(ctx, ratingsSvc, user))
 		if err != nil {
 			return nil, mapRequestError(err)
 		}

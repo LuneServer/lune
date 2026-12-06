@@ -343,6 +343,50 @@ func (s *Store) FindLocalMediaByTMDBAndType(ctx context.Context, mediaType strin
 	return out, rows.Err()
 }
 
+// CatalogIMDbIDsByTMDB returns the IMDb ID the catalog already knows for each TMDB ID of the
+// given mediaType ("movie" -> movies, "tv" -> a series via its episodes). It ignores library
+// ACLs: an IMDb ID is public TMDB data, used only to look up a title's cached ratings.
+func (s *Store) CatalogIMDbIDsByTMDB(ctx context.Context, mediaType string, tmdbIDs []int) (map[int]string, error) {
+	out := make(map[int]string)
+	kind := ""
+	switch mediaType {
+	case "movie":
+		kind = "movie"
+	case "tv":
+		kind = "episode"
+	}
+	if kind == "" || len(tmdbIDs) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(tmdbIDs))
+	args := make([]any, 0, len(tmdbIDs)+1)
+	args = append(args, kind)
+	for i, id := range tmdbIDs {
+		placeholders[i] = "?"
+		args = append(args, strconv.Itoa(id))
+	}
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT tmdb_id, MAX(LOWER(TRIM(imdb_id)))
+		FROM media_items
+		WHERE kind = ? AND tmdb_id IN (`+strings.Join(placeholders, ",")+`) AND TRIM(imdb_id) != ''
+		GROUP BY tmdb_id
+	`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tmdbStr, imdbID string
+		if err := rows.Scan(&tmdbStr, &imdbID); err != nil {
+			return nil, err
+		}
+		if id, err := strconv.Atoi(strings.TrimSpace(tmdbStr)); err == nil && id > 0 && imdbID != "" {
+			out[id] = imdbID
+		}
+	}
+	return out, rows.Err()
+}
+
 // MarkRequestsAvailableByTMDB transitions any active ('pending', 'approved', 'processing')
 // media requests matching tmdbID (and optional mediaType) to 'available'.
 func (s *Store) MarkRequestsAvailableByTMDB(ctx context.Context, tmdbID int, mediaType ...string) (int64, error) {

@@ -23,6 +23,7 @@ type SeriesSummaryDTO struct {
 	OriginalTitle   string              `json:"original_title,omitempty"`
 	Year            *int                `json:"year,omitempty"`
 	Rating          float64             `json:"rating,omitempty"`
+	RatingVotes     *int                `json:"rating_votes,omitempty"` // TMDB vote count behind rating
 	ExternalRatings *ExternalRatingsDTO `json:"external_ratings,omitempty"`
 	ContentRating   string              `json:"content_rating,omitempty"`
 	Genres          []string            `json:"genres,omitempty"`
@@ -87,6 +88,7 @@ type SeriesDetailResponse struct {
 		Tagline              string               `json:"tagline,omitempty"`
 		Year                 *int                 `json:"year,omitempty"`
 		Rating               float64              `json:"rating,omitempty"`
+		RatingVotes          *int                 `json:"rating_votes,omitempty"`
 		ExternalRatings      *ExternalRatingsDTO  `json:"external_ratings,omitempty"`
 		ContentRating        string               `json:"content_rating,omitempty"`
 		Genres               []string             `json:"genres"`
@@ -174,6 +176,7 @@ func toSeriesSummaryDTO(ss store.SeriesSummary) SeriesSummaryDTO {
 		OriginalTitle: ss.OriginalTitle,
 		Year:          ss.Year,
 		Rating:        ss.Rating,
+		RatingVotes:   ss.RatingVotes,
 		ContentRating: ss.ContentRating,
 		Genres:        decodeStringList(ss.GenresJSON),
 		Overview:      ss.Overview,
@@ -219,6 +222,7 @@ func applySeriesOverrideToDetail(out *SeriesDetailResponse, o store.SeriesOverri
 	}
 	if o.Locked(library.FieldRating) {
 		b.Rating = o.Rating
+		b.RatingVotes = nil
 	}
 	if o.Locked(library.FieldContentRating) {
 		b.ContentRating = o.ContentRating
@@ -364,6 +368,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 			}
 			if ep.Item.Rating > out.Body.Rating {
 				out.Body.Rating = ep.Item.Rating
+				out.Body.RatingVotes = ep.Item.RatingVotes
 			}
 			if out.Body.ContentRating == "" && ep.Item.ContentRating != "" {
 				out.Body.ContentRating = ep.Item.ContentRating
@@ -443,8 +448,9 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 
 		// If every episode is completed, default Next Up to the pilot so Play works immediately.
 		if st != nil {
-			if rating, err := st.GetShowRating(ctx, out.Body.TMDBID); err == nil && rating > 0 {
+			if rating, votes, err := st.GetShowRating(ctx, out.Body.TMDBID); err == nil && rating > 0 {
 				out.Body.Rating = rating
+				out.Body.RatingVotes = votes
 			}
 		}
 		out.Body.ExternalRatings = lookupExternalRating(ctx, st, out.Body.IMDBID, out.Body.TMDBID, "show")

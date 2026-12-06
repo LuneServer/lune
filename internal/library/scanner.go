@@ -875,6 +875,7 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 		item.Overview = nfo.Overview
 		item.Tagline = nfo.Tagline
 		item.Rating = nfo.Rating
+		item.RatingVotes = nil // not a TMDB score
 		item.ContentRating = nfo.ContentRating
 		item.ReleaseDate = nfo.ReleaseDate
 		if item.Kind == "episode" {
@@ -994,6 +995,7 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 				}
 				if item.Rating == 0 && remote.Rating > 0 {
 					item.Rating = remote.Rating
+					item.RatingVotes = remote.RatingVotes
 				}
 				if item.Kind == "episode" {
 					if item.EpisodeIMDBID == "" {
@@ -1265,6 +1267,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 			}
 			if remote.Rating > 0 {
 				item.Rating = remote.Rating
+				item.RatingVotes = remote.RatingVotes
 			}
 			if item.Kind == "episode" {
 				if remote.EpisodeIMDBID != "" {

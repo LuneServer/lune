@@ -14,7 +14,7 @@ import (
 const episodeIDsBackfillKey = "episode_ids_backfill"
 
 func (s *Service) saveShowRating(ctx context.Context, remote metadata.EnrichedInfo) {
-	if err := s.store.SetShowRating(ctx, remote.TMDBID, remote.SeriesRating); err != nil {
+	if err := s.store.SetShowRating(ctx, remote.TMDBID, remote.SeriesRating, remote.SeriesRatingVotes); err != nil {
 		s.logger.Warn("failed to save show rating", "tmdb_id", remote.TMDBID, "error", err)
 	}
 }
@@ -102,7 +102,7 @@ func (s *Service) BackfillEpisodeIDs(ctx context.Context) (int, error) {
 			shows[ep.ShowTMDBID] = true
 			rating, err := finder.ShowRating(ctx, ep.ShowTMDBID)
 			if err == nil {
-				err = s.store.SetShowRating(ctx, ep.ShowTMDBID, rating)
+				err = s.store.SetShowRating(ctx, ep.ShowTMDBID, rating, nil)
 			}
 			if err != nil {
 				failed++

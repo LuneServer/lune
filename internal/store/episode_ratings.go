@@ -7,26 +7,31 @@ import (
 	"time"
 )
 
-// SetShowRating records a show's own TMDB score. Zero or negative scores are ignored.
-func (s *Store) SetShowRating(ctx context.Context, tmdbID string, rating float64) error {
+// SetShowRating records a show's own TMDB score and, when known, its vote count (a nil
+// count keeps the stored one). Zero or negative scores are ignored.
+func (s *Store) SetShowRating(ctx context.Context, tmdbID string, rating float64, votes *int) error {
 	if tmdbID == "" || rating <= 0 {
 		return nil
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO tmdb_show_ratings (tmdb_id, rating) VALUES (?, ?)
-		ON CONFLICT(tmdb_id) DO UPDATE SET rating = excluded.rating
-	`, tmdbID, rating)
+		INSERT INTO tmdb_show_ratings (tmdb_id, rating, votes) VALUES (?, ?, ?)
+		ON CONFLICT(tmdb_id) DO UPDATE SET
+			rating = excluded.rating,
+			votes  = COALESCE(excluded.votes, tmdb_show_ratings.votes)
+	`, tmdbID, rating, nullIntPtr(votes))
 	return err
 }
 
-// GetShowRating returns a show's own TMDB score, or 0 when unknown.
-func (s *Store) GetShowRating(ctx context.Context, tmdbID string) (float64, error) {
+// GetShowRating returns a show's own TMDB score (0 when unknown) and its vote count (nil when
+// unknown).
+func (s *Store) GetShowRating(ctx context.Context, tmdbID string) (float64, *int, error) {
 	var rating float64
-	err := s.reader.QueryRowContext(ctx, `SELECT rating FROM tmdb_show_ratings WHERE tmdb_id = ?`, tmdbID).Scan(&rating)
+	var votes sql.NullInt64
+	err := s.reader.QueryRowContext(ctx, `SELECT rating, votes FROM tmdb_show_ratings WHERE tmdb_id = ?`, tmdbID).Scan(&rating, &votes)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return 0, nil, nil
 	}
-	return rating, err
+	return rating, nullInt64Ptr(votes), err
 }
 
 // EpisodeIDCandidate is an identified episode, used to look up its IMDb ID and show score.

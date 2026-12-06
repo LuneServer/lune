@@ -15,6 +15,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/metadata"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -47,6 +48,7 @@ type AnnotatedDiscoverItem struct {
 	PosterURL     string  `json:"poster_url,omitempty"`
 	BackdropURL   string  `json:"backdrop_url,omitempty"`
 	Rating        float64 `json:"rating,omitempty"`
+	RatingVotes   *int    `json:"rating_votes,omitempty"` // TMDB vote_count behind Rating
 	IsAnime       bool    `json:"is_anime"`
 	InLibrary     bool    `json:"in_library"`
 	LibraryItemID string  `json:"library_item_id,omitempty"`
@@ -54,13 +56,29 @@ type AnnotatedDiscoverItem struct {
 	SeriesTitle   string  `json:"library_series_title,omitempty"`
 	RequestID     string  `json:"request_id,omitempty"`
 	RequestStatus string  `json:"request_status,omitempty"`
+	// ExternalRatings has the same shape as external_ratings on library items and series
+	// (omitted when no score is known); Rating stays TMDB's vote average.
+	ExternalRatings *ratings.ExternalRatingsDTO `json:"external_ratings,omitempty"`
 }
 
-// DiscoverResult is the paginated response returned by Service.Discover.
+// DiscoverResult is the paginated response returned by Service.Discover. Page is the TMDB
+// page the response starts at and NextPage the one to request next (0 when HasMore is
+// false): a response filtered by an external source's score may cover several TMDB pages, so clients
+// page by NextPage rather than Page+1. TotalPages is TMDB's page count.
 type DiscoverResult struct {
 	Items      []AnnotatedDiscoverItem `json:"results"`
 	Page       int                     `json:"page"`
+	NextPage   int                     `json:"next_page,omitempty"`
+	HasMore    bool                    `json:"has_more"`
 	TotalPages int                     `json:"total_pages"`
+}
+
+func newDiscoverResult(items []AnnotatedDiscoverItem, page, nextPage, totalPages int) DiscoverResult {
+	res := DiscoverResult{Items: items, Page: page, TotalPages: totalPages}
+	if nextPage <= totalPages && nextPage > page {
+		res.NextPage, res.HasMore = nextPage, true
+	}
+	return res
 }
 
 type cachedQueue struct {
@@ -79,6 +97,10 @@ type Service struct {
 	logger     *slog.Logger
 	queueMu    sync.Mutex
 	queueCache map[string]cachedQueue
+
+	ratingsWarm   RatingsWarmer
+	ratingsBudget time.Duration // overrides DiscoverRatingsBudget in tests
+	imdbIDs       imdbIDCache
 }
 
 // NewService constructs a Media Requests service.
@@ -203,8 +225,12 @@ func (s *Service) TestArrConnection(ctx context.Context, service, baseURL, apiKe
 	return s.arr.TestConnection(ctx, service, baseURL, trimmedKey)
 }
 
-// Discover fetches TMDB discovery/search results and annotates them with library presence and active requests.
-func (s *Service) Discover(ctx context.Context, user store.User, tab, query string, page int, filter metadata.DiscoverFilter) (DiscoverResult, error) {
+// Discover fetches TMDB discovery/search results and annotates them with library presence,
+// active requests and external ratings. ratingSource is the caller's
+// store.PrimaryRatingSource; when it is an external source, min_rating and the rating sort
+// apply to that source's score (see discoverBySourceScore). Pagination follows NextPage, the
+// TMDB page to request next (0 = no more).
+func (s *Service) Discover(ctx context.Context, user store.User, tab, query string, page int, filter metadata.DiscoverFilter, ratingSource string) (DiscoverResult, error) {
 	if !s.IsEnabled(ctx) {
 		return DiscoverResult{}, ErrDisabled
 	}
@@ -214,12 +240,24 @@ func (s *Service) Discover(ctx context.Context, user store.User, tab, query stri
 	if page < 1 {
 		page = 1
 	}
+	if usesSourceScore(query, filter, ratingSource) {
+		return s.discoverBySourceScore(ctx, user, tab, page, filter, ratingSource)
+	}
 
 	rawItems, totalPages, err := s.tmdb.Discover(ctx, tab, query, page, filter)
 	if err != nil {
 		return DiscoverResult{}, err
 	}
+	items, err := s.annotateDiscover(ctx, user, rawItems)
+	if err != nil {
+		return DiscoverResult{}, err
+	}
+	return newDiscoverResult(items, page, page+1, totalPages), nil
+}
 
+// annotateDiscover maps TMDB results to AnnotatedDiscoverItems with library presence (within
+// the user's libraries), active requests and external ratings.
+func (s *Service) annotateDiscover(ctx context.Context, user store.User, rawItems []metadata.DiscoverItem) ([]AnnotatedDiscoverItem, error) {
 	var movieIDs, tvIDs []int
 	for _, it := range rawItems {
 		if it.MediaType == "movie" {
@@ -231,25 +269,25 @@ func (s *Service) Discover(ctx context.Context, user store.User, tab, query stri
 
 	allowedLibs, unrestricted, err := s.store.AccessibleLibraryIDs(ctx, user)
 	if err != nil {
-		return DiscoverResult{}, err
+		return nil, err
 	}
 	restrict := !unrestricted
 
 	localMovies, err := s.store.FindLocalMediaByTMDBAndType(ctx, "movie", movieIDs, allowedLibs, restrict)
 	if err != nil {
-		return DiscoverResult{}, err
+		return nil, err
 	}
 	localTV, err := s.store.FindLocalMediaByTMDBAndType(ctx, "tv", tvIDs, allowedLibs, restrict)
 	if err != nil {
-		return DiscoverResult{}, err
+		return nil, err
 	}
 	activeMovies, err := s.store.FindActiveRequestsByTMDB(ctx, "movie", movieIDs)
 	if err != nil {
-		return DiscoverResult{}, err
+		return nil, err
 	}
 	activeTV, err := s.store.FindActiveRequestsByTMDB(ctx, "tv", tvIDs)
 	if err != nil {
-		return DiscoverResult{}, err
+		return nil, err
 	}
 	var liveCfg *RequestsConfig
 	if len(activeMovies) > 0 || len(activeTV) > 0 {
@@ -270,6 +308,7 @@ func (s *Service) Discover(ctx context.Context, user store.User, tab, query stri
 			PosterURL:     tmdbImageURL("w342", it.PosterPath),
 			BackdropURL:   tmdbImageURL("w780", it.BackdropPath),
 			Rating:        it.Rating,
+			RatingVotes:   it.RatingVotes,
 			IsAnime:       it.IsAnime,
 		}
 		if it.MediaType == "movie" {
@@ -296,12 +335,8 @@ func (s *Service) Discover(ctx context.Context, user store.User, tab, query stri
 		}
 		items = append(items, out)
 	}
-
-	return DiscoverResult{
-		Items:      items,
-		Page:       page,
-		TotalPages: totalPages,
-	}, nil
+	s.attachExternalRatings(ctx, items)
+	return items, nil
 }
 
 // CreateRequest creates a new media request, auto-approving and dispatching to Radarr/Sonarr when permitted.

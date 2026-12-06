@@ -128,6 +128,7 @@ func main() {
 		EnvMDBListKey: cfg.MDBListAPIKey,
 		Logger:        logger,
 	})
+	reqSvc.SetRatingsWarmer(ratingsSvc)
 
 	transcoderStatus := streamSvc.TranscoderStatus()
 	maintSvc := maintenance.NewService(ctx, db, maintenance.Options{
@@ -167,6 +168,10 @@ func main() {
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			logger.Warn("episode id backfill failed", "error", err)
+		}
+		// TMDB vote counts for scores stored before they were kept (rating fallback threshold).
+		if _, err := libSvc.BackfillRatingVotes(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Warn("rating votes backfill failed", "error", err)
 		}
 	}()
 

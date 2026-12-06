@@ -13,28 +13,13 @@ import (
 	"github.com/LuneServer/lune/internal/store"
 )
 
-// ExternalRatingsDTO holds cached third-party ratings attached to movies, series, and playback cards.
-type ExternalRatingsDTO struct {
-	IMDb              *float64 `json:"imdb,omitempty"`
-	IMDbVotes         *int     `json:"imdb_votes,omitempty"`
-	RTCritic          *int     `json:"rt_critic,omitempty"`
-	RTCriticCertified bool     `json:"rt_critic_certified,omitempty"`
-	RTAudience        *int     `json:"rt_audience,omitempty"`
-	Metacritic        *int     `json:"metacritic,omitempty"`
-}
+// ExternalRatingsDTO holds cached third-party ratings attached to movies, series, playback
+// cards and Requests Discover results. It is defined in internal/ratings so internal/requests,
+// whose Discover structs are returned as the API body, emits the same schema.
+type ExternalRatingsDTO = ratings.ExternalRatingsDTO
 
 func toExternalRatingsDTO(r store.ExternalRating) *ExternalRatingsDTO {
-	if r.IMDbRating == nil && r.RTCritic == nil && r.RTAudience == nil && r.Metacritic == nil {
-		return nil
-	}
-	return &ExternalRatingsDTO{
-		IMDb:              r.IMDbRating,
-		IMDbVotes:         r.IMDbVotes,
-		RTCritic:          r.RTCritic,
-		RTCriticCertified: r.RTCriticCertified,
-		RTAudience:        r.RTAudience,
-		Metacritic:        r.Metacritic,
-	}
+	return ratings.NewExternalRatingsDTO(r)
 }
 
 func loadExternalRatingsForKeys(ctx context.Context, st *store.Store, keys []string) map[string]*ExternalRatingsDTO {

@@ -219,6 +219,7 @@ func ApplySeriesOverride(ss *SeriesSummary, o SeriesOverride) {
 	}
 	if o.Locked("rating") {
 		ss.Rating = o.Rating
+		ss.RatingVotes = nil
 	}
 	if o.Locked("content_rating") {
 		ss.ContentRating = o.ContentRating
