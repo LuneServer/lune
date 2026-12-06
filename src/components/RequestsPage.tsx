@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -24,6 +24,7 @@ import {
   type MediaRequest,
   type RequestStatus,
 } from '../lib/api';
+import { minRatingOptions, primaryRatingSource, RatingSourcesContext } from '../lib/ratingSources';
 import { LuneMark } from './LuneMark';
 import { PosterRatingBadge, RatingBadges } from './RatingBadges';
 import { RequestConfirmDialog } from './RequestConfirmDialog';
@@ -103,6 +104,9 @@ const DISCOVER_YEARS: number[] = (() => {
   }
   return years;
 })();
+
+/** Appended pages in a row that may add nothing before infinite scroll stops early. */
+const MAX_EMPTY_DISCOVER_PAGES = 3;
 
 function genresForTab(tab: DiscoverTab): { id: number; name: string }[] {
   if (tab === 'tv') return TV_GENRES;
@@ -194,6 +198,11 @@ export function RequestsPage({
   const [datePopoverOpen, setDatePopoverOpen] = useState(false);
   const datePopoverRef = useRef<HTMLDivElement | null>(null);
   const [minRating, setMinRating] = useState<number>(0);
+  // The server filters and sorts by each title's effective score (this source, else TMDB),
+  // like library grids, so the options are worded in this source's scale.
+  const { enabled: enabledRatingSources, available: availableRatingSources } =
+    useContext(RatingSourcesContext);
+  const ratingSource = primaryRatingSource(enabledRatingSources, availableRatingSources);
   const [language, setLanguage] = useState<string>('');
   const [availability, setAvailability] = useState<AvailabilityFilter>('all');
   const [viewMode, setViewMode] = useState<'poster' | 'list'>(() => {
@@ -206,6 +215,8 @@ export function RequestsPage({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([]);
+  const discoverItemsRef = useRef(discoverItems);
+  discoverItemsRef.current = discoverItems;
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [discoverLoading, setDiscoverLoading] = useState(false);
@@ -213,6 +224,8 @@ export function RequestsPage({
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const [discoverErr, setDiscoverErr] = useState('');
   const loadMoreInFlightRef = useRef(false);
+  // Consecutive appended pages that added nothing new (see loadDiscover).
+  const emptyPageStreakRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
 
   const availableGenres = useMemo(() => genresForTab(discoverTab), [discoverTab]);
@@ -396,6 +409,7 @@ export function RequestsPage({
       } else {
         searchAbortRef.current?.abort();
         loadMoreInFlightRef.current = false;
+        emptyPageStreakRef.current = 0;
         setDiscoverLoading(true);
         setLoadingMore(false);
         setLoadMoreFailed(false);
@@ -429,14 +443,24 @@ export function RequestsPage({
         const results = Array.isArray(res.results) ? res.results : [];
         const resolvedPage = res.page || targetPage;
         const resolvedTotalPages = res.total_pages || 1;
+        let unique = results;
+        if (append) {
+          const seen = new Set(discoverItemsRef.current.map((it) => `${it.media_type}:${it.tmdb_id}`));
+          unique = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
+        }
+        // Server-side rating filters can make pages short or even empty while later pages
+        // still match, so keep paging until total_pages; only give up after a few pages in a
+        // row add nothing, so a server that never reports the end cannot page forever.
+        emptyPageStreakRef.current = append && unique.length === 0 ? emptyPageStreakRef.current + 1 : 0;
         setPage(resolvedPage);
-        // An empty page means no further pages exist; stop paging.
-        setTotalPages(append && results.length === 0 ? resolvedPage : resolvedTotalPages);
+        setTotalPages(
+          emptyPageStreakRef.current >= MAX_EMPTY_DISCOVER_PAGES ? resolvedPage : resolvedTotalPages,
+        );
         setDiscoverItems((prev) => {
           if (!append) return results;
           const seen = new Set(prev.map((it) => `${it.media_type}:${it.tmdb_id}`));
-          const unique = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
-          return unique.length > 0 ? [...prev, ...unique] : prev;
+          const fresh = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
+          return fresh.length > 0 ? [...prev, ...fresh] : prev;
         });
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -454,7 +478,8 @@ export function RequestsPage({
         }
       }
     },
-    [discoverTab, debouncedQuery, sort, genre, year, dateFrom, dateTo, minRating, language],
+    // ratingSource: the server's rating filter/sort follow the user's sources, so refetch when they change.
+    [discoverTab, debouncedQuery, sort, genre, year, dateFrom, dateTo, minRating, language, ratingSource],
   );
 
   useEffect(() => {
@@ -928,9 +953,11 @@ export function RequestsPage({
                   }`}
                 >
                   <option value="">Any score</option>
-                  <option value="6">6.0+</option>
-                  <option value="7">7.0+</option>
-                  <option value="8">8.0+</option>
+                  {minRatingOptions(ratingSource).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
                 </select>
 
                 {discoverTab !== 'anime' && (
