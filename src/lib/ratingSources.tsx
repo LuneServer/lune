@@ -48,14 +48,21 @@ export function useActiveRatingSources(): RatingSource[] {
   return useMemo(() => activeRatingSources(enabled, available), [enabled, available]);
 }
 
-/** Sources both enabled by the user and offered by the server, in display order. */
+/**
+ * Sources both enabled by the user and offered by the server, in display order. When the user
+ * picked sources but this server offers none of them (e.g. only Rotten Tomatoes, without an
+ * MDBList key), TMDB stands in, as it does for the server's filters (`primaryRatingSource`). An
+ * empty selection ("Hide all") stays empty: no ratings.
+ */
 export function activeRatingSources(
   enabled: RatingSource[],
   available: RatingSource[],
 ): RatingSource[] {
-  return RATING_SOURCE_OPTIONS.map((o) => o.id).filter(
+  const active = RATING_SOURCE_OPTIONS.map((o) => o.id).filter(
     (id) => available.includes(id) && enabled.includes(id),
   );
+  if (active.length === 0 && enabled.length > 0 && available.includes('tmdb')) return ['tmdb'];
+  return active;
 }
 
 /** Whether this title has a usable (positive) score from `source`. */
