@@ -298,7 +298,7 @@ func TestDiscoverAndRequestWorkflow(t *testing.T) {
 	})
 
 	// 1. Discover annotates in_library and is_anime, filters out person results.
-	disc, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{})
+	disc, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}, "")
 	if err != nil {
 		t.Fatalf("Discover: %v", err)
 	}
@@ -327,7 +327,7 @@ func TestDiscoverAndRequestWorkflow(t *testing.T) {
 	}
 
 	// 4. Discover now annotates Frieren with request_id & request_status='pending'.
-	disc2, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{})
+	disc2, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}, "")
 	if err != nil {
 		t.Fatalf("Discover 2: %v", err)
 	}
@@ -516,12 +516,12 @@ func TestDiscoverEnforcesCanRequestPermission(t *testing.T) {
 
 	restrictedMember := member
 	restrictedMember.CanRequest = false
-	if _, err := svc.Discover(ctx, restrictedMember, "trending", "", 1, metadata.DiscoverFilter{}); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Discover(ctx, restrictedMember, "trending", "", 1, metadata.DiscoverFilter{}, ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected ErrForbidden for member with CanRequest=false, got %v", err)
 	}
 
 	// Admin is always allowed.
-	if _, err := svc.Discover(ctx, admin, "trending", "", 1, metadata.DiscoverFilter{}); err != nil {
+	if _, err := svc.Discover(ctx, admin, "trending", "", 1, metadata.DiscoverFilter{}, ""); err != nil {
 		t.Fatalf("expected admin Discover to succeed, got %v", err)
 	}
 }
@@ -556,7 +556,7 @@ func TestDiscoverFilters(t *testing.T) {
 	}
 
 	// 1. Trending with no filter uses /trending/all/week.
-	if _, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}); err != nil {
+	if _, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}, ""); err != nil {
 		t.Fatalf("Discover trending: %v", err)
 	}
 	if last.path != "/trending/all/week" {
@@ -570,7 +570,7 @@ func TestDiscoverFilters(t *testing.T) {
 		Year:      2024,
 		MinRating: 7.5,
 		Language:  "en",
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatalf("Discover trending filtered: %v", err)
 	}
 	if last.path != "/discover/movie" {
@@ -591,7 +591,7 @@ func TestDiscoverFilters(t *testing.T) {
 		Year:      2025,
 		MinRating: 8.0,
 		Language:  "ko",
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatalf("Discover tv newest: %v", err)
 	}
 	if last.path != "/discover/tv" {
@@ -611,7 +611,7 @@ func TestDiscoverFilters(t *testing.T) {
 		Sort:     "upcoming",
 		Genre:    10759,
 		Language: "en", // ignored for anime tab
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatalf("Discover anime upcoming: %v", err)
 	}
 	if last.path != "/discover/tv" {

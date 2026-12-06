@@ -62,6 +62,7 @@ type MediaItemSummaryDTO struct {
 	BackdropURL           string              `json:"backdrop_url,omitempty"`
 	Overview              string              `json:"overview,omitempty"`
 	Rating                float64             `json:"rating,omitempty"`
+	RatingVotes           *int                `json:"rating_votes,omitempty"` // TMDB vote count behind rating
 	ExternalRatings       *ExternalRatingsDTO `json:"external_ratings,omitempty"`
 	ContentRating         string              `json:"content_rating,omitempty"`
 	Genres                []string            `json:"genres,omitempty"`
@@ -1004,6 +1005,7 @@ func toMediaSummaryDTO(m store.MediaItem) MediaItemSummaryDTO {
 		DualAudio:             len(audioLangs) >= 2,
 		Overview:              m.Overview,
 		Rating:                m.Rating,
+		RatingVotes:           m.RatingVotes,
 		ContentRating:         m.ContentRating,
 		Genres:                decodeStringList(m.GenresJSON),
 		CreatedAt:             m.CreatedAt,

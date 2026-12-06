@@ -122,7 +122,7 @@ func TestDiscoverAttachesCachedExternalRatings(t *testing.T) {
 	seedDiscoverRatings(t, st)
 
 	// No warmer: only scores already cached are attached, nothing is looked up.
-	res, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{})
+	res, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestDiscoverWarmsRatingsForTitlesOutsideLibrary(t *testing.T) {
 	svc.SetRatingsWarmer(warm)
 	svc.ratingsBudget = 5 * time.Second
 
-	res, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{})
+	res, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestDiscoverWarmsRatingsForTitlesOutsideLibrary(t *testing.T) {
 	}
 
 	// The IMDb ID is cached: a second view makes no new lookups and needs no warming.
-	res, err = svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{})
+	res, err = svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestDiscoverRatingsNeverExceedBudget(t *testing.T) {
 	svc.ratingsBudget = 100 * time.Millisecond
 
 	start := time.Now()
-	res, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{})
+	res, err := svc.Discover(ctx, member, "trending", "", 1, metadata.DiscoverFilter{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

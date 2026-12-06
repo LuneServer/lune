@@ -148,6 +148,7 @@ type cachedTVShow struct {
 	backdropPath  string
 	overview      string
 	rating        float64
+	votes         int
 	seasons       []tmdbSeasonMeta
 }
 
@@ -261,6 +262,7 @@ func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID
 		ReleaseDate         string                   `json:"release_date"`
 		Runtime             int                      `json:"runtime"`
 		VoteAverage         float64                  `json:"vote_average"`
+		VoteCount           int                      `json:"vote_count"`
 		PosterPath          string                   `json:"poster_path"`
 		BackdropPath        string                   `json:"backdrop_path"`
 		BelongsToCollection *tmdbBelongsToCollection `json:"belongs_to_collection"`
@@ -304,6 +306,7 @@ func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID
 		Overview:      strings.TrimSpace(detail.Overview),
 		Tagline:       strings.TrimSpace(detail.Tagline),
 		Rating:        detail.VoteAverage,
+		RatingVotes:   intPtr(detail.VoteCount),
 		RuntimeMS:     int64(detail.Runtime) * 60_000,
 		ReleaseDate:   strings.TrimSpace(detail.ReleaseDate),
 		TMDBID:        strconv.Itoa(detail.ID),
@@ -479,18 +482,20 @@ func (c *TMDBClient) EnrichEpisodeByTMDBID(ctx context.Context, itemID, tmdbID s
 
 func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, show *cachedTVShow, seriesTitle string, season, episode, absoluteEpisode int, preferAnime, forceArtwork bool) (EnrichedInfo, error) {
 	info := EnrichedInfo{
-		SeriesTitle:   show.name,
-		OriginalTitle: show.originalName,
-		Overview:      show.overview,
-		Rating:        show.rating,
-		SeriesRating:  show.rating,
-		ContentRating: show.contentRating,
-		ReleaseDate:   show.firstAirDate,
-		Genres:        append([]string(nil), show.genres...),
-		Studios:       append([]string(nil), show.studios...),
-		Cast:          append([]CreditPerson(nil), show.cast...),
-		TMDBID:        strconv.Itoa(show.id),
-		IMDBID:        show.imdbID,
+		SeriesTitle:       show.name,
+		OriginalTitle:     show.originalName,
+		Overview:          show.overview,
+		Rating:            show.rating,
+		RatingVotes:       intPtr(show.votes),
+		SeriesRating:      show.rating,
+		SeriesRatingVotes: intPtr(show.votes),
+		ContentRating:     show.contentRating,
+		ReleaseDate:       show.firstAirDate,
+		Genres:            append([]string(nil), show.genres...),
+		Studios:           append([]string(nil), show.studios...),
+		Cast:              append([]CreditPerson(nil), show.cast...),
+		TMDBID:            strconv.Itoa(show.id),
+		IMDBID:            show.imdbID,
 	}
 	if len(show.firstAirDate) >= 4 {
 		if y, err := strconv.Atoi(show.firstAirDate[:4]); err == nil && y > 1880 {
@@ -539,6 +544,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 			AirDate     string  `json:"air_date"`
 			Runtime     int     `json:"runtime"`
 			VoteAverage float64 `json:"vote_average"`
+			VoteCount   int     `json:"vote_count"`
 			StillPath   string  `json:"still_path"`
 			ExternalIDs struct {
 				IMDBID string `json:"imdb_id"`
@@ -593,6 +599,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 			info.EpisodeIMDBID = strings.TrimSpace(epDetail.ExternalIDs.IMDBID)
 			if epDetail.VoteAverage > 0 {
 				info.Rating = epDetail.VoteAverage
+				info.RatingVotes = intPtr(epDetail.VoteCount)
 			}
 			for _, cr := range epDetail.Crew {
 				name := strings.TrimSpace(cr.Name)
@@ -959,6 +966,7 @@ func (c *TMDBClient) fetchTVShowByID(ctx context.Context, tvID int) (*cachedTVSh
 		Overview     string           `json:"overview"`
 		FirstAirDate string           `json:"first_air_date"`
 		VoteAverage  float64          `json:"vote_average"`
+		VoteCount    int              `json:"vote_count"`
 		PosterPath   string           `json:"poster_path"`
 		BackdropPath string           `json:"backdrop_path"`
 		Seasons      []tmdbSeasonMeta `json:"seasons"`
@@ -1005,6 +1013,7 @@ func (c *TMDBClient) fetchTVShowByID(ctx context.Context, tvID int) (*cachedTVSh
 		overview:     strings.TrimSpace(detail.Overview),
 		firstAirDate: strings.TrimSpace(detail.FirstAirDate),
 		rating:       detail.VoteAverage,
+		votes:        detail.VoteCount,
 		posterPath:   detail.PosterPath,
 		backdropPath: detail.BackdropPath,
 		seasons:      detail.Seasons,
@@ -1181,6 +1190,7 @@ type DiscoverItem struct {
 	PosterPath    string  `json:"poster_path,omitempty"`
 	BackdropPath  string  `json:"backdrop_path,omitempty"`
 	Rating        float64 `json:"rating,omitempty"`
+	RatingVotes   *int    `json:"rating_votes,omitempty"` // TMDB vote_count behind Rating
 	IsAnime       bool    `json:"is_anime"`
 }
 
@@ -1222,6 +1232,10 @@ type DiscoverFilter struct {
 	DateTo    string  // optional YYYY-MM-DD release/first-air range end
 	MinRating float64 // optional minimum TMDB vote_average (0..10)
 	Language  string  // optional ISO 639-1 original language (e.g. "en", "ja", "ko")
+	// SkipRatingPrefilter keeps MinRating from reaching TMDB (no vote_average.gte and the
+	// vote count it implies) while it still selects the /discover endpoint as before: the
+	// caller filters by its own per-title score (Requests Discover with an external source).
+	SkipRatingPrefilter bool
 }
 
 func validISODate(s string) string {
@@ -1366,7 +1380,7 @@ func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, pag
 				}
 			}
 
-			if filter.MinRating > 0 {
+			if filter.MinRating > 0 && !filter.SkipRatingPrefilter {
 				q.Set("vote_average.gte", fmt.Sprintf("%.1f", filter.MinRating))
 				if minVoteCount < 50 {
 					minVoteCount = 50
@@ -1395,6 +1409,7 @@ func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, pag
 			PosterPath       string   `json:"poster_path"`
 			BackdropPath     string   `json:"backdrop_path"`
 			VoteAverage      float64  `json:"vote_average"`
+			VoteCount        int      `json:"vote_count"`
 			GenreIDs         []int    `json:"genre_ids"`
 			OriginalLanguage string   `json:"original_language"`
 			OriginCountry    []string `json:"origin_country"`
@@ -1444,6 +1459,7 @@ func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, pag
 			PosterPath:    strings.TrimSpace(r.PosterPath),
 			BackdropPath:  strings.TrimSpace(r.BackdropPath),
 			Rating:        r.VoteAverage,
+			RatingVotes:   intPtr(r.VoteCount),
 			IsAnime:       isAnime,
 		})
 	}

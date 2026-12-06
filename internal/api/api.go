@@ -242,7 +242,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
 	registerSeriesRoutes(api, deps.Store, deps.Library, deps.Auth, deps.Ratings)
 	registerCollectionRoutes(r, api, deps.Store, deps.Library, deps.Auth)
-	registerRequestRoutes(api, deps.Requests)
+	registerRequestRoutes(api, deps.Requests, deps.Ratings)
 	registerImporterRoutes(api, deps.Importer, deps.Store)
 	if deps.Stream != nil {
 		registerPlaybackRoutes(r, api, deps.Store, deps.Stream)

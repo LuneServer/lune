@@ -169,6 +169,10 @@ func main() {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			logger.Warn("episode id backfill failed", "error", err)
 		}
+		// TMDB vote counts for scores stored before they were kept (rating fallback threshold).
+		if _, err := libSvc.BackfillRatingVotes(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Warn("rating votes backfill failed", "error", err)
+		}
 	}()
 
 	// Perform an initial non-blocking ratings sync on first boot if IMDb is enabled and no sync has run yet.

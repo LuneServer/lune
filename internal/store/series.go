@@ -15,6 +15,7 @@ type SeriesSummary struct {
 	OriginalTitle        string
 	Year                 *int
 	Rating               float64
+	RatingVotes          *int // TMDB vote count behind Rating; nil = unknown
 	ContentRating        string
 	GenresJSON           string
 	Overview             string
@@ -198,6 +199,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			MAX(` + seriesField("original_title", "original_title") + `) AS original_title,
 			MIN(` + seriesField("year", "year") + `) AS min_year,
 			MAX(` + seriesRatingField + `) AS max_rating,
+			MAX(` + seriesRatingVotesField + `) AS rating_votes,
 			MAX(` + seriesField("content_rating", "content_rating") + `) AS content_rating,
 			MAX(` + seriesField("genres", "genres_json") + `) AS genres_json,
 			MAX(` + seriesField("overview", "overview") + `) AS overview,
@@ -239,12 +241,12 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 	var out []SeriesSummary
 	for rows.Next() {
 		var ss SeriesSummary
-		var minYear sql.NullInt64
+		var minYear, ratingVotes sql.NullInt64
 		var hasPoster, hasBackdrop, dualAudio int
 		var latestStr, overrideUpdated string
 		if err := rows.Scan(
 			&ss.LibraryID, &ss.LibraryKind, &ss.Title, &ss.OriginalTitle, &minYear,
-			&ss.Rating, &ss.ContentRating, &ss.GenresJSON, &ss.Overview, &ss.VideoWidth, &ss.VideoHeight, &ss.VideoHDR,
+			&ss.Rating, &ratingVotes, &ss.ContentRating, &ss.GenresJSON, &ss.Overview, &ss.VideoWidth, &ss.VideoHeight, &ss.VideoHDR,
 			&ss.SeasonCount, &ss.EpisodeCount, &ss.RepresentativeItemID,
 			&hasPoster, &hasBackdrop, &dualAudio, &latestStr,
 			&ss.PosterOverrideID, &ss.BackdropOverrideID, &overrideUpdated,
@@ -256,6 +258,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			v := int(minYear.Int64)
 			ss.Year = &v
 		}
+		ss.RatingVotes = nullInt64Ptr(ratingVotes)
 		ss.HasPoster = hasPoster != 0
 		ss.HasBackdrop = hasBackdrop != 0
 		ss.DualAudio = dualAudio != 0
@@ -277,6 +280,12 @@ const seriesOverrideJoin = `LEFT JOIN series_overrides o ON o.library_id = m.lib
 func seriesField(field, column string) string {
 	return `(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"` + field + `"') > 0 THEN o.` + column + ` ELSE m.` + column + ` END)`
 }
+
+// seriesRatingVotesField is the TMDB vote count behind seriesRatingField: none for a locked
+// (hand-set) score, the show's own count when its score is known, else the episode's.
+const seriesRatingVotesField = `(CASE WHEN instr(COALESCE(o.locked_fields, ''), '"rating"') > 0 THEN NULL ` +
+	`WHEN (SELECT sr.rating FROM tmdb_show_ratings sr WHERE sr.tmdb_id = m.tmdb_id) IS NOT NULL ` +
+	`THEN (SELECT sr.votes FROM tmdb_show_ratings sr WHERE sr.tmdb_id = m.tmdb_id) ELSE m.rating_votes END)`
 
 // seriesRatingField is a series' score on an episode row: a locked override, else the show's
 // own TMDB score, else (for shows without one) the row's rating.
@@ -334,7 +343,7 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 		var year, season, episode, absEpisode sql.NullInt64
 		var probedStr sql.NullString
 		var createdStr, updatedStr, lockedJSON, pendingStr string
-		var posMS, durMS, completed, playCount sql.NullInt64
+		var posMS, durMS, completed, playCount, ratingVotes sql.NullInt64
 		var lastPlayed sql.NullString
 
 		if err := rows.Scan(
@@ -348,11 +357,12 @@ func (s *Store) ListSeriesEpisodes(ctx context.Context, libraryID, seriesTitle, 
 			&m.Overview, &m.Tagline, &m.Rating, &m.GenresJSON,
 			&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
 			&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON, &m.SidecarSig,
-			&pendingStr, &probedStr, &createdStr, &updatedStr,
+			&pendingStr, &probedStr, &createdStr, &updatedStr, &ratingVotes,
 			&posMS, &durMS, &completed, &playCount, &lastPlayed,
 		); err != nil {
 			return nil, err
 		}
+		m.RatingVotes = nullInt64Ptr(ratingVotes)
 		if year.Valid {
 			v := int(year.Int64)
 			m.Year = &v

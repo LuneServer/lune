@@ -352,6 +352,14 @@ func nullIntPtr(p *int) any {
 	return *p
 }
 
+func nullInt64Ptr(v sql.NullInt64) *int {
+	if !v.Valid {
+		return nil
+	}
+	n := int(v.Int64)
+	return &n
+}
+
 func nullFloatPtr(p *float64) any {
 	if p == nil {
 		return nil

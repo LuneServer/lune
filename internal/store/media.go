@@ -57,6 +57,7 @@ type MediaItem struct {
 	Overview              string
 	Tagline               string
 	Rating                float64
+	RatingVotes           *int // TMDB vote count behind Rating; nil = unknown
 	GenresJSON            string
 	ContentRating         string
 	ReleaseDate           string
@@ -277,13 +278,14 @@ const upsertMediaItemSQL = `
 		overview, tagline, rating, genres_json,
 		content_rating, release_date, directors_json, writers_json, studios_json, cast_json,
 		tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, sidecar_sig, probed_at,
-		title_pending_since
+		title_pending_since, rating_votes
 	) VALUES (
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-		?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		?
 	)
 	ON CONFLICT(file_path) DO UPDATE SET
 		library_id              = excluded.library_id,
@@ -319,6 +321,7 @@ const upsertMediaItemSQL = `
 		overview                = excluded.overview,
 		tagline                 = excluded.tagline,
 		rating                  = excluded.rating,
+		rating_votes            = CASE WHEN excluded.rating = media_items.rating THEN COALESCE(excluded.rating_votes, media_items.rating_votes) ELSE excluded.rating_votes END,
 		genres_json             = excluded.genres_json,
 		content_rating          = excluded.content_rating,
 		release_date            = excluded.release_date,
@@ -387,7 +390,7 @@ func mediaItemUpsertArgs(item MediaItem) []any {
 		item.Overview, item.Tagline, item.Rating, genresJSON,
 		item.ContentRating, item.ReleaseDate, directorsJSON, writersJSON, studiosJSON, castJSON,
 		item.TMDBID, item.IMDBID, item.EpisodeTMDBID, item.EpisodeIMDBID, item.MetadataVersion, item.SidecarSig, probedAt,
-		pendingSince,
+		pendingSince, nullIntPtr(item.RatingVotes),
 	}
 }
 
@@ -503,6 +506,7 @@ func (s *Store) UpdateMediaItemMetadata(ctx context.Context, item MediaItem) err
 			title = ?, sort_title = ?, original_title = ?, year = ?,
 			edition = ?, version_group_key = ?,
 			overview = ?, tagline = ?, rating = ?, content_rating = ?, release_date = ?,
+			rating_votes = CASE WHEN rating = ? THEN rating_votes END,
 			genres_json = ?, studios_json = ?, directors_json = ?, writers_json = ?, cast_json = ?,
 			locked_fields = ?,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -510,6 +514,7 @@ func (s *Store) UpdateMediaItemMetadata(ctx context.Context, item MediaItem) err
 	`, item.Title, item.SortTitle, item.OriginalTitle, year,
 		item.Edition, item.VersionGroupKey,
 		item.Overview, item.Tagline, item.Rating, item.ContentRating, item.ReleaseDate,
+		item.Rating,
 		defaultJSONArray(item.GenresJSON), defaultJSONArray(item.StudiosJSON),
 		defaultJSONArray(item.DirectorsJSON), defaultJSONArray(item.WritersJSON), defaultJSONArray(item.CastJSON),
 		string(lockedJSON), item.ID)
@@ -563,7 +568,7 @@ const mediaItemColumns = `id, library_id, kind, title, original_title, sort_titl
 		       overview, tagline, rating, genres_json,
 		       content_rating, release_date, directors_json, writers_json, studios_json, cast_json,
 		       tmdb_id, imdb_id, episode_tmdb_id, episode_imdb_id, metadata_version, locked_fields, sidecar_sig,
-		       title_pending_since, probed_at, created_at, updated_at`
+		       title_pending_since, probed_at, created_at, updated_at, rating_votes`
 
 const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title, m.sort_title, m.year,
 		       m.series_title, m.season_number, m.episode_number, m.absolute_episode_number, m.release_group,
@@ -575,7 +580,7 @@ const mediaItemColumnsM = `m.id, m.library_id, m.kind, m.title, m.original_title
 		       m.overview, m.tagline, m.rating, m.genres_json,
 		       m.content_rating, m.release_date, m.directors_json, m.writers_json, m.studios_json, m.cast_json,
 		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.metadata_version, m.locked_fields, m.sidecar_sig,
-		       m.title_pending_since, m.probed_at, m.created_at, m.updated_at`
+		       m.title_pending_since, m.probed_at, m.created_at, m.updated_at, m.rating_votes`
 
 func (s *Store) GetMediaItem(ctx context.Context, id string) (MediaItem, error) {
 	row := s.reader.QueryRowContext(ctx, `
@@ -1394,6 +1399,7 @@ func scanMediaItemCols(row rowScanner, withVersionCount bool) (MediaItem, error)
 	var year, season, episode, absEpisode sql.NullInt64
 	var probedStr sql.NullString
 	var createdStr, updatedStr, lockedJSON, pendingStr string
+	var ratingVotes sql.NullInt64
 	dest := []any{
 		&m.ID, &m.LibraryID, &m.Kind, &m.Title, &m.OriginalTitle, &m.SortTitle, &year,
 		&m.SeriesTitle, &season, &episode, &absEpisode, &m.ReleaseGroup,
@@ -1405,7 +1411,7 @@ func scanMediaItemCols(row rowScanner, withVersionCount bool) (MediaItem, error)
 		&m.Overview, &m.Tagline, &m.Rating, &m.GenresJSON,
 		&m.ContentRating, &m.ReleaseDate, &m.DirectorsJSON, &m.WritersJSON, &m.StudiosJSON, &m.CastJSON,
 		&m.TMDBID, &m.IMDBID, &m.EpisodeTMDBID, &m.EpisodeIMDBID, &m.MetadataVersion, &lockedJSON, &m.SidecarSig,
-		&pendingStr, &probedStr, &createdStr, &updatedStr,
+		&pendingStr, &probedStr, &createdStr, &updatedStr, &ratingVotes,
 	}
 	if withVersionCount {
 		dest = append(dest, &m.VersionCount)
@@ -1416,6 +1422,7 @@ func scanMediaItemCols(row rowScanner, withVersionCount bool) (MediaItem, error)
 		}
 		return MediaItem{}, err
 	}
+	m.RatingVotes = nullInt64Ptr(ratingVotes)
 	if year.Valid {
 		v := int(year.Int64)
 		m.Year = &v

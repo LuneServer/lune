@@ -201,7 +201,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 			       m.file_path, m.file_size, m.file_mtime, m.container,
 			       m.duration_ms, m.bitrate, m.video_codec, m.video_width, m.video_height, m.video_hdr,
 			       m.audio_codec, m.audio_channels, m.audio_languages, m.streams_json, m.poster_path, m.backdrop_path,
-			       m.overview, m.rating, m.content_rating, m.genres_json,
+			       m.overview, m.rating, m.rating_votes, m.content_rating, m.genres_json,
 			       m.tmdb_id, m.imdb_id, m.episode_imdb_id,
 			       m.probed_at, m.created_at, m.updated_at,
 			       p.position_ms, p.duration_ms AS p_duration_ms, p.completed, p.play_count, p.last_played_at,
@@ -219,7 +219,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		       file_path, file_size, file_mtime, container,
 		       duration_ms, bitrate, video_codec, video_width, video_height, video_hdr,
 		       audio_codec, audio_channels, audio_languages, streams_json, poster_path, backdrop_path,
-		       overview, rating, content_rating, genres_json,
+		       overview, rating, rating_votes, content_rating, genres_json,
 		       tmdb_id, imdb_id, episode_imdb_id,
 		       probed_at, created_at, updated_at,
 		       position_ms, p_duration_ms, completed, play_count, last_played_at
@@ -236,7 +236,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 	var out []ContinueWatchingEntry
 	for rows.Next() {
 		var m MediaItem
-		var year, season, episode, absEpisode sql.NullInt64
+		var year, season, episode, absEpisode, ratingVotes sql.NullInt64
 		var probedStr sql.NullString
 		var createdStr, updatedStr string
 		var p PlaybackProgress
@@ -250,13 +250,14 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 			&m.FilePath, &m.FileSize, &m.FileMtime, &m.Container,
 			&m.DurationMS, &m.Bitrate, &m.VideoCodec, &m.VideoWidth, &m.VideoHeight, &m.VideoHDR,
 			&m.AudioCodec, &m.AudioChannels, &m.AudioLanguages, &m.StreamsJSON, &m.PosterPath, &m.BackdropPath,
-			&m.Overview, &m.Rating, &m.ContentRating, &m.GenresJSON,
+			&m.Overview, &m.Rating, &ratingVotes, &m.ContentRating, &m.GenresJSON,
 			&m.TMDBID, &m.IMDBID, &m.EpisodeIMDBID,
 			&probedStr, &createdStr, &updatedStr,
 			&p.PositionMS, &p.DurationMS, &completed, &p.PlayCount, &lastStr,
 		); err != nil {
 			return nil, err
 		}
+		m.RatingVotes = nullInt64Ptr(ratingVotes)
 		if year.Valid {
 			v := int(year.Int64)
 			m.Year = &v

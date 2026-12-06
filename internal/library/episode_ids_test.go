@@ -73,7 +73,7 @@ func TestBackfillEpisodeIDsRetriesUntilClean(t *testing.T) {
 	if got, _ := st.GetMediaItem(ctx, "e1"); got.EpisodeIMDBID != "" {
 		t.Fatalf("stale ID kept: %q", got.EpisodeIMDBID)
 	}
-	if r, _ := st.GetShowRating(ctx, "100"); r != 7.5 {
+	if r, _, _ := st.GetShowRating(ctx, "100"); r != 7.5 {
 		t.Fatalf("show rating=%v", r)
 	}
 }

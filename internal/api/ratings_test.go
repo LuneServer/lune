@@ -337,7 +337,7 @@ func TestEpisodesAreRatedByTheirOwnID(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetShowRating(ctx, "100", 7.5); err != nil {
+	if err := st.SetShowRating(ctx, "100", 7.5, nil); err != nil {
 		t.Fatal(err)
 	}
 

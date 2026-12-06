@@ -34,23 +34,27 @@ type EnrichedInfo struct {
 	Year          *int
 	Rating        float64
 	SeriesRating  float64 // the show's own score, set on episode lookups
-	RuntimeMS     int64
-	ContentRating string
-	ReleaseDate   string
-	Genres        []string
-	Directors     []string
-	Writers       []string
-	Studios       []string
-	Cast          []CreditPerson
-	TMDBID        string
-	IMDBID        string
-	EpisodeTMDBID string
-	EpisodeIMDBID string
-	PosterPath    string
-	BackdropPath  string
-	MappedSeason  *int
-	MappedEpisode *int
-	Collection    *TMDBCollection
+	// RatingVotes and SeriesRatingVotes are TMDB's vote counts behind Rating and
+	// SeriesRating (nil when not from TMDB).
+	RatingVotes       *int
+	SeriesRatingVotes *int
+	RuntimeMS         int64
+	ContentRating     string
+	ReleaseDate       string
+	Genres            []string
+	Directors         []string
+	Writers           []string
+	Studios           []string
+	Cast              []CreditPerson
+	TMDBID            string
+	IMDBID            string
+	EpisodeTMDBID     string
+	EpisodeIMDBID     string
+	PosterPath        string
+	BackdropPath      string
+	MappedSeason      *int
+	MappedEpisode     *int
+	Collection        *TMDBCollection
 }
 
 type nfoXML struct {
