@@ -144,3 +144,28 @@ body {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/*
+ * Native date inputs. iOS Safari gives <input type="date"> an intrinsic minimum width and
+ * ignores width:100%, so two of them side by side overflow a narrow popover. Drop the native
+ * appearance on touch WebKit only (desktop pickers keep their look) and let the field shrink.
+ */
+.date-field {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@supports (-webkit-touch-callout: none) {
+  .date-field {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    /* Without the native appearance an empty field collapses; keep the text-input height. */
+    min-height: 2.375rem;
+  }
+
+  .date-field::-webkit-date-and-time-value {
+    margin: 0;
+    text-align: left;
+  }
+}

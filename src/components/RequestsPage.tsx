@@ -838,8 +838,8 @@ export function RequestsPage({
                         <label className="block text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                           Calendar Timeframe
                         </label>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
+                        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
+                          <label className="block min-w-0">
                             <span className="block text-[10px] text-ink-secondary mb-1">From</span>
                             <input
                               type="date"
@@ -847,10 +847,10 @@ export function RequestsPage({
                               value={dateFrom}
                               max={dateTo || undefined}
                               onChange={(e) => handleDateRangeChange(e.target.value, dateTo)}
-                              className="w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
+                              className="date-field w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
                             />
-                          </div>
-                          <div>
+                          </label>
+                          <label className="block min-w-0">
                             <span className="block text-[10px] text-ink-secondary mb-1">To</span>
                             <input
                               type="date"
@@ -858,9 +858,9 @@ export function RequestsPage({
                               value={dateTo}
                               min={dateFrom || undefined}
                               onChange={(e) => handleDateRangeChange(dateFrom, e.target.value)}
-                              className="w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
+                              className="date-field w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
                             />
-                          </div>
+                          </label>
                         </div>
                       </div>
 
