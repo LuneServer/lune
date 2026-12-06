@@ -1,10 +1,18 @@
 import type { ExternalRatings, RatingSource } from '../lib/api';
-import { effectiveRatingSources, useActiveRatingSources } from '../lib/ratingSources';
+import {
+  effectiveRatingSources,
+  useActiveRatingSources,
+  type TmdbFallbackInfo,
+} from '../lib/ratingSources';
 
 interface Props {
   /** TMDB community rating (0–10) stored directly on MediaItem / SeriesDetail. */
   rating?: number;
   externalRatings?: ExternalRatings;
+  /** TMDB vote count (`rating_votes`); gates the TMDB fallback. Undefined = unknown. */
+  ratingVotes?: number;
+  /** Episodes use the lower TMDB fallback vote threshold. */
+  episode?: boolean;
   /** Optional explicit override of sources to display. */
   sources?: RatingSource[];
   className?: string;
@@ -15,17 +23,26 @@ export function hasVisibleRating(
   rating: number | undefined,
   externalRatings: ExternalRatings | undefined,
   sources: RatingSource[],
+  tmdb?: TmdbFallbackInfo,
 ): boolean {
-  return effectiveRatingSources(rating, externalRatings, sources).length > 0;
+  return effectiveRatingSources(rating, externalRatings, sources, tmdb).length > 0;
 }
 
 /**
  * The one score a poster badge shows: the first active source this title has a value for,
  * else its TMDB score. Renders nothing when it has neither.
  */
-export function PosterRatingBadge({ rating, externalRatings }: Omit<Props, 'sources' | 'className'>) {
+export function PosterRatingBadge({
+  rating,
+  externalRatings,
+  ratingVotes,
+  episode,
+}: Omit<Props, 'sources' | 'className'>) {
   const active = useActiveRatingSources();
-  const source = effectiveRatingSources(rating, externalRatings, active)[0];
+  const source = effectiveRatingSources(rating, externalRatings, active, {
+    votes: ratingVotes,
+    episode,
+  })[0];
   if (!source) return null;
   const ext = externalRatings;
   const label =
@@ -50,9 +67,19 @@ export function PosterRatingBadge({ rating, externalRatings }: Omit<Props, 'sour
  * Renders the selected sources (available on the server and enabled by the user) this title
  * has a value for; when it has none of them, its TMDB score instead.
  */
-export function RatingBadges({ rating, externalRatings, sources, className = '' }: Props) {
+export function RatingBadges({
+  rating,
+  externalRatings,
+  ratingVotes,
+  episode,
+  sources,
+  className = '',
+}: Props) {
   const active = useActiveRatingSources();
-  const list = effectiveRatingSources(rating, externalRatings, sources ?? active);
+  const list = effectiveRatingSources(rating, externalRatings, sources ?? active, {
+    votes: ratingVotes,
+    episode,
+  });
 
   const items: { key: RatingSource; node: React.ReactNode }[] = [];
 

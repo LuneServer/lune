@@ -27,7 +27,9 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: 
   const showDual = badges.has('dual_audio') && Boolean(series.dual_audio);
   const activeSources = useActiveRatingSources();
   const showRating =
-    badges.has('rating') && hasVisibleRating(series.rating, series.external_ratings, activeSources);
+    badges.has('rating') && hasVisibleRating(series.rating, series.external_ratings, activeSources, {
+      votes: series.rating_votes,
+    });
   const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || showRating);
 
   return (
@@ -76,7 +78,11 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: 
               </span>
             )}
             {showRating && (
-              <PosterRatingBadge rating={series.rating} externalRatings={series.external_ratings} />
+              <PosterRatingBadge
+                rating={series.rating}
+                externalRatings={series.external_ratings}
+                ratingVotes={series.rating_votes}
+              />
             )}
           </div>
         )}

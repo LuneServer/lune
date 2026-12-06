@@ -50,7 +50,7 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { viewCache } from '../lib/cache';
-import { useActiveRatingSources } from '../lib/ratingSources';
+import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
 import { RatingBadges, hasVisibleRating } from './RatingBadges';
 import { CastShelf } from './CastShelf';
 import { IdentifyModal } from './IdentifyModal';
@@ -859,12 +859,17 @@ export function ItemDetailPage({
 
               {(() => {
                 const metaParts: ReactNode[] = [];
-                if (hasVisibleRating(activeItem.rating, activeItem.external_ratings, activeRatingSources)) {
+                if (hasVisibleRating(activeItem.rating, activeItem.external_ratings, activeRatingSources, {
+                    votes: activeItem.rating_votes,
+                    episode: isEpisodeItem(activeItem),
+                  })) {
                   metaParts.push(
                     <RatingBadges
                       key="rating"
                       rating={activeItem.rating}
                       externalRatings={activeItem.external_ratings}
+                      ratingVotes={activeItem.rating_votes}
+                      episode={isEpisodeItem(activeItem)}
                       sources={activeRatingSources}
                     />,
                   );

@@ -158,7 +158,11 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
               </div>
             )}
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 pt-0.5 text-xs tabular-nums text-ink-secondary">
-              <RatingBadges rating={item.rating} externalRatings={item.external_ratings} />
+              <RatingBadges
+                rating={item.rating}
+                externalRatings={item.external_ratings}
+                ratingVotes={item.rating_votes}
+              />
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-elevated border border-tone/[0.08] text-[11px] font-medium text-ink">
                 <TypeIcon className={`w-3 h-3 ${item.is_anime ? 'text-telemetry' : ''}`} />
                 {typeLabel}

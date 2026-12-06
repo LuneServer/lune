@@ -457,6 +457,8 @@ export interface MediaItemSummary {
   backdrop_url?: string;
   overview?: string;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   external_ratings?: ExternalRatings;
   content_rating?: string;
   genres?: string[];
@@ -634,6 +636,8 @@ export interface MediaItemDetail extends MediaItemSummary {
   content_rating?: string;
   release_date?: string;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   genres: string[];
   directors: string[];
   writers: string[];
@@ -896,6 +900,8 @@ export interface SeriesSummary {
   original_title?: string;
   year?: number;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   external_ratings?: ExternalRatings;
   content_rating?: string;
   genres?: string[];
@@ -946,6 +952,8 @@ export interface SeriesDetail {
   tagline?: string;
   year?: number;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   external_ratings?: ExternalRatings;
   content_rating?: string;
   genres: string[];
@@ -1134,6 +1142,8 @@ export interface DiscoverItem {
   backdrop_url?: string;
   /** TMDB score (0–10). */
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   /** Same shape as library items' ratings; absent when the server has none for the title. */
   external_ratings?: ExternalRatings;
   is_anime: boolean;

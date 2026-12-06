@@ -1153,6 +1153,7 @@ export function RequestsPage({
                             <RatingBadges
                               rating={item.rating}
                               externalRatings={item.external_ratings}
+                              ratingVotes={item.rating_votes}
                               className="text-[11px]"
                             />
                           </div>
@@ -1263,6 +1264,7 @@ export function RequestsPage({
                           <PosterRatingBadge
                             rating={item.rating}
                             externalRatings={item.external_ratings}
+                            ratingVotes={item.rating_votes}
                           />
                         </div>
                       </div>

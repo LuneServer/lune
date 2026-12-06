@@ -9,6 +9,7 @@ import {
 import { formatHDRLabel } from '../lib/hdr';
 import { AppLink, itemPath, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
+import { isEpisodeItem } from '../lib/ratingSources';
 import { RatingBadges } from './RatingBadges';
 
 interface MediaListRowProps {
@@ -90,7 +91,12 @@ export function MediaListRow({
             <p className="text-xs text-ink-muted truncate">{summaryLine}</p>
           )}
           <div className="flex sm:hidden flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-ink-muted">
-            <RatingBadges rating={item.rating} externalRatings={item.external_ratings} />
+            <RatingBadges
+            rating={item.rating}
+            externalRatings={item.external_ratings}
+            ratingVotes={item.rating_votes}
+            episode={isEpisodeItem(item)}
+          />
             {item.content_rating && (
               <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
                 {item.content_rating}
@@ -103,7 +109,12 @@ export function MediaListRow({
         </div>
 
         <div className="hidden sm:flex items-center gap-2.5 shrink-0 tabular-nums">
-          <RatingBadges rating={item.rating} externalRatings={item.external_ratings} />
+          <RatingBadges
+            rating={item.rating}
+            externalRatings={item.external_ratings}
+            ratingVotes={item.rating_votes}
+            episode={isEpisodeItem(item)}
+          />
           {item.content_rating && (
               <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
                 {item.content_rating}
@@ -202,7 +213,11 @@ export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
           <p className="text-xs text-ink-muted truncate">{summaryLine}</p>
         )}
         <div className="flex sm:hidden flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-ink-muted">
-          <RatingBadges rating={series.rating} externalRatings={series.external_ratings} />
+          <RatingBadges
+          rating={series.rating}
+          externalRatings={series.external_ratings}
+          ratingVotes={series.rating_votes}
+        />
             {series.content_rating && (
               <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
                 {series.content_rating}
@@ -217,7 +232,11 @@ export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
       </div>
 
       <div className="hidden sm:flex items-center gap-2.5 shrink-0 tabular-nums">
-        <RatingBadges rating={series.rating} externalRatings={series.external_ratings} />
+        <RatingBadges
+          rating={series.rating}
+          externalRatings={series.external_ratings}
+          ratingVotes={series.rating_votes}
+        />
           {series.content_rating && (
               <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
                 {series.content_rating}
