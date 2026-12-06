@@ -34,6 +34,9 @@ interface HeroContent {
   /** Age rating, shown boxed right after the ratings, like the detail pages. */
   rating?: string;
   tmdbRating?: number;
+  /** TMDB vote count, gating the TMDB fallback score. */
+  tmdbVotes?: number;
+  episode?: boolean;
   externalRatings?: ExternalRatings;
   pills: string[];
   dualAudio: boolean;
@@ -57,6 +60,7 @@ function contentFor(feature: HeroFeature): HeroContent {
       meta,
       rating: s.content_rating,
       tmdbRating: s.rating,
+      tmdbVotes: s.rating_votes,
       externalRatings: s.external_ratings,
       pills: [formatResolution(s.video_width, s.video_height), formatHDRLabel(s.video_hdr)].filter(Boolean),
       dualAudio: Boolean(s.dual_audio),
@@ -85,6 +89,8 @@ function contentFor(feature: HeroFeature): HeroContent {
     meta,
     rating: item.content_rating,
     tmdbRating: item.rating,
+    tmdbVotes: item.rating_votes,
+    episode: isEpisode,
     externalRatings: item.external_ratings,
     pills: [formatResolution(item.video_width, item.video_height), formatHDRLabel(item.video_hdr)].filter(Boolean),
     dualAudio: Boolean(item.dual_audio),
@@ -103,7 +109,10 @@ function contentFor(feature: HeroFeature): HeroContent {
 export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
   const c = contentFor(feature);
   const activeRatingSources = useActiveRatingSources();
-  const showRatings = hasVisibleRating(c.tmdbRating, c.externalRatings, activeRatingSources);
+  const showRatings = hasVisibleRating(c.tmdbRating, c.externalRatings, activeRatingSources, {
+    votes: c.tmdbVotes,
+    episode: c.episode,
+  });
 
   // Keep the previous backdrop underneath while the new one loads, then fade it in.
   const [layers, setLayers] = useState<{ key: string; src?: string; ready: boolean }[]>(() => [
@@ -156,7 +165,13 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
           {(c.rating || showRatings || c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-secondary tabular-nums">
               {showRatings && (
-                <RatingBadges rating={c.tmdbRating} externalRatings={c.externalRatings} sources={activeRatingSources} />
+                <RatingBadges
+                  rating={c.tmdbRating}
+                  ratingVotes={c.tmdbVotes}
+                  episode={c.episode}
+                  externalRatings={c.externalRatings}
+                  sources={activeRatingSources}
+                />
               )}
               {c.rating && (
                 <span className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[11px] font-semibold text-ink tracking-wide">
