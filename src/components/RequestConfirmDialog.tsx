@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Film, Loader2, Plus, Sparkles, Tv, X } from 'lucide-react';
 import type { DiscoverItem } from '../lib/api';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
@@ -19,8 +19,9 @@ const FOCUSABLE =
 
 /**
  * Request confirmation sheet for a Discover title. Sized to its content: the header
- * (poster, title, meta, ratings) and the action footer never scroll; only the overview
- * does, and it starts clamped to a few lines with a More toggle when it is longer.
+ * (poster, title, meta, ratings) and the action footer never scroll. The overview is shown in
+ * full, so the sheet grows with it; only once it reaches its maximum height does the overview
+ * scroll between the header and footer.
  * Bottom sheet on phones (safe-area padded), centred card from `sm`.
  */
 export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClose, onSubmit }: Props) {
@@ -28,9 +29,6 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
   const overviewId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
-  const overviewRef = useRef<HTMLParagraphElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [overflows, setOverflows] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
 
   useBodyScrollLock(true);
@@ -70,22 +68,9 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
     };
   }, []);
 
-  // A new title starts collapsed.
   useEffect(() => {
-    setExpanded(false);
     setBackdropFailed(false);
   }, [item.media_type, item.tmdb_id]);
-
-  // Only offer "More" when the clamped overview actually hides text (re-checked on resize).
-  useLayoutEffect(() => {
-    const el = overviewRef.current;
-    if (!el || expanded) return;
-    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [item.overview, expanded]);
 
   const showOriginal = Boolean(item.original_title && item.original_title !== item.title);
   const TypeIcon = item.is_anime ? Sparkles : item.media_type === 'movie' ? Film : Tv;
@@ -104,19 +89,6 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
         onClick={(e) => e.stopPropagation()}
         className="relative w-full sm:max-w-xl flex flex-col overflow-hidden max-h-[calc(100dvh-env(safe-area-inset-top)-0.75rem)] sm:max-h-[min(680px,88dvh)] rounded-t-3xl sm:rounded-2xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border-t sm:border border-tone/12 shadow-2xl"
       >
-        {/* Faint backdrop wash behind the header */}
-        {item.backdrop_url && !backdropFailed && (
-          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-40 sm:h-48 overflow-hidden pointer-events-none">
-            <img
-              src={item.backdrop_url}
-              alt=""
-              onError={() => setBackdropFailed(true)}
-              className="w-full h-full object-cover opacity-35"
-            />
-            <div className="absolute inset-0 bg-gradient-to-b from-surface/30 via-surface/75 to-surface" />
-          </div>
-        )}
-
         {/* Grabber (phones) */}
         <div aria-hidden="true" className="sm:hidden relative flex justify-center pt-2.5">
           <span className="h-1 w-10 rounded-full bg-tone/25" />
@@ -134,7 +106,22 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
 
         {/* Header: always visible */}
         <div className="relative shrink-0 flex gap-4 sm:gap-5 px-4 sm:px-6 pt-3 sm:pt-6 pb-4">
-          <div className="w-[88px] sm:w-28 shrink-0 aspect-[2/3] rounded-xl overflow-hidden bg-elevated border border-tone/[0.08] shadow-lg flex items-center justify-center">
+          {/* Faint backdrop wash: exactly as tall as the header, masked to nothing at its bottom so
+              there is no edge for the meta row to sit on, however tall the title wraps. */}
+          {item.backdrop_url && !backdropFailed && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 -top-4 sm:top-0 overflow-hidden pointer-events-none [mask-image:linear-gradient(to_bottom,black_0%,black_35%,transparent_100%)]"
+            >
+              <img
+                src={item.backdrop_url}
+                alt=""
+                onError={() => setBackdropFailed(true)}
+                className="w-full h-full object-cover opacity-25"
+              />
+            </div>
+          )}
+          <div className="relative w-[88px] sm:w-28 shrink-0 self-start aspect-[2/3] rounded-xl overflow-hidden bg-elevated border border-tone/[0.08] shadow-lg flex items-center justify-center">
             {item.poster_url ? (
               <img src={item.poster_url} alt="" className="w-full h-full object-cover" />
             ) : (
@@ -142,7 +129,7 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
             )}
           </div>
 
-          <div className="min-w-0 flex-1 flex flex-col justify-end gap-1.5 pr-8 sm:pr-6">
+          <div className="relative min-w-0 flex-1 flex flex-col justify-end gap-1.5 pr-8 sm:pr-6">
             <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
               Request
             </div>
@@ -172,31 +159,12 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
           </div>
         </div>
 
-        {/* Overview: the only part that scrolls */}
-        <div className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 pb-4">
+        {/* Overview: shown in full; scrolls only once the sheet reaches its maximum height */}
+        <div className="relative min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 pb-4">
           {item.overview ? (
-            <>
-              <p
-                id={overviewId}
-                ref={overviewRef}
-                className={`text-sm leading-relaxed text-ink-secondary whitespace-pre-line ${
-                  expanded ? '' : 'line-clamp-4'
-                }`}
-              >
-                {item.overview}
-              </p>
-              {(overflows || expanded) && (
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  aria-controls={overviewId}
-                  onClick={() => setExpanded((v) => !v)}
-                  className="mt-1.5 text-xs font-semibold text-ink hover:text-ink-secondary transition-colors cursor-pointer"
-                >
-                  {expanded ? 'Less' : 'More'}
-                </button>
-              )}
-            </>
+            <p id={overviewId} className="text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
+              {item.overview}
+            </p>
           ) : (
             <p className="text-sm text-ink-muted italic">No synopsis available.</p>
           )}
