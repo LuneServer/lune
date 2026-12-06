@@ -23,7 +23,7 @@ export const RATING_SOURCE_OPTIONS: RatingSourceOption[] = [
     example: '88%',
   },
   { id: 'metacritic', label: 'Metacritic', description: 'Metascore critic average', example: '78' },
-  { id: 'tmdb', label: 'TMDB', description: 'The Movie Database community score', example: 'TMDB ★ 7.9' },
+  { id: 'tmdb', label: 'TMDB', description: 'The Movie Database community score', example: 'TMDB 7.9' },
 ];
 
 export const DEFAULT_RATING_SOURCES: RatingSource[] = ['imdb'];

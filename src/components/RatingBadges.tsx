@@ -135,9 +135,11 @@ export function RatingBadges({ rating, externalRatings, sources, className = '' 
       items.push({
         key: 'tmdb',
         node: (
-          <span className="inline-flex items-center gap-1 text-ink tabular-nums" title={`TMDB ${rating.toFixed(1)}`}>
-            <span className="text-warning font-medium">★ {rating.toFixed(1)}</span>
-            <span className="text-[11px] font-medium text-ink-secondary">TMDB</span>
+          <span className="inline-flex items-center gap-1.5 text-ink tabular-nums" title={`TMDB ${rating.toFixed(1)}`}>
+            <span className="px-1 py-[1px] rounded-[4px] bg-gradient-to-r from-[#90CEA1] to-[#01B4E4] text-[#0D253F] text-[10px] font-extrabold tracking-tight leading-none">
+              TMDB
+            </span>
+            <span className="font-semibold">{rating.toFixed(1)}</span>
           </span>
         ),
       });
