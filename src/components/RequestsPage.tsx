@@ -1246,8 +1246,8 @@ export function RequestsPage({
                           </div>
                         )}
 
-                        {/* Media type pill */}
-                        <div className="absolute top-2.5 left-2.5 flex items-center gap-1">
+                        {/* Media type pill (left) and rating (right) share one row so they line up */}
+                        <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-1">
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-md border border-white/15 text-[10px] font-semibold tracking-wide text-white">
                             {item.is_anime ? (
                               <Sparkles className="w-2.5 h-2.5 text-[#64D2FF]" />
@@ -1258,10 +1258,6 @@ export function RequestsPage({
                             )}
                             {typeLabel}
                           </span>
-                        </div>
-
-                        {/* Rating pill */}
-                        <div className="absolute top-2.5 right-2.5">
                           <PosterRatingBadge
                             rating={item.rating}
                             externalRatings={item.external_ratings}

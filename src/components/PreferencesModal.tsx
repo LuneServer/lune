@@ -37,6 +37,7 @@ import {
 } from '../lib/api';
 import { POSTER_BADGE_OPTIONS } from '../lib/posterBadges';
 import {
+  activeRatingSources,
   DEFAULT_RATING_SOURCES,
   RATING_SOURCE_OPTIONS,
   useAvailableRatingSources,
@@ -896,6 +897,21 @@ export function PreferencesModal({
                         );
                       })}
                     </div>
+                    {(() => {
+                      // Explain the TMDB fallback only when there is one: some source is in use and
+                      // TMDB isn't among them. Name the source filters and Top Rated use.
+                      const active = activeRatingSources(ratingSources, availableRatingSources);
+                      if (active.length === 0 || active.includes('tmdb')) return null;
+                      const primary = RATING_SOURCE_OPTIONS.find((o) => o.id === active[0])?.label ?? active[0];
+                      return (
+                        <p className="mt-3 text-xs leading-relaxed text-ink-muted">
+                          New titles often have no score from your sources yet. Their TMDB score is shown
+                          instead once enough people have rated it (50 votes, or 10 for an episode), and
+                          your source takes over as soon as it has one. Filters and Top Rated use{' '}
+                          {primary} only.
+                        </p>
+                      );
+                    })()}
                   </SettingRow>
                 </SettingsGroup>
 

@@ -28,6 +28,28 @@ export function hasVisibleRating(
   return effectiveRatingSources(rating, externalRatings, sources, tmdb).length > 0;
 }
 
+/** The yellow IMDb logo chip. */
+function ImdbMark() {
+  return (
+    <span className="px-1 py-[1px] rounded-[4px] bg-[#F5C518] text-[#09090B] text-[10px] font-extrabold tracking-tight leading-none">
+      IMDb
+    </span>
+  );
+}
+
+/** The TMDB logo chip (TMDB's green-to-blue gradient), the TMDB twin of `ImdbMark`. */
+function TmdbMark() {
+  return (
+    <span className="px-1 py-[1px] rounded-[4px] bg-gradient-to-r from-[#90CEA1] to-[#01B4E4] text-[#0D253F] text-[10px] font-extrabold tracking-tight leading-none">
+      TMDB
+    </span>
+  );
+}
+
+function metacriticClass(score: number) {
+  return score >= 61 ? 'bg-[#66CC33] text-[#09090B]' : score >= 40 ? 'bg-[#FFCC33] text-[#09090B]' : 'bg-[#FF0000] text-white';
+}
+
 /**
  * The one score a poster badge shows: the first active source this title has a value for,
  * else its TMDB score. Renders nothing when it has neither.
@@ -45,19 +67,44 @@ export function PosterRatingBadge({
   })[0];
   if (!source) return null;
   const ext = externalRatings;
-  const label =
-    source === 'imdb'
-      ? `IMDb ${ext?.imdb?.toFixed(1)}`
-      : source === 'rt_critic'
-        ? `RT ${ext?.rt_critic}%`
-        : source === 'rt_audience'
-          ? `Aud ${ext?.rt_audience}%`
-          : source === 'metacritic'
-            ? `MC ${ext?.metacritic}`
-            : `TMDB ${rating?.toFixed(1)}`;
+  // Same logo marks as the inline badges, on the frosted backing the other poster pills use (and
+  // the same height, so it lines up with them).
+  let mark: React.ReactNode;
+  let value: string;
+  let title: string;
+  if (source === 'imdb') {
+    mark = <ImdbMark />;
+    value = ext?.imdb?.toFixed(1) ?? '';
+    title = `IMDb ${value}`;
+  } else if (source === 'rt_critic') {
+    const score = ext?.rt_critic ?? 0;
+    mark = <span aria-hidden="true" className={`w-2 h-2 rounded-full ${score >= 60 ? 'bg-[#FA320A]' : 'bg-[#6CC24A]'}`} />;
+    value = `${score}%`;
+    title = `Rotten Tomatoes Critics: ${value}`;
+  } else if (source === 'rt_audience') {
+    const score = ext?.rt_audience ?? 0;
+    mark = <span aria-hidden="true" className={`w-2 h-2 rounded-full ${score >= 60 ? 'bg-warning' : 'bg-ink-muted'}`} />;
+    value = `${score}%`;
+    title = `Rotten Tomatoes Audience: ${value}`;
+  } else if (source === 'metacritic') {
+    const score = ext?.metacritic ?? 0;
+    mark = (
+      <span className={`px-1 py-[1px] rounded-[4px] text-[10px] font-bold leading-none ${metacriticClass(score)}`}>MC</span>
+    );
+    value = String(score);
+    title = `Metacritic: ${value}`;
+  } else {
+    mark = <TmdbMark />;
+    value = rating?.toFixed(1) ?? '';
+    title = `TMDB ${value}`;
+  }
   return (
-    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-      {label}
+    <span
+      title={title}
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white"
+    >
+      {mark}
+      <span>{value}</span>
     </span>
   );
 }
@@ -96,9 +143,7 @@ export function RatingBadges({
                 : `IMDb ${externalRatings.imdb.toFixed(1)}`
             }
           >
-            <span className="px-1 py-[1px] rounded-[4px] bg-[#F5C518] text-[#09090B] text-[10px] font-extrabold tracking-tight leading-none">
-              IMDb
-            </span>
+            <ImdbMark />
             <span className="font-semibold">{externalRatings.imdb.toFixed(1)}</span>
           </span>
         ),
@@ -145,8 +190,7 @@ export function RatingBadges({
       });
     } else if (src === 'metacritic' && externalRatings?.metacritic != null && externalRatings.metacritic > 0) {
       const score = externalRatings.metacritic;
-      const bg =
-        score >= 61 ? 'bg-[#66CC33] text-[#09090B]' : score >= 40 ? 'bg-[#FFCC33] text-[#09090B]' : 'bg-[#FF0000] text-white';
+      const bg = metacriticClass(score);
       items.push({
         key: 'metacritic',
         node: (
@@ -163,9 +207,7 @@ export function RatingBadges({
         key: 'tmdb',
         node: (
           <span className="inline-flex items-center gap-1.5 text-ink tabular-nums" title={`TMDB ${rating.toFixed(1)}`}>
-            <span className="px-1 py-[1px] rounded-[4px] bg-gradient-to-r from-[#90CEA1] to-[#01B4E4] text-[#0D253F] text-[10px] font-extrabold tracking-tight leading-none">
-              TMDB
-            </span>
+            <TmdbMark />
             <span className="font-semibold">{rating.toFixed(1)}</span>
           </span>
         ),
