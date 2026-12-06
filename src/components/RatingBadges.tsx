@@ -1,6 +1,5 @@
-import { Star } from 'lucide-react';
 import type { ExternalRatings, RatingSource } from '../lib/api';
-import { useActiveRatingSources } from '../lib/ratingSources';
+import { effectiveRatingSources, useActiveRatingSources } from '../lib/ratingSources';
 
 interface Props {
   /** TMDB community rating (0–10) stored directly on MediaItem / SeriesDetail. */
@@ -11,28 +10,22 @@ interface Props {
   className?: string;
 }
 
+/** True when the title has a score to show: a selected source's, else its TMDB fallback. */
 export function hasVisibleRating(
   rating: number | undefined,
   externalRatings: ExternalRatings | undefined,
   sources: RatingSource[],
 ): boolean {
-  for (const src of sources) {
-    if (src === 'imdb' && externalRatings?.imdb && externalRatings.imdb > 0) return true;
-    if (src === 'rt_critic' && externalRatings?.rt_critic != null && externalRatings.rt_critic > 0) return true;
-    if (src === 'rt_audience' && externalRatings?.rt_audience != null && externalRatings.rt_audience > 0) return true;
-    if (src === 'metacritic' && externalRatings?.metacritic != null && externalRatings.metacritic > 0) return true;
-    if (src === 'tmdb' && rating && rating > 0) return true;
-  }
-  return false;
+  return effectiveRatingSources(rating, externalRatings, sources).length > 0;
 }
 
 /**
- * The one score a poster badge shows: the first active source this title has a value for.
- * Renders nothing when it has none.
+ * The one score a poster badge shows: the first active source this title has a value for,
+ * else its TMDB score. Renders nothing when it has neither.
  */
 export function PosterRatingBadge({ rating, externalRatings }: Omit<Props, 'sources' | 'className'>) {
   const active = useActiveRatingSources();
-  const source = active.find((s) => hasVisibleRating(rating, externalRatings, [s]));
+  const source = effectiveRatingSources(rating, externalRatings, active)[0];
   if (!source) return null;
   const ext = externalRatings;
   const label =
@@ -44,10 +37,9 @@ export function PosterRatingBadge({ rating, externalRatings }: Omit<Props, 'sour
           ? `Aud ${ext?.rt_audience}%`
           : source === 'metacritic'
             ? `MC ${ext?.metacritic}`
-            : rating?.toFixed(1);
+            : `TMDB ${rating?.toFixed(1)}`;
   return (
     <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-      {source === 'tmdb' && <Star className="w-2.5 h-2.5 fill-current" />}
       {label}
     </span>
   );
@@ -55,11 +47,12 @@ export function PosterRatingBadge({ rating, externalRatings }: Omit<Props, 'sour
 
 /**
  * Compact, cinema-first rating pills for the Home Hero banner and Item/Series detail pages.
- * Renders only sources that are available on the server, enabled by the user, and present on the title.
+ * Renders the selected sources (available on the server and enabled by the user) this title
+ * has a value for; when it has none of them, its TMDB score instead.
  */
 export function RatingBadges({ rating, externalRatings, sources, className = '' }: Props) {
   const active = useActiveRatingSources();
-  const list = sources ?? active;
+  const list = effectiveRatingSources(rating, externalRatings, sources ?? active);
 
   const items: { key: RatingSource; node: React.ReactNode }[] = [];
 
@@ -142,8 +135,9 @@ export function RatingBadges({ rating, externalRatings, sources, className = '' 
       items.push({
         key: 'tmdb',
         node: (
-          <span className="inline-flex items-center gap-1 text-warning font-medium tabular-nums" title={`TMDB ${rating.toFixed(1)}`}>
-            ★ {rating.toFixed(1)}
+          <span className="inline-flex items-center gap-1 text-ink tabular-nums" title={`TMDB ${rating.toFixed(1)}`}>
+            <span className="text-warning font-medium">★ {rating.toFixed(1)}</span>
+            <span className="text-[11px] font-medium text-ink-secondary">TMDB</span>
           </span>
         ),
       });

@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from 'react';
-import type { RatingSource } from './api';
+import type { ExternalRatings, RatingSource } from './api';
 
 export interface RatingSourceOption {
   id: RatingSource;
@@ -23,7 +23,7 @@ export const RATING_SOURCE_OPTIONS: RatingSourceOption[] = [
     example: '88%',
   },
   { id: 'metacritic', label: 'Metacritic', description: 'Metascore critic average', example: '78' },
-  { id: 'tmdb', label: 'TMDB', description: 'The Movie Database community score', example: '★ 7.9' },
+  { id: 'tmdb', label: 'TMDB', description: 'The Movie Database community score', example: 'TMDB ★ 7.9' },
 ];
 
 export const DEFAULT_RATING_SOURCES: RatingSource[] = ['imdb'];
@@ -58,7 +58,45 @@ export function activeRatingSources(
   );
 }
 
-/** The source the server's minimum-rating filter and rating sort use for this user. */
+/** Whether this title has a usable (positive) score from `source`. */
+export function hasRatingValue(
+  source: RatingSource,
+  rating: number | undefined,
+  externalRatings: ExternalRatings | undefined,
+): boolean {
+  const value =
+    source === 'tmdb'
+      ? rating
+      : source === 'imdb'
+        ? externalRatings?.imdb
+        : source === 'rt_critic'
+          ? externalRatings?.rt_critic
+          : source === 'rt_audience'
+            ? externalRatings?.rt_audience
+            : externalRatings?.metacritic;
+  return value != null && value > 0;
+}
+
+/**
+ * The sources to show for one title: every selected source it has a value for, in order.
+ * When none of them has one, its TMDB score stands in (labelled TMDB) even if TMDB is not
+ * selected. Computed per title at render time, so the selected source takes over again as
+ * soon as the title gets that rating. The server's min_rating / rating sort use the same rule.
+ */
+export function effectiveRatingSources(
+  rating: number | undefined,
+  externalRatings: ExternalRatings | undefined,
+  sources: RatingSource[],
+): RatingSource[] {
+  const withValue = sources.filter((s) => hasRatingValue(s, rating, externalRatings));
+  if (withValue.length > 0) return withValue;
+  return hasRatingValue('tmdb', rating, externalRatings) ? ['tmdb'] : [];
+}
+
+/**
+ * The source the server's minimum-rating filter and rating sort use for this user (titles
+ * without a score from it fall back to TMDB server-side). Labels the min-rating options.
+ */
 export function primaryRatingSource(
   enabled: RatingSource[],
   available: RatingSource[],
