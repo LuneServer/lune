@@ -5,9 +5,15 @@ interface Props {
   header: ReactNode;
   children: ReactNode;
   itemCount: number;
+  /**
+   * Touch stand-in for hover: called with the index of the card at the track's leading edge while
+   * the shelf is scrolled on a touch screen (`(hover: none)`, or a touch pointer on a hybrid device),
+   * once per change and at most once per frame. Mouse scrolling never calls it; hover does that job.
+   */
+  onLeadingItemChange?: (index: number) => void;
 }
 
-export function MediaShelf({ header, children, itemCount }: Props) {
+export function MediaShelf({ header, children, itemCount, onLeadingItemChange }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -20,10 +26,63 @@ export function MediaShelf({ header, children, itemCount }: Props) {
     setCanScrollRight(maxScroll - el.scrollLeft > 4);
   }, []);
 
+  // Touch selection state: whether the last pointer on the track was a finger, the pending frame,
+  // and the last index reported so a scroll only reports changes.
+  const touchPointerRef = useRef(false);
+  const leadingFrameRef = useRef<number | undefined>(undefined);
+  const leadingIndexRef = useRef(0);
+  const onLeadingRef = useRef(onLeadingItemChange);
+  onLeadingRef.current = onLeadingItemChange;
+
+  const reportLeadingItem = useCallback(() => {
+    leadingFrameRef.current = undefined;
+    const el = trackRef.current;
+    const report = onLeadingRef.current;
+    if (!el || !report || el.children.length === 0) return;
+    const cards = el.children;
+    let index: number;
+    if (el.scrollWidth - el.clientWidth - el.scrollLeft <= 4 && el.scrollLeft > 4) {
+      // Fully scrolled: the last cards can never reach the leading edge, so the end selects the last.
+      index = cards.length - 1;
+    } else {
+      // Cards snap to their start, so the one whose left edge is nearest the snap line is the one
+      // the swipe "landed" on (offsets are relative to the track via its scroll padding).
+      const snapLine = el.scrollLeft + (parseFloat(getComputedStyle(el).scrollPaddingLeft) || 0);
+      const trackLeft = el.getBoundingClientRect().left - el.scrollLeft;
+      index = 0;
+      let best = Infinity;
+      for (let i = 0; i < cards.length; i++) {
+        const left = (cards[i] as HTMLElement).getBoundingClientRect().left - trackLeft;
+        const dist = Math.abs(left - snapLine);
+        if (dist < best) {
+          best = dist;
+          index = i;
+        }
+      }
+    }
+    if (index === leadingIndexRef.current) return;
+    leadingIndexRef.current = index;
+    report(index);
+  }, []);
+
+  const handleScroll = () => {
+    updateScrollState();
+    if (!onLeadingRef.current || leadingFrameRef.current !== undefined) return;
+    const touch = touchPointerRef.current || window.matchMedia('(hover: none)').matches;
+    if (!touch) return;
+    leadingFrameRef.current = window.requestAnimationFrame(reportLeadingItem);
+  };
+
+  useEffect(() => () => {
+    if (leadingFrameRef.current !== undefined) window.cancelAnimationFrame(leadingFrameRef.current);
+  }, []);
+
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
     updateScrollState();
+    // The cards changed (one removed, or the shelf refilled): report the next swipe afresh.
+    leadingIndexRef.current = -1;
 
     const ro = new ResizeObserver(updateScrollState);
     ro.observe(el);
@@ -72,7 +131,10 @@ export function MediaShelf({ header, children, itemCount }: Props) {
       <div className="relative group/shelf -mx-4 -mt-3 -mb-7">
         <div
           ref={trackRef}
-          onScroll={updateScrollState}
+          onScroll={handleScroll}
+          onPointerDown={(e) => {
+            touchPointerRef.current = e.pointerType === 'touch';
+          }}
           className="flex gap-3 sm:gap-4 lg:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-proximity scroll-px-4 px-4 pt-3 pb-7"
         >
           {children}

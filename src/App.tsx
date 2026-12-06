@@ -1658,6 +1658,10 @@ export function App() {
                 combinedContinueEntries.length > 0 && (
                   <MediaShelf
                     itemCount={combinedContinueEntries.length}
+                    onLeadingItemChange={(i) => {
+                      const entry = combinedContinueEntries[i];
+                      if (entry) featureInHero(entry.item);
+                    }}
                     header={
                       <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
                         Continue Watching
@@ -1686,6 +1690,10 @@ export function App() {
                   {continueItems.length > 0 && (
                     <MediaShelf
                       itemCount={continueItems.length}
+                      onLeadingItemChange={(i) => {
+                        const entry = continueItems[i];
+                        if (entry) featureInHero(entry.item);
+                      }}
                       header={
                         <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
                           Continue Watching
@@ -1712,6 +1720,10 @@ export function App() {
                   {separateNextUpItems.length > 0 && (
                     <MediaShelf
                       itemCount={separateNextUpItems.length}
+                      onLeadingItemChange={(i) => {
+                        const entry = separateNextUpItems[i];
+                        if (entry) featureInHero(entry.item);
+                      }}
                       header={
                         <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
                           Next Up
