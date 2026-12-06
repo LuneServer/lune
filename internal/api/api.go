@@ -15,6 +15,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
@@ -38,6 +39,7 @@ type Dependencies struct {
 	Maintenance *maintenance.Service
 	Importer    *importer.Service
 	Ratings     *ratings.Service
+	Events      *events.Hub
 	Logger      *slog.Logger
 	StartedAt   time.Time
 }
@@ -102,6 +104,20 @@ func NewHandler(deps Dependencies) http.Handler {
 			Logger:        deps.Logger,
 		})
 	}
+	if deps.Events == nil {
+		deps.Events = events.NewHub(context.Background())
+	}
+	deps.Library.SetScanCompletedHook(func(libraryID string, status library.ScanStatus) {
+		if status.Added > 0 || status.Updated > 0 || status.Removed > 0 {
+			deps.Events.Publish(events.Event{
+				Type:      events.TypeLibraryUpdated,
+				LibraryID: libraryID,
+				Added:     status.Added,
+				Updated:   status.Updated,
+				Removed:   status.Removed,
+			})
+		}
+	})
 	ipResolver := security.NewClientIPResolver(deps.Config.TrustedProxies)
 	edgeGuard := security.NewEdgeGuard()
 	edgeGuard.UpdateLists(deps.Config.IPAllowlist, deps.Config.IPBlocklist)
@@ -232,20 +248,21 @@ func NewHandler(deps Dependencies) http.Handler {
 	})
 
 	registerAuthRoutes(api, runtimeNet, deps.Auth)
-	registerUserRoutes(r, api, deps.Store, deps.Auth)
+	registerEventRoutes(r, deps.Events, deps.Auth)
+	registerUserRoutes(r, api, deps.Store, deps.Auth, deps.Events)
 	registerUserAdminRoutes(api, deps.Auth)
 	registerInviteRoutes(api, runtimeNet, deps.Auth)
 	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet)
 	registerMaintenanceAdminRoutes(api, deps.Maintenance, deps.Store)
 	registerRatingsAdminRoutes(api, deps.Ratings, deps.Store)
-	registerLibraryRoutes(r, api, deps.Store, deps.Library, deps.Auth, deps.Stream, deps.Ratings, deps.Config.DataDir)
+	registerLibraryRoutes(r, api, deps.Store, deps.Library, deps.Auth, deps.Stream, deps.Ratings, deps.Events, deps.Config.DataDir)
 	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
-	registerSeriesRoutes(api, deps.Store, deps.Library, deps.Auth, deps.Ratings)
+	registerSeriesRoutes(api, deps.Store, deps.Library, deps.Auth, deps.Ratings, deps.Events)
 	registerCollectionRoutes(r, api, deps.Store, deps.Library, deps.Auth)
 	registerRequestRoutes(api, deps.Requests, deps.Ratings)
 	registerImporterRoutes(api, deps.Importer, deps.Store)
 	if deps.Stream != nil {
-		registerPlaybackRoutes(r, api, deps.Store, deps.Stream)
+		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events)
 	}
 	if deps.Config.WebDir != "" {
 		r.NotFound(web.NewSPAHandler(deps.Config.WebDir).ServeHTTP)

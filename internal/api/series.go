@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/LuneServer/lune/internal/auth"
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
@@ -244,7 +245,7 @@ func applySeriesOverrideToDetail(out *SeriesDetailResponse, o store.SeriesOverri
 	}
 }
 
-func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, ratingsSvc *ratings.Service) {
+func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, ratingsSvc *ratings.Service, hub *events.Hub) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-series",
 		Method:      http.MethodGet,
@@ -500,6 +501,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		out.Body.LibraryID = b.LibraryID
 		out.Body.Title = title
 		out.Body.LockedFields = lockedFieldsOrEmpty(o.LockedFields)
+		hub.Publish(events.Event{Type: events.TypeLibraryUpdated, LibraryID: b.LibraryID, Updated: 1})
 		return out, nil
 	})
 
@@ -525,6 +527,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		if err != nil {
 			return nil, mapLibraryError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonProgress})
 		out := &SeriesBulkResponse{}
 		out.Body.Updated = n
 		return out, nil
@@ -548,6 +551,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		if err != nil {
 			return nil, mapLibraryError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeLibraryUpdated, LibraryID: in.Body.LibraryID, Updated: n})
 		out := &SeriesBulkResponse{}
 		out.Body.Updated = n
 		out.Body.Title = resolvedTitle

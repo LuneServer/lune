@@ -30,6 +30,7 @@ func CompressMiddleware(next http.Handler) http.Handler {
 
 		p := r.URL.Path
 		if strings.HasPrefix(p, "/stream/") ||
+			p == "/api/v1/events" ||
 			strings.HasPrefix(p, "/api/v1/artwork/") ||
 			strings.Contains(p, "/artwork/") ||
 			strings.HasSuffix(p, "/avatar") {
@@ -55,6 +56,9 @@ func isCompressibleContentType(ct string) bool {
 	ct = strings.ToLower(strings.TrimSpace(ct))
 	if idx := strings.IndexByte(ct, ';'); idx >= 0 {
 		ct = strings.TrimSpace(ct[:idx])
+	}
+	if ct == "text/event-stream" {
+		return false
 	}
 	switch {
 	case strings.HasPrefix(ct, "text/"),

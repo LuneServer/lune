@@ -18,6 +18,7 @@ import (
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/edge"
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
@@ -189,6 +190,7 @@ func main() {
 	}
 
 	importerSvc := importer.NewService(db, logger)
+	eventHub := events.NewHub(ctx)
 
 	handler := api.NewHandler(api.Dependencies{
 		Config:      cfg,
@@ -200,6 +202,7 @@ func main() {
 		Maintenance: maintSvc,
 		Importer:    importerSvc,
 		Ratings:     ratingsSvc,
+		Events:      eventHub,
 		Logger:      logger,
 		StartedAt:   time.Now(),
 	})

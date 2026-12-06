@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
 )
@@ -126,7 +127,7 @@ type UpdateStreamingConfigInput struct {
 	}
 }
 
-func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamSvc *stream.Service) {
+func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamSvc *stream.Service, hub *events.Hub) {
 	huma.Register(api, huma.Operation{
 		OperationID: "negotiate-playback",
 		Method:      http.MethodPost,
@@ -195,6 +196,9 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if err != nil {
 			return nil, mapStreamError(err)
 		}
+		if prog.Completed || in.Body.Completed != nil {
+			hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonProgress})
+		}
 		return &ProgressResponse{
 			Body: ProgressDTO{
 				ItemID:         prog.ItemID,
@@ -250,6 +254,7 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if err := streamSvc.ClearProgress(ctx, user, in.ID); err != nil {
 			return nil, mapStreamError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonProgress})
 		return nil, nil
 	})
 
@@ -347,6 +352,7 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if err := streamSvc.HideFromNextUp(ctx, user, in.ID); err != nil {
 			return nil, mapStreamError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonProgress})
 		return nil, nil
 	})
 

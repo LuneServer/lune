@@ -83,6 +83,8 @@ type Service struct {
 	warnedNoFFP bool
 	// onMediaChanged runs after a scan that indexed new or modified media files.
 	onMediaChanged func(itemIDs []string)
+	// onScanCompleted runs after a scan finishes with the final ScanStatus snapshot.
+	onScanCompleted func(libraryID string, status ScanStatus)
 	// artworkDir is <DataDir>/artwork; uploaded images go to its custom/ folder.
 	artworkDir string
 	// now overrides the clock for TMDB title re-checks in tests; nil is time.Now.
@@ -184,6 +186,14 @@ func (s *Service) BackfillVersionGroups(ctx context.Context) error {
 func (s *Service) SetMediaChangedHook(fn func(itemIDs []string)) {
 	s.mu.Lock()
 	s.onMediaChanged = fn
+	s.mu.Unlock()
+}
+
+// SetScanCompletedHook registers fn to run on the scan goroutine after a library scan finishes,
+// receiving the library ID and final scan status.
+func (s *Service) SetScanCompletedHook(fn func(libraryID string, status ScanStatus)) {
+	s.mu.Lock()
+	s.onScanCompleted = fn
 	s.mu.Unlock()
 }
 
@@ -426,19 +436,29 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 		changedIDs []string
 	)
 	defer func() {
+		var (
+			finalStatus ScanStatus
+			hasStatus   bool
+		)
 		s.mu.Lock()
 		if st, ok := s.scans[lib.ID]; ok {
 			now := time.Now().UTC()
 			st.Running = false
 			st.FinishedAt = &now
+			finalStatus = *st
+			hasStatus = true
 		}
 		hook := s.onMediaChanged
+		scanHook := s.onScanCompleted
 		s.mu.Unlock()
 		changedMu.Lock()
 		ids := changedIDs
 		changedMu.Unlock()
 		if hook != nil && len(ids) > 0 {
 			hook(ids)
+		}
+		if scanHook != nil && hasStatus {
+			scanHook(lib.ID, finalStatus)
 		}
 	}()
 
