@@ -9,7 +9,7 @@ import {
 } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
-import { useActiveRatingSources } from '../lib/ratingSources';
+import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
 import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, itemPath } from './AppLink';
 import { LuneMark } from './LuneMark';
@@ -52,7 +52,10 @@ export function MediaCard({
   const showDual = badges.has('dual_audio') && Boolean(item.dual_audio);
   const activeSources = useActiveRatingSources();
   const showRating =
-    badges.has('rating') && hasVisibleRating(item.rating, item.external_ratings, activeSources);
+    badges.has('rating') && hasVisibleRating(item.rating, item.external_ratings, activeSources, {
+      votes: item.rating_votes,
+      episode: isEpisodeItem(item),
+    });
   const hasBadges = Boolean(resBadge || hdrBadge || showDual || showRating);
 
   // "S01E05 · Title"; just the code when the title is only a placeholder copy of it.
@@ -113,7 +116,12 @@ export function MediaCard({
                 </span>
               )}
               {showRating && (
-              <PosterRatingBadge rating={item.rating} externalRatings={item.external_ratings} />
+              <PosterRatingBadge
+                rating={item.rating}
+                externalRatings={item.external_ratings}
+                ratingVotes={item.rating_votes}
+                episode={isEpisodeItem(item)}
+              />
             )}
             </div>
           )}

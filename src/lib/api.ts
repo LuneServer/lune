@@ -457,6 +457,8 @@ export interface MediaItemSummary {
   backdrop_url?: string;
   overview?: string;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   external_ratings?: ExternalRatings;
   content_rating?: string;
   genres?: string[];
@@ -634,6 +636,8 @@ export interface MediaItemDetail extends MediaItemSummary {
   content_rating?: string;
   release_date?: string;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   genres: string[];
   directors: string[];
   writers: string[];
@@ -896,6 +900,8 @@ export interface SeriesSummary {
   original_title?: string;
   year?: number;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   external_ratings?: ExternalRatings;
   content_rating?: string;
   genres?: string[];
@@ -946,6 +952,8 @@ export interface SeriesDetail {
   tagline?: string;
   year?: number;
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
   external_ratings?: ExternalRatings;
   content_rating?: string;
   genres: string[];
@@ -1132,7 +1140,12 @@ export interface DiscoverItem {
   overview?: string;
   poster_url?: string;
   backdrop_url?: string;
+  /** TMDB score (0–10). */
   rating?: number;
+  /** TMDB vote count behind `rating`; omitted when unknown. Gates the TMDB rating fallback. */
+  rating_votes?: number;
+  /** Same shape as library items' ratings; absent when the server has none for the title. */
+  external_ratings?: ExternalRatings;
   is_anime: boolean;
   in_library: boolean;
   library_item_id?: string;
@@ -1158,6 +1171,14 @@ export interface DiscoverResponse {
   page: number;
   total_pages: number;
   results: DiscoverItem[];
+  /**
+   * The page to request next. When the server filters by a non-TMDB rating source it may read
+   * several TMDB pages into one response, so this can be more than `page + 1`. Absent at the end
+   * (and on older servers, where `page + 1` applies).
+   */
+  next_page?: number;
+  /** Whether `next_page` exists. Absent on older servers (`page < total_pages` applies). */
+  has_more?: boolean;
 }
 
 export interface MediaRequest {

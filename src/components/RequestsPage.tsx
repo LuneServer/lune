@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -12,7 +12,6 @@ import {
   Plus,
   Search,
   Sparkles,
-  Star,
   Tv,
   X,
   XCircle,
@@ -25,8 +24,10 @@ import {
   type MediaRequest,
   type RequestStatus,
 } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { minRatingOptions, primaryRatingSource, RatingSourcesContext } from '../lib/ratingSources';
 import { LuneMark } from './LuneMark';
+import { PosterRatingBadge, RatingBadges } from './RatingBadges';
+import { RequestConfirmDialog } from './RequestConfirmDialog';
 
 interface Props {
   isAdmin: boolean;
@@ -103,6 +104,9 @@ const DISCOVER_YEARS: number[] = (() => {
   }
   return years;
 })();
+
+/** Appended pages in a row that may add nothing before infinite scroll stops early. */
+const MAX_EMPTY_DISCOVER_PAGES = 3;
 
 function genresForTab(tab: DiscoverTab): { id: number; name: string }[] {
   if (tab === 'tv') return TV_GENRES;
@@ -194,6 +198,11 @@ export function RequestsPage({
   const [datePopoverOpen, setDatePopoverOpen] = useState(false);
   const datePopoverRef = useRef<HTMLDivElement | null>(null);
   const [minRating, setMinRating] = useState<number>(0);
+  // The server filters and sorts by each title's effective score (this source, else TMDB),
+  // like library grids, so the options are worded in this source's scale.
+  const { enabled: enabledRatingSources, available: availableRatingSources } =
+    useContext(RatingSourcesContext);
+  const ratingSource = primaryRatingSource(enabledRatingSources, availableRatingSources);
   const [language, setLanguage] = useState<string>('');
   const [availability, setAvailability] = useState<AvailabilityFilter>('all');
   const [viewMode, setViewMode] = useState<'poster' | 'list'>(() => {
@@ -206,13 +215,18 @@ export function RequestsPage({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([]);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const discoverItemsRef = useRef(discoverItems);
+  discoverItemsRef.current = discoverItems;
+  // The page to request next (the server's `next_page`, which can skip pages it already read).
+  const [nextPage, setNextPage] = useState(2);
+  const [serverHasMore, setServerHasMore] = useState(false);
   const [discoverLoading, setDiscoverLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const [discoverErr, setDiscoverErr] = useState('');
   const loadMoreInFlightRef = useRef(false);
+  // Consecutive appended pages that added nothing new (see loadDiscover).
+  const emptyPageStreakRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
 
   const availableGenres = useMemo(() => genresForTab(discoverTab), [discoverTab]);
@@ -356,7 +370,6 @@ export function RequestsPage({
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
 
-  useBodyScrollLock(Boolean(confirmItem));
 
   const handleSetViewMode = (mode: 'poster' | 'list') => {
     setViewMode(mode);
@@ -397,6 +410,7 @@ export function RequestsPage({
       } else {
         searchAbortRef.current?.abort();
         loadMoreInFlightRef.current = false;
+        emptyPageStreakRef.current = 0;
         setDiscoverLoading(true);
         setLoadingMore(false);
         setLoadMoreFailed(false);
@@ -430,14 +444,24 @@ export function RequestsPage({
         const results = Array.isArray(res.results) ? res.results : [];
         const resolvedPage = res.page || targetPage;
         const resolvedTotalPages = res.total_pages || 1;
-        setPage(resolvedPage);
-        // An empty page means no further pages exist; stop paging.
-        setTotalPages(append && results.length === 0 ? resolvedPage : resolvedTotalPages);
+        let unique = results;
+        if (append) {
+          const seen = new Set(discoverItemsRef.current.map((it) => `${it.media_type}:${it.tmdb_id}`));
+          unique = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
+        }
+        // Server-side rating filters can make pages short or even empty while later pages
+        // still match, so keep paging while the server says there is more (`has_more`, else
+        // page < total_pages on older servers); only give up after a few pages in a row add
+        // nothing, so a server that never reports the end cannot page forever.
+        emptyPageStreakRef.current = append && unique.length === 0 ? emptyPageStreakRef.current + 1 : 0;
+        const more = res.has_more ?? resolvedPage < resolvedTotalPages;
+        setNextPage(res.next_page ?? resolvedPage + 1);
+        setServerHasMore(more && emptyPageStreakRef.current < MAX_EMPTY_DISCOVER_PAGES);
         setDiscoverItems((prev) => {
           if (!append) return results;
           const seen = new Set(prev.map((it) => `${it.media_type}:${it.tmdb_id}`));
-          const unique = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
-          return unique.length > 0 ? [...prev, ...unique] : prev;
+          const fresh = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
+          return fresh.length > 0 ? [...prev, ...fresh] : prev;
         });
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -455,7 +479,8 @@ export function RequestsPage({
         }
       }
     },
-    [discoverTab, debouncedQuery, sort, genre, year, dateFrom, dateTo, minRating, language],
+    // ratingSource: the server's rating filter/sort follow the user's sources, so refetch when they change.
+    [discoverTab, debouncedQuery, sort, genre, year, dateFrom, dateTo, minRating, language, ratingSource],
   );
 
   useEffect(() => {
@@ -467,12 +492,12 @@ export function RequestsPage({
     };
   }, [activeTab, loadDiscover]);
 
-  const discoverHasMore = activeTab === 'discover' && page < totalPages;
+  const discoverHasMore = activeTab === 'discover' && serverHasMore;
 
   const loadMoreDiscover = useCallback(() => {
     if (!discoverHasMore || discoverLoading || loadingMore || loadMoreInFlightRef.current) return;
-    loadDiscover(page + 1, true);
-  }, [discoverHasMore, discoverLoading, loadingMore, loadDiscover, page]);
+    loadDiscover(nextPage, true);
+  }, [discoverHasMore, discoverLoading, loadingMore, loadDiscover, nextPage]);
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
@@ -531,19 +556,6 @@ export function RequestsPage({
     loadRequests(activeTab === 'all' ? 'all' : 'mine', controller.signal);
     return () => controller.abort();
   }, [activeTab, isAdmin, loadRequests]);
-
-  // Escape key closes confirm modal
-  useEffect(() => {
-    if (!confirmItem) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        setConfirmItem(null);
-        setSubmitErr('');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmItem, submitting]);
 
   async function handleSubmitRequest() {
     if (!confirmItem || submitting) return;
@@ -838,8 +850,8 @@ export function RequestsPage({
                         <label className="block text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                           Calendar Timeframe
                         </label>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
+                        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
+                          <label className="block min-w-0">
                             <span className="block text-[10px] text-ink-secondary mb-1">From</span>
                             <input
                               type="date"
@@ -847,10 +859,10 @@ export function RequestsPage({
                               value={dateFrom}
                               max={dateTo || undefined}
                               onChange={(e) => handleDateRangeChange(e.target.value, dateTo)}
-                              className="w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
+                              className="date-field w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
                             />
-                          </div>
-                          <div>
+                          </label>
+                          <label className="block min-w-0">
                             <span className="block text-[10px] text-ink-secondary mb-1">To</span>
                             <input
                               type="date"
@@ -858,9 +870,9 @@ export function RequestsPage({
                               value={dateTo}
                               min={dateFrom || undefined}
                               onChange={(e) => handleDateRangeChange(dateFrom, e.target.value)}
-                              className="w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
+                              className="date-field w-full rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-[11px] tabular-nums text-ink focus:outline-none focus:border-tone/40"
                             />
-                          </div>
+                          </label>
                         </div>
                       </div>
 
@@ -942,9 +954,11 @@ export function RequestsPage({
                   }`}
                 >
                   <option value="">Any score</option>
-                  <option value="6">6.0+</option>
-                  <option value="7">7.0+</option>
-                  <option value="8">8.0+</option>
+                  {minRatingOptions(ratingSource).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
                 </select>
 
                 {discoverTab !== 'anime' && (
@@ -1137,12 +1151,12 @@ export function RequestsPage({
                               )}
                               {typeLabel}
                             </span>
-                            {item.rating != null && item.rating > 0 && (
-                              <span className="inline-flex items-center gap-0.5 text-[11px] tabular-nums text-ink-secondary">
-                                <Star className="w-3 h-3 text-warning fill-current" />
-                                {item.rating.toFixed(1)}
-                              </span>
-                            )}
+                            <RatingBadges
+                              rating={item.rating}
+                              externalRatings={item.external_ratings}
+                              ratingVotes={item.rating_votes}
+                              className="text-[11px]"
+                            />
                           </div>
                           {item.overview && (
                             <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
@@ -1247,14 +1261,13 @@ export function RequestsPage({
                         </div>
 
                         {/* Rating pill */}
-                        {item.rating != null && item.rating > 0 && (
-                          <div className="absolute top-2.5 right-2.5">
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold text-white">
-                              <Star className="w-2.5 h-2.5 text-warning fill-current" />
-                              {item.rating.toFixed(1)}
-                            </span>
-                          </div>
-                        )}
+                        <div className="absolute top-2.5 right-2.5">
+                          <PosterRatingBadge
+                            rating={item.rating}
+                            externalRatings={item.external_ratings}
+                            ratingVotes={item.rating_votes}
+                          />
+                        </div>
                       </div>
 
                       {/* Metadata + Action */}
@@ -1506,119 +1519,19 @@ export function RequestsPage({
         </div>
       )}
 
-      {/* Frosted Request Confirmation Modal */}
       {confirmItem && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={() => {
-            if (!submitting) {
-              setConfirmItem(null);
-              setSubmitErr('');
-            }
+        <RequestConfirmDialog
+          item={confirmItem}
+          typeLabel={mediaTypeLabel(confirmItem.media_type, confirmItem.is_anime)}
+          submitting={submitting}
+          error={submitErr}
+          onClose={() => {
+            if (submitting) return;
+            setConfirmItem(null);
+            setSubmitErr('');
           }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-surface/92 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl"
-          >
-            <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 sm:pb-4 border-b border-tone/[0.08] flex items-start justify-between gap-4">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-                  Request Title
-                </div>
-                <h2 className="text-base font-semibold text-ink mt-0.5">{confirmItem.title}</h2>
-              </div>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  setConfirmItem(null);
-                  setSubmitErr('');
-                }}
-                aria-label="Close request modal"
-                className="p-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer disabled:opacity-40"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-6 space-y-5">
-              <div className="flex gap-4 items-start">
-                <div className="w-24 shrink-0 aspect-[2/3] rounded-xl overflow-hidden bg-elevated border border-tone/[0.08] flex items-center justify-center">
-                  {confirmItem.poster_url ? (
-                    <img
-                      src={confirmItem.poster_url}
-                      alt={confirmItem.title}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <LuneMark alt="" className="w-8 h-8 opacity-30" />
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-ink-secondary">
-                    <span className="px-2 py-0.5 rounded-full bg-elevated text-[11px] font-medium text-ink">
-                      {mediaTypeLabel(confirmItem.media_type, confirmItem.is_anime)}
-                    </span>
-                    {confirmItem.year && <span>{confirmItem.year}</span>}
-                    {confirmItem.rating != null && confirmItem.rating > 0 && (
-                      <span className="inline-flex items-center gap-0.5 text-warning">
-                        <Star className="w-3.5 h-3.5 fill-current" />
-                        {confirmItem.rating.toFixed(1)}
-                      </span>
-                    )}
-                  </div>
-
-                  {confirmItem.original_title && confirmItem.original_title !== confirmItem.title && (
-                    <div className="text-xs text-ink-muted truncate">{confirmItem.original_title}</div>
-                  )}
-
-                  {confirmItem.overview ? (
-                    <p className="text-xs leading-relaxed text-ink-secondary line-clamp-5">
-                      {confirmItem.overview}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-ink-muted italic">No synopsis available.</p>
-                  )}
-                </div>
-              </div>
-
-              {submitErr && (
-                <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
-                  {submitErr}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => {
-                    setConfirmItem(null);
-                    setSubmitErr('');
-                  }}
-                  className="rounded-lg bg-elevated hover:bg-hairline text-xs font-medium text-ink px-4 py-2 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleSubmitRequest}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
-                >
-                  {submitting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5" />
-                  )}
-                  Submit Request
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+          onSubmit={handleSubmitRequest}
+        />
       )}
     </div>
   );

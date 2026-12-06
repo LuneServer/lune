@@ -502,12 +502,18 @@ export function SeriesDetailPage({
                 const metaParts: ReactNode[] = [];
                 const seriesRating = detail?.rating ?? initialSeries?.rating;
                 const seriesExternalRatings = detail?.external_ratings ?? initialSeries?.external_ratings;
-                if (hasVisibleRating(seriesRating, seriesExternalRatings, activeRatingSources)) {
+                const seriesRatingVotes = detail?.rating_votes ?? initialSeries?.rating_votes;
+                if (
+                  hasVisibleRating(seriesRating, seriesExternalRatings, activeRatingSources, {
+                    votes: seriesRatingVotes,
+                  })
+                ) {
                   metaParts.push(
                     <RatingBadges
                       key="rating"
                       rating={seriesRating}
                       externalRatings={seriesExternalRatings}
+                      ratingVotes={seriesRatingVotes}
                       sources={activeRatingSources}
                     />,
                   );
@@ -955,10 +961,15 @@ export function SeriesDetailPage({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] tabular-nums text-ink-secondary">
-                          {hasVisibleRating(ep.rating, ep.external_ratings, activeRatingSources) && (
+                          {hasVisibleRating(ep.rating, ep.external_ratings, activeRatingSources, {
+                            votes: ep.rating_votes,
+                            episode: true,
+                          }) && (
                             <RatingBadges
                               rating={ep.rating}
                               externalRatings={ep.external_ratings}
+                              ratingVotes={ep.rating_votes}
+                              episode
                               sources={activeRatingSources}
                             />
                           )}
