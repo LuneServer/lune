@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/LuneServer/lune/internal/auth"
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -205,7 +206,7 @@ type UserIDInput struct {
 	ID string `path:"id"`
 }
 
-func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *auth.Service) {
+func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *auth.Service, hub *events.Hub) {
 	huma.Register(api, huma.Operation{
 		OperationID: "user-get-profile",
 		Method:      http.MethodGet,
@@ -510,6 +511,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 		if err := authSvc.AddUserMark(ctx, user, in.ID, store.MarkKindWatchlist); err != nil {
 			return nil, mapAuthError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonMarks})
 		t := true
 		out := &UserMarkResponse{}
 		out.Body.ItemID = in.ID
@@ -532,6 +534,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 		if err := authSvc.RemoveUserMark(ctx, user, in.ID, store.MarkKindWatchlist); err != nil {
 			return nil, mapAuthError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonMarks})
 		return nil, nil
 	})
 
@@ -570,6 +573,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 		if err := authSvc.AddUserMark(ctx, user, in.ID, store.MarkKindFavorite); err != nil {
 			return nil, mapAuthError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonMarks})
 		t := true
 		out := &UserMarkResponse{}
 		out.Body.ItemID = in.ID
@@ -592,6 +596,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 		if err := authSvc.RemoveUserMark(ctx, user, in.ID, store.MarkKindFavorite); err != nil {
 			return nil, mapAuthError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeUserStateChanged, UserID: user.ID, Reason: events.ReasonMarks})
 		return nil, nil
 	})
 }

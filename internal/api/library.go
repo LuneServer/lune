@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/LuneServer/lune/internal/auth"
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/metadata"
 	"github.com/LuneServer/lune/internal/ratings"
@@ -292,7 +293,7 @@ type SearchMetadataResponse struct {
 	}
 }
 
-func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, streamSvc *stream.Service, ratingsSvc *ratings.Service, dataDir string) {
+func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *library.Service, authSvc *auth.Service, streamSvc *stream.Service, ratingsSvc *ratings.Service, hub *events.Hub, dataDir string) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-libraries",
 		Method:      http.MethodGet,
@@ -340,6 +341,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if err != nil {
 			return nil, mapLibraryError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeLibraryCreated, LibraryID: lib.ID})
 		return &LibraryResponse{Body: toLibraryDTO(lib, libSvc.GetScanStatus(lib.ID), true)}, nil
 	})
 
@@ -361,6 +363,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if err := libSvc.DeleteLibrary(ctx, in.ID); err != nil {
 			return nil, mapLibraryError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeLibraryDeleted, LibraryID: in.ID})
 		return nil, nil
 	})
 
@@ -752,6 +755,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if err != nil {
 			return nil, mapLibraryError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeLibraryUpdated, LibraryID: item.LibraryID, Updated: 1})
 		return &ItemDetailResponse{Body: enrichItemDetail(ctx, user, item)}, nil
 	})
 
@@ -780,6 +784,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if err != nil {
 			return nil, mapLibraryError(err)
 		}
+		hub.Publish(events.Event{Type: events.TypeLibraryUpdated, LibraryID: item.LibraryID, Updated: 1})
 		return &ItemDetailResponse{Body: enrichItemDetail(ctx, user, item)}, nil
 	})
 
