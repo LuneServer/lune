@@ -217,8 +217,9 @@ export function RequestsPage({
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>([]);
   const discoverItemsRef = useRef(discoverItems);
   discoverItemsRef.current = discoverItems;
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  // The page to request next (the server's `next_page`, which can skip pages it already read).
+  const [nextPage, setNextPage] = useState(2);
+  const [serverHasMore, setServerHasMore] = useState(false);
   const [discoverLoading, setDiscoverLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
@@ -449,13 +450,13 @@ export function RequestsPage({
           unique = results.filter((it) => !seen.has(`${it.media_type}:${it.tmdb_id}`));
         }
         // Server-side rating filters can make pages short or even empty while later pages
-        // still match, so keep paging until total_pages; only give up after a few pages in a
-        // row add nothing, so a server that never reports the end cannot page forever.
+        // still match, so keep paging while the server says there is more (`has_more`, else
+        // page < total_pages on older servers); only give up after a few pages in a row add
+        // nothing, so a server that never reports the end cannot page forever.
         emptyPageStreakRef.current = append && unique.length === 0 ? emptyPageStreakRef.current + 1 : 0;
-        setPage(resolvedPage);
-        setTotalPages(
-          emptyPageStreakRef.current >= MAX_EMPTY_DISCOVER_PAGES ? resolvedPage : resolvedTotalPages,
-        );
+        const more = res.has_more ?? resolvedPage < resolvedTotalPages;
+        setNextPage(res.next_page ?? resolvedPage + 1);
+        setServerHasMore(more && emptyPageStreakRef.current < MAX_EMPTY_DISCOVER_PAGES);
         setDiscoverItems((prev) => {
           if (!append) return results;
           const seen = new Set(prev.map((it) => `${it.media_type}:${it.tmdb_id}`));
@@ -491,12 +492,12 @@ export function RequestsPage({
     };
   }, [activeTab, loadDiscover]);
 
-  const discoverHasMore = activeTab === 'discover' && page < totalPages;
+  const discoverHasMore = activeTab === 'discover' && serverHasMore;
 
   const loadMoreDiscover = useCallback(() => {
     if (!discoverHasMore || discoverLoading || loadingMore || loadMoreInFlightRef.current) return;
-    loadDiscover(page + 1, true);
-  }, [discoverHasMore, discoverLoading, loadingMore, loadDiscover, page]);
+    loadDiscover(nextPage, true);
+  }, [discoverHasMore, discoverLoading, loadingMore, loadDiscover, nextPage]);
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;

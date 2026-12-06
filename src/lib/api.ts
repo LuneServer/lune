@@ -1171,6 +1171,14 @@ export interface DiscoverResponse {
   page: number;
   total_pages: number;
   results: DiscoverItem[];
+  /**
+   * The page to request next. When the server filters by a non-TMDB rating source it may read
+   * several TMDB pages into one response, so this can be more than `page + 1`. Absent at the end
+   * (and on older servers, where `page + 1` applies).
+   */
+  next_page?: number;
+  /** Whether `next_page` exists. Absent on older servers (`page < total_pages` applies). */
+  has_more?: boolean;
 }
 
 export interface MediaRequest {
