@@ -1,10 +1,14 @@
 import type {
   ContinueWatchingItem,
+  DiscoverItem,
+  DiscoverSort,
   Library,
   LibraryFacets,
   MediaItemDetail,
   MediaItemSummary,
+  MediaRequest,
   NextUpItem,
+  RatingSource,
   RecentlyAddedEntry,
   SeriesDetail,
   SeriesSummary,
@@ -42,6 +46,27 @@ export interface GridViewData {
   itemsTotal?: number;
   /** Raw rows fetched so far (before client-side episode filtering); the next page's `offset`. */
   itemsOffset?: number;
+}
+
+export interface RequestsViewState {
+  activeTab: 'discover' | 'mine' | 'all';
+  discoverTab: 'trending' | 'movies' | 'tv' | 'anime';
+  sort: DiscoverSort;
+  genre: number;
+  year: number;
+  dateFrom: string;
+  dateTo: string;
+  minRating: number;
+  language: string;
+  availability: 'all' | 'requestable' | 'available';
+  searchInput: string;
+  debouncedQuery: string;
+  discoverItems: DiscoverItem[];
+  nextPage: number;
+  serverHasMore: boolean;
+  ratingSource: RatingSource;
+  requests: MediaRequest[];
+  pendingCount: number;
 }
 
 const DEFAULT_FRESH_MS = 30_000;
@@ -131,6 +156,7 @@ function writeSnapshot(): void {
 let librariesCache: CacheEntry<Library[]> | undefined;
 let homeCache: CacheEntry<HomeData> | undefined;
 let myListCache: CacheEntry<MyListData> | undefined;
+let requestsStateCache: RequestsViewState | undefined;
 const libraryFacetsCache = new Map<string, CacheEntry<LibraryFacets>>();
 const gridCache = new Map<string, CacheEntry<GridViewData>>();
 const itemDetailCache = new Map<string, CacheEntry<MediaItemDetail>>();
@@ -157,6 +183,7 @@ export function clearAllCaches(): void {
   librariesCache = undefined;
   homeCache = undefined;
   myListCache = undefined;
+  requestsStateCache = undefined;
   libraryFacetsCache.clear();
   gridCache.clear();
   itemDetailCache.clear();
@@ -276,5 +303,12 @@ export const viewCache = {
   },
   setSeriesDetail(libraryId: string, title: string, detail: SeriesDetail): void {
     putBounded(seriesDetailCache, seriesCacheKey(libraryId, title), detail);
+  },
+
+  getRequestsState(): RequestsViewState | undefined {
+    return requestsStateCache;
+  },
+  setRequestsState(state: RequestsViewState): void {
+    requestsStateCache = state;
   },
 };
