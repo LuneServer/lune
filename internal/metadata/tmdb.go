@@ -64,6 +64,26 @@ func (c *TMDBClient) EpisodeIMDBID(ctx context.Context, showTMDBID string, seaso
 	return strings.TrimSpace(ids.IMDBID), nil
 }
 
+// TitleIMDBID returns the IMDb ID TMDB links to a movie (mediaType "movie") or show ("tv"),
+// via the light /external_ids endpoint. A title TMDB does not have, or has no IMDb link for,
+// is "" without an error.
+func (c *TMDBClient) TitleIMDBID(ctx context.Context, mediaType string, tmdbID int) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("tmdb client not configured")
+	}
+	if tmdbID <= 0 || (mediaType != "movie" && mediaType != "tv") {
+		return "", nil
+	}
+	var ids struct {
+		IMDBID string `json:"imdb_id"`
+	}
+	endpoint := fmt.Sprintf("/%s/%d/external_ids", mediaType, tmdbID)
+	if err := c.getJSON(ctx, endpoint, nil, &ids); err != nil && !errors.Is(err, errTMDBNotFound) {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSpace(ids.IMDBID)), nil
+}
+
 // ShowRating implements EpisodeIDFinder.
 func (c *TMDBClient) ShowRating(ctx context.Context, showTMDBID string) (float64, error) {
 	var show struct {

@@ -128,6 +128,7 @@ func main() {
 		EnvMDBListKey: cfg.MDBListAPIKey,
 		Logger:        logger,
 	})
+	reqSvc.SetRatingsWarmer(ratingsSvc)
 
 	transcoderStatus := streamSvc.TranscoderStatus()
 	maintSvc := maintenance.NewService(ctx, db, maintenance.Options{

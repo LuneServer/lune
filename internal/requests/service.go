@@ -15,6 +15,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/metadata"
+	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -54,6 +55,9 @@ type AnnotatedDiscoverItem struct {
 	SeriesTitle   string  `json:"library_series_title,omitempty"`
 	RequestID     string  `json:"request_id,omitempty"`
 	RequestStatus string  `json:"request_status,omitempty"`
+	// ExternalRatings has the same shape as external_ratings on library items and series
+	// (omitted when no score is known); Rating stays TMDB's vote average.
+	ExternalRatings *ratings.ExternalRatingsDTO `json:"external_ratings,omitempty"`
 }
 
 // DiscoverResult is the paginated response returned by Service.Discover.
@@ -79,6 +83,10 @@ type Service struct {
 	logger     *slog.Logger
 	queueMu    sync.Mutex
 	queueCache map[string]cachedQueue
+
+	ratingsWarm   RatingsWarmer
+	ratingsBudget time.Duration // overrides DiscoverRatingsBudget in tests
+	imdbIDs       imdbIDCache
 }
 
 // NewService constructs a Media Requests service.
@@ -296,6 +304,7 @@ func (s *Service) Discover(ctx context.Context, user store.User, tab, query stri
 		}
 		items = append(items, out)
 	}
+	s.attachExternalRatings(ctx, items)
 
 	return DiscoverResult{
 		Items:      items,

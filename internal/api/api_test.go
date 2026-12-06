@@ -72,4 +72,12 @@ func TestSystemEndpointsAndOpenAPI(t *testing.T) {
 	if spec["openapi"] == nil {
 		t.Fatalf("expected OpenAPI version field in spec")
 	}
+	// Discover results reuse the library's ExternalRatingsDTO schema.
+	schemas, _ := spec["components"].(map[string]any)["schemas"].(map[string]any)
+	discoverItem, _ := schemas["AnnotatedDiscoverItem"].(map[string]any)
+	props, _ := discoverItem["properties"].(map[string]any)
+	er, _ := props["external_ratings"].(map[string]any)
+	if er["$ref"] != "#/components/schemas/ExternalRatingsDTO" {
+		t.Fatalf("AnnotatedDiscoverItem.external_ratings = %v, want ExternalRatingsDTO ref", er)
+	}
 }
