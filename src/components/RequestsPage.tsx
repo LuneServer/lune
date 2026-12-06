@@ -12,7 +12,6 @@ import {
   Plus,
   Search,
   Sparkles,
-  Star,
   Tv,
   X,
   XCircle,
@@ -27,6 +26,7 @@ import {
 } from '../lib/api';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { LuneMark } from './LuneMark';
+import { PosterRatingBadge, RatingBadges } from './RatingBadges';
 
 interface Props {
   isAdmin: boolean;
@@ -1137,12 +1137,11 @@ export function RequestsPage({
                               )}
                               {typeLabel}
                             </span>
-                            {item.rating != null && item.rating > 0 && (
-                              <span className="inline-flex items-center gap-0.5 text-[11px] tabular-nums text-ink-secondary">
-                                <Star className="w-3 h-3 text-warning fill-current" />
-                                {item.rating.toFixed(1)}
-                              </span>
-                            )}
+                            <RatingBadges
+                              rating={item.rating}
+                              externalRatings={item.external_ratings}
+                              className="text-[11px]"
+                            />
                           </div>
                           {item.overview && (
                             <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
@@ -1247,14 +1246,12 @@ export function RequestsPage({
                         </div>
 
                         {/* Rating pill */}
-                        {item.rating != null && item.rating > 0 && (
-                          <div className="absolute top-2.5 right-2.5">
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold text-white">
-                              <Star className="w-2.5 h-2.5 text-warning fill-current" />
-                              {item.rating.toFixed(1)}
-                            </span>
-                          </div>
-                        )}
+                        <div className="absolute top-2.5 right-2.5">
+                          <PosterRatingBadge
+                            rating={item.rating}
+                            externalRatings={item.external_ratings}
+                          />
+                        </div>
                       </div>
 
                       {/* Metadata + Action */}
@@ -1562,12 +1559,10 @@ export function RequestsPage({
                       {mediaTypeLabel(confirmItem.media_type, confirmItem.is_anime)}
                     </span>
                     {confirmItem.year && <span>{confirmItem.year}</span>}
-                    {confirmItem.rating != null && confirmItem.rating > 0 && (
-                      <span className="inline-flex items-center gap-0.5 text-warning">
-                        <Star className="w-3.5 h-3.5 fill-current" />
-                        {confirmItem.rating.toFixed(1)}
-                      </span>
-                    )}
+                    <RatingBadges
+                      rating={confirmItem.rating}
+                      externalRatings={confirmItem.external_ratings}
+                    />
                   </div>
 
                   {confirmItem.original_title && confirmItem.original_title !== confirmItem.title && (

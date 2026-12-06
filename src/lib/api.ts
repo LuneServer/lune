@@ -1132,7 +1132,10 @@ export interface DiscoverItem {
   overview?: string;
   poster_url?: string;
   backdrop_url?: string;
+  /** TMDB score (0–10). */
   rating?: number;
+  /** Same shape as library items' ratings; absent when the server has none for the title. */
+  external_ratings?: ExternalRatings;
   is_anime: boolean;
   in_library: boolean;
   library_item_id?: string;
