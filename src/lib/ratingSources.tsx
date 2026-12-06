@@ -107,7 +107,7 @@ export function isEpisodeItem(item: { series_title?: string; episode_number?: nu
  * selected, but only when its TMDB vote count is unknown or reaches the threshold (50, or
  * 10 for episodes); a selected TMDB is shown regardless of votes. Computed per title at
  * render time, so the selected source takes over again as soon as the title gets that
- * rating. The server's min_rating / rating sort use the same rule.
+ * rating. Display only: the server's min_rating / rating sort use the primary source alone.
  */
 export function effectiveRatingSources(
   rating: number | undefined,
@@ -124,7 +124,7 @@ export function effectiveRatingSources(
 
 /**
  * The source the server's minimum-rating filter and rating sort use for this user (titles
- * without a score from it fall back to TMDB server-side). Labels the min-rating options.
+ * without a score from it are filtered out or sort last; no TMDB fallback). Labels the min-rating options.
  */
 export function primaryRatingSource(
   enabled: RatingSource[],
