@@ -59,17 +59,19 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-ink flex items-center gap-2.5">
-            <span>Collections</span>
-            {!loading && (
-              <span className="text-sm font-normal text-ink-muted tabular-nums">{total}</span>
-            )}
-          </h1>
-          <p className="text-sm text-ink-secondary">
-            Curated movie sagas, trilogies, and custom groups across your libraries.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-surface border border-tone/10 flex items-center justify-center text-ink">
+            <FolderKanban className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold text-ink tracking-tight">Collections</h1>
+            <div className="text-xs tabular-nums text-ink-secondary">
+              {loading && collections.length === 0
+                ? 'Loading…'
+                : `${total} ${total === 1 ? 'collection' : 'collections'}`}
+            </div>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
