@@ -830,7 +830,7 @@ export function ItemDetailPage({
           </div>
 
           {/* Primary Metadata & Actions */}
-          <div className="flex-1 pt-2 sm:pt-0 space-y-5 min-w-0">
+          <div className="w-full sm:w-auto flex-1 pt-2 sm:pt-0 space-y-5 min-w-0">
             <div>
               {activeItem.series_title && (
                 <button
@@ -973,7 +973,7 @@ export function ItemDetailPage({
               <button
                 type="button"
                 onClick={() => launchPlayback()}
-                className="inline-flex items-center gap-2 max-w-full rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer tabular-nums"
+                className="inline-flex items-center gap-2 max-w-full min-w-0 rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer tabular-nums"
               >
                 <Play className="w-4 h-4 fill-current shrink-0" />
                 <span className="truncate">

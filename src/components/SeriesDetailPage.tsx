@@ -482,7 +482,7 @@ export function SeriesDetailPage({
             )}
           </div>
 
-          <div className="flex-1 pt-2 sm:pt-0 space-y-4 min-w-0">
+          <div className="w-full sm:w-auto flex-1 pt-2 sm:pt-0 space-y-4 min-w-0">
             <div>
               <div
                 className={`inline-flex items-center gap-1.5 text-xs tabular-nums font-semibold uppercase tracking-[0.06em] mb-2 ${
@@ -618,7 +618,7 @@ export function SeriesDetailPage({
                 <button
                   type="button"
                   onClick={() => onPlayEpisode(detail.next_up!)}
-                  className="inline-flex items-center gap-2 max-w-full rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 max-w-full min-w-0 rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current shrink-0" />
                   <span className="truncate">Play Next Up · {nextUpLabel}</span>
