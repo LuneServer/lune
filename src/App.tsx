@@ -43,6 +43,7 @@ import {
   type User,
 } from './lib/api';
 import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
+import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
 import {
   DEFAULT_AVAILABLE_RATING_SOURCES,
@@ -976,7 +977,9 @@ export function App() {
   }, [gridState.key]);
 
   // Mark cached views stale on mutations; only refetch immediately if the active view needs it.
+  const lastRefreshAtRef = useRef(0);
   const handleCatalogMutated = useCallback(() => {
+    lastRefreshAtRef.current = Date.now();
     invalidateCatalogCache();
     if (
       view.kind === 'home' ||
@@ -989,6 +992,40 @@ export function App() {
       loadData({ force: true });
     }
   }, [view.kind, loadData]);
+
+  // Keep a ref to the latest mutation handler so the SSE subscription stays open across view changes.
+  const handleCatalogMutatedRef = useRef(handleCatalogMutated);
+  handleCatalogMutatedRef.current = handleCatalogMutated;
+
+  const liveEventsActive = Boolean(user && !(user.totp_required && !user.totp_enabled) && view.kind !== 'watch');
+  useEffect(() => {
+    if (!liveEventsActive) return;
+    let debounceTimer: number | null = null;
+
+    const triggerRefresh = () => {
+      // Skip echoes of our own local mutations within the last 2 seconds.
+      if (Date.now() - lastRefreshAtRef.current < 2_000) return;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        handleCatalogMutatedRef.current();
+      }, 300);
+    };
+
+    const unsubscribe = subscribeServerEvents({
+      onEvent: () => {
+        triggerRefresh();
+      },
+      onVisibilityResume: () => {
+        handleCatalogMutatedRef.current();
+      },
+    });
+
+    return () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unsubscribe();
+    };
+  }, [liveEventsActive, userId]);
 
   // Removes a Continue Watching / Next Up card. Clearing an episode's progress alone would
   // bring its series straight back as Next Up, so episodes also hide the series from Next Up
