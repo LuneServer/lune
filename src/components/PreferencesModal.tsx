@@ -896,6 +896,15 @@ export function PreferencesModal({
                         );
                       })}
                     </div>
+                    {ratingSources.some((r) => availableRatingSources.includes(r)) &&
+                      !(ratingSources.includes('tmdb') && availableRatingSources.includes('tmdb')) && (
+                        <p className="mt-3 text-xs leading-relaxed text-ink-muted">
+                          New titles often have no score from your sources yet. Their TMDB score is shown
+                          instead once enough people have rated it (50 votes, or 10 for an episode), and
+                          your source takes over as soon as it has one. Filters and Top Rated use only your
+                          first source.
+                        </p>
+                      )}
                   </SettingRow>
                 </SettingsGroup>
 

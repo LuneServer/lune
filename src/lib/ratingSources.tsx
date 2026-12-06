@@ -115,6 +115,8 @@ export function effectiveRatingSources(
   sources: RatingSource[],
   tmdb?: TmdbFallbackInfo,
 ): RatingSource[] {
+  // No sources selected ("Hide all") means no ratings at all, not a TMDB fallback.
+  if (sources.length === 0) return [];
   const withValue = sources.filter((s) => hasRatingValue(s, rating, externalRatings));
   if (withValue.length > 0) return withValue;
   return hasRatingValue('tmdb', rating, externalRatings) && tmdbFallbackAllowed(tmdb)
