@@ -17,9 +17,6 @@ export function countActiveFilters(filters: LibraryFilters): number {
   if (filters.year || filters.decade) count++;
   if (filters.min_rating) count++;
   if (filters.watched) count++;
-  if (filters.resolution) count++;
-  if (filters.hdr) count++;
-  if (filters.dual_audio) count++;
   return count;
 }
 
@@ -166,63 +163,6 @@ export function LibraryFilterBar({ facets, filters, onChange, onReset }: Props) 
         <option value="unwatched">Unwatched</option>
         <option value="watched">Watched</option>
       </select>
-
-      {facets?.has_4k && (
-        <button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...filters,
-              resolution: filters.resolution === '4k' ? undefined : '4k',
-            })
-          }
-          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium tabular-nums transition-colors cursor-pointer ${
-            filters.resolution === '4k'
-              ? 'bg-tone/12 border-tone/40 text-ink'
-              : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-tone/25'
-          }`}
-        >
-          4K
-        </button>
-      )}
-
-      {facets?.has_hdr && (
-        <button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...filters,
-              hdr: filters.hdr ? undefined : true,
-            })
-          }
-          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium tabular-nums transition-colors cursor-pointer ${
-            filters.hdr
-              ? 'bg-tone/12 border-tone/40 text-ink'
-              : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-tone/25'
-          }`}
-        >
-          HDR
-        </button>
-      )}
-
-      {facets?.has_dual_audio && (
-        <button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...filters,
-              dual_audio: filters.dual_audio ? undefined : true,
-            })
-          }
-          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-            filters.dual_audio
-              ? 'bg-[#64D2FF]/15 border-[#64D2FF]/45 text-telemetry'
-              : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-tone/25'
-          }`}
-        >
-          Dual Audio
-        </button>
-      )}
 
       {activeCount > 0 && (
         <button
