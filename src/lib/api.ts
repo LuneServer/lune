@@ -923,10 +923,11 @@ export interface SeriesSummary {
  * 24 h of each other) has two or more episodes.
  */
 export type RecentlyAddedEntry =
-  | { type: 'item'; added_at: string; item: MediaItemSummary }
+  | { type: 'item'; added_at: string; watched?: boolean; item: MediaItemSummary }
   | {
       type: 'series';
       added_at: string;
+      watched?: boolean;
       series: SeriesSummary;
       new_episode_count: number;
       latest_episode: MediaItemSummary;

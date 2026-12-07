@@ -1,4 +1,4 @@
-import { Layers, Sparkles, } from 'lucide-react';
+import { Check, Layers, Sparkles } from 'lucide-react';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
@@ -12,10 +12,11 @@ interface Props {
   posterBadges?: PosterBadge[];
   /** Recently Added: how many episodes arrived in the series' latest batch, shown instead of its episode count. */
   newEpisodeCount?: number;
+  watched?: boolean;
   onSelect: (series: SeriesSummary) => void;
 }
 
-export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: Props) {
+export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect }: Props) {
   const isAnime = series.library_kind === 'anime';
   const badges = usePosterBadges(posterBadges);
   const showSeasons = badges.has('seasons');
@@ -55,7 +56,7 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: 
         )}
 
         {hasBadges && (
-          <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 flex-wrap">
+          <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 flex-wrap pr-8">
             {showSeasons && (
               <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
                 {isAnime ? <Sparkles className="w-2.5 h-2.5" /> : <Layers className="w-2.5 h-2.5" />}
@@ -85,6 +86,16 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, onSelect }: 
               />
             )}
           </div>
+        )}
+
+        {watched && (
+          <span
+            title="Watched"
+            aria-label="Watched"
+            className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/65 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-sm"
+          >
+            <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
+          </span>
         )}
       </div>
 

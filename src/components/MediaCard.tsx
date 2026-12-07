@@ -1,4 +1,4 @@
-import { Play, X } from 'lucide-react';
+import { Check, Play, X } from 'lucide-react';
 import {
   formatDuration,
   formatResolution,
@@ -18,6 +18,7 @@ interface Props {
   item: MediaItemSummary;
   progress?: PlaybackProgress;
   posterBadges?: PosterBadge[];
+  watched?: boolean;
   onSelect: (item: MediaItemSummary) => void;
   onRemove?: (item: MediaItemSummary) => void;
   removeLabel?: string;
@@ -27,6 +28,7 @@ export function MediaCard({
   item,
   progress,
   posterBadges,
+  watched,
   onSelect,
   onRemove,
   removeLabel = 'Remove',
@@ -124,6 +126,16 @@ export function MediaCard({
               />
             )}
             </div>
+          )}
+
+          {watched && !onRemove && (
+            <span
+              title="Watched"
+              aria-label="Watched"
+              className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/65 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-sm"
+            >
+              <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
+            </span>
           )}
 
           {/* Hover play overlay */}

@@ -1293,9 +1293,14 @@ export function App() {
   // shows its S01E05 · title line).
   const renderRecentCard = (entry: RecentlyAddedEntry) =>
     entry.type === 'series' ? (
-      <SeriesCard series={entry.series} newEpisodeCount={entry.new_episode_count} onSelect={openSeries} />
+      <SeriesCard
+        series={entry.series}
+        newEpisodeCount={entry.new_episode_count}
+        watched={entry.watched}
+        onSelect={openSeries}
+      />
     ) : (
-      <MediaCard item={entry.item} onSelect={openItem} />
+      <MediaCard item={entry.item} watched={entry.watched} onSelect={openItem} />
     );
   const renderRecentRow = (entry: RecentlyAddedEntry) =>
     entry.type === 'series' ? (
