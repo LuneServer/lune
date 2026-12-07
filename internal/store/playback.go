@@ -492,27 +492,30 @@ func (s *Store) CompletedItemIDs(ctx context.Context, userID string, itemIDs []s
 		}
 		chunk := unique[start:end]
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, 0, len(chunk)+1)
+		// Two indexed branches joined with UNION so SQLite uses playback_progress's
+		// (user_id, item_id) PK and idx_media_items_version_group instead of scanning
+		// all completed progress rows per item.
+		args := make([]any, 0, 2*(len(chunk)+1))
+		args = append(args, userID)
 		for _, id := range chunk {
 			args = append(args, id)
 		}
 		args = append(args, userID)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
 
 		rows, err := s.reader.QueryContext(ctx, `
 			SELECT m.id
 			FROM media_items m
+			JOIN playback_progress p ON p.user_id = ? AND p.item_id = m.id AND p.completed = 1
 			WHERE m.id IN (`+placeholders+`)
-				AND EXISTS (
-					SELECT 1 FROM playback_progress p
-					WHERE p.user_id = ? AND p.completed = 1 AND (
-						p.item_id = m.id OR (
-							m.version_group_key != '' AND p.item_id IN (
-								SELECT s.id FROM media_items s
-								WHERE s.library_id = m.library_id AND s.version_group_key = m.version_group_key
-							)
-						)
-					)
-				)
+			UNION
+			SELECT m.id
+			FROM media_items m
+			JOIN media_items s ON s.library_id = m.library_id AND s.version_group_key = m.version_group_key
+			JOIN playback_progress p ON p.user_id = ? AND p.item_id = s.id AND p.completed = 1
+			WHERE m.id IN (`+placeholders+`) AND m.version_group_key != ''
 		`, args...)
 		if err != nil {
 			return nil, err
