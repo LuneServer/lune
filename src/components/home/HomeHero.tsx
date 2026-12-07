@@ -101,6 +101,14 @@ function contentFor(feature: HeroFeature): HeroContent {
   };
 }
 
+interface BackdropLayer {
+  id: number;
+  key: string;
+  src?: string;
+  ready: boolean;
+  failed: boolean;
+}
+
 /**
  * Full-width Home backdrop with the featured title, the web twin of Apple TV's `HeroBannerView`.
  * The backdrop cross-fades when the feature changes; it fades to the page colour on the left and
@@ -114,14 +122,25 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
     episode: c.episode,
   });
 
-  // Keep the previous backdrop underneath while the new one loads, then fade it in.
-  const [layers, setLayers] = useState<{ key: string; src?: string; ready: boolean }[]>(() => [
-    { key: c.key, src: c.backdrop, ready: true },
+  // Keep the last visible backdrop underneath while the new one loads, then fade it in.
+  // Each swap gets a fresh monotonic `id` as its React key so bouncing A -> B -> A always
+  // mounts a new <img> (reusing an existing DOM node with the same src never re-fires onLoad).
+  const [layers, setLayers] = useState<BackdropLayer[]>(() => [
+    { id: 1, key: c.key, src: c.backdrop, ready: true, failed: false },
   ]);
   useEffect(() => {
     setLayers((prev) => {
-      if (prev[prev.length - 1]?.key === c.key) return prev;
-      return [...prev.slice(-1), { key: c.key, src: c.backdrop, ready: !c.backdrop }];
+      const top = prev[prev.length - 1];
+      if (top && top.key === c.key && top.src === c.backdrop) return prev;
+      const base = [...prev].reverse().find((l) => l.ready);
+      const next: BackdropLayer = {
+        id: (top?.id ?? 0) + 1,
+        key: c.key,
+        src: c.backdrop,
+        ready: !c.backdrop,
+        failed: false,
+      };
+      return base ? [base, next] : [next];
     });
   }, [c.key, c.backdrop]);
 
@@ -133,18 +152,21 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
     <section aria-label="Featured" className="relative w-full h-[min(62vh,560px)] min-h-[380px] sm:min-h-[440px] overflow-hidden">
       {layers.map((layer, i) => (
         <div
-          key={layer.key}
+          key={layer.id}
           aria-hidden="true"
           className={`absolute inset-0 transition-opacity duration-500 ${layer.ready ? 'opacity-100' : 'opacity-0'}`}
           style={{ zIndex: i }}
         >
-          {layer.src ? (
+          {layer.src && !layer.failed ? (
             <img
               src={layer.src}
               alt=""
               decoding="async"
               onLoad={() =>
-                setLayers((prev) => prev.map((l) => (l.key === layer.key ? { ...l, ready: true } : l)))
+                setLayers((prev) => prev.map((l) => (l.id === layer.id ? { ...l, ready: true } : l)))
+              }
+              onError={() =>
+                setLayers((prev) => prev.map((l) => (l.id === layer.id ? { ...l, ready: true, failed: true } : l)))
               }
               className="w-full h-full object-cover object-top"
             />
