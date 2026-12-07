@@ -460,3 +460,76 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 	}
 	return out, nil
 }
+
+// CompletedItemIDs returns the subset of itemIDs that userID has completed, including
+// completion recorded on a sibling version sharing the same library_id and version_group_key.
+func (s *Store) CompletedItemIDs(ctx context.Context, userID string, itemIDs []string) (map[string]bool, error) {
+	if userID == "" || len(itemIDs) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(itemIDs))
+	unique := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
+
+	completed := make(map[string]bool)
+	const chunkSize = 400
+	for start := 0; start < len(unique); start += chunkSize {
+		end := start + chunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, 0, len(chunk)+1)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, userID)
+
+		rows, err := s.reader.QueryContext(ctx, `
+			SELECT m.id
+			FROM media_items m
+			WHERE m.id IN (`+placeholders+`)
+				AND EXISTS (
+					SELECT 1 FROM playback_progress p
+					WHERE p.user_id = ? AND p.completed = 1 AND (
+						p.item_id = m.id OR (
+							m.version_group_key != '' AND p.item_id IN (
+								SELECT s.id FROM media_items s
+								WHERE s.library_id = m.library_id AND s.version_group_key = m.version_group_key
+							)
+						)
+					)
+				)
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			completed[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return completed, nil
+}

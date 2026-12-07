@@ -24,6 +24,8 @@ const (
 // video, or an episode added on its own), or a series with the episodes added in its latest batch.
 type RecentEntry struct {
 	AddedAt time.Time
+	// Watched is true when the caller has completed the item (or every episode in the series batch).
+	Watched bool
 	// Item is set for a single item, including an episode that was added on its own.
 	Item *store.MediaItem
 	// Series and Episodes are set when two or more episodes of one series were added within
@@ -134,5 +136,38 @@ func (s *Service) RecentlyAdded(ctx context.Context, f store.MediaListFilter, li
 		e.Item = &ep
 		e.Episodes = nil
 	}
+
+	if f.UserID != "" && len(entries) > 0 {
+		ids := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.Item != nil {
+				ids = append(ids, e.Item.ID)
+			} else {
+				for _, ep := range e.Episodes {
+					ids = append(ids, ep.ID)
+				}
+			}
+		}
+		completed, err := s.store.CompletedItemIDs(ctx, f.UserID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range entries {
+			e := &entries[i]
+			if e.Item != nil {
+				e.Watched = completed[e.Item.ID]
+			} else if len(e.Episodes) > 0 {
+				allWatched := true
+				for _, ep := range e.Episodes {
+					if !completed[ep.ID] {
+						allWatched = false
+						break
+					}
+				}
+				e.Watched = allWatched
+			}
+		}
+	}
+
 	return entries, nil
 }
