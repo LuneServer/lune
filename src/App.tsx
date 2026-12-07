@@ -748,10 +748,11 @@ export function App() {
           const publish = () => setHomeShelves(slots.filter((sh): sh is HomeShelf => sh !== undefined));
           const shelves = await Promise.all(
             libs.map(async (lib, i): Promise<HomeShelf> => {
+              const prev = previous.get(lib.id);
               const [res] = await Promise.all([
                 api
                   .listRecentlyAdded(lib.id, 15, signal)
-                  .catch(() => ({ items: [] as RecentlyAddedEntry[] })),
+                  .catch(() => ({ items: prev?.entries ?? ([] as RecentlyAddedEntry[]) })),
                 personal,
               ]);
               const shelf = { library: lib, entries: res.items };
