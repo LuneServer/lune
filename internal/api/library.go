@@ -215,6 +215,7 @@ type RecentlyAddedInput struct {
 type RecentlyAddedEntryDTO struct {
 	Type            string               `json:"type" enum:"item,series"`
 	AddedAt         time.Time            `json:"added_at"`
+	Watched         bool                 `json:"watched,omitempty"`
 	Item            *MediaItemSummaryDTO `json:"item,omitempty"`
 	Series          *SeriesSummaryDTO    `json:"series,omitempty"`
 	NewEpisodeCount int                  `json:"new_episode_count,omitempty"`
@@ -500,7 +501,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		}
 		extRatings := loadExternalRatingsForKeys(ctx, st, ratingKeys)
 		for _, e := range entries {
-			dto := RecentlyAddedEntryDTO{AddedAt: e.AddedAt}
+			dto := RecentlyAddedEntryDTO{AddedAt: e.AddedAt, Watched: e.Watched}
 			if e.Series != nil {
 				series := toSeriesSummaryDTO(*e.Series)
 				if extRatings != nil {
