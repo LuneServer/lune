@@ -651,7 +651,7 @@ func TestParseFrameCRCStartMS(t *testing.T) {
 func TestBuildFFmpegArgs_AudioDRCAndStereoDownmix(t *testing.T) {
 	tr := &Transcoder{ffmpegBin: "/usr/bin/ffmpeg", hwAccel: HWAccelNone}
 
-	// E-AC-3 5.1 -> stereo transcode: must pass -drc_scale 0 before -i and unnormalized stereo fold + limiter.
+	// E-AC-3 5.1 -> stereo transcode: must pass -drc_scale 0 before -i and +6 dB stereo downmix + -2 dBFS limiter.
 	eac3Downmix := strings.Join(tr.buildFFmpegArgs("/media/movie.mkv", "/tmp/out", TranscodeOptions{
 		Mode:             "remux",
 		VideoCodec:       "h264",
@@ -665,7 +665,7 @@ func TestBuildFFmpegArgs_AudioDRCAndStereoDownmix(t *testing.T) {
 	if drcPos < 0 || drcPos > inPos {
 		t.Fatalf("expected -drc_scale 0 before -i for eac3 transcode, got: %s", eac3Downmix)
 	}
-	wantAF := "-af aresample=async=1000:ochl=stereo:rematrix_maxval=1000,alimiter=limit=0.891:level=false:latency=true"
+	wantAF := "-af aresample=async=1000:ochl=stereo,alimiter=level_in=2:limit=0.794328235:attack=5:release=50:level=false:latency=true"
 	if !strings.Contains(eac3Downmix, wantAF) {
 		t.Fatalf("expected stereo downmix filter %q, got: %s", wantAF, eac3Downmix)
 	}
@@ -696,5 +696,53 @@ func TestBuildFFmpegArgs_AudioDRCAndStereoDownmix(t *testing.T) {
 	}
 	if !strings.Contains(dtsSurround, "-ac 6") || !strings.Contains(dtsSurround, "-af aresample=async=1000 ") {
 		t.Fatalf("expected 5.1->5.1 transcode to keep 6 channels and plain aresample, got: %s", dtsSurround)
+	}
+}
+
+func TestEvaluatePlayback_SupportsClientAudioSelection(t *testing.T) {
+	item := store.MediaItem{
+		Container:     "mkv",
+		VideoCodec:    "hevc",
+		AudioCodec:    "dts",
+		AudioChannels: 6,
+	}
+	secondTrack := AudioTrackDTO{Index: 2, Codec: "dts", Channels: 6, Language: "en"}
+	trackIdx := 2
+
+	baseCaps := ClientCapabilities{
+		Containers:       []string{"mkv", "mp4"},
+		VideoCodecs:      []string{"h264", "hevc"},
+		AudioCodecs:      []string{"aac", "ac3", "eac3", "dts", "truehd"},
+		MaxAudioChannels: 8,
+		AudioStreamIndex: &trackIdx,
+	}
+
+	// Without client-side audio selection, a non-primary track forces server remux.
+	serverRemux := evaluatePlayback(item, nil, &secondTrack, baseCaps, true)
+	if serverRemux.mode != "remux" {
+		t.Fatalf("expected remux without SupportsClientAudioSelection, got %+v", serverRemux)
+	}
+
+	// With client-side audio selection (AetherEngine), a compatible container/codec stays Direct Play.
+	clientSelectCaps := baseCaps
+	clientSelectCaps.SupportsClientAudioSelection = true
+	direct := evaluatePlayback(item, nil, &secondTrack, clientSelectCaps, true)
+	if direct.mode != "direct" || !direct.videoCopy || !direct.audioCopy {
+		t.Fatalf("expected direct play with SupportsClientAudioSelection, got %+v", direct)
+	}
+}
+
+func TestIsDolbyAtmosAudio(t *testing.T) {
+	if !isDolbyAtmosAudio("eac3", "Dolby Digital Plus + Dolby Atmos", "") {
+		t.Fatalf("expected eac3 Atmos profile to be detected")
+	}
+	if !isDolbyAtmosAudio("eac3", "", "English Atmos 5.1") {
+		t.Fatalf("expected eac3 Atmos title to be detected")
+	}
+	if isDolbyAtmosAudio("eac3", "Dolby Digital Plus", "English 5.1") {
+		t.Fatalf("expected plain eac3 not to be flagged as Atmos")
+	}
+	if isDolbyAtmosAudio("ac3", "Dolby Digital", "English 5.1") {
+		t.Fatalf("expected plain ac3 not to be flagged as Atmos")
 	}
 }
