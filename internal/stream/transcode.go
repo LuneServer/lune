@@ -1779,11 +1779,12 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 		// converge quickly instead of drifting for an hour.
 		af := "aresample=async=1000"
 		if opts.AudioChannels > 2 && audioChannels == 2 {
-			// FFmpeg's default swresample 5.1/7.1->2.0 downmix normalizes by the sum of all
-			// fold coefficients (~0.414 = -7.65 dB on 5.1). Skip sum-normalization
-			// (rematrix_maxval=1000) and guard peaks with a -1 dBFS lookahead limiter
-			// (latency=true keeps A/V sync) so stereo downmixes stay at full dialogue loudness.
-			af = "aresample=async=1000:ochl=stereo:rematrix_maxval=1000,alimiter=limit=0.891:level=false:latency=true"
+			// Cinema/Blu-ray 5.1 & 7.1 tracks master dialogue around -27 to -24 LKFS,
+			// so a unity stereo fold sounds noticeably quieter than native stereo streams.
+			// Explicitly rematrix to stereo before limiting, apply +6 dB (level_in=2), and
+			// cap peaks at -2 dBFS (0.794328235) with a 5 ms / 50 ms lookahead limiter
+			// (latency=true keeps A/V sync) for AAC and inter-sample headroom.
+			af = "aresample=async=1000:ochl=stereo,alimiter=level_in=2:limit=0.794328235:attack=5:release=50:level=false:latency=true"
 		}
 		args = append(args, "-c:a", "aac", "-ac", strconv.Itoa(audioChannels), "-b:a", audioBitrate, "-af", af)
 	}

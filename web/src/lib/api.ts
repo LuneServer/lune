@@ -744,6 +744,7 @@ export interface AudioTrack {
   channels?: number;
   channel_layout?: string;
   default?: boolean;
+  is_atmos?: boolean;
 }
 
 export interface SubtitleStream {
@@ -806,6 +807,7 @@ export interface PlaybackOptions {
   max_bitrate?: number;
   max_height?: number;
   audio_stream_index?: number;
+  supports_client_audio_selection?: boolean;
   burn_subtitle_stream_index?: number;
   start_position_ms?: number;
   force_transcode?: boolean;
@@ -1951,6 +1953,24 @@ export const api = {
   exportOwnWatchState: () => request<WatchStateExport>('/api/v1/users/me/watch-state/export'),
 };
 
+function detectOutputAudioChannels(): number {
+  if (typeof window === 'undefined') return 2;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (typeof AudioCtx !== 'function') return 2;
+  let ctx: AudioContext | null = null;
+  try {
+    ctx = new AudioCtx();
+    const max = ctx.destination?.maxChannelCount;
+    return typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : 2;
+  } catch {
+    return 2;
+  } finally {
+    ctx?.close().catch(() => {});
+  }
+}
+
 export function detectBrowserCapabilities() {
   const v = document.createElement('video');
   const containers: string[] = [];
@@ -2017,10 +2037,12 @@ export function detectBrowserCapabilities() {
   const supports_dovi =
     supports_hdr && canPlayWithMSE('video/mp4; codecs="dvh1.05.06"', true);
 
-  // Only advertise 5.1 (6ch) when Dolby surround decoding is supported; otherwise request
-  // stereo (2ch) so FFmpeg cleanly downmixes 5.1/7.1 tracks instead of quiet/broken audio.
-  const max_audio_channels =
-    audio_codecs.includes('eac3') || audio_codecs.includes('ac3') ? 6 : 2;
+  // Only advertise 5.1 (6ch) when BOTH Dolby surround decoding is supported AND the active
+  // audio hardware actually exposes >= 6 output channels. Otherwise request stereo (2ch) so
+  // Safari/Edge on stereo laptops, phones, and headphones receive FFmpeg's boosted stereo
+  // downmix instead of unboosted OS 5.1->2.0 folding or Dolby dialnorm attenuation.
+  const supportsDolby = audio_codecs.includes('eac3') || audio_codecs.includes('ac3');
+  const max_audio_channels = supportsDolby && detectOutputAudioChannels() >= 6 ? 6 : 2;
 
   return {
     containers,

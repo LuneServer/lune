@@ -37,22 +37,23 @@ var (
 
 // ClientCapabilities describes what the requesting player can decode natively.
 type ClientCapabilities struct {
-	Containers            []string
-	VideoCodecs           []string
-	AudioCodecs           []string
-	Supports10BitH264     *bool
-	Supports10BitHEVC     *bool
-	SupportsHDR           *bool
-	SupportsDoVi          *bool
-	MaxAudioChannels      int
-	MaxBitrate            int64
-	MaxWidth              int
-	MaxHeight             int
-	AudioStreamIndex      *int
-	BurnSubtitleStreamIdx *int
-	StartPositionMS       *int64
-	ForceTranscode        bool
-	ClientName            string
+	Containers                   []string
+	VideoCodecs                  []string
+	AudioCodecs                  []string
+	Supports10BitH264            *bool
+	Supports10BitHEVC            *bool
+	SupportsHDR                  *bool
+	SupportsDoVi                 *bool
+	MaxAudioChannels             int
+	MaxBitrate                   int64
+	MaxWidth                     int
+	MaxHeight                    int
+	AudioStreamIndex             *int
+	SupportsClientAudioSelection bool
+	BurnSubtitleStreamIdx        *int
+	StartPositionMS              *int64
+	ForceTranscode               bool
+	ClientName                   string
 }
 
 // AudioTrackDTO describes an audio stream selectable during playback.
@@ -64,6 +65,7 @@ type AudioTrackDTO struct {
 	Channels      int    `json:"channels,omitempty"`
 	ChannelLayout string `json:"channel_layout,omitempty"`
 	Default       bool   `json:"default,omitempty"`
+	IsAtmos       bool   `json:"is_atmos,omitempty"`
 }
 
 // SubtitleStreamDTO describes an available WebVTT subtitle URL (sidecar/embedded)
@@ -366,6 +368,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 				Channels:      st.Channels,
 				ChannelLayout: st.ChannelLayout,
 				Default:       st.Default,
+				IsAtmos:       isDolbyAtmosAudio(st.Codec, st.Profile, st.Title),
 			})
 		}
 	}
@@ -431,14 +434,22 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	}
 
 	// Only pass AudioStreamIndex to evaluatePlayback when the selected stream is not already
-	// the primary (first) audio stream, avoiding unnecessary remuxing for Direct Play files.
+	// the primary (first) audio stream and the client cannot select tracks locally on Direct Play.
+	// Keep serverAudioStreamIndex so FFmpeg still maps the chosen track if another constraint
+	// (e.g. bitrate cap or codec mismatch) triggers server remux/transcode.
 	effectiveCaps := caps
 	effectiveCaps.BurnSubtitleStreamIdx = validBurnSubIdx
+	var serverAudioStreamIndex *int
 	if selectedAudioIdx != nil {
 		if len(audioTracks) > 0 && audioTracks[0].Index == *selectedAudioIdx {
 			effectiveCaps.AudioStreamIndex = nil
 		} else {
-			effectiveCaps.AudioStreamIndex = selectedAudioIdx
+			serverAudioStreamIndex = selectedAudioIdx
+			if caps.SupportsClientAudioSelection {
+				effectiveCaps.AudioStreamIndex = nil
+			} else {
+				effectiveCaps.AudioStreamIndex = selectedAudioIdx
+			}
 		}
 	}
 
@@ -604,7 +615,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		AudioLanguage:         selectedAudioLanguage,
 		AudioChannels:         selectedAudioChannels,
 		MaxAudioChannels:      effectiveCaps.MaxAudioChannels,
-		AudioStreamIndex:      effectiveCaps.AudioStreamIndex,
+		AudioStreamIndex:      serverAudioStreamIndex,
 		BurnSubtitleStreamIdx: validBurnSubIdx,
 		StartPositionMS:       seekPositionMS,
 		RemuxPlan:             remuxPlan,
@@ -694,6 +705,7 @@ func (s *Service) InspectItemTracks(ctx context.Context, user store.User, item s
 				Channels:      st.Channels,
 				ChannelLayout: st.ChannelLayout,
 				Default:       st.Default,
+				IsAtmos:       isDolbyAtmosAudio(st.Codec, st.Profile, st.Title),
 			})
 		}
 	}
@@ -1343,8 +1355,10 @@ func evaluatePlayback(item store.MediaItem, streams []metadata.StreamInfo, selec
 		}
 	}
 
+	needsServerAudioSelect := caps.AudioStreamIndex != nil && !caps.SupportsClientAudioSelection
+
 	// If client sent no capability constraints and no non-default audio track, default to Direct Play.
-	if caps.AudioStreamIndex == nil &&
+	if !needsServerAudioSelect &&
 		len(caps.Containers) == 0 && len(caps.VideoCodecs) == 0 && len(caps.AudioCodecs) == 0 &&
 		caps.Supports10BitH264 == nil && caps.Supports10BitHEVC == nil &&
 		caps.SupportsHDR == nil && caps.SupportsDoVi == nil &&
@@ -1394,7 +1408,7 @@ func evaluatePlayback(item store.MediaItem, streams []metadata.StreamInfo, selec
 	resOK := (caps.MaxWidth == 0 || item.VideoWidth <= caps.MaxWidth) && (caps.MaxHeight == 0 || item.VideoHeight <= caps.MaxHeight)
 	bitrateOK := caps.MaxBitrate == 0 || item.Bitrate == 0 || item.Bitrate <= caps.MaxBitrate
 
-	if caps.AudioStreamIndex == nil && containerOK && videoOK && audioOK && resOK && bitrateOK {
+	if !needsServerAudioSelect && containerOK && videoOK && audioOK && resOK && bitrateOK {
 		return playbackDecision{mode: "direct", reason: "direct play", videoCopy: true, audioCopy: true}
 	}
 	if !ffmpegAvailable {
@@ -1402,7 +1416,7 @@ func evaluatePlayback(item store.MediaItem, streams []metadata.StreamInfo, selec
 	}
 	if videoOK && resOK && bitrateOK && canRemuxVideoInFMP4(item.VideoCodec) {
 		reason := "direct stream video copy with container/audio remux"
-		if caps.AudioStreamIndex != nil && audioCopyHLS {
+		if needsServerAudioSelect && audioCopyHLS {
 			reason = "direct stream remux for selected audio track"
 		} else if audioCopyHLS {
 			reason = "direct stream zero-transcode container remux"

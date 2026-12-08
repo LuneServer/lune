@@ -17,22 +17,23 @@ import (
 type PlaybackRequestInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Containers            []string `json:"containers,omitempty" example:"[\"mp4\",\"webm\"]"`
-		VideoCodecs           []string `json:"video_codecs,omitempty" example:"[\"h264\",\"hevc\"]"`
-		AudioCodecs           []string `json:"audio_codecs,omitempty" example:"[\"aac\",\"opus\"]"`
-		Supports10BitH264     *bool    `json:"supports_10bit_h264,omitempty"`
-		Supports10BitHEVC     *bool    `json:"supports_10bit_hevc,omitempty"`
-		SupportsHDR           *bool    `json:"supports_hdr,omitempty"`
-		SupportsDoVi          *bool    `json:"supports_dovi,omitempty"`
-		MaxAudioChannels      int      `json:"max_audio_channels,omitempty"`
-		MaxBitrate            int64    `json:"max_bitrate,omitempty"`
-		MaxWidth              int      `json:"max_width,omitempty"`
-		MaxHeight             int      `json:"max_height,omitempty"`
-		AudioStreamIndex      *int     `json:"audio_stream_index,omitempty"`
-		BurnSubtitleStreamIdx *int     `json:"burn_subtitle_stream_index,omitempty"`
-		StartPositionMS       *int64   `json:"start_position_ms,omitempty"`
-		ForceTranscode        bool     `json:"force_transcode,omitempty"`
-		ClientName            string   `json:"client_name,omitempty"`
+		Containers                   []string `json:"containers,omitempty" example:"[\"mp4\",\"webm\"]"`
+		VideoCodecs                  []string `json:"video_codecs,omitempty" example:"[\"h264\",\"hevc\"]"`
+		AudioCodecs                  []string `json:"audio_codecs,omitempty" example:"[\"aac\",\"opus\"]"`
+		Supports10BitH264            *bool    `json:"supports_10bit_h264,omitempty"`
+		Supports10BitHEVC            *bool    `json:"supports_10bit_hevc,omitempty"`
+		SupportsHDR                  *bool    `json:"supports_hdr,omitempty"`
+		SupportsDoVi                 *bool    `json:"supports_dovi,omitempty"`
+		MaxAudioChannels             int      `json:"max_audio_channels,omitempty"`
+		MaxBitrate                   int64    `json:"max_bitrate,omitempty"`
+		MaxWidth                     int      `json:"max_width,omitempty"`
+		MaxHeight                    int      `json:"max_height,omitempty"`
+		AudioStreamIndex             *int     `json:"audio_stream_index,omitempty"`
+		SupportsClientAudioSelection bool     `json:"supports_client_audio_selection,omitempty"`
+		BurnSubtitleStreamIdx        *int     `json:"burn_subtitle_stream_index,omitempty"`
+		StartPositionMS              *int64   `json:"start_position_ms,omitempty"`
+		ForceTranscode               bool     `json:"force_transcode,omitempty"`
+		ClientName                   string   `json:"client_name,omitempty"`
 	}
 }
 
@@ -140,22 +141,23 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
 		plan, err := streamSvc.Negotiate(ctx, user, in.ID, stream.ClientCapabilities{
-			Containers:            in.Body.Containers,
-			VideoCodecs:           in.Body.VideoCodecs,
-			AudioCodecs:           in.Body.AudioCodecs,
-			Supports10BitH264:     in.Body.Supports10BitH264,
-			Supports10BitHEVC:     in.Body.Supports10BitHEVC,
-			SupportsHDR:           in.Body.SupportsHDR,
-			SupportsDoVi:          in.Body.SupportsDoVi,
-			MaxAudioChannels:      in.Body.MaxAudioChannels,
-			MaxBitrate:            in.Body.MaxBitrate,
-			MaxWidth:              in.Body.MaxWidth,
-			MaxHeight:             in.Body.MaxHeight,
-			AudioStreamIndex:      in.Body.AudioStreamIndex,
-			BurnSubtitleStreamIdx: in.Body.BurnSubtitleStreamIdx,
-			StartPositionMS:       in.Body.StartPositionMS,
-			ForceTranscode:        in.Body.ForceTranscode,
-			ClientName:            in.Body.ClientName,
+			Containers:                   in.Body.Containers,
+			VideoCodecs:                  in.Body.VideoCodecs,
+			AudioCodecs:                  in.Body.AudioCodecs,
+			Supports10BitH264:            in.Body.Supports10BitH264,
+			Supports10BitHEVC:            in.Body.Supports10BitHEVC,
+			SupportsHDR:                  in.Body.SupportsHDR,
+			SupportsDoVi:                 in.Body.SupportsDoVi,
+			MaxAudioChannels:             in.Body.MaxAudioChannels,
+			MaxBitrate:                   in.Body.MaxBitrate,
+			MaxWidth:                     in.Body.MaxWidth,
+			MaxHeight:                    in.Body.MaxHeight,
+			AudioStreamIndex:             in.Body.AudioStreamIndex,
+			SupportsClientAudioSelection: in.Body.SupportsClientAudioSelection,
+			BurnSubtitleStreamIdx:        in.Body.BurnSubtitleStreamIdx,
+			StartPositionMS:              in.Body.StartPositionMS,
+			ForceTranscode:               in.Body.ForceTranscode,
+			ClientName:                   in.Body.ClientName,
 		}, clientIPFromContext(ctx))
 		if err != nil {
 			return nil, mapStreamError(err)
