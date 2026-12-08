@@ -1,18 +1,30 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.26-bookworm AS builder
+FROM --platform=$BUILDPLATFORM node:22-slim AS web-builder
+WORKDIR /web
+
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+
+COPY web/ ./
+RUN npm run build
+
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
 WORKDIR /src
 
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY . .
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+
+ARG TARGETARCH
 ARG VERSION=0.1.0-dev
 ARG COMMIT=none
 ARG BUILD_DATE=unknown
 RUN --mount=type=secret,id=tmdb_api_key,required=false \
     TMDB_KEY="$(cat /run/secrets/tmdb_api_key 2>/dev/null | tr -d '\r\n' || true)" && \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags="-s -w -X github.com/LuneServer/lune/internal/version.Version=${VERSION} -X github.com/LuneServer/lune/internal/version.Commit=${COMMIT} -X github.com/LuneServer/lune/internal/version.BuildDate=${BUILD_DATE} -X github.com/LuneServer/lune/internal/config.DefaultTMDBAPIKey=${TMDB_KEY}" \
       -o /out/lune ./cmd/lune
 
@@ -41,7 +53,7 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
     && useradd -r -u 1000 -m -d /data lune
 
 COPY --from=builder /out/lune /usr/local/bin/lune
-COPY --from=builder /src/web-dist /web
+COPY --from=web-builder /web/dist /web
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN setcap cap_net_bind_service=+ep /usr/local/bin/lune \
     && chmod +x /usr/local/bin/docker-entrypoint.sh \

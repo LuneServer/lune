@@ -1,5 +1,6 @@
 /data/
 /data-*/
+/.dev-data/
 /bin/
 /lune
 .env
@@ -8,6 +9,6 @@
 *.db-shm
 *.db-wal
 .DS_Store
-_lune-web/
-web-dist/*
-!web-dist/.gitkeep
+web/node_modules/
+web/dist/
+web/tsconfig.tsbuildinfo

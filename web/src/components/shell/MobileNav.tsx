@@ -1,0 +1,188 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Bookmark, FolderKanban, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
+import { scanPercent } from '../../lib/api';
+import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
+import { AppLink } from '../AppLink';
+import { LuneMark } from '../LuneMark';
+import { AccountMenu } from './AccountMenu';
+import { LibraryIcon, type ShellNavProps } from './nav';
+
+/** Height of the phone tab bar, without the home-indicator inset; content pads by this much. */
+export const MOBILE_TAB_BAR_PADDING = 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0';
+
+/** Phone top bar (below md): logo and the account menu. Navigation lives in the tab bar. */
+export function MobileTopBar(props: ShellNavProps) {
+  const { hrefFor, onNavigate } = props;
+  return (
+    <header className="md:hidden sticky top-0 z-40 h-14 flex items-center justify-between px-4 bg-canvas/80 backdrop-blur-xl backdrop-saturate-150 border-b border-tone/[0.06]">
+      <AppLink
+        href={hrefFor({ kind: 'home' })}
+        onNavigate={() => onNavigate({ kind: 'home' })}
+        className="flex items-center gap-2"
+      >
+        <LuneMark alt="Lune" className="w-6 h-6" />
+        <span className="text-[17px] font-semibold tracking-tight text-ink">Lune</span>
+      </AppLink>
+      <AccountMenu variant="avatar" {...props} />
+    </header>
+  );
+}
+
+/** Phone tab bar (below md): Home, Libraries (sheet), Search (palette), My List. */
+export function MobileTabBar(props: ShellNavProps) {
+  const { activeKey, hrefFor, onNavigate, onOpenSearch } = props;
+  const [librariesOpen, setLibrariesOpen] = useState(false);
+  const librariesActive =
+    activeKey.startsWith('library:') || activeKey === 'requests' || activeKey === 'collections';
+
+  return (
+    <>
+      <nav
+        aria-label="Main"
+        className="md:hidden fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-canvas/85 backdrop-blur-xl backdrop-saturate-150 border-t border-tone/[0.08]"
+      >
+        <AppLink
+          href={hrefFor({ kind: 'home' })}
+          onNavigate={() => onNavigate({ kind: 'home' })}
+          aria-current={activeKey === 'home' ? 'page' : undefined}
+          className={tabClass(activeKey === 'home')}
+        >
+          <Home className="w-[22px] h-[22px]" aria-hidden="true" />
+          Home
+        </AppLink>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={librariesOpen}
+          onClick={() => setLibrariesOpen(true)}
+          className={`${tabClass(librariesActive)} cursor-pointer`}
+        >
+          <LayoutGrid className="w-[22px] h-[22px]" aria-hidden="true" />
+          Libraries
+        </button>
+        <button type="button" onClick={onOpenSearch} className={`${tabClass(false)} cursor-pointer`}>
+          <Search className="w-[22px] h-[22px]" aria-hidden="true" />
+          Search
+        </button>
+        <AppLink
+          href={hrefFor({ kind: 'mylist', tab: 'watchlist' })}
+          onNavigate={() => onNavigate({ kind: 'mylist', tab: 'watchlist' })}
+          aria-current={activeKey === 'mylist' ? 'page' : undefined}
+          className={tabClass(activeKey === 'mylist')}
+        >
+          <Bookmark className="w-[22px] h-[22px]" aria-hidden="true" />
+          My List
+        </AppLink>
+      </nav>
+      {librariesOpen && <LibrariesSheet {...props} onClose={() => setLibrariesOpen(false)} />}
+    </>
+  );
+}
+
+function tabClass(active: boolean): string {
+  return `flex flex-col items-center justify-center gap-1 text-[11px] transition-colors ${
+    active ? 'text-ink font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
+  }`;
+}
+
+function LibrariesSheet({
+  libraries,
+  activeKey,
+  canAccessRequests,
+  collectionsEnabled,
+  hrefFor,
+  onNavigate,
+  onClose,
+}: ShellNavProps & { onClose: () => void }) {
+  useBodyScrollLock(true);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const row = (key: string, href: string, go: () => void, icon: ReactNode, label: string, trailing?: ReactNode) => (
+    <AppLink
+      key={key}
+      href={href}
+      onNavigate={() => {
+        onClose();
+        go();
+      }}
+      aria-current={activeKey === key ? 'page' : undefined}
+      className={`flex items-center gap-3.5 h-12 px-3 rounded-xl text-[15px] transition-colors ${
+        activeKey === key ? 'bg-tone/[0.09] text-ink font-semibold' : 'text-ink hover:bg-tone/[0.06]'
+      }`}
+    >
+      <span className="text-ink-secondary">{icon}</span>
+      <span className="truncate">{label}</span>
+      {trailing && <span className="ml-auto shrink-0">{trailing}</span>}
+    </AppLink>
+  );
+
+  return (
+    <div className="md:hidden fixed inset-0 z-[60]">
+      <div className="absolute inset-0 bg-black/50" aria-hidden="true" onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Libraries"
+        className="absolute inset-x-0 bottom-0 max-h-[80dvh] overflow-y-auto rounded-t-3xl bg-surface border-t border-tone/12 shadow-2xl px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+      >
+        <div className="flex items-center justify-between px-3 pb-2">
+          <h2 className="text-[17px] font-semibold text-ink">Libraries</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="w-11 h-11 -mr-2 grid place-items-center rounded-full text-ink-secondary hover:text-ink cursor-pointer"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          {libraries.map((lib) => {
+            const pct = scanPercent(lib.scan);
+            return row(
+              `library:${lib.id}`,
+              hrefFor({ kind: 'library', libraryId: lib.id }),
+              () => onNavigate({ kind: 'library', libraryId: lib.id }),
+              <LibraryIcon kind={lib.kind} className="w-5 h-5" />,
+              lib.name,
+              lib.scan?.running ? (
+                <span className="text-xs text-telemetry tabular-nums">{pct === null ? 'Scanning' : `Scanning ${pct}%`}</span>
+              ) : undefined,
+            );
+          })}
+          {libraries.length === 0 && (
+            <p className="px-3 py-4 text-sm text-ink-secondary">No libraries you can open yet.</p>
+          )}
+          {(collectionsEnabled || canAccessRequests) && (
+            <>
+              <div className="mx-3 my-2 border-t border-tone/[0.08]" aria-hidden="true" />
+              {collectionsEnabled &&
+                row(
+                  'collections',
+                  hrefFor({ kind: 'collections' }),
+                  () => onNavigate({ kind: 'collections' }),
+                  <FolderKanban className="w-5 h-5" aria-hidden="true" />,
+                  'Collections',
+                )}
+              {canAccessRequests &&
+                row(
+                  'requests',
+                  hrefFor({ kind: 'requests' }),
+                  () => onNavigate({ kind: 'requests' }),
+                  <Inbox className="w-5 h-5" aria-hidden="true" />,
+                  'Requests',
+                )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

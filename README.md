@@ -18,7 +18,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/LuneServer/lune-web"><strong>Web Client</strong></a> ·
+    <a href="web/"><strong>Web Client</strong></a> ·
     <a href="https://github.com/LuneServer/lune-brand"><strong>Brand &amp; Tokens</strong></a> ·
     <a href="https://github.com/LuneServer/unraid-templates"><strong>Unraid Template</strong></a> ·
     <a href="https://github.com/LuneServer/lune/issues"><strong>Issues</strong></a>
@@ -27,6 +27,37 @@
 
 > [!WARNING]
 > **Early development:** Lune is under active development and may be unstable. New versions are released frequently as the project evolves. If you're a developer who wants to help shape it, contributions and feedback are very welcome.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" alt="Lune Web — Home hero and Continue Watching" width="100%" /></a>
+      <br />
+      <sub><strong>Home</strong> — Featured hero, Continue Watching with time left, and library sidebar</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/detail.png"><img src="docs/screenshots/detail.png" alt="Lune Web — Movie Detail Page" width="100%" /></a>
+      <br />
+      <sub><strong>Media Detail</strong> — Full-bleed backdrop, Resume / Start Over, watchlist and favourites</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" alt="Lune Web — Theater Player" width="100%" /></a>
+      <br />
+      <sub><strong>Theater Player</strong> — Direct Play with synced subtitle styling, tracks, and quality</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/console.png"><img src="docs/screenshots/console.png" alt="Lune Web — Admin Console" width="100%" /></a>
+      <br />
+      <sub><strong>Admin Console</strong> — Server health, live streams, alerts, and recent activity</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -100,14 +131,17 @@ Most settings (networking, transcoding limits, Radarr/Sonarr, maintenance) can b
 
 ## Local Development
 
-Requires **Go 1.26+** and `ffmpeg`/`ffprobe`:
+Requires **Go 1.26+**, **Node.js 22+** (for the web client in [`web/`](web/)), and `ffmpeg`/`ffprobe`:
 
 ```bash
 # Start the server on http://localhost:5863
 go run ./cmd/lune
 
-# Serve a local lune-web build
-LUNE_WEB_DIR=../lune-web/dist go run ./cmd/lune
+# Start the web client dev server on http://localhost:5173 (proxies /api and /stream to :5863)
+npm --prefix web install && npm --prefix web run dev
+
+# Or serve a production web build directly from Go
+npm --prefix web run build && LUNE_WEB_DIR=./web/dist go run ./cmd/lune
 
 # Run tests
 go vet ./... && go test -race -count=1 ./...

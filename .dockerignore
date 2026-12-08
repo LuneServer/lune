@@ -1,12 +1,17 @@
 # Never copy local secrets, runtime state, or git metadata into Docker builds
 .git
+.claude
 .env
 .env.*
+.dev-data/
 data/
+data-*/
 bin/
 lune
 *.db
 *.db-shm
 *.db-wal
 .DS_Store
-_lune-web/
+web/node_modules
+web/dist
+web/tsconfig.tsbuildinfo

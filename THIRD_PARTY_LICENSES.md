@@ -2,7 +2,7 @@
 
 Lune Server (`LuneServer/lune`) is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
 
-This document lists the third-party software components compiled into the `lune` binary, inherited via transpiled dependencies, or packaged in the official container image, together with their copyright notices and applicable license texts.
+This document lists the third-party software components compiled into the `lune` binary, bundled into the static web client (`web/dist/`), inherited via transpiled dependencies, or packaged in the official container image, together with their copyright notices and applicable license texts.
 
 ---
 
@@ -66,7 +66,33 @@ Note: `modernc.org/libc`'s upstream `LICENSE-3RD-PARTY.md` notes that portions o
 
 ---
 
-## 3. Container Image & Runtime Components (`Dockerfile`)
+## 3. Bundled Web Client Dependencies (`web/`)
+
+These packages are bundled into the static `web/dist/` output served to browsers (every runtime dependency uses a permissive license compatible with `AGPL-3.0-only`):
+
+| Package | Version | License | Copyright |
+|---|---|---|---|
+| [`hls.js`](https://github.com/video-dev/hls.js) | `1.7.4` | Apache-2.0 | Copyright (c) 2017 Dailymotion; includes portions from `videojs-contrib-hls`, Copyright (c) 2013-2015 Brightcove |
+| [`lucide-react`](https://github.com/lucide-icons/lucide) | `0.469.0` | ISC | Copyright (c) Cole Bemis 2013-2022 (Feather, MIT); Copyright (c) Lucide Contributors 2022 |
+| [`react`](https://github.com/facebook/react) | `19.3.1` | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
+| [`react-dom`](https://github.com/facebook/react) | `19.3.1` | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
+| [`scheduler`](https://github.com/facebook/react) *(transitive via `react-dom`)* | `0.28.0` | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
+| [`uqr`](https://github.com/unjs/uqr) | `0.1.3` | MIT | Copyright (c) Project Nayuki; Copyright (c) 2023 Anthony Fu |
+| [`tailwindcss`](https://github.com/tailwindlabs/tailwindcss) *(Preflight reset & generated CSS)* | `4.0.6` | MIT | Copyright (c) Tailwind Labs, Inc. |
+
+### External Web Fonts
+
+| Asset | Source | License | Copyright |
+|---|---|---|---|
+| [Inter](https://github.com/rsms/inter) | Loaded via Google Fonts in `web/index.html` | SIL Open Font License 1.1 (OFL-1.1) | Copyright 2020 The Inter Project Authors |
+
+### Web Build & Development Tooling (`devDependencies`)
+
+Used only during local development and production builds (`npm run build`), not bundled into `web/dist/`: `@tailwindcss/vite` (MIT), `@types/react` & `@types/react-dom` (MIT), `@vitejs/plugin-react` (MIT), `typescript` (Apache-2.0), `vite` (MIT).
+
+---
+
+## 4. Container Image & Runtime Components (`Dockerfile`)
 
 The official container image (`ghcr.io/luneserver/lune`) is built on `debian:trixie-slim` and installs separate system binaries and libraries invoked at runtime (not linked into the `lune` Go binary):
 
@@ -75,15 +101,26 @@ The official container image (`ghcr.io/luneserver/lune`) is built on `debian:tri
 | **FFmpeg** (`ffmpeg`, `ffprobe`) | Media probing, remuxing, transcoding, subtitle extraction, chapter stills | LGPL-2.1+ / GPL-2.0+ / GPL-3.0+ (Debian build) | Invoked as an external subprocess. Full Debian source packages are available via `apt source ffmpeg`. |
 | **gosu** (`gosu`) | `PUID`/`PGID` privilege drop in `docker-entrypoint.sh` | Apache-2.0 | Copyright (c) Tianon Gravi |
 | **Debian Trixie packages & GPU drivers** | `ca-certificates`, `libcap2-bin`, `libva-drm2`, `libvulkan1`, `mesa-va-drivers`, `mesa-vulkan-drivers`, `tzdata`, `vainfo`, and on `amd64`: `i965-va-driver`, `intel-media-va-driver-non-free`, `libmfx-gen1.2` | Various (MIT, BSD, GPL/LGPL, Intel non-free firmware/media driver) | Installed from Debian Trixie repositories; full per-package copyright files are present in `/usr/share/doc/*/copyright` inside the container image. |
-| **Lune Web (`lune-web`)** | Static SPA bundle copied to `/web` | AGPL-3.0-only | See [`lune-web/THIRD_PARTY_LICENSES.md`](https://github.com/LuneServer/lune-web/blob/main/THIRD_PARTY_LICENSES.md) for frontend third-party notices. |
 
 ---
 
-## 4. License Texts
+## 5. License Texts
 
 ### Apache License 2.0
 
-Applies to: `github.com/caddyserver/certmagic`, `github.com/mholt/acmez/v3`, `gosu`.
+Applies to: `github.com/caddyserver/certmagic`, `github.com/mholt/acmez/v3`, `gosu`, `hls.js` (and `videojs-contrib-hls` portions).
+
+**Attribution Notices (`hls.js`):**
+
+```text
+Copyright (c) 2017 Dailymotion (http://www.dailymotion.com)
+
+src/remux/mp4-generator.js and src/demux/exp-golomb.ts implementation in this project
+are derived from the HLS library for video.js (https://github.com/videojs/videojs-contrib-hls)
+
+That work is also covered by the Apache 2 License, following copyright:
+Copyright (c) 2013-2015 Brightcove
+```
 
 ```text
                                  Apache License
@@ -284,6 +321,9 @@ Applies to:
 - `musl libc` (via `modernc.org/libc`) — Copyright © 2005-2020 Rich Felker, et al.
 - `go-netdb` (via `modernc.org/libc`) — Copyright (c) 2012 Dominik Honnef
 - `NixOS/nixpkgs` (via `modernc.org/libc`) — Copyright (c) 2003-2025 Eelco Dolstra and the Nixpkgs/NixOS contributors
+- `react`, `react-dom`, `scheduler` (`web/`) — Copyright (c) Meta Platforms, Inc. and affiliates.
+- `uqr` (`web/`) — Copyright (c) Project Nayuki; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>
+- `tailwindcss` (`web/`) — Copyright (c) Tailwind Labs, Inc.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -354,3 +394,33 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Applies to:
 - `github.com/zeebo/blake3` (`v0.2.4`) — Released into the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode).
 - `SQLite` (`3.54.1`, transpiled into `modernc.org/sqlite`) — Dedicated to the public domain by the SQLite authors.
+
+---
+
+### ISC License
+
+Applies to: `lucide-react` (`web/`).
+
+```text
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+---
+
+### SIL Open Font License 1.1 (OFL-1.1)
+
+Applies to: `Inter` (loaded externally via Google Fonts in `web/index.html`, not redistributed in this repository). Full license text: <https://openfontlicense.org/open-font-license-official-text/>.
