@@ -6,7 +6,8 @@ on:
   pull_request:
 
 jobs:
-  test:
+  go:
+    name: Go (Format, Vet, Test, Build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,3 +29,19 @@ jobs:
         run: go test -race -count=1 ./...
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune
+
+  web:
+    name: Web (Typecheck & Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build

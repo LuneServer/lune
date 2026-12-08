@@ -18,7 +18,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/LuneServer/lune-web"><strong>Web Client</strong></a> ·
+    <a href="web/"><strong>Web Client</strong></a> ·
     <a href="https://github.com/LuneServer/lune-brand"><strong>Brand &amp; Tokens</strong></a> ·
     <a href="https://github.com/LuneServer/unraid-templates"><strong>Unraid Template</strong></a> ·
     <a href="https://github.com/LuneServer/lune/issues"><strong>Issues</strong></a>
@@ -100,14 +100,17 @@ Most settings (networking, transcoding limits, Radarr/Sonarr, maintenance) can b
 
 ## Local Development
 
-Requires **Go 1.26+** and `ffmpeg`/`ffprobe`:
+Requires **Go 1.26+**, **Node.js 22+** (for the web client in [`web/`](web/)), and `ffmpeg`/`ffprobe`:
 
 ```bash
 # Start the server on http://localhost:5863
 go run ./cmd/lune
 
-# Serve a local lune-web build
-LUNE_WEB_DIR=../lune-web/dist go run ./cmd/lune
+# Start the web client dev server on http://localhost:5173 (proxies /api and /stream to :5863)
+npm --prefix web install && npm --prefix web run dev
+
+# Or serve a production web build directly from Go
+npm --prefix web run build && LUNE_WEB_DIR=./web/dist go run ./cmd/lune
 
 # Run tests
 go vet ./... && go test -race -count=1 ./...

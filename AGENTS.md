@@ -19,8 +19,8 @@ Lune is a standalone, single-container self-hosted media platform (*"Your univer
 
 | Repo | Local Path | Role |
 |---|---|---|
-| **`LuneServer/lune`** (this repo) | `../lune` | Core Go server: embedded ACME/HTTPS edge, security/auth, SQLite catalog, library scanner/watcher, metadata enrichment, Direct Play & FFmpeg HLS streaming, OpenAPI 3.1 API, and static SPA host. |
-| **`LuneServer/lune-web`** | `../lune-web` | Flagship React 19 + TypeScript + Vite + Tailwind CSS v4 web client and admin console. Compiles to a static `dist/` bundle served directly by `lune` via `LUNE_WEB_DIR` (no Node.js runtime in production). |
+| **`LuneServer/lune`** (this repo) | `../lune` | Core Go server + bundled React 19/TypeScript/Vite/Tailwind v4 web client & admin console (`web/`): embedded ACME/HTTPS edge, security/auth, SQLite catalog, library scanner/watcher, metadata enrichment, Direct Play & FFmpeg HLS streaming, OpenAPI 3.1 API, and static SPA host. |
+| **`LuneServer/lune-apple`** | `../lune-apple` | Native Apple clients (tvOS 26+ first) built with Swift 6, SwiftUI Liquid Glass, and AetherEngine/AVKit. |
 | **`LuneServer/lune-brand`** | `../lune-brand` | Visual identity source of truth: Horizon SVG/PNG marks, `BRAND.md`, and dark-first celestial design tokens (`tokens.css`, `tokens.json`). |
 
 Future native clients (`lune-ios`, `lune-tv`, `lune-android`) will consume the same OpenAPI 3.1 contract (`/openapi.json`), Bearer/refresh auth + RFC 8628 device login, and HMAC-signed streaming endpoints.
@@ -133,11 +133,12 @@ lune/
 │   │   └── playback.go          # Playback negotiation, signed direct-link/download (/api/v1/items/{id}/direct-link), progress, continue watching (/api/v1/playback/continue), next up (/api/v1/playback/next-up, DELETE /api/v1/playback/next-up/{id} to hide a series), active streams, admin streaming config (GET/PUT /api/v1/admin/streaming/config), /stream/*
 │   ├── web/                     # Static SPA handler (NewSPAHandler) for built lune-web/dist
 │   └── version/                 # Build-time Version, Commit, BuildDate (set via -ldflags)
+├── web/                         # React 19 + TypeScript + Vite + Tailwind CSS v4 web client & admin console (see web/AGENTS.md); built to static dist/ in Dockerfile
 ├── deploy/
 │   ├── docker-compose.yml       # Single-container deployment (PUID/PGID/UMASK, ports 80/443 or 5863, /data, /media:ro, optional /dev/dri)
 │   └── docker-entrypoint.sh     # PUID/PGID/UMASK privilege-drop entrypoint (gosu, /data ownership sync, /dev/dri group + GID 0 permission handling, non-root --user passthrough with DRI access warning)
-├── .github/workflows/           # ci.yml (gofmt, vet, race test, static build) & release.yml (validated workflow_dispatch release, GitHub Release & multi-arch GHCR; `web_only` allows a release with no new server commits to rebundle lune-web at `web_ref`)
-└── Dockerfile                   # Multi-stage static Go build + Debian trixie-slim + FFmpeg/VA-API/Vulkan runtime
+├── .github/workflows/           # ci.yml (Go gofmt/vet/race-test/build + web build) & release.yml (validated workflow_dispatch release, GitHub Release & multi-arch GHCR)
+└── Dockerfile                   # Multi-stage native cross-compile (Node 22 web-builder + Go builder) + Debian trixie-slim + FFmpeg/VA-API/Vulkan runtime
 ```
 
 ---
@@ -260,8 +261,10 @@ CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune
 Local development server:
 ```bash
 go run ./cmd/lune
-# Or serving a built lune-web bundle:
-LUNE_WEB_DIR=../lune-web/dist go run ./cmd/lune
+# Web client dev server (proxies /api and /stream to :5863):
+npm --prefix web run dev
+# Or serving a built web bundle directly from Go:
+npm --prefix web run build && LUNE_WEB_DIR=./web/dist go run ./cmd/lune
 ```
 
 Release builds inject the tag **without** its leading `v` (tag `v0.1.0-beta.1` -> `version.Version = "0.1.0-beta.1"`) so API/CLI versions stay plain SemVer; clients add the `v` prefix for display.
@@ -273,4 +276,4 @@ Release builds inject the tag **without** its leading `v` (tag `v0.1.0-beta.1` -
 When implementing new functionality in `lune`, check and update:
 1. **This file (`AGENTS.md`):** Update the package layout, environment variable table, invariants, or verification commands whenever they change.
 2. **`deploy/docker-compose.yml` (and `LuneServer/unraid-templates`):** Add any new user-facing `LUNE_*` environment variables or volume/device requirements.
-3. **Cross-repo impact:** If you add or modify `/api/v1/*` routes or DTO fields, note or apply matching updates in `../lune-web/src/lib/api.ts` and `../lune-web/AGENTS.md`. Make those edits on the same-named branch in `../lune-web`, never on whatever branch happens to be checked out there (if that checkout holds another task's work, ask first).
+3. **Web client impact:** If you add or modify `/api/v1/*` routes or DTO fields, update `web/src/lib/api.ts` (and `web/AGENTS.md` when needed) in the same branch/PR.
