@@ -1,0 +1,369 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import {
+  api,
+  type ActiveStream,
+  type AdminUser,
+  type AuditEvent,
+  type HealthStatus,
+  type Invite,
+  type Library,
+  type NetworkConfig,
+  type RatingSource,
+} from '../lib/api';
+import { ConsoleOverview } from './console/ConsoleOverview';
+import { ConsoleLibraries } from './console/ConsoleLibraries';
+import { ConsoleUsers } from './console/ConsoleUsers';
+import { ConsoleInvites } from './console/ConsoleInvites';
+import { ConsoleActivity } from './console/ConsoleActivity';
+import { ConsoleRequests } from './console/ConsoleRequests';
+import { ConsolePlayback } from './console/ConsolePlayback';
+import { ConsoleNetwork } from './console/ConsoleNetwork';
+import { ConsoleMaintenance } from './console/ConsoleMaintenance';
+import { buildConsoleAlerts } from './console/auditUtils';
+import { AppLink, consolePath } from './AppLink';
+import { CONSOLE_SECTIONS, type ConsoleBadges, type ConsoleSection } from './console/sections';
+
+export type { ConsoleSection } from './console/sections';
+
+const DISMISSED_ALERTS_STORAGE_KEY = 'lune_dismissed_alerts';
+
+function loadLocalDismissed(): string[] {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_ALERTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalDismissed(ids: Set<string>) {
+  try {
+    const arr = Array.from(ids).slice(-500);
+    window.localStorage.setItem(DISMISSED_ALERTS_STORAGE_KEY, JSON.stringify(arr));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+interface Props {
+  section: ConsoleSection;
+  onSectionChange: (section: ConsoleSection) => void;
+  currentUserId: string;
+  libraries: Library[];
+  publicUrl?: string;
+  onLibrariesChanged: () => void;
+  onRequestsConfigChange?: (enabled: boolean) => void;
+  onCollectionsConfigChange?: (enabled: boolean) => void;
+  onRatingsSourcesChange?: (sources: RatingSource[]) => void;
+  onNetworkConfigChange?: (cfg: NetworkConfig) => void;
+  /** Section badges (live streams, pending requests, alerts…) for the app sidebar, which lists the sections on md+. */
+  onBadgesChange?: (badges: ConsoleBadges) => void;
+}
+
+const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> = {
+  overview: {
+    title: 'Overview',
+    subtitle: 'Live server health, catalog metrics, active playbacks, and alerts.',
+  },
+  libraries: {
+    title: 'Libraries',
+    subtitle: 'Configure mounted media directories, trigger scans, and refresh metadata.',
+  },
+  requests: {
+    title: 'Requests',
+    subtitle: 'Review user title requests and configure Radarr and Sonarr integrations.',
+  },
+  users: {
+    title: 'Users',
+    subtitle: 'Manage accounts, roles, library permissions, and active sessions.',
+  },
+  invites: {
+    title: 'Invites',
+    subtitle: 'Generate and revoke time-limited onboarding links for new accounts.',
+  },
+  playback: {
+    title: 'Playback',
+    subtitle: 'Configure concurrent transcoding limits and idle session cleanup.',
+  },
+  network: {
+    title: 'Network',
+    subtitle: 'Configure access mode, built-in HTTPS, reverse proxy, or Tailscale.',
+  },
+  maintenance: {
+    title: 'Maintenance',
+    subtitle: 'Configure periodic housekeeping, retention windows, and run cleanup passes.',
+  },
+  activity: {
+    title: 'Activity & Security',
+    subtitle: 'Full audit trail of sign-ins, security alerts, and administrative actions.',
+  },
+};
+
+export function AdminConsole({
+  section,
+  onSectionChange,
+  currentUserId,
+  libraries,
+  publicUrl,
+  onLibrariesChanged,
+  onRequestsConfigChange,
+  onCollectionsConfigChange,
+  onRatingsSourcesChange,
+  onNetworkConfigChange,
+  onBadgesChange,
+}: Props) {
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [streams, setStreams] = useState<ActiveStream[]>([]);
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [invites, setInvites] = useState<Invite[]>([]);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set(loadLocalDismissed()));
+  const [refreshing, setRefreshing] = useState(false);
+  const [stoppingStreamId, setStoppingStreamId] = useState('');
+  const sectionStripRef = useRef<HTMLElement>(null);
+
+  // Phones: keep the current section visible in the horizontal strip.
+  useEffect(() => {
+    const strip = sectionStripRef.current;
+    const current = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!strip || !current || strip.offsetParent === null) return;
+    strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2;
+  }, [section]);
+
+  const refreshTelemetry = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const [h, s, a, u, inv, dis, reqs] = await Promise.all([
+        api.getHealth().catch(() => null),
+        api.listActiveStreams().catch(() => ({ streams: [] })),
+        api.listAuditEvents(100).catch(() => ({ events: [] })),
+        api.listUsers().catch(() => ({ users: [] })),
+        api.listInvites().catch(() => ({ invites: [] })),
+        api.getDismissedAlerts().catch(() => null),
+        api.listRequests({ scope: 'all', status: 'pending', limit: 1 }).catch(() => null),
+      ]);
+      setHealth(h);
+      setStreams(s.streams);
+      setEvents(a.events);
+      setUsers(u.users);
+      setInvites(inv.invites);
+      if (reqs) {
+        setPendingRequestsCount(reqs.pending_count);
+      }
+      if (dis?.dismissed_ids) {
+        setDismissedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of dis.dismissed_ids) next.add(id);
+          saveLocalDismissed(next);
+          return next;
+        });
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshTelemetry();
+  }, [refreshTelemetry]);
+
+  // Keep live stats, active playbacks, and alerts fresh on Overview.
+  useEffect(() => {
+    if (section !== 'overview') return;
+    const timer = window.setInterval(() => {
+      refreshTelemetry();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [section, refreshTelemetry]);
+
+  async function handleStopStream(sessionId: string) {
+    setStoppingStreamId(sessionId);
+    try {
+      await api.stopPlaybackSession(sessionId);
+      await refreshTelemetry();
+    } finally {
+      setStoppingStreamId('');
+    }
+  }
+
+  function handleDismissAlerts(ids: string[]) {
+    if (ids.length === 0) return;
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      saveLocalDismissed(next);
+      return next;
+    });
+    api.dismissAlerts(ids).catch(() => {});
+  }
+
+  const activeInvitesCount = invites.filter((i) => i.status === 'active').length;
+  const alerts = buildConsoleAlerts({ health, libraries, events, dismissedIds });
+  const alertCount = alerts.length;
+
+  const badges: ConsoleBadges = {};
+  if (streams.length > 0) badges.overview = { text: `${streams.length} live`, tone: 'default' };
+  badges.libraries = { text: String(libraries.length), tone: 'default' };
+  if (pendingRequestsCount > 0) badges.requests = { text: String(pendingRequestsCount), tone: 'warn' };
+  badges.users = { text: String(users.length), tone: 'default' };
+  if (activeInvitesCount > 0) badges.invites = { text: String(activeInvitesCount), tone: 'default' };
+  if (alertCount > 0) badges.activity = { text: String(alertCount), tone: 'warn' };
+  const badgesKey = JSON.stringify(badges);
+
+  useEffect(() => {
+    onBadgesChange?.(JSON.parse(badgesKey) as ConsoleBadges);
+  }, [badgesKey, onBadgesChange]);
+
+  const meta = SECTION_META[section];
+
+  return (
+    <div className="space-y-6">
+      {/* Console Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
+        <div>
+          <div className="md:hidden text-[13px] font-medium text-ink-secondary">Console</div>
+          <h1 className="text-2xl font-semibold text-ink tracking-tight">{meta.title}</h1>
+          <p className="text-sm text-ink-secondary mt-1">{meta.subtitle}</p>
+        </div>
+
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={() => {
+            onLibrariesChanged();
+            refreshTelemetry();
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </div>
+
+      {/* Category Sidebar + Active Panel */}
+      <div className="flex flex-col gap-6">
+        {/* Phones: horizontal section strip. md+ lists the sections in the app sidebar instead. */}
+        <aside className="md:hidden min-w-0 -mx-4 px-4">
+          <nav
+            ref={sectionStripRef}
+            aria-label="Console sections"
+            className="relative flex gap-1 overflow-x-auto no-scrollbar rounded-xl bg-surface/80 border border-tone/[0.08] p-1.5"
+          >
+            {CONSOLE_SECTIONS.map((item) => {
+              const Icon = item.icon;
+              const isActive = section === item.id;
+              const badge = badges[item.id];
+              return (
+                <AppLink
+                  key={item.id}
+                  href={consolePath(item.id)}
+                  onNavigate={() => onSectionChange(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex items-center justify-between gap-2.5 px-3 h-10 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-elevated text-ink'
+                      : 'text-ink-secondary hover:text-ink hover:bg-canvas/50'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-ink' : 'text-ink-muted'
+                      }`}
+                    />
+                    {item.label}
+                  </span>
+                  {badge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-sm font-medium tabular-nums ${
+                        badge.tone === 'warn'
+                          ? 'bg-warning/15 text-warning'
+                          : isActive
+                            ? 'bg-tone/12 text-ink'
+                            : 'bg-canvas/80 text-ink-muted'
+                      }`}
+                    >
+                      {badge.text}
+                    </span>
+                  )}
+                </AppLink>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div className="min-w-0">
+          {section === 'overview' && (
+            <ConsoleOverview
+              health={health}
+              libraries={libraries}
+              streams={streams}
+              events={events}
+              users={users}
+              invites={invites}
+              alerts={alerts}
+              stoppingStreamId={stoppingStreamId}
+              onStopStream={handleStopStream}
+              onDismissAlerts={handleDismissAlerts}
+              onNavigate={onSectionChange}
+            />
+          )}
+
+          {section === 'libraries' && (
+            <ConsoleLibraries
+              libraries={libraries}
+              onLibrariesChanged={onLibrariesChanged}
+              onRefreshTelemetry={refreshTelemetry}
+              onCollectionsConfigChange={onCollectionsConfigChange}
+              onRatingsSourcesChange={onRatingsSourcesChange}
+            />
+          )}
+
+          {section === 'requests' && (
+            <ConsoleRequests
+              onRequestsConfigChange={onRequestsConfigChange}
+              onPendingCountChange={setPendingRequestsCount}
+            />
+          )}
+
+          {section === 'users' && (
+            <ConsoleUsers
+              currentUserId={currentUserId}
+              users={users}
+              libraries={libraries}
+              onChanged={refreshTelemetry}
+            />
+          )}
+
+          {section === 'invites' && (
+            <ConsoleInvites
+              invites={invites}
+              libraries={libraries}
+              publicUrl={publicUrl}
+              onChanged={refreshTelemetry}
+            />
+          )}
+
+          {section === 'playback' && <ConsolePlayback />}
+
+          {section === 'network' && (
+            <ConsoleNetwork
+              onNetworkConfigChange={(cfg) => {
+                onNetworkConfigChange?.(cfg);
+                refreshTelemetry();
+              }}
+            />
+          )}
+
+          {section === 'maintenance' && <ConsoleMaintenance />}
+
+          {section === 'activity' && <ConsoleActivity events={events} />}
+        </div>
+      </div>
+    </div>
+  );
+}

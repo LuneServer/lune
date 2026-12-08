@@ -1,0 +1,202 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@theme inline {
+  --color-canvas: var(--lune-bg-canvas);
+  --color-surface: var(--lune-bg-surface);
+  --color-elevated: var(--lune-bg-elevated);
+  --color-hairline: var(--lune-hairline);
+  --color-tone: var(--lune-tone);
+
+  --color-ink: var(--lune-text-primary);
+  --color-ink-secondary: var(--lune-text-secondary);
+  --color-ink-muted: var(--lune-text-muted);
+
+  --color-accent: var(--lune-accent-primary);
+  --color-accent-hover: var(--lune-accent-primary-hover);
+  --color-on-accent: var(--lune-text-on-accent);
+
+  --color-telemetry: var(--lune-accent-telemetry);
+  --color-healthy: var(--lune-status-healthy);
+  --color-warning: var(--lune-status-warning);
+  --color-danger: var(--lune-status-danger);
+
+  --font-sans: var(--lune-font-sans);
+  --font-display: var(--lune-font-display);
+  --font-mono: var(--lune-font-mono);
+}
+
+html,
+body {
+  background-color: var(--lune-bg-canvas);
+  color: var(--lune-text-primary);
+  font-family: var(--lune-font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100%;
+  overflow-x: clip;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+/* Fluid poster grid that dynamically adapts column count to viewport width */
+.lune-poster-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+
+@media (min-width: 640px) {
+  .lune-poster-grid {
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .lune-poster-grid {
+    gap: 1.125rem;
+    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  }
+}
+
+.lune-backdrop {
+  background:
+    radial-gradient(80% 45% at 50% -15%, var(--lune-backdrop-sheen) 0%, transparent 70%),
+    var(--lune-bg-canvas);
+}
+
+/* Backdrop fades (Home hero, item & series pages). Eased ("scrim") curves instead of straight
+   two-stop gradients, which leave a hard-edged block where they meet over dark artwork,
+   most visible in light mode. Solid canvas at the edge so the sidebar hairline sits on canvas. */
+.lune-scrim-left {
+  background: linear-gradient(
+    to right,
+    var(--lune-bg-canvas) 12%,
+    var(--lune-bg-canvas) 12.0%,
+    color-mix(in srgb, var(--lune-bg-canvas) 98.7%, transparent) 17.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 95.1%, transparent) 22.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 89.6%, transparent) 26.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 82.5%, transparent) 31.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 74.1%, transparent) 35.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 64.8%, transparent) 39.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 55.0%, transparent) 43.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 45.0%, transparent) 46.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 35.2%, transparent) 50.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 25.9%, transparent) 54.7%,
+    color-mix(in srgb, var(--lune-bg-canvas) 17.5%, transparent) 58.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 10.4%, transparent) 63.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 4.9%, transparent) 67.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 1.3%, transparent) 72.7%,
+    transparent 78.0%
+  );
+}
+
+.lune-scrim-bottom {
+  background: linear-gradient(
+    to top,
+    var(--lune-bg-canvas) 6%,
+    var(--lune-bg-canvas) 6.0%,
+    color-mix(in srgb, var(--lune-bg-canvas) 98.7%, transparent) 11.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 95.1%, transparent) 16.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 89.6%, transparent) 20.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 82.5%, transparent) 25.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 74.1%, transparent) 29.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 64.8%, transparent) 33.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 55.0%, transparent) 37.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 45.0%, transparent) 40.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 35.2%, transparent) 44.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 25.9%, transparent) 48.7%,
+    color-mix(in srgb, var(--lune-bg-canvas) 17.5%, transparent) 52.9%,
+    color-mix(in srgb, var(--lune-bg-canvas) 10.4%, transparent) 57.1%,
+    color-mix(in srgb, var(--lune-bg-canvas) 4.9%, transparent) 61.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 1.3%, transparent) 66.7%,
+    transparent 72.0%
+  );
+}
+
+/* Wrapping metadata line (MetaLine.tsx). Every item draws a "·" before itself; the row is
+   pulled left by one separator width and the wrapper clips it, so a separator never starts
+   or ends a line when the row wraps. The 2px padding keeps focus rings and badge borders. */
+.lune-meta {
+  overflow: hidden;
+  padding: 2px;
+  margin: -2px;
+}
+
+.lune-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 0.375rem;
+  margin-left: -1.25rem;
+}
+
+.lune-meta-item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.lune-meta-item::before {
+  content: "\00B7";
+  flex: none;
+  width: 1.25rem;
+  text-align: center;
+  color: var(--lune-text-muted);
+}
+
+/* Theme-aware Horizon mark switcher */
+.lune-mark-light {
+  display: none;
+}
+
+[data-theme="light"] .lune-mark-dark {
+  display: none;
+}
+
+[data-theme="light"] .lune-mark-light {
+  display: block;
+}
+
+[data-theme="dark"] .lune-mark-dark {
+  display: block;
+}
+
+[data-theme="dark"] .lune-mark-light {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/*
+ * Native date inputs. iOS Safari gives <input type="date"> an intrinsic minimum width and
+ * ignores width:100%, so two of them side by side overflow a narrow popover. Drop the native
+ * appearance on touch WebKit only (desktop pickers keep their look) and let the field shrink.
+ */
+.date-field {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@supports (-webkit-touch-callout: none) {
+  .date-field {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    /* Without the native appearance an empty field collapses; keep the text-input height. */
+    min-height: 2.375rem;
+  }
+
+  .date-field::-webkit-date-and-time-value {
+    margin: 0;
+    text-align: left;
+  }
+}
