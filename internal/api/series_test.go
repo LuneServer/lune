@@ -116,6 +116,20 @@ func TestSeriesGroupingNextUpAndSeasonBridge(t *testing.T) {
 		t.Fatalf("expected NextUp=S01E02 after completing S01E01, got %+v", detail.NextUp)
 	}
 
+	// 3b. An episode part-way through wins over the first unwatched one (S01E02), so the
+	// series page resumes what Continue Watching shows.
+	doJSON(t, h, http.MethodPut, "/api/v1/items/"+ep3.ID+"/progress", map[string]any{
+		"position_ms": 60_000,
+		"completed":   false,
+	}, cookie, "")
+	rec = doJSON(t, h, http.MethodGet, detailURL, nil, cookie, "")
+	detail.NextUp = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	if detail.NextUp == nil || detail.NextUp.ID != ep3.ID {
+		t.Fatalf("expected NextUp=in-progress S02E01, got %+v", detail.NextUp)
+	}
+	doJSON(t, h, http.MethodDelete, "/api/v1/items/"+ep3.ID+"/progress", nil, cookie, "")
+
 	// 4. /api/v1/items/{ep2}/next bridges Season 01 -> Season 02 (ep3), and ep3 -> nil.
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/items/"+ep2.ID+"/next", nil, cookie, "")
 	var nextResp struct {
