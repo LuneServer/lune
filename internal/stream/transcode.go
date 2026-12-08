@@ -103,21 +103,23 @@ func (b *limitedBuffer) String() string {
 }
 
 type transcodeSession struct {
-	id         string
-	userID     string
-	dir        string
-	inputPath  string
-	hwAccel    HWAccel
-	baseOpts   TranscodeOptions
-	opMu       sync.Mutex // serializes FFmpeg seek-restarts for this session
-	cancel     context.CancelFunc
-	cmd        *exec.Cmd
-	stderr     *limitedBuffer
-	done       chan struct{}
-	startSeg   int
-	lastReqSeg int
-	paused     bool
-	lastAccess time.Time
+	id             string
+	userID         string
+	dir            string
+	inputPath      string
+	hwAccel        HWAccel
+	baseOpts       TranscodeOptions
+	opMu           sync.Mutex // serializes FFmpeg seek-restarts for this session
+	cancel         context.CancelFunc
+	cmd            *exec.Cmd
+	stderr         *limitedBuffer
+	done           chan struct{}
+	startSeg       int
+	lastReqSeg     int
+	paused         bool
+	lastAccess     time.Time
+	remuxOriginSec float64
+	remuxOriginSet bool
 }
 
 type subFlight struct {
@@ -169,6 +171,8 @@ type Transcoder struct {
 
 	subMu      sync.Mutex
 	subFlights map[string]*subFlight
+
+	kfCache *keyframeCache
 }
 
 func NewTranscoder(dataDir string, logger *slog.Logger) *Transcoder {
@@ -226,6 +230,7 @@ func NewTranscoder(dataDir string, logger *slog.Logger) *Transcoder {
 		reaperDone:       make(chan struct{}),
 		sessions:         make(map[string]*transcodeSession),
 		subFlights:       make(map[string]*subFlight),
+		kfCache:          newKeyframeCache(),
 	}
 	go t.reaperLoop()
 	return t
@@ -404,17 +409,25 @@ type TranscodeOptions struct {
 	BurnSubtitleStreamIdx *int
 	StartPositionMS       int64
 	StartSegment          int
+	RemuxPlan             *RemuxSegmentPlan
 	ForceSoftware         bool
 	DisableLibplacebo     bool
 	DisableHWDecode       bool
 	DisableTonemapVAAPI   bool
 }
 
+func usesRemuxVOD(opts TranscodeOptions) bool {
+	return opts.Mode == "remux" && opts.RemuxPlan != nil && len(opts.RemuxPlan.Segments) > 0
+}
+
 func usesVODPlaylist(opts TranscodeOptions) bool {
-	// Only transcode mode forces exact keyframe-aligned 3s segments (-force_key_frames).
-	// Remux mode (-c:v copy) can only split on source keyframes (often 4s-10s GOPs on 4K HEVC),
-	// so synthetic 3s #EXTINF / #EXT-X-TARGETDURATION:4 playlists violate RFC 8216 and trigger
-	// AVPlayer CoreMediaErrorDomain -12927 on tvOS.
+	// Remux mode uses a VOD playlist whenever a validated keyframe-aligned segment plan
+	// is available (driven by the streaming fMP4 segmenter so every segment boundary and
+	// #EXTINF duration matches real source keyframes, avoiding AVPlayer -12927 errors).
+	if opts.Mode == "remux" {
+		return usesRemuxVOD(opts)
+	}
+	// Transcode mode forces exact keyframe-aligned 3s segments (-force_key_frames).
 	return opts.Mode == "transcode" && opts.DurationMS > 0 && opts.DurationMS > opts.StartPositionMS
 }
 
@@ -619,6 +632,18 @@ func (t *Transcoder) launchFFmpegLocked(sess *transcodeSession, opts TranscodeOp
 	stderrBuf := &limitedBuffer{max: 4096}
 	cmd := exec.CommandContext(procCtx, t.ffmpegBin, args...)
 	cmd.Stderr = stderrBuf
+
+	remuxVOD := usesRemuxVOD(opts)
+	var stdoutPipe io.ReadCloser
+	if remuxVOD {
+		var err error
+		stdoutPipe, err = cmd.StdoutPipe()
+		if err != nil {
+			cancel()
+			return fmt.Errorf("create ffmpeg stdout pipe: %w", err)
+		}
+	}
+
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return fmt.Errorf("start ffmpeg: %w", err)
@@ -634,17 +659,58 @@ func (t *Transcoder) launchFFmpegLocked(sess *transcodeSession, opts TranscodeOp
 	sess.paused = false
 	sess.lastAccess = time.Now()
 
-	go func(s *transcodeSession, c *exec.Cmd, buf *limitedBuffer, hw HWAccel, done chan struct{}, pCtx context.Context) {
-		defer close(done)
-		if waitErr := c.Wait(); waitErr != nil && pCtx.Err() == nil {
-			msg := buf.String()
-			if msg != "" {
-				t.logger.Warn("ffmpeg hls session exited with error", "session_id", s.id, "hw_accel", hw, "error", waitErr, "stderr", msg)
-			} else {
-				t.logger.Warn("ffmpeg hls session exited with error", "session_id", s.id, "hw_accel", hw, "error", waitErr)
+	if remuxVOD {
+		plan := opts.RemuxPlan
+		startSeg := opts.StartSegment
+		go func(s *transcodeSession, c *exec.Cmd, out io.ReadCloser, buf *limitedBuffer, done chan struct{}, pCtx context.Context) {
+			defer close(done)
+			segErr := segmentRemuxFMP4Stream(pCtx, out, s.dir, plan, startSeg, func(candidate float64) float64 {
+				t.mu.Lock()
+				defer t.mu.Unlock()
+				if s.remuxOriginSet {
+					return s.remuxOriginSec
+				}
+				if startSeg == 0 {
+					s.remuxOriginSec = candidate
+					s.remuxOriginSet = true
+					return candidate
+				}
+				return plan.SessionStartSec + remuxTimestampPadSec
+			})
+			_, _ = io.Copy(io.Discard, out)
+			_ = out.Close()
+			waitErr := c.Wait()
+			if pCtx.Err() == nil {
+				if segErr != nil {
+					t.logger.Warn("ffmpeg remux fmp4 segmenter exited with error",
+						"session_id", s.id,
+						"start_segment", startSeg,
+						"error", segErr,
+						"stderr", buf.String(),
+					)
+				} else if waitErr != nil {
+					msg := buf.String()
+					if msg != "" {
+						t.logger.Warn("ffmpeg remux session exited with error", "session_id", s.id, "error", waitErr, "stderr", msg)
+					} else {
+						t.logger.Warn("ffmpeg remux session exited with error", "session_id", s.id, "error", waitErr)
+					}
+				}
 			}
-		}
-	}(sess, cmd, stderrBuf, effectiveHW, doneCh, procCtx)
+		}(sess, cmd, stdoutPipe, stderrBuf, doneCh, procCtx)
+	} else {
+		go func(s *transcodeSession, c *exec.Cmd, buf *limitedBuffer, hw HWAccel, done chan struct{}, pCtx context.Context) {
+			defer close(done)
+			if waitErr := c.Wait(); waitErr != nil && pCtx.Err() == nil {
+				msg := buf.String()
+				if msg != "" {
+					t.logger.Warn("ffmpeg hls session exited with error", "session_id", s.id, "hw_accel", hw, "error", waitErr, "stderr", msg)
+				} else {
+					t.logger.Warn("ffmpeg hls session exited with error", "session_id", s.id, "hw_accel", hw, "error", waitErr)
+				}
+			}
+		}(sess, cmd, stderrBuf, effectiveHW, doneCh, procCtx)
+	}
 
 	go t.throttleLoop(sess, cmd, doneCh, opts.StartSegment)
 	return nil
@@ -669,8 +735,13 @@ func (t *Transcoder) throttleLoop(sess *transcodeSession, cmd *exec.Cmd, doneCh 
 			}
 			ahead := highest - sess.lastReqSeg
 			if !sess.paused && ahead >= hlsThrottlePauseAheadSegs {
-				if pauseProcess(cmd) {
-					sess.paused = true
+				// Never pause while the client's most recently requested segment isn't on disk yet
+				// (e.g. after a backward seek when higher-numbered segments remain from an earlier run).
+				reqPath := filepath.Join(sess.dir, fmt.Sprintf("seg_%05d.m4s", sess.lastReqSeg))
+				if info, err := os.Stat(reqPath); err == nil && info.Size() > 0 {
+					if pauseProcess(cmd) {
+						sess.paused = true
+					}
 				}
 			} else if sess.paused && ahead <= hlsThrottleResumeAheadSegs {
 				resumeProcess(cmd)
@@ -783,10 +854,23 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 
 			needRestart := segIdx < curStart || segIdx > refHead+hlsSeekRestartAheadSegs || procExited
 			if needRestart {
-				seekMS := baseOpts.StartPositionMS + int64(segIdx)*hlsSegmentSeconds*1000
-				if seekMS >= baseOpts.DurationMS {
-					sess.opMu.Unlock()
-					return "", false, ErrInvalidSegment
+				seekOpts := baseOpts
+				var seekMS int64
+				if usesRemuxVOD(baseOpts) {
+					if segIdx < 0 || segIdx >= len(baseOpts.RemuxPlan.Segments) {
+						sess.opMu.Unlock()
+						return "", false, ErrInvalidSegment
+					}
+					seekMS = int64(math.Round((baseOpts.RemuxPlan.Segments[segIdx].StartSec - baseOpts.RemuxPlan.FileStartSec) * 1000.0))
+					seekOpts.StartSegment = segIdx
+				} else {
+					seekMS = baseOpts.StartPositionMS + int64(segIdx)*hlsSegmentSeconds*1000
+					if seekMS >= baseOpts.DurationMS {
+						sess.opMu.Unlock()
+						return "", false, ErrInvalidSegment
+					}
+					seekOpts.StartPositionMS = seekMS
+					seekOpts.StartSegment = segIdx
 				}
 
 				if curCmd != nil {
@@ -798,10 +882,6 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 				if curDone != nil {
 					<-curDone
 				}
-
-				seekOpts := baseOpts
-				seekOpts.StartPositionMS = seekMS
-				seekOpts.StartSegment = segIdx
 
 				t.mu.Lock()
 				// Verify session was not stopped while we waited.
@@ -823,6 +903,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 
 				t.logger.Info("restarted hls transcode session for VOD segment seek",
 					"session_id", sessionID,
+					"mode", baseOpts.Mode,
 					"segment", segIdx,
 					"seek_ms", seekMS,
 				)
@@ -840,9 +921,15 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 
 	waitName := fileName
 	if fileName == "index.m3u8" && vodMode {
-		// Wait for FFmpeg's internal playlist so startup errors trigger HW->SW fallback,
-		// then serve the complete VOD playlist with #EXT-X-ENDLIST.
-		waitName = "ffmpeg.m3u8"
+		if usesRemuxVOD(opts) {
+			// Wait for the first keyframe-aligned segment (and init.mp4) to be committed
+			// so startup errors surface immediately and the first segment is warm on disk.
+			waitName = "seg_00000.m4s"
+		} else {
+			// Wait for FFmpeg's internal playlist so startup errors trigger HW->SW fallback,
+			// then serve the complete VOD playlist with #EXT-X-ENDLIST.
+			waitName = "ffmpeg.m3u8"
+		}
 	}
 	target := filepath.Join(dir, waitName)
 
@@ -855,7 +942,12 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 		if fileName == "index.m3u8" && vodMode {
 			vodPath := filepath.Join(dir, "index.m3u8")
 			if info, err := os.Stat(vodPath); err != nil || info.Size() == 0 {
-				content := buildVODPlaylist(opts.DurationMS - opts.StartPositionMS)
+				var content string
+				if usesRemuxVOD(opts) {
+					content = buildRemuxVODPlaylist(opts.RemuxPlan)
+				} else {
+					content = buildVODPlaylist(opts.DurationMS - opts.StartPositionMS)
+				}
 				tmpPath := fmt.Sprintf("%s.%d.tmp", vodPath, time.Now().UnixNano())
 				if err := os.WriteFile(tmpPath, []byte(content), 0o640); err != nil {
 					return "", false, fmt.Errorf("write vod playlist: %w", err)
@@ -1460,7 +1552,12 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 			args = append(args, "-qsv_device", t.resolvedVAAPIDevice())
 		}
 	}
-	if opts.StartPositionMS > 0 {
+	if usesRemuxVOD(opts) {
+		if seekSec := opts.RemuxPlan.SeekTargetSec(opts.StartSegment); seekSec > 0 {
+			args = append(args, "-noaccurate_seek", "-ss", fmt.Sprintf("%.6f", seekSec))
+		}
+		args = append(args, "-copyts")
+	} else if opts.StartPositionMS > 0 {
 		if opts.Mode == "remux" {
 			// Prevent FFmpeg's default accurate_seek from discarding transcoded audio packets
 			// between the preceding video keyframe and -ss while video (-c:v copy) starts at the keyframe.
@@ -1689,6 +1786,17 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 			af = "aresample=async=1000:ochl=stereo:rematrix_maxval=1000,alimiter=limit=0.891:level=false:latency=true"
 		}
 		args = append(args, "-c:a", "aac", "-ac", strconv.Itoa(audioChannels), "-b:a", audioBitrate, "-af", af)
+	}
+
+	if usesRemuxVOD(opts) {
+		args = append(args,
+			"-max_muxing_queue_size", "2048",
+			"-output_ts_offset", fmt.Sprintf("%.3f", remuxTimestampPadSec),
+			"-f", "mp4",
+			"-movflags", "+frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets+delay_moov+frag_discont+skip_trailer",
+			"pipe:1",
+		)
+		return args
 	}
 
 	segPattern := filepath.Join(outDir, "seg_%05d.m4s")
