@@ -347,6 +347,8 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 
 		seasonIdx := make(map[int]int)
 		var nextUp *MediaItemSummaryDTO
+		var resumeEp *MediaItemSummaryDTO
+		var resumeAt time.Time
 		watchedCount := 0
 
 		episodeKeys := make([]string, 0, len(eps))
@@ -425,10 +427,18 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 				}
 			}
 
-			// First unwatched episode in season/episode order is Next Up.
+			// First unwatched episode in season/episode order is Next Up...
 			if nextUp == nil && !completed {
 				cp := summary
 				nextUp = &cp
+			}
+			// ...unless an episode is part-way through: the most recently played one wins, so
+			// the series page resumes what Continue Watching shows instead of the first gap.
+			if ep.Progress != nil && ep.Progress.PositionMS > 0 && !completed &&
+				(resumeEp == nil || ep.Progress.LastPlayedAt.After(resumeAt)) {
+				cp := summary
+				resumeEp = &cp
+				resumeAt = ep.Progress.LastPlayedAt
 			}
 
 			sNum := 0
@@ -455,6 +465,9 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 			}
 		}
 		out.Body.ExternalRatings = lookupExternalRating(ctx, st, out.Body.IMDBID, out.Body.TMDBID, "show")
+		if resumeEp != nil {
+			nextUp = resumeEp
+		}
 		if nextUp == nil && len(eps) > 0 {
 			cp := toMediaSummaryDTO(eps[0].Item)
 			cp.ExternalRatings = episodeRatings[itemExternalRatingKey(eps[0].Item)]
