@@ -1,0 +1,76 @@
+name: Edge Image
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: edge-image
+  cancel-in-progress: true
+
+jobs:
+  publish-edge:
+    name: Build & Push :edge Container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute build metadata
+        id: info
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          {
+            echo "version=edge-${SHORT_SHA}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "build_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/luneserver/lune
+          tags: |
+            type=raw,value=edge
+            type=raw,value=sha-${{ steps.info.outputs.short_sha }}
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.info.outputs.version }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.info.outputs.build_date }}
+          secrets: |
+            tmdb_api_key=${{ secrets.LUNE_TMDB_API_KEY }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/luneserver/lune
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
