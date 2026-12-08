@@ -57,6 +57,15 @@ const MAX_EPISODES = 4;
  * ⌘K / Ctrl K palette: one place to find titles and episodes and to jump anywhere in the app
  * (libraries, settings, pairing, console). Enter on "Show all results" opens the full search grid.
  */
+/**
+ * "Movie · Anime · 2001", but just "Movies · 2021" when the library's name already says the
+ * kind ("Movie · Movies" read as a stutter).
+ */
+function withKind(kind: string | undefined, library: string | undefined, rest: (string | undefined)[]): string {
+  const sameWord = kind && library && library.toLowerCase().startsWith(kind.toLowerCase());
+  return [sameWord ? undefined : kind, library, ...rest].filter(Boolean).join(' · ');
+}
+
 export function CommandPalette(props: Props) {
   if (!props.open) return null;
   return <PaletteDialog {...props} />;
@@ -155,7 +164,7 @@ function PaletteDialog({
           key: `series:${s.library_id}:${s.title}`,
           group: 'Titles',
           title: s.title,
-          detail: ['Series', libraryName(s.library_id), seasons].filter(Boolean).join(' · '),
+          detail: withKind('Series', libraryName(s.library_id), [seasons]),
           thumb: { url: s.poster_url, shape: 'poster' },
           run: close(() => onSelectSeries(s)),
         });
@@ -166,14 +175,10 @@ function PaletteDialog({
           key: `item:${it.id}`,
           group: 'Titles',
           title: it.title,
-          detail: [
-            it.kind === 'movie' ? 'Movie' : undefined,
-            libraryName(it.library_id),
+          detail: withKind(it.kind === 'movie' ? 'Movie' : undefined, libraryName(it.library_id), [
             it.year ? String(it.year) : undefined,
             it.duration_ms > 0 ? formatDuration(it.duration_ms) : undefined,
-          ]
-            .filter(Boolean)
-            .join(' · '),
+          ]),
           thumb: { url: it.poster_url, shape: 'poster' },
           run: close(() => onSelectItem(it)),
         });

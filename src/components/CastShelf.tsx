@@ -57,7 +57,7 @@ function PersonCard({
 
   const inner = (
     <>
-      <div className="aspect-[3/4] w-full rounded-xl overflow-hidden bg-gradient-to-br from-elevated via-surface to-canvas border border-tone/[0.08] group-hover:border-tone/25 transition-colors flex items-center justify-center">
+      <div className="aspect-[3/4] w-full rounded-xl overflow-hidden bg-elevated border border-tone/[0.08] group-hover:border-tone/25 transition-colors flex items-center justify-center">
         {imgSrc && imgState === 'loading' ? (
           <img
             src={imgSrc}

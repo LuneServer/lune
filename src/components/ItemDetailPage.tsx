@@ -69,6 +69,8 @@ import {
 } from './MetadataEditorModal';
 import { MediaShelf, SHELF_CARD_CLASS } from './MediaShelf';
 import { SeriesCard } from './SeriesCard';
+import { MetaLine } from './MetaLine';
+import { ExternalLinkChip } from './ExternalLinkChip';
 
 const ITEM_EDITOR_FIELDS: MetadataFieldDef<ItemEditableField>[] = [
   { key: 'title', label: 'Title', kind: 'text' },
@@ -749,6 +751,9 @@ export function ItemDetailPage({
 
   return (
     <div className="relative">
+      {/* Hero band: backdrop, title, actions. Cinema-dark in both themes (a light fade over dark
+          artwork turns it a muddy grey); credits and shelves below follow the theme. */}
+      <div data-theme="dark" className="bg-canvas text-ink">
       {/* Full-bleed Widescreen Backdrop Banner */}
       <div className="relative h-[42vh] min-h-[280px] sm:h-[64vh] sm:min-h-[440px] sm:max-h-[660px] w-full overflow-hidden">
         {backdropSrc ? (
@@ -769,7 +774,7 @@ export function ItemDetailPage({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 h-8 px-3 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             {backLabel}
@@ -782,7 +787,7 @@ export function ItemDetailPage({
                   type="button"
                   onClick={() => onSelectItem(prevEpisode)}
                   title={`Previous: ${prevEpisode.title}`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink-secondary hover:text-ink hover:border-tone/30 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink-secondary hover:text-ink hover:border-tone/30 transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Prev</span>
@@ -793,7 +798,7 @@ export function ItemDetailPage({
                   type="button"
                   onClick={() => onSelectItem(nextEpisode)}
                   title={`Next: ${nextEpisode.title}`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink-secondary hover:text-ink hover:border-tone/30 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink-secondary hover:text-ink hover:border-tone/30 transition-colors cursor-pointer"
                 >
                   <span className="hidden sm:inline">Next</span>
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -805,7 +810,7 @@ export function ItemDetailPage({
       </div>
 
       {/* Main Content Overlapping Hero */}
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-28 sm:-mt-72 pb-16 space-y-8 sm:space-y-10">
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-28 sm:-mt-72 pb-8 sm:pb-10">
         <div className="flex flex-col sm:flex-row gap-5 sm:gap-8 items-start">
           {/* Poster */}
           <div className="relative sm:hidden w-36 shrink-0 aspect-[2/3] rounded-2xl overflow-hidden bg-surface border border-tone/12 shadow-[0_20px_50px_rgba(0,0,0,0.35)] flex items-center justify-center">
@@ -936,21 +941,12 @@ export function ItemDetailPage({
                   );
                 }
                 if (metaParts.length === 0) return null;
-                return (
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-3 text-sm tabular-nums text-ink-secondary">
-                    {metaParts.map((part, i) => (
-                      <span key={i} className="inline-flex items-center gap-2.5">
-                        {part}
-                        {i < metaParts.length - 1 && <span aria-hidden="true">·</span>}
-                      </span>
-                    ))}
-                  </div>
-                );
+                return <MetaLine className="mt-3 text-sm tabular-nums text-ink-secondary" items={metaParts} />;
               })()}
 
-              {detail?.genres && detail.genres.length > 0 && (
+              {((detail?.genres?.length ?? 0) > 0 || imdbURL || tmdbURL) && (
                 <div className="flex flex-wrap gap-2 mt-3.5">
-                  {detail.genres.map((g) => (
+                  {(detail?.genres ?? []).map((g) => (
                     <button
                       key={g}
                       type="button"
@@ -960,6 +956,8 @@ export function ItemDetailPage({
                       {g}
                     </button>
                   ))}
+                  {imdbURL && <ExternalLinkChip href={imdbURL} label="IMDb" />}
+                  {tmdbURL && <ExternalLinkChip href={tmdbURL} label="TMDB" />}
                 </div>
               )}
             </div>
@@ -1033,6 +1031,8 @@ export function ItemDetailPage({
                     disabled={togglingMark === 'watched'}
                     onClick={toggleWatched}
                     title={isWatched ? 'Mark as unwatched' : 'Mark as watched'}
+                    aria-label={isWatched ? 'Mark as unwatched' : 'Mark as watched'}
+                    aria-pressed={isWatched}
                     className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
                       isWatched
                         ? 'bg-tone/12 border-tone/35 text-ink'
@@ -1199,33 +1199,6 @@ export function ItemDetailPage({
                   )}
                 </div>
               )}
-
-              {(imdbURL || tmdbURL) && (
-                <div className="flex items-center gap-2 sm:ml-1">
-                  {imdbURL && (
-                    <a
-                      href={imdbURL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
-                    >
-                      IMDb
-                      <ExternalLink className="w-3 h-3 opacity-70" />
-                    </a>
-                  )}
-                  {tmdbURL && (
-                    <a
-                      href={tmdbURL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
-                    >
-                      TMDB
-                      <ExternalLink className="w-3 h-3 opacity-70" />
-                    </a>
-                  )}
-                </div>
-              )}
             </div>
 
             {/* Pre-play version, audio & subtitle choice: one compact row, only when there is a choice to make */}
@@ -1314,6 +1287,13 @@ export function ItemDetailPage({
               </div>
             )}
 
+          </div>
+        </div>
+      </div>
+      </div>
+
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-8 sm:pt-10 pb-16 space-y-8 sm:space-y-10">
+          <div className="space-y-5 min-w-0 empty:hidden">
             {/* Key Credits Summary (Clickable Directors, Writers, Studios, Release Date) */}
             {(directors.length > 0 || writers.length > 0 || studios.length > 0 || formattedRelease) && (
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 max-w-3xl pt-1 text-sm">
@@ -1424,7 +1404,7 @@ export function ItemDetailPage({
                 <button
                   type="button"
                   onClick={() => setShowMediaInfo(true)}
-                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-[13px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
                 >
                   <Info className="w-3.5 h-3.5" aria-hidden="true" />
                   Media Info
@@ -1432,7 +1412,6 @@ export function ItemDetailPage({
               </div>
             )}
           </div>
-        </div>
 
         {/* Clickable MKV Chapters (Jump straight to timestamp) */}
         {detail?.chapters && detail.chapters.length > 0 && (

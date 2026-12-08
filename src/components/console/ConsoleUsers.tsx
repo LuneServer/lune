@@ -259,14 +259,14 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
               placeholder="Username"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
-              className="md:col-span-3 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
             />
             <input
               type="text"
               placeholder="Display name"
               value={newDisplay}
               onChange={(e) => setNewDisplay(e.target.value)}
-              className="md:col-span-2 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
             />
             <input
               type="password"
@@ -275,19 +275,19 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
               placeholder="Password (min 8)"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="md:col-span-3 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
             />
             <select
               value={newRole}
               onChange={(e) => setNewRole(e.target.value as 'member' | 'admin')}
-              className="md:col-span-2 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+              className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
             >
               <option value="member">Member</option>
               <option value="admin">Admin</option>
             </select>
             <button
               type="submit"
-              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-3 py-2 transition-colors cursor-pointer"
+              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-10 px-3 transition-colors cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
               Add User
@@ -337,7 +337,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                     value={newMaxRating}
                     onChange={(e) => setNewMaxRating(e.target.value)}
                     aria-label="Max content rating"
-                    className="rounded-md bg-surface border border-hairline px-2 py-1 text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
+                    className="rounded-md bg-surface border border-hairline h-8 px-2 text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
                   >
                     {CONTENT_RATINGS.map((r) => (
                       <option key={r.value || 'unrestricted'} value={r.value}>
@@ -493,7 +493,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                     <button
                       type="button"
                       onClick={() => openEdit(u)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                       Edit
@@ -501,7 +501,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                     <button
                       type="button"
                       onClick={() => openSessions(u)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
                     >
                       <Laptop className="w-3.5 h-3.5" />
                       Sessions
@@ -515,7 +515,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                           setResetUserId(resetUserId === u.id ? '' : u.id);
                           setResetPassword('');
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
                         Reset PW
@@ -525,7 +525,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                       type="button"
                       onClick={() => setImportTarget(u)}
                       title="Import watch state for this user"
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
                     >
                       <ArrowLeftRight className="w-3.5 h-3.5" />
                       Import
@@ -535,7 +535,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         type="button"
                         onClick={() => handleClearPIN(u)}
                         title="Clear profile PIN for this account"
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
                       >
                         <LockOpen className="w-3.5 h-3.5 text-warning" />
                         Clear PIN
@@ -546,7 +546,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         type="button"
                         onClick={() => handleResetTOTP(u)}
                         title="Disable 2FA for this account (recovery)"
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
                       >
                         <ShieldOff className="w-3.5 h-3.5 text-warning" />
                         Reset 2FA
@@ -557,7 +557,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         <button
                           type="button"
                           onClick={() => handleToggleDisabled(u)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-elevated hover:bg-hairline text-sm text-ink px-2.5 py-1.5 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-elevated hover:bg-hairline text-sm text-ink h-8 px-2.5 cursor-pointer"
                         >
                           {u.disabled ? (
                             <>
@@ -572,7 +572,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                         <button
                           type="button"
                           onClick={() => handleDeleteUser(u)}
-                          className="p-1.5 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

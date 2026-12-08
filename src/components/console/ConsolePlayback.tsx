@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, CheckCircle2, Cpu, Info, Loader2, Save } from 'lucide-react';
 import { api, ApiError, type StreamingConfig, type TranscoderStatus } from '../../lib/api';
+import { Switch } from '../Switch';
 
 function formatHWAccelBackend(hw?: string): string {
   switch ((hw ?? '').toLowerCase()) {
@@ -301,7 +302,7 @@ export function ConsolePlayback() {
               <div
                 role="group"
                 aria-label="Server-wide transcode limit mode"
-                className="inline-flex items-center rounded-lg bg-canvas border border-hairline p-0.5"
+                className="inline-flex items-center rounded-lg bg-canvas border border-hairline h-8 p-0.5"
               >
                 <button
                   type="button"
@@ -310,7 +311,7 @@ export function ConsolePlayback() {
                     setGlobalUnlimited(true);
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                  className={`h-full px-2.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     globalUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -328,7 +329,7 @@ export function ConsolePlayback() {
                     }
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                  className={`h-full px-2.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     !globalUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -351,7 +352,7 @@ export function ConsolePlayback() {
                     clearFeedback();
                   }}
                   aria-label="Maximum server-wide concurrent transcodes"
-                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                  className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                 />
               )}
             </div>
@@ -375,7 +376,7 @@ export function ConsolePlayback() {
               <div
                 role="group"
                 aria-label="Per-user transcode limit mode"
-                className="inline-flex items-center rounded-lg bg-canvas border border-hairline p-0.5"
+                className="inline-flex items-center rounded-lg bg-canvas border border-hairline h-8 p-0.5"
               >
                 <button
                   type="button"
@@ -384,7 +385,7 @@ export function ConsolePlayback() {
                     setUserUnlimited(true);
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                  className={`h-full px-2.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     userUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -402,7 +403,7 @@ export function ConsolePlayback() {
                     }
                     clearFeedback();
                   }}
-                  className={`px-2.5 py-1 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                  className={`h-full px-2.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                     !userUnlimited
                       ? 'bg-elevated text-ink'
                       : 'text-ink-secondary hover:text-ink'
@@ -425,7 +426,7 @@ export function ConsolePlayback() {
                     clearFeedback();
                   }}
                   aria-label="Maximum per-user concurrent transcodes"
-                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                  className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                 />
               )}
             </div>
@@ -460,7 +461,7 @@ export function ConsolePlayback() {
                   setIdleTimeoutInput(e.target.value);
                   clearFeedback();
                 }}
-                className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
               />
               <span className="text-sm text-ink-muted tabular-nums">min</span>
             </div>
@@ -477,25 +478,15 @@ export function ConsolePlayback() {
                 Chapter markers in the file always work.
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={introDBEnabled}
-              aria-label="Community skip timestamps from TheIntroDB and IntroDB"
-              onClick={() => {
-                setIntroDBEnabled((v) => !v);
+            <Switch
+              checked={introDBEnabled}
+              loading={loading}
+              onChange={(v) => {
+                setIntroDBEnabled(v);
                 clearFeedback();
               }}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                introDBEnabled ? 'bg-accent border-accent' : 'bg-elevated border-hairline'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-                  introDBEnabled ? 'translate-x-[18px] bg-on-accent' : 'translate-x-0.5 bg-ink-secondary'
-                }`}
-              />
-            </button>
+              label="Community skip timestamps from TheIntroDB and IntroDB"
+            />
           </div>
         </div>
 
@@ -527,7 +518,7 @@ export function ConsolePlayback() {
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-4 py-2 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm h-10 px-4 transition-colors cursor-pointer"
         >
           {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
           Save Playback Settings

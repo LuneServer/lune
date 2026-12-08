@@ -103,13 +103,14 @@ export function MediaShelf({ header, children, itemCount, onLeadingItemChange }:
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">{header}</div>
         {hasOverflow && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          // Touch screens swipe the shelf; the arrows only take room there.
+          <div className="flex items-center gap-1.5 shrink-0 [@media(hover:none)]:hidden">
             <button
               type="button"
               aria-label="Scroll left"
               disabled={!canScrollLeft}
               onClick={() => scrollByPage(-1)}
-              className="w-7 h-7 rounded-full bg-surface border border-tone/10 flex items-center justify-center text-ink-secondary hover:text-ink hover:border-tone/25 hover:bg-elevated disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-full bg-surface border border-tone/15 flex items-center justify-center text-ink-secondary hover:text-ink hover:border-tone/30 hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -118,7 +119,7 @@ export function MediaShelf({ header, children, itemCount, onLeadingItemChange }:
               aria-label="Scroll right"
               disabled={!canScrollRight}
               onClick={() => scrollByPage(1)}
-              className="w-7 h-7 rounded-full bg-surface border border-tone/10 flex items-center justify-center text-ink-secondary hover:text-ink hover:border-tone/25 hover:bg-elevated disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-full bg-surface border border-tone/15 flex items-center justify-center text-ink-secondary hover:text-ink hover:border-tone/30 hover:bg-elevated disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>

@@ -6,6 +6,7 @@ import { useActiveRatingSources } from '../lib/ratingSources';
 import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
+import { FadeInImg } from './FadeInImg';
 
 interface Props {
   series: SeriesSummary;
@@ -39,9 +40,9 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
       onNavigate={() => onSelect(series)}
       className="group w-full text-left flex flex-col rounded-xl bg-surface border border-tone/[0.08] hover:border-tone/25 overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.28)] cursor-pointer"
     >
-      <div className="relative aspect-[2/3] w-full bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden">
+      <div className="relative aspect-[2/3] w-full bg-elevated overflow-hidden">
         {series.poster_url ? (
-          <img
+          <FadeInImg
             src={series.poster_url}
             alt={series.title}
             loading="lazy"

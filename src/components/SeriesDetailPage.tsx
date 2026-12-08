@@ -51,6 +51,8 @@ import {
   type MetadataFieldDef,
 } from './MetadataEditorModal';
 import { SeriesCard } from './SeriesCard';
+import { MetaLine } from './MetaLine';
+import { ExternalLinkChip } from './ExternalLinkChip';
 
 const SERIES_EDITOR_FIELDS: MetadataFieldDef<SeriesEditableField>[] = [
   {
@@ -419,6 +421,12 @@ export function SeriesDetailPage({
   const nextUpLabel = detail?.next_up
     ? `S${String(detail.next_up.season_number ?? 0).padStart(2, '0')}E${String(detail.next_up.episode_number ?? 0).padStart(2, '0')} · ${detail.next_up.title}`
     : '';
+  const nextUpCode = nextUpLabel.split(' · ')[0];
+  // The server reports the episode part-way through as next_up when there is one.
+  const nextUpProgress = detail?.next_up
+    ? detail.seasons.flatMap((s) => s.episodes).find((ep) => ep.item.id === detail.next_up!.id)?.progress
+    : undefined;
+  const nextUpResuming = Boolean(nextUpProgress && nextUpProgress.position_ms > 0 && !nextUpProgress.completed);
 
   const backdropURL = withCacheBust(detail?.backdrop_url || initialSeries?.backdrop_url || '', artBust);
   const posterURL = withCacheBust(detail?.poster_url || initialSeries?.poster_url || '', artBust);
@@ -443,6 +451,9 @@ export function SeriesDetailPage({
 
   return (
     <div className="relative">
+      {/* Hero band: backdrop, title, actions, progress. Cinema-dark in both themes (a light fade
+          over dark artwork turns it a muddy grey); seasons and shelves below follow the theme. */}
+      <div data-theme="dark" className="bg-canvas text-ink">
       {/* Full-bleed Atmospheric Series Backdrop */}
       <div className="relative h-[42vh] min-h-[280px] sm:h-[64vh] sm:min-h-[440px] sm:max-h-[660px] w-full overflow-hidden">
         {backdropURL ? (
@@ -463,7 +474,7 @@ export function SeriesDetailPage({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 h-8 px-3 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             {backLabel}
@@ -472,7 +483,7 @@ export function SeriesDetailPage({
       </div>
 
       {/* Main Content */}
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-28 sm:-mt-72 pb-16 space-y-8 sm:space-y-10">
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-28 sm:-mt-72 pb-8 sm:pb-10">
         <div className="flex flex-col sm:flex-row gap-5 sm:gap-8 items-start">
           <div className="sm:hidden w-36 shrink-0 aspect-[2/3] rounded-2xl overflow-hidden bg-surface border border-tone/12 shadow-[0_20px_50px_rgba(0,0,0,0.35)] flex items-center justify-center">
             {posterURL ? (
@@ -571,28 +582,20 @@ export function SeriesDetailPage({
                     </span>,
                   );
                 }
-                if (metaParts.length === 0 && !isDualAudio) return null;
-                return (
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-2.5 text-sm tabular-nums text-ink-secondary">
-                    {metaParts.map((part, i) => (
-                      <span key={i} className="inline-flex items-center gap-2.5">
-                        {part}
-                        {i < metaParts.length - 1 && <span aria-hidden="true">·</span>}
-                      </span>
-                    ))}
-                    {isDualAudio && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/12 border border-telemetry/30 text-[13px] font-medium text-telemetry">
-                        <Languages className="w-3 h-3" />
-                        Dual Audio
-                      </span>
-                    )}
-                  </div>
-                );
+                if (isDualAudio) {
+                  metaParts.push(
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/12 border border-telemetry/30 text-[13px] font-medium text-telemetry">
+                      <Languages className="w-3 h-3" />
+                      Dual Audio
+                    </span>,
+                  );
+                }
+                return <MetaLine className="mt-2.5 text-sm tabular-nums text-ink-secondary" items={metaParts} />;
               })()}
 
-              {detail?.genres && detail.genres.length > 0 && (
+              {((detail?.genres?.length ?? 0) > 0 || detail?.imdb_id || detail?.tmdb_id) && (
                 <div className="flex flex-wrap gap-2 mt-3">
-                  {detail.genres.map((g) => (
+                  {(detail?.genres ?? []).map((g) => (
                     <button
                       key={g}
                       type="button"
@@ -602,6 +605,12 @@ export function SeriesDetailPage({
                       {g}
                     </button>
                   ))}
+                  {detail?.imdb_id && (
+                    <ExternalLinkChip href={`https://www.imdb.com/title/${detail.imdb_id}/`} label="IMDb" />
+                  )}
+                  {detail?.tmdb_id && (
+                    <ExternalLinkChip href={`https://www.themoviedb.org/tv/${detail.tmdb_id}`} label="TMDB" />
+                  )}
                 </div>
               )}
             </div>
@@ -618,10 +627,13 @@ export function SeriesDetailPage({
                 <button
                   type="button"
                   onClick={() => onPlayEpisode(detail.next_up!)}
+                  title={`${nextUpResuming ? 'Resume' : 'Play'} ${nextUpLabel}`}
                   className="inline-flex items-center gap-2 max-w-full min-w-0 rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current shrink-0" />
-                  <span className="truncate">Play Next Up · {nextUpLabel}</span>
+                  <span className="truncate">
+                    {nextUpResuming ? 'Resume' : 'Play'} {nextUpCode}
+                  </span>
                 </button>
               )}
 
@@ -665,6 +677,8 @@ export function SeriesDetailPage({
                     disabled={togglingMark === 'series-watched'}
                     onClick={() => handleBulkWatched(!allWatched)}
                     title={allWatched ? 'Mark entire series unwatched' : 'Mark entire series watched'}
+                    aria-label={allWatched ? 'Mark entire series unwatched' : 'Mark entire series watched'}
+                    aria-pressed={allWatched}
                     className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
                       allWatched
                         ? 'bg-tone/12 border-tone/35 text-ink'
@@ -757,28 +771,6 @@ export function SeriesDetailPage({
                 </div>
               )}
 
-              {detail?.imdb_id && (
-                <a
-                  href={`https://www.imdb.com/title/${detail.imdb_id}/`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
-                >
-                  IMDb
-                  <ExternalLink className="w-3 h-3 opacity-70" />
-                </a>
-              )}
-              {detail?.tmdb_id && (
-                <a
-                  href={`https://www.themoviedb.org/tv/${detail.tmdb_id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-surface/70 border border-tone/10 hover:border-tone/30 px-2.5 py-1.5 text-[13px] tabular-nums text-ink-secondary hover:text-ink transition-colors"
-                >
-                  TMDB
-                  <ExternalLink className="w-3 h-3 opacity-70" />
-                </a>
-              )}
             </div>
 
             {error && (
@@ -819,7 +811,9 @@ export function SeriesDetailPage({
                     )}
                   </span>
                   <span className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-sm text-ink-secondary tabular-nums">Up next · {nextUpLabel.split(' · ')[0]}</span>
+                    <span className="text-sm text-ink-secondary tabular-nums">
+                      {nextUpResuming ? 'Continue' : 'Up next'} · {nextUpCode}
+                    </span>
                     <span className="text-sm font-semibold text-ink truncate">{detail.next_up.title}</span>
                   </span>
                 </button>
@@ -827,7 +821,10 @@ export function SeriesDetailPage({
             </div>
           )}
         </div>
+      </div>
+      </div>
 
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-8 sm:pt-10 pb-16 space-y-8 sm:space-y-10">
         {/* Seasons & Rich Episode Cards */}
         <section className="space-y-5">
           {loading || !detail ? (

@@ -119,12 +119,12 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
               placeholder="Label / note (e.g. For Alex)"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              className="md:col-span-4 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="md:col-span-4 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
             />
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as 'member' | 'admin')}
-              className="md:col-span-2 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+              className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
             >
               <option value="member">Member</option>
               <option value="admin">Admin</option>
@@ -143,7 +143,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
             <select
               value={expiresHours}
               onChange={(e) => setExpiresHours(Number(e.target.value))}
-              className="md:col-span-2 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+              className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
             >
               <option value={24}>24 hours</option>
               <option value={72}>3 days</option>
@@ -152,7 +152,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
             </select>
             <button
               type="submit"
-              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-3 py-2 transition-colors cursor-pointer"
+              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-10 px-3 transition-colors cursor-pointer"
             >
               <Link2 className="w-4 h-4" />
               Create Link

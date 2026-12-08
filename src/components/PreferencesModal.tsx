@@ -51,6 +51,7 @@ import { ProfileIconPicker } from './ProfileAvatar';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { WatchStateImportModal } from './WatchStateImportModal';
+import { Switch } from './Switch';
 
 interface Props {
   displayName: string;
@@ -139,7 +140,7 @@ function SettingsGroup({ title, footer, children }: { title?: string; footer?: R
   );
 }
 
-/** One setting: title and description on the left, its control on the right (or below when `stacked`). */
+/** One setting: title and description on the left, its control on the right. `stacked` puts its children (chips, pickers) below, full width; a small control such as "Hide all" stays top-right. */
 function SettingRow({
   title,
   description,
@@ -157,7 +158,9 @@ function SettingRow({
     <div className="px-4 py-3.5 space-y-3">
       <div
         className={
-          stacked ? 'space-y-1' : 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-6'
+          stacked
+            ? 'flex items-start justify-between gap-4'
+            : 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-6'
         }
       >
         <div className="min-w-0 flex-1">
@@ -168,27 +171,6 @@ function SettingRow({
       </div>
       {children}
     </div>
-  );
-}
-
-function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-        checked ? 'bg-accent border-accent' : 'bg-elevated border-hairline'
-      }`}
-    >
-      <span
-        className={`inline-block h-4.5 w-4.5 rounded-full transition-transform ${
-          checked ? 'translate-x-[22px] bg-on-accent' : 'translate-x-0.5 bg-ink-secondary'
-        }`}
-      />
-    </button>
   );
 }
 
@@ -209,7 +191,7 @@ function ToggleRow({
         <div className="text-sm font-medium text-ink">{title}</div>
         <div className="text-xs text-ink-muted mt-0.5 leading-relaxed">{description}</div>
       </div>
-      <Toggle checked={checked} onChange={onChange} label={title} />
+      <Switch checked={checked} onChange={onChange} label={title} />
     </div>
   );
 }
@@ -650,7 +632,7 @@ export function PreferencesModal({
           <div className="flex items-center justify-between px-4 pt-4 pb-3 sm:px-5 sm:pt-6 sm:pb-4">
             <div className="min-w-0">
               <h2 id="prefs-title" className="text-lg font-semibold text-ink">
-                Preferences
+                Settings
               </h2>
               <p className="text-xs text-ink-muted truncate">{name.trim() || displayName}</p>
             </div>
@@ -677,7 +659,7 @@ export function PreferencesModal({
                   aria-current={active ? 'page' : undefined}
                   onClick={() => setSection(s.id)}
                   className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    active ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink hover:bg-canvas/50'
+                    active ? 'bg-tone/12 text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
                   }`}
                 >
                   <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-ink-muted'}`} />
