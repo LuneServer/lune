@@ -71,7 +71,7 @@ export function SubtitleStyleControls({ value, onChange, showPreview, compact }:
                 aria-label={c.label}
                 aria-pressed={active}
                 className={`relative w-7 h-7 rounded-full border cursor-pointer transition-transform ${
-                  active ? 'border-white scale-110 ring-2 ring-accent/60' : 'border-white/25 hover:scale-105'
+                  active ? 'border-tone scale-110 ring-2 ring-accent/60' : 'border-tone/25 hover:scale-105'
                 }`}
                 style={{ background: c.swatch }}
               >
@@ -103,10 +103,11 @@ function ToggleChip({ label, on, onClick }: { label: string; on: boolean; onClic
     >
       <span>{label}</span>
       <span
-        className={`relative inline-block w-6 h-3.5 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-white/20'}`}
+        aria-hidden="true"
+        className={`relative inline-block w-6 h-3.5 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-tone/20'}`}
       >
         <span
-          className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white transition-all ${on ? 'left-3' : 'left-0.5'}`}
+          className={`absolute top-0.5 w-2.5 h-2.5 rounded-full shadow-sm transition-all ${on ? 'left-3 bg-on-accent' : 'left-0.5 bg-white'}`}
         />
       </span>
     </button>

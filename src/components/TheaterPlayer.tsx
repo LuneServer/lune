@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  formatRuntime,
   normalizeLangCode,
   type ChapterInfo,
   type MediaItemDetail,
@@ -2309,7 +2310,7 @@ export function TheaterPlayer({
               {nextItem.title}
             </h2>
             {nextItem.duration_ms > 0 && (
-              <div className="text-sm text-white/70 tabular-nums">{Math.round(nextItem.duration_ms / 60000)}m</div>
+              <div className="text-sm text-white/70 tabular-nums">{formatRuntime(nextItem.duration_ms)}</div>
             )}
             {nextItem.overview && (
               <p className="hidden sm:block text-base leading-relaxed text-white/80 line-clamp-3">{nextItem.overview}</p>
@@ -2667,7 +2668,7 @@ export function TheaterPlayer({
         </div>
         {/* Audio & Subtitles panel */}
         {openMenu === 'playback' && (
-          <PlayerPanel title="Playback" onClose={() => setOpenMenu('none')}>
+          <PlayerPanel title="Audio &amp; Subtitles" onClose={() => setOpenMenu('none')}>
             <PanelTabs
               tabs={[
                 { id: 'tracks', label: 'Tracks' },
@@ -2906,7 +2907,7 @@ export function TheaterPlayer({
                           detail={
                             isCurrent
                               ? 'Now playing'
-                              : [ep.duration_ms > 0 ? `${Math.round(ep.duration_ms / 60000)}m` : '', watched ? 'Watched' : '']
+                              : [formatRuntime(ep.duration_ms), watched ? 'Watched' : '']
                                   .filter(Boolean)
                                   .join(' · ')
                           }

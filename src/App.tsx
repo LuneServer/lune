@@ -216,7 +216,7 @@ function ViewModeToggle({
     <div
       role="group"
       aria-label="View mode"
-      className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5"
+      className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5"
     >
       <button
         type="button"
@@ -224,7 +224,7 @@ function ViewModeToggle({
         aria-label="Poster view"
         aria-pressed={mode === 'poster'}
         onClick={() => onChange('poster')}
-        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+        className={`inline-flex items-center justify-center h-full aspect-square rounded-md transition-colors cursor-pointer ${
           mode === 'poster'
             ? 'bg-tone/12 text-ink'
             : 'text-ink-secondary hover:text-ink'
@@ -238,7 +238,7 @@ function ViewModeToggle({
         aria-label="List view"
         aria-pressed={mode === 'list'}
         onClick={() => onChange('list')}
-        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+        className={`inline-flex items-center justify-center h-full aspect-square rounded-md transition-colors cursor-pointer ${
           mode === 'list'
             ? 'bg-tone/12 text-ink'
             : 'text-ink-secondary hover:text-ink'
@@ -1910,11 +1910,11 @@ export function App() {
                 <div className="flex items-center gap-2.5">
                   <ViewModeToggle mode={viewMode} onChange={setViewMode} />
 
-                  <div className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5 text-xs">
+                  <div className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5 text-xs">
                     <button
                       type="button"
                       onClick={() => navigateTo({ kind: 'mylist', tab: 'watchlist' })}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
                         view.tab === 'watchlist'
                           ? 'bg-tone/12 text-ink'
                           : 'text-ink-secondary hover:text-ink'
@@ -1927,7 +1927,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => navigateTo({ kind: 'mylist', tab: 'favorites' })}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
                         view.tab === 'favorites'
                           ? 'bg-danger/20 text-ink'
                           : 'text-ink-secondary hover:text-ink'
@@ -2085,7 +2085,8 @@ export function App() {
                   <select
                     value={sort}
                     onChange={(e) => setSort(e.target.value as SortOption)}
-                    className="rounded-lg bg-surface border border-hairline px-3 py-1.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                    aria-label="Sort titles"
+                    className="h-8 rounded-lg bg-surface border border-hairline px-2.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
                   >
                     <option value="title">Title (A–Z)</option>
                     <option value="recent">Recently Added</option>
@@ -2195,13 +2196,13 @@ export function App() {
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   {activeLibrary.kind === 'anime' && libSeries.length > 0 && libItems.length > 0 && (
-                    <div className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5 text-xs">
+                    <div className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5 text-xs">
                       {(['all', 'series', 'movies'] as const).map((tab) => (
                         <button
                           key={tab}
                           type="button"
                           onClick={() => setAnimeFilter(tab)}
-                          className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                          className={`inline-flex items-center h-full px-2.5 rounded-md font-medium transition-colors cursor-pointer ${
                             animeFilter === tab
                               ? 'bg-tone/12 text-ink'
                               : 'text-ink-secondary hover:text-ink'
@@ -2216,7 +2217,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setFavoritesOnly((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
                       favoritesOnly
                         ? 'bg-danger/15 border-danger/50 text-danger'
                         : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-danger/40'
@@ -2231,7 +2232,8 @@ export function App() {
                   <select
                     value={sort}
                     onChange={(e) => setSort(e.target.value as SortOption)}
-                    className="rounded-lg bg-surface border border-hairline px-3 py-1.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50"
+                    aria-label="Sort titles"
+                    className="h-8 rounded-lg bg-surface border border-hairline px-2.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
                   >
                     <option value="title">Title (A–Z)</option>
                     <option value="recent">Recently Added</option>

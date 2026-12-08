@@ -29,6 +29,7 @@ import { viewCache } from '../lib/cache';
 import { LuneMark } from './LuneMark';
 import { PosterRatingBadge, RatingBadges } from './RatingBadges';
 import { RequestConfirmDialog } from './RequestConfirmDialog';
+import { FadeInImg } from './FadeInImg';
 
 interface Props {
   isAdmin: boolean;
@@ -748,14 +749,14 @@ export function RequestsPage({
         <div
           role="tablist"
           aria-label="Requests sections"
-          className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5 text-xs"
+          className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5 text-xs"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'discover'}
             onClick={() => setActiveTab('discover')}
-            className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
               activeTab === 'discover'
                 ? 'bg-tone/12 text-ink'
                 : 'text-ink-secondary hover:text-ink'
@@ -768,7 +769,7 @@ export function RequestsPage({
             role="tab"
             aria-selected={activeTab === 'mine'}
             onClick={() => setActiveTab('mine')}
-            className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
               activeTab === 'mine'
                 ? 'bg-tone/12 text-ink'
                 : 'text-ink-secondary hover:text-ink'
@@ -782,7 +783,7 @@ export function RequestsPage({
               role="tab"
               aria-selected={activeTab === 'all'}
               onClick={() => setActiveTab('all')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
                 activeTab === 'all'
                   ? 'bg-tone/12 text-ink'
                   : 'text-ink-secondary hover:text-ink'
@@ -811,7 +812,7 @@ export function RequestsPage({
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search movies, TV shows, or anime to request…"
-                className="w-full rounded-xl bg-surface border border-hairline pl-10 pr-4 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40 transition-colors"
+                className="w-full h-10 rounded-xl bg-surface border border-hairline pl-10 pr-4 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40 transition-colors"
               />
             </div>
 
@@ -824,7 +825,7 @@ export function RequestsPage({
                       key={cat.id}
                       type="button"
                       onClick={() => handleSelectDiscoverTab(cat.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                      className={`inline-flex items-center h-8 px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
                         isSelected
                           ? 'bg-accent text-on-accent border-accent font-semibold'
                           : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-tone/25'
@@ -839,7 +840,7 @@ export function RequestsPage({
               <div
                 role="group"
                 aria-label="View mode"
-                className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5 shrink-0"
+                className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5 shrink-0"
               >
                 <button
                   type="button"
@@ -847,9 +848,9 @@ export function RequestsPage({
                   aria-label="Poster view"
                   aria-pressed={viewMode === 'poster'}
                   onClick={() => handleSetViewMode('poster')}
-                  className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                  className={`inline-flex items-center justify-center h-full aspect-square rounded-md transition-colors cursor-pointer ${
                     viewMode === 'poster'
-                      ? 'bg-elevated text-ink'
+                      ? 'bg-tone/12 text-ink'
                       : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
@@ -861,9 +862,9 @@ export function RequestsPage({
                   aria-label="List view"
                   aria-pressed={viewMode === 'list'}
                   onClick={() => handleSetViewMode('list')}
-                  className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                  className={`inline-flex items-center justify-center h-full aspect-square rounded-md transition-colors cursor-pointer ${
                     viewMode === 'list'
-                      ? 'bg-elevated text-ink'
+                      ? 'bg-tone/12 text-ink'
                       : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
@@ -874,7 +875,7 @@ export function RequestsPage({
           </div>
 
           {/* Seerr-style Discover Filter Bar */}
-          <div className="rounded-xl bg-surface/60 border border-tone/[0.08] px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {!debouncedQuery && (
               <>
                 <select
@@ -1268,7 +1269,7 @@ export function RequestsPage({
                                 setSubmitErr('');
                                 setConfirmItem(item);
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-xs font-semibold py-1.5 px-3 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 h-8 rounded-lg bg-tone/[0.08] hover:bg-accent text-ink hover:text-on-accent border border-tone/15 hover:border-accent text-xs font-semibold px-3 transition-colors cursor-pointer"
                             >
                               <Plus className="w-3.5 h-3.5" />
                               Request
@@ -1306,14 +1307,14 @@ export function RequestsPage({
                             setConfirmItem(item);
                           }
                         }}
-                        className={`relative aspect-[2/3] w-full bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden ${
+                        className={`relative aspect-[2/3] w-full bg-elevated overflow-hidden ${
                           canNavigate || (!item.in_library && !item.request_status)
                             ? 'cursor-pointer'
                             : ''
                         }`}
                       >
                         {item.poster_url ? (
-                          <img
+                          <FadeInImg
                             src={item.poster_url}
                             alt={item.title}
                             loading="lazy"
@@ -1381,7 +1382,7 @@ export function RequestsPage({
                               setSubmitErr('');
                               setConfirmItem(item);
                             }}
-                            className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-xs font-semibold py-1.5 px-2.5 transition-colors cursor-pointer"
+                            className="w-full inline-flex items-center justify-center gap-1 h-8 rounded-lg bg-tone/[0.08] hover:bg-accent text-ink hover:text-on-accent border border-tone/15 hover:border-accent text-xs font-semibold px-2.5 transition-colors cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             Request

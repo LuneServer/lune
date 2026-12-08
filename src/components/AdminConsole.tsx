@@ -237,7 +237,7 @@ export function AdminConsole({
             onLibrariesChanged();
             refreshTelemetry();
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           Refresh

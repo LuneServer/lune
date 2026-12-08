@@ -11,6 +11,7 @@ import {
 import { formatHDRLabel } from '../../lib/hdr';
 import { AppLink, itemPath, seriesPath } from '../AppLink';
 import { RatingBadges, hasVisibleRating } from '../RatingBadges';
+import { MetaLine } from '../MetaLine';
 import { useActiveRatingSources } from '../../lib/ratingSources';
 import { episodeCode, timeLabelFor } from './BackdropCard';
 
@@ -149,7 +150,12 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
   const primary = () => (feature.kind === 'series' ? onOpenSeries(feature.series) : onPlay(feature.item));
 
   return (
-    <section aria-label="Featured" className="relative w-full h-[min(62vh,560px)] min-h-[380px] sm:min-h-[440px] overflow-hidden">
+    <section
+      aria-label="Featured"
+      // Cinema-dark in both themes: a light fade over dark artwork turns it a muddy grey.
+      data-theme="dark"
+      className="relative w-full h-[min(62vh,560px)] min-h-[380px] sm:min-h-[440px] overflow-hidden bg-canvas text-ink"
+    >
       {layers.map((layer, i) => (
         <div
           key={layer.id}
@@ -184,9 +190,10 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em] leading-[1.08] pb-[0.06em] text-ink line-clamp-2">
             {c.title}
           </h1>
-          {(c.rating || showRatings || c.meta.length > 0 || c.pills.length > 0 || c.dualAudio) && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-secondary tabular-nums">
-              {showRatings && (
+          <MetaLine
+            className="text-sm text-ink-secondary tabular-nums"
+            items={[
+              showRatings && (
                 <RatingBadges
                   rating={c.tmdbRating}
                   ratingVotes={c.tmdbVotes}
@@ -194,30 +201,23 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
                   externalRatings={c.externalRatings}
                   sources={activeRatingSources}
                 />
-              )}
-              {c.rating && (
+              ),
+              c.rating && (
                 <span className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[11px] font-semibold text-ink tracking-wide">
                   {c.rating}
                 </span>
-              )}
-              {c.meta.map((m, i) => (
-                <span key={`${m}-${i}`} className="inline-flex items-center gap-2">
-                  {(i > 0 || showRatings) && <span aria-hidden="true">·</span>}
-                  {m}
-                </span>
-              ))}
-              {c.pills.map((p) => (
-                <span key={p} className="px-1.5 py-0.5 rounded-md border border-tone/25 text-[11px] font-semibold text-ink">
-                  {p}
-                </span>
-              ))}
-              {c.dualAudio && (
+              ),
+              ...c.meta,
+              ...c.pills.map((p) => (
+                <span className="px-1.5 py-0.5 rounded-md border border-tone/25 text-[11px] font-semibold text-ink">{p}</span>
+              )),
+              c.dualAudio && (
                 <span className="px-1.5 py-0.5 rounded-md border border-telemetry/40 text-[11px] font-semibold text-telemetry">
                   DUAL
                 </span>
-              )}
-            </div>
-          )}
+              ),
+            ]}
+          />
           {c.overview && (
             <p className="hidden sm:block text-base leading-relaxed text-ink-secondary line-clamp-3 max-w-[560px]">
               {c.overview}
@@ -232,11 +232,13 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
               <Play className="w-[18px] h-[18px] fill-current" aria-hidden="true" />
               {c.primaryLabel}
               {c.progress > 0 && (
+                // Inset so the bar never meets the pill's rounded ends.
                 <span
                   aria-hidden="true"
-                  className="absolute left-0 bottom-0 h-[3px] bg-on-accent/35"
-                  style={{ width: `${c.progress * 100}%` }}
-                />
+                  className="absolute left-5 right-6 bottom-[7px] h-[3px] rounded-full bg-on-accent/15 overflow-hidden"
+                >
+                  <span className="block h-full rounded-full bg-on-accent/55" style={{ width: `${c.progress * 100}%` }} />
+                </span>
               )}
             </button>
             <AppLink

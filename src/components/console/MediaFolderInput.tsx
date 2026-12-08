@@ -89,7 +89,7 @@ export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, ref
         aria-expanded={available ? open : undefined}
         aria-controls={available ? 'media-folder-list' : undefined}
         aria-label="Library folder"
-        placeholder={`${base}/${placeholderLeaf}`}
+        placeholder={`Folder, e.g. ${base}/${placeholderLeaf}`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onFocus={openList}
@@ -98,7 +98,7 @@ export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, ref
           if (e.key === 'Escape') setOpen(false);
           if (e.key === 'ArrowDown') openList();
         }}
-        className={`w-full h-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 ${
+        className={`w-full h-10 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:font-sans placeholder:text-ink-muted focus:outline-none focus:border-tone/50 ${
           available ? 'pr-9' : ''
         }`}
       />

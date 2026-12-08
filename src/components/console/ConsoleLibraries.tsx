@@ -11,6 +11,7 @@ import {
   type RatingsStatus,
 } from '../../lib/api';
 import { MediaFolderInput } from './MediaFolderInput';
+import { Switch } from '../Switch';
 
 // Guesses a library type from a folder name ("TV Shows" -> shows) for the folder picker.
 function guessKind(folderName: string): Library['kind'] | null {
@@ -292,12 +293,12 @@ export function ConsoleLibraries({
           }
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="md:col-span-3 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+          className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
         />
         <select
           value={kind}
           onChange={(e) => setKind(e.target.value as Library['kind'])}
-          className="md:col-span-2 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+          className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
         >
           <option value="movies">Movies</option>
           <option value="shows">TV Shows</option>
@@ -316,7 +317,7 @@ export function ConsoleLibraries({
         <button
           type="submit"
           disabled={creating}
-          className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:pointer-events-none text-on-accent font-semibold text-sm px-3 py-2 transition-colors cursor-pointer"
+          className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:pointer-events-none text-on-accent font-semibold text-sm h-10 px-3 transition-colors cursor-pointer"
         >
           <FolderPlus className="w-4 h-4" />
           {creating ? 'Adding…' : 'Add & Scan'}
@@ -378,7 +379,7 @@ export function ConsoleLibraries({
                   type="button"
                   disabled={busyID === lib.id || scanning}
                   onClick={() => handleScan(lib.id, false)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${busyID === lib.id || scanning ? 'animate-spin' : ''}`}
@@ -393,7 +394,7 @@ export function ConsoleLibraries({
                     aria-expanded={menuFor === lib.id}
                     title="More actions"
                     onClick={() => setMenuFor((v) => (v === lib.id ? '' : lib.id))}
-                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                    className={`inline-flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer ${
                       menuFor === lib.id ? 'bg-tone/12 text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
                     }`}
                   >
@@ -424,7 +425,7 @@ export function ConsoleLibraries({
                   type="button"
                   disabled={busyID === lib.id}
                   onClick={() => handleDeleteLibrary(lib.id)}
-                  className="p-1.5 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -526,25 +527,13 @@ export function ConsoleLibraries({
             Group movies into trilogies, sagas, or custom curated sets. Off by default until enabled.
           </p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={Boolean(collectionsCfg?.enabled)}
-          disabled={savingCollections || !collectionsCfg}
-          onClick={() => updateCollectionsConfig({ enabled: !collectionsCfg?.enabled })}
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-            collectionsCfg?.enabled ? 'bg-accent' : 'bg-elevated border border-hairline'
-          }`}
-        >
-          <span className="sr-only">Enable Collections</span>
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-              collectionsCfg?.enabled
-                ? 'translate-x-6 bg-on-accent'
-                : 'translate-x-1 bg-ink-secondary'
-            }`}
-          />
-        </button>
+        <Switch
+          checked={Boolean(collectionsCfg?.enabled)}
+          loading={!collectionsCfg}
+          disabled={savingCollections}
+          onChange={(enabled) => updateCollectionsConfig({ enabled })}
+          label="Enable Collections"
+        />
       </div>
 
       {collectionsCfg && (
@@ -556,31 +545,12 @@ export function ConsoleLibraries({
                 Automatically group movies that belong to a TMDB collection during library scans.
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={collectionsCfg.auto_tmdb_collections}
+            <Switch
+              checked={collectionsCfg.auto_tmdb_collections && collectionsCfg.enabled}
               disabled={savingCollections || !collectionsCfg.enabled}
-              onClick={() =>
-                updateCollectionsConfig({
-                  auto_tmdb_collections: !collectionsCfg.auto_tmdb_collections,
-                })
-              }
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
-                collectionsCfg.auto_tmdb_collections && collectionsCfg.enabled
-                  ? 'bg-accent'
-                  : 'bg-elevated border border-hairline'
-              }`}
-            >
-              <span className="sr-only">Auto TMDB Collections</span>
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-                  collectionsCfg.auto_tmdb_collections && collectionsCfg.enabled
-                    ? 'translate-x-6 bg-on-accent'
-                    : 'translate-x-1 bg-ink-secondary'
-                }`}
-              />
-            </button>
+              onChange={(auto_tmdb_collections) => updateCollectionsConfig({ auto_tmdb_collections })}
+              label="Auto TMDB Collections"
+            />
           </div>
 
           {collectionsErr && (
@@ -625,29 +595,12 @@ export function ConsoleLibraries({
                 Zero-config, from IMDb’s public dataset ({ratingsStatus.stats.imdb} titles cached).
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={ratingsStatus.config.imdb_enabled}
+            <Switch
+              checked={ratingsStatus.config.imdb_enabled}
               disabled={savingRatings}
-              onClick={() =>
-                saveRatingsConfig({
-                  imdb_enabled: !ratingsStatus.config.imdb_enabled,
-                })
-              }
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                ratingsStatus.config.imdb_enabled ? 'bg-accent' : 'bg-elevated border border-hairline'
-              }`}
-            >
-              <span className="sr-only">Enable IMDb Ratings</span>
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-                  ratingsStatus.config.imdb_enabled
-                    ? 'translate-x-6 bg-on-accent'
-                    : 'translate-x-1 bg-ink-secondary'
-                }`}
-              />
-            </button>
+              onChange={(imdb_enabled) => saveRatingsConfig({ imdb_enabled })}
+              label="Enable IMDb Ratings"
+            />
           </div>
 
           <div className="pt-3 border-t border-hairline/50 space-y-2.5">
@@ -679,7 +632,7 @@ export function ConsoleLibraries({
                   onChange={(e) => setMdblistKeyInput(e.target.value)}
                   placeholder={ratingsStatus.config.has_mdblist_api_key ? '•••••••• (saved — enter new key to replace)' : 'Paste MDBList API key'}
                   autoComplete="off"
-                  className="flex-1 min-w-[220px] rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40"
+                  className="flex-1 min-w-[220px] rounded-lg bg-canvas border border-hairline h-10 px-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40"
                 />
                 <button
                   type="button"
@@ -690,7 +643,7 @@ export function ConsoleLibraries({
                       mdblist_api_key: mdblistKeyInput.trim(),
                     })
                   }
-                  className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-45 text-on-accent text-sm font-semibold px-3.5 py-2 transition-colors cursor-pointer"
+                  className="inline-flex items-center rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-45 text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer"
                 >
                   Save key
                 </button>
@@ -698,7 +651,7 @@ export function ConsoleLibraries({
                   type="button"
                   disabled={testingMDBList || (!mdblistKeyInput.trim() && !ratingsStatus.config.has_mdblist_api_key)}
                   onClick={handleTestMDBList}
-                  className="rounded-lg bg-elevated hover:bg-hairline disabled:opacity-45 text-sm font-medium text-ink px-3 py-2 transition-colors cursor-pointer"
+                  className="inline-flex items-center rounded-lg bg-elevated hover:bg-hairline disabled:opacity-45 text-sm font-medium text-ink h-10 px-3 transition-colors cursor-pointer"
                 >
                   {testingMDBList ? 'Testing…' : 'Test'}
                 </button>

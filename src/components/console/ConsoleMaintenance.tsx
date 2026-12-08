@@ -18,6 +18,7 @@ import {
   type MaintenanceRunReport,
   type MaintenanceTask,
 } from '../../lib/api';
+import { Switch } from '../Switch';
 
 const TASK_LABELS: Record<MaintenanceTask, string> = {
   artwork: 'Orphaned Artwork',
@@ -104,35 +105,13 @@ function formatTimestamp(iso?: string): string {
   });
 }
 
-function TogglePill({
-  checked,
-  onChange,
-  label,
-}: {
+function TogglePill(props: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
+  loading?: boolean;
 }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-        checked
-          ? 'bg-accent border-accent'
-          : 'bg-canvas border-hairline hover:border-tone/30'
-      }`}
-    >
-      <span
-        className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-          checked ? 'translate-x-[18px] bg-on-accent' : 'translate-x-0.5 bg-ink-muted'
-        }`}
-      />
-    </button>
-  );
+  return <Switch {...props} />;
 }
 
 export function ConsoleMaintenance() {
@@ -366,7 +345,7 @@ export function ConsoleMaintenance() {
         <button
           type="button"
           onClick={() => void loadInitial()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold px-3.5 py-2 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer"
         >
           Retry
         </button>
@@ -396,7 +375,7 @@ export function ConsoleMaintenance() {
             type="button"
             disabled={runningNow || status?.running}
             onClick={() => void handleRunNow()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold px-3.5 py-2 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer shrink-0"
           >
             {runningNow || status?.running ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -658,6 +637,7 @@ export function ConsoleMaintenance() {
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <TogglePill
+                  loading={!status}
                   checked={cfg.enabled}
                   onChange={(enabled) => {
                     setCfg((prev) => ({ ...prev, enabled }));
@@ -683,7 +663,7 @@ export function ConsoleMaintenance() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="inline-flex items-center rounded-lg bg-canvas border border-hairline p-0.5">
+                <div className="inline-flex items-center rounded-lg bg-canvas border border-hairline h-8 p-0.5">
                   {INTERVAL_PRESETS.map((p) => {
                     const active = Number.parseInt(intervalInput, 10) === p.hours;
                     return (
@@ -694,7 +674,7 @@ export function ConsoleMaintenance() {
                           setIntervalInput(String(p.hours));
                           clearFeedback();
                         }}
-                        className={`px-2 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer ${
+                        className={`h-full px-2 rounded-md text-[13px] font-medium transition-colors cursor-pointer ${
                           active ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
                         }`}
                       >
@@ -716,7 +696,7 @@ export function ConsoleMaintenance() {
                     setIntervalInput(e.target.value);
                     clearFeedback();
                   }}
-                  className="w-20 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
+                  className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
                 />
                 <span className="text-sm text-ink-muted">hrs</span>
               </div>
@@ -742,7 +722,7 @@ export function ConsoleMaintenance() {
                 <div
                   role="group"
                   aria-label="Maintenance time mode"
-                  className="inline-flex items-center rounded-lg bg-canvas border border-hairline p-0.5"
+                  className="inline-flex items-center rounded-lg bg-canvas border border-hairline h-8 p-0.5"
                 >
                   <button
                     type="button"
@@ -753,7 +733,7 @@ export function ConsoleMaintenance() {
                       if (!scheduleTimeInput) setScheduleTimeInput('03:00');
                       clearFeedback();
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                    className={`h-full px-2.5 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                       useFixedTime ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
@@ -767,7 +747,7 @@ export function ConsoleMaintenance() {
                       setUseFixedTime(false);
                       clearFeedback();
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                    className={`h-full px-2.5 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                       !useFixedTime ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
@@ -785,7 +765,7 @@ export function ConsoleMaintenance() {
                       setScheduleTimeInput(e.target.value);
                       clearFeedback();
                     }}
-                    className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
+                    className="rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
                   />
                 )}
               </div>
@@ -823,12 +803,13 @@ export function ConsoleMaintenance() {
                         setGraceInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-16 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-16 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                     />
                     <span className="text-sm text-ink-muted">hrs</span>
                   </div>
                 )}
                 <TogglePill
+                  loading={!status}
                   checked={cfg.cleanup_orphaned_artwork}
                   onChange={(v) => {
                     setCfg((prev) => ({ ...prev, cleanup_orphaned_artwork: v }));
@@ -840,7 +821,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('artwork')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'artwork' || status?.progress?.stage === 'artwork' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -883,12 +864,13 @@ export function ConsoleMaintenance() {
                         setSubDaysInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-16 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-16 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                     />
                     <span className="text-sm text-ink-muted">days</span>
                   </div>
                 )}
                 <TogglePill
+                  loading={!status}
                   checked={cfg.cleanup_transcode_cache}
                   onChange={(v) => {
                     setCfg((prev) => ({ ...prev, cleanup_transcode_cache: v }));
@@ -900,7 +882,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('transcode_cache')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'transcode_cache' || status?.progress?.stage === 'transcode_cache' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -943,12 +925,13 @@ export function ConsoleMaintenance() {
                         setAuditDaysInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-20 rounded-lg bg-canvas border border-hairline px-2 py-1.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                     />
                     <span className="text-sm text-ink-muted">days</span>
                   </div>
                 )}
                 <TogglePill
+                  loading={!status}
                   checked={cfg.prune_audit_logs}
                   onChange={(v) => {
                     setCfg((prev) => ({ ...prev, prune_audit_logs: v }));
@@ -960,7 +943,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('audit')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'audit' || status?.progress?.stage === 'audit' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -984,6 +967,7 @@ export function ConsoleMaintenance() {
 
               <div className="flex items-center gap-3 shrink-0">
                 <TogglePill
+                  loading={!status}
                   checked={cfg.generate_chapter_thumbnails}
                   onChange={(v) => {
                     setCfg((prev) => ({ ...prev, generate_chapter_thumbnails: v }));
@@ -995,7 +979,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('chapter_thumbnails')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'chapter_thumbnails' || status?.progress?.stage === 'chapter_thumbnails' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1029,7 +1013,7 @@ export function ConsoleMaintenance() {
                           setCfg((prev) => ({ ...prev, trickplay_interval_seconds: Number(e.target.value) }));
                           clearFeedback();
                         }}
-                        className="rounded-lg bg-canvas border border-hairline px-2 py-1 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                        className="rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
                       >
                         {TRICKPLAY_INTERVALS.map((sec) => (
                           <option key={sec} value={sec}>
@@ -1046,7 +1030,7 @@ export function ConsoleMaintenance() {
                           setCfg((prev) => ({ ...prev, trickplay_width: Number(e.target.value) }));
                           clearFeedback();
                         }}
-                        className="rounded-lg bg-canvas border border-hairline px-2 py-1 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                        className="rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                       >
                         {TRICKPLAY_WIDTHS.map((w) => (
                           <option key={w.px} value={w.px}>
@@ -1062,6 +1046,7 @@ export function ConsoleMaintenance() {
 
               <div className="flex items-center gap-3 shrink-0">
                 <TogglePill
+                  loading={!status}
                   checked={Boolean(cfg.generate_trickplay)}
                   onChange={(v) => {
                     setCfg((prev) => ({ ...prev, generate_trickplay: v }));
@@ -1073,7 +1058,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('trickplay')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'trickplay' || status?.progress?.stage === 'trickplay' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1097,6 +1082,7 @@ export function ConsoleMaintenance() {
 
               <div className="flex items-center gap-3 shrink-0">
                 <TogglePill
+                  loading={!status}
                   checked={cfg.sync_external_ratings ?? true}
                   onChange={(v) => {
                     setCfg((prev) => ({ ...prev, sync_external_ratings: v }));
@@ -1108,7 +1094,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('ratings')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'ratings' || status?.progress?.stage === 'ratings' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1132,6 +1118,7 @@ export function ConsoleMaintenance() {
 
               <div className="flex items-center gap-3 shrink-0">
                 <TogglePill
+                  loading={!status}
                   checked={cfg.optimize_database}
                   onChange={(v) => {
                     setCfg((prev) => ({ ...prev, optimize_database: v }));
@@ -1143,7 +1130,7 @@ export function ConsoleMaintenance() {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('optimize_db')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'optimize_db' || status?.progress?.stage === 'optimize_db' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1188,7 +1175,7 @@ export function ConsoleMaintenance() {
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold px-4 py-2 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-10 px-4 transition-colors cursor-pointer"
             >
               {saving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

@@ -54,7 +54,7 @@ export function LibraryFilterBar({ facets, filters, onChange, onReset }: Props) 
   }
 
   const selectClass = (active: boolean) =>
-    `min-h-[34px] max-w-full rounded-lg border px-2.5 py-1.5 text-base sm:text-xs tabular-nums transition-colors focus:outline-none cursor-pointer ${
+    `h-8 max-w-full rounded-lg border px-2.5 text-base sm:text-xs tabular-nums transition-colors focus:outline-none cursor-pointer ${
       active
         ? 'bg-tone/12 border-tone/35 text-ink font-medium'
         : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-tone/25'
@@ -168,7 +168,7 @@ export function LibraryFilterBar({ facets, filters, onChange, onReset }: Props) 
         <button
           type="button"
           onClick={onReset}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
           <span>Clear</span>

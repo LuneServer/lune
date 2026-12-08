@@ -55,7 +55,7 @@ export function MediaListRow({
         onNavigate={() => onSelect(item)}
         className="flex flex-1 items-center gap-3.5 min-w-0 text-left cursor-pointer"
       >
-        <div className="relative w-12 h-[72px] shrink-0 rounded-lg overflow-hidden bg-gradient-to-br from-elevated via-surface to-canvas border border-tone/[0.06]">
+        <div className="relative w-12 h-[72px] shrink-0 rounded-lg overflow-hidden bg-elevated border border-tone/[0.06]">
           {item.poster_url ? (
             <img
               src={item.poster_url}
@@ -108,24 +108,27 @@ export function MediaListRow({
           </div>
         </div>
 
+        {/* Fixed-width columns so ratings, age ratings and runtimes line up from row to row. */}
         <div className="hidden sm:flex items-center gap-2.5 shrink-0 tabular-nums">
-          <RatingBadges
-            rating={item.rating}
-            externalRatings={item.external_ratings}
-            ratingVotes={item.rating_votes}
-            episode={isEpisodeItem(item)}
-          />
-          {item.content_rating && (
-              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
+          <div className="w-36 flex justify-end">
+            <RatingBadges
+              rating={item.rating}
+              externalRatings={item.external_ratings}
+              ratingVotes={item.rating_votes}
+              episode={isEpisodeItem(item)}
+            />
+          </div>
+          <div className="w-14 flex justify-center">
+            {item.content_rating && (
+              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[11px] font-medium tabular-nums whitespace-nowrap text-ink-secondary">
                 {item.content_rating}
               </span>
             )}
-          {item.duration_ms > 0 && (
-            <span className="text-xs text-ink-muted min-w-[52px] text-right">
-              {formatDuration(item.duration_ms)}
-            </span>
-          )}
-          <div className="flex items-center gap-1">
+          </div>
+          <span className="w-14 text-xs text-ink-muted text-right">
+            {item.duration_ms > 0 ? formatDuration(item.duration_ms) : ''}
+          </span>
+          <div className="w-28 flex items-center justify-end gap-1">
             {resBadge && (
               <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-semibold tracking-wide text-ink-secondary">
                 {resBadge}
@@ -182,7 +185,7 @@ export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
       onNavigate={() => onSelect(series)}
       className="group/row w-full flex items-center gap-3.5 rounded-xl bg-surface/40 hover:bg-elevated/70 border border-tone/[0.07] hover:border-tone/20 p-2.5 text-left transition-colors cursor-pointer"
     >
-      <div className="relative w-12 h-[72px] shrink-0 rounded-lg overflow-hidden bg-gradient-to-br from-elevated via-surface to-canvas border border-tone/[0.06]">
+      <div className="relative w-12 h-[72px] shrink-0 rounded-lg overflow-hidden bg-elevated border border-tone/[0.06]">
         {series.poster_url ? (
           <img
             src={series.poster_url}
@@ -232,22 +235,26 @@ export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
       </div>
 
       <div className="hidden sm:flex items-center gap-2.5 shrink-0 tabular-nums">
-        <RatingBadges
-          rating={series.rating}
-          externalRatings={series.external_ratings}
-          ratingVotes={series.rating_votes}
-        />
+        <div className="w-36 flex justify-end">
+          <RatingBadges
+            rating={series.rating}
+            externalRatings={series.external_ratings}
+            ratingVotes={series.rating_votes}
+          />
+        </div>
+        <div className="w-14 flex justify-center">
           {series.content_rating && (
-              <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-medium tabular-nums text-ink-secondary">
-                {series.content_rating}
-              </span>
-            )}
-        <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
+            <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[11px] font-medium tabular-nums whitespace-nowrap text-ink-secondary">
+              {series.content_rating}
+            </span>
+          )}
+        </div>
+        <span className="w-40 inline-flex items-center justify-end gap-1 text-xs text-ink-muted">
           {isAnime ? <Sparkles className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
           {series.season_count} {series.season_count === 1 ? 'season' : 'seasons'} ·{' '}
           {series.episode_count} {series.episode_count === 1 ? 'episode' : 'episodes'}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="w-28 flex items-center justify-end gap-1">
           {resBadge && (
             <span className="px-1.5 py-0.5 rounded bg-tone/[0.06] border border-tone/12 text-[10px] font-semibold tracking-wide text-ink-secondary">
               {resBadge}

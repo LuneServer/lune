@@ -2,6 +2,7 @@ import { Check, Play, X } from 'lucide-react';
 import { formatDuration, formatTimeLeft, type MediaItemSummary, type PlaybackProgress } from '../../lib/api';
 import { AppLink, itemPath } from '../AppLink';
 import { LuneMark } from '../LuneMark';
+import { FadeInImg } from '../FadeInImg';
 
 /** Width of a 16:9 card in a horizontal shelf. */
 export const BACKDROP_CARD_CLASS = 'w-[248px] sm:w-[288px] lg:w-[320px] shrink-0 snap-start';
@@ -84,9 +85,9 @@ export function BackdropCard({
         onFocus={onFeature ? () => onFeature(item) : undefined}
         className="group flex flex-col gap-2.5 text-left rounded-xl focus-visible:outline-none"
       >
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-gradient-to-br from-elevated via-surface to-canvas border border-tone/[0.08] transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-[0_10px_24px_-8px_rgba(0,0,0,0.35)] group-hover:border-tone/25 group-focus-visible:ring-2 group-focus-visible:ring-tone/60">
+        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-elevated border border-tone/[0.08] transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-[0_10px_24px_-8px_rgba(0,0,0,0.35)] group-hover:border-tone/25 group-focus-visible:ring-2 group-focus-visible:ring-tone/60">
           {art ? (
-            <img
+            <FadeInImg
               src={art}
               alt=""
               loading="lazy"

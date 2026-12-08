@@ -159,6 +159,8 @@ export function CollectionDetailPage({
 
   return (
     <div className="w-full">
+      {/* Hero band: cinema-dark in both themes, like the item and series pages. */}
+      <div data-theme="dark" className="bg-canvas text-ink">
       {/* Full-bleed Horizon Hero */}
       <div className="relative w-full h-[36vh] sm:h-[48vh] min-h-[260px] max-h-[540px] overflow-hidden bg-surface">
         {backdropSrc ? (
@@ -178,7 +180,7 @@ export function CollectionDetailPage({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 h-8 px-3 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Collections
@@ -187,7 +189,7 @@ export function CollectionDetailPage({
       </div>
 
       {/* Main Content Overlapping Hero */}
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-24 sm:-mt-52 pb-16 space-y-8">
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-24 sm:-mt-52 pb-8 sm:pb-10">
         <div className="space-y-4">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-ink-secondary mb-2">
@@ -298,6 +300,10 @@ export function CollectionDetailPage({
             </div>
           )}
         </div>
+      </div>
+      </div>
+
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-8 sm:pt-10 pb-16 space-y-8">
 
         {/* Collection Items Grid */}
         {detail.items.length === 0 ? (

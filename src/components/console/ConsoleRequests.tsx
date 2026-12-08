@@ -394,14 +394,14 @@ export function ConsoleRequests({
         <div
           role="tablist"
           aria-label="Requests management tabs"
-          className="inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5 text-sm"
+          className="inline-flex items-center rounded-lg bg-surface border border-hairline h-8 p-0.5 text-sm"
         >
           <button
             type="button"
             role="tab"
             aria-selected={subTab === 'queue'}
             onClick={() => setSubTab('queue')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
               subTab === 'queue'
                 ? 'bg-tone/12 text-ink'
                 : 'text-ink-secondary hover:text-ink'
@@ -419,7 +419,7 @@ export function ConsoleRequests({
             role="tab"
             aria-selected={subTab === 'settings'}
             onClick={() => setSubTab('settings')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
               subTab === 'settings'
                 ? 'bg-tone/12 text-ink'
                 : 'text-ink-secondary hover:text-ink'
@@ -460,7 +460,7 @@ export function ConsoleRequests({
                   key={f.id}
                   type="button"
                   onClick={() => setStatusFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                  className={`inline-flex items-center h-8 px-3 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer border ${
                     active
                       ? 'bg-tone/12 text-ink border-tone/25'
                       : 'bg-surface border-hairline text-ink-secondary hover:text-ink'
@@ -610,7 +610,7 @@ export function ConsoleRequests({
                           disabled={isBusy}
                           title="Delete request"
                           onClick={() => handleDelete(req)}
-                          className="p-1.5 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -774,7 +774,7 @@ export function ConsoleRequests({
                                   ? 'http://radarr:7878'
                                   : 'http://sonarr:8989'
                               }
-                              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                              className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                             />
                           </div>
 
@@ -791,7 +791,7 @@ export function ConsoleRequests({
                                   ? 'Saved (leave blank to keep)'
                                   : 'Paste API key'
                               }
-                              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                              className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                             />
                           </div>
                         </div>
@@ -802,7 +802,7 @@ export function ConsoleRequests({
                             type="button"
                             disabled={isTesting || !inst.url.trim()}
                             onClick={() => handleTestConnection(slot, service)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated border border-hairline disabled:opacity-50 text-sm font-medium text-ink px-3 py-1.5 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated border border-hairline disabled:opacity-50 text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer"
                           >
                             {isTesting ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -846,7 +846,7 @@ export function ConsoleRequests({
                                 onChange={(e) =>
                                   updateSlot(slot, { quality_profile_id: Number(e.target.value) })
                                 }
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                               >
                                 <option value={0}>Select a quality profile…</option>
                                 {profiles.map((p) => (
@@ -866,7 +866,7 @@ export function ConsoleRequests({
                                   })
                                 }
                                 placeholder="Click Test & Load Profiles or enter ID"
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                               />
                             )}
                           </div>
@@ -879,7 +879,7 @@ export function ConsoleRequests({
                               <select
                                 value={inst.root_folder}
                                 onChange={(e) => updateSlot(slot, { root_folder: e.target.value })}
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink focus:outline-none focus:border-tone/50"
                               >
                                 <option value="">Select a root folder…</option>
                                 {folders.map((f) => (
@@ -897,7 +897,7 @@ export function ConsoleRequests({
                                 placeholder={
                                   service === 'radarr' ? '/movies' : '/tv'
                                 }
-                                className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                               />
                             )}
                           </div>
@@ -930,7 +930,7 @@ export function ConsoleRequests({
                                         anime_quality_profile_id: Number(e.target.value) || 0,
                                       })
                                     }
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                                   >
                                     <option value={0}>Same as default quality profile</option>
                                     {profiles.map((p) => (
@@ -950,7 +950,7 @@ export function ConsoleRequests({
                                       })
                                     }
                                     placeholder="Same as default (or enter ID)"
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                                   />
                                 )}
                               </div>
@@ -965,7 +965,7 @@ export function ConsoleRequests({
                                     onChange={(e) =>
                                       updateSlot(slot, { anime_root_folder: e.target.value })
                                     }
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink focus:outline-none focus:border-tone/50"
                                   >
                                     <option value="">Same as default root folder</option>
                                     {folders.map((f) => (
@@ -983,7 +983,7 @@ export function ConsoleRequests({
                                       updateSlot(slot, { anime_root_folder: e.target.value })
                                     }
                                     placeholder="Same as default (e.g. /anime)"
-                                    className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                                    className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                                   />
                                 )}
                               </div>
@@ -1003,7 +1003,7 @@ export function ConsoleRequests({
                                 onChange={(e) =>
                                   updateSlot(slot, { minimum_availability: e.target.value })
                                 }
-                                className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                                className="rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                               >
                                 <option value="announced">Announced</option>
                                 <option value="inCinemas">In Cinemas</option>
@@ -1019,7 +1019,7 @@ export function ConsoleRequests({
                                   onChange={(e) =>
                                     updateSlot(slot, { series_type: e.target.value })
                                   }
-                                  className="rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                                  className="rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                                 >
                                   <option value="standard">Standard</option>
                                   <option value="anime">Anime</option>
@@ -1077,7 +1077,7 @@ export function ConsoleRequests({
                   type="button"
                   disabled={savingConfig}
                   onClick={handleSaveConfig}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-4 py-2 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm h-10 px-4 transition-colors cursor-pointer"
                 >
                   {savingConfig ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

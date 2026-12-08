@@ -208,7 +208,7 @@ export function ProfileIconPicker({
       <div
         role="group"
         aria-label="Lune profile avatars"
-        className="grid grid-cols-5 gap-2.5"
+        className="flex flex-wrap gap-3"
       >
         {PROFILE_ICONS.map((opt) => {
           const active = !avatarUrl && resolvedValue === opt.id;
@@ -222,7 +222,7 @@ export function ProfileIconPicker({
               aria-label={opt.label}
               title={opt.label}
               onClick={() => onChange(opt.id)}
-              className={`group relative mx-auto w-full max-w-[56px] aspect-square rounded-full overflow-hidden border transition-all cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
+              className={`group relative w-14 shrink-0 aspect-square rounded-full overflow-hidden border transition-all cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
                 active
                   ? 'border-accent ring-2 ring-accent ring-offset-2 ring-offset-surface scale-[1.03]'
                   : selectedUnderPhoto
