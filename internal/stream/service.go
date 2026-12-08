@@ -109,39 +109,40 @@ type PlaybackPlan struct {
 
 // ActiveStream represents a currently active playback session visible to admins.
 type ActiveStream struct {
-	SessionID             string    `json:"session_id"`
-	UserID                string    `json:"user_id"`
-	Username              string    `json:"username"`
-	ItemID                string    `json:"item_id"`
-	ItemTitle             string    `json:"item_title"`
-	Mode                  string    `json:"mode"`
-	HWAccel               string    `json:"hw_accel,omitempty"`
-	ClientName            string    `json:"client_name"`
-	ClientIP              string    `json:"client_ip"`
-	StartedAt             time.Time `json:"started_at"`
-	LastSeenAt            time.Time `json:"last_seen_at"`
-	MaxBitrate            int64     `json:"-"`
-	MaxHeight             int       `json:"-"`
-	VideoWidth            int       `json:"-"`
-	SourceHeight          int       `json:"-"`
-	Bitrate               int64     `json:"-"`
-	DurationMS            int64     `json:"-"`
-	VideoCodec            string    `json:"-"`
-	VideoProfile          string    `json:"-"`
-	VideoPixFmt           string    `json:"-"`
-	VideoHDR              string    `json:"-"`
-	DVProfile             int       `json:"-"`
-	DVCompatID            int       `json:"-"`
-	AudioCopy             bool      `json:"-"`
-	AudioCodec            string    `json:"-"`
-	AudioProfile          string    `json:"-"`
-	AudioTitle            string    `json:"-"`
-	AudioLanguage         string    `json:"-"`
-	AudioChannels         int       `json:"-"`
-	MaxAudioChannels      int       `json:"-"`
-	AudioStreamIndex      *int      `json:"-"`
-	BurnSubtitleStreamIdx *int      `json:"-"`
-	StartPositionMS       int64     `json:"-"`
+	SessionID             string            `json:"session_id"`
+	UserID                string            `json:"user_id"`
+	Username              string            `json:"username"`
+	ItemID                string            `json:"item_id"`
+	ItemTitle             string            `json:"item_title"`
+	Mode                  string            `json:"mode"`
+	HWAccel               string            `json:"hw_accel,omitempty"`
+	ClientName            string            `json:"client_name"`
+	ClientIP              string            `json:"client_ip"`
+	StartedAt             time.Time         `json:"started_at"`
+	LastSeenAt            time.Time         `json:"last_seen_at"`
+	MaxBitrate            int64             `json:"-"`
+	MaxHeight             int               `json:"-"`
+	VideoWidth            int               `json:"-"`
+	SourceHeight          int               `json:"-"`
+	Bitrate               int64             `json:"-"`
+	DurationMS            int64             `json:"-"`
+	VideoCodec            string            `json:"-"`
+	VideoProfile          string            `json:"-"`
+	VideoPixFmt           string            `json:"-"`
+	VideoHDR              string            `json:"-"`
+	DVProfile             int               `json:"-"`
+	DVCompatID            int               `json:"-"`
+	AudioCopy             bool              `json:"-"`
+	AudioCodec            string            `json:"-"`
+	AudioProfile          string            `json:"-"`
+	AudioTitle            string            `json:"-"`
+	AudioLanguage         string            `json:"-"`
+	AudioChannels         int               `json:"-"`
+	MaxAudioChannels      int               `json:"-"`
+	AudioStreamIndex      *int              `json:"-"`
+	BurnSubtitleStreamIdx *int              `json:"-"`
+	StartPositionMS       int64             `json:"-"`
+	RemuxPlan             *RemuxSegmentPlan `json:"-"`
 }
 
 // Service manages playback negotiation, signed Direct Play, HLS transcoding, and watch progress.
@@ -456,11 +457,24 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		resumeMS = prog.PositionMS
 	}
 
-	// Keep seekPositionMS as the exact -ss target passed to FFmpeg, while snapping resumeMS
-	// (returned to the client as its timeline/subtitle offset) to the actual start offset that
-	// FFmpeg's -noaccurate_seek -ss <seekPositionMS> + -avoid_negative_ts make_zero shifts to 0.000s.
+	// For remux sessions, build a keyframe-aligned VOD segment plan so native players
+	// (AVPlayer on tvOS/iOS, Safari, hls.js) receive #EXT-X-PLAYLIST-TYPE:VOD + #EXT-X-ENDLIST
+	// immediately instead of a growing EVENT playlist (which AVKit renders as LIVE with no scrubber).
+	// When no keyframe index is available, fall back to the legacy EVENT playlist + ResolveSeekKeyframeMS.
 	seekPositionMS := resumeMS
-	if mode == "remux" && seekPositionMS > 0 {
+	var remuxPlan *RemuxSegmentPlan
+	if mode == "remux" && item.DurationMS > 0 {
+		if kfIdx, ok := s.transcoder.ResolveKeyframes(ctx, item.FilePath); ok {
+			if plan, ok := buildRemuxSegmentPlan(kfIdx, item.DurationMS, seekPositionMS, float64(hlsSegmentSeconds)); ok {
+				remuxPlan = plan
+				if seekPositionMS > 0 {
+					resumeMS = plan.SessionStartOffsetMS()
+					seekPositionMS = resumeMS
+				}
+			}
+		}
+	}
+	if mode == "remux" && remuxPlan == nil && seekPositionMS > 0 {
 		if startOffsetMS, ok := s.transcoder.ResolveSeekKeyframeMS(ctx, item.FilePath, seekPositionMS); ok {
 			resumeMS = startOffsetMS
 		}
@@ -593,6 +607,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		AudioStreamIndex:      effectiveCaps.AudioStreamIndex,
 		BurnSubtitleStreamIdx: validBurnSubIdx,
 		StartPositionMS:       seekPositionMS,
+		RemuxPlan:             remuxPlan,
 	}
 	s.mu.Unlock()
 	for _, oldID := range replaced {
@@ -854,6 +869,7 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		opts.AudioStreamIndex = act.AudioStreamIndex
 		opts.BurnSubtitleStreamIdx = act.BurnSubtitleStreamIdx
 		opts.StartPositionMS = act.StartPositionMS
+		opts.RemuxPlan = act.RemuxPlan
 		act.LastSeenAt = s.now().UTC()
 	}
 	s.mu.Unlock()
