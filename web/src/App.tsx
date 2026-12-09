@@ -1403,12 +1403,14 @@ export function App() {
   const requestsEnabled = Boolean(systemInfo.requests_enabled);
   const canAccessRequests = requestsEnabled && (user.role === 'admin' || user.can_request !== false);
   const collectionsEnabled = systemInfo.collections_enabled === true;
+  const watchTogetherEnabled = systemInfo.watch_together_enabled !== false;
 
   const activeShellKey: string =
     view.kind === 'home' ||
     view.kind === 'mylist' ||
     view.kind === 'collections' ||
     view.kind === 'requests' ||
+    view.kind === 'together' ||
     view.kind === 'pair' ||
     view.kind === 'console'
       ? view.kind
@@ -1469,6 +1471,10 @@ export function App() {
     activeKey: activeShellKey,
     canAccessRequests,
     collectionsEnabled,
+    watchTogetherEnabled,
+    watchTogetherInviteCount: watchTogetherEnabled
+      ? togetherInvites.filter((i) => i.room_id !== togetherRoom?.id).length
+      : 0,
     hrefFor: (t: ShellTarget) => viewToPath(t),
     onNavigate: (t: ShellTarget) => navigateTo(t),
     onOpenSearch: () => setPaletteOpen(true),
@@ -1556,7 +1562,7 @@ export function App() {
       icon: <Smartphone className={iconClass} />,
       run: () => navigateTo({ kind: 'pair' }),
     },
-    ...(systemInfo.watch_together_enabled !== false
+    ...(watchTogetherEnabled
       ? [
           {
             id: 'together',
@@ -1611,7 +1617,7 @@ export function App() {
               backLabel="Back"
               onBack={() => goBack({ kind: 'home' })}
               onPlay={(it, opts) => startPlayback(it, opts)}
-              onWatchTogether={systemInfo.watch_together_enabled !== false ? startTogether : undefined}
+              onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
               onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
               onSelectSeries={(libraryId, title, initialSeries) =>
                 goToTargetOrBack({ kind: 'series', libraryId, title, initialSeries })
@@ -2613,10 +2619,15 @@ export function App() {
             setShowPrefs(false);
             setShowProfileSwitcher(true);
           }}
+          watchTogetherEnabled={watchTogetherEnabled}
+          onOpenWatchTogether={() => {
+            setShowPrefs(false);
+            navigateTo({ kind: 'together' });
+          }}
         />
       )}
 
-      {view.kind !== 'together' && (
+      {watchTogetherEnabled && view.kind !== 'together' && (
         <WatchTogetherInviteToasts
           // Already in the room you were invited to: nothing to answer.
           invites={togetherInvites.filter((i) => i.room_id !== togetherRoom?.id)}

@@ -17,7 +17,7 @@ const MAX_GROUP = 15;
 const POLICIES: { value: TogetherInvitePolicy; label: string; detail: string }[] = [
   { value: 'everyone', label: 'Anyone on this server', detail: 'Anyone who knows your username.' },
   { value: 'favourites', label: 'Only my favourites', detail: 'People you’ve starred below.' },
-  { value: 'nobody', label: 'Nobody', detail: 'You can still join with a room code.' },
+  { value: 'nobody', label: 'Nobody', detail: 'No one can invite you, including your household.' },
 ];
 
 const sectionTitle = 'text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary';
@@ -192,7 +192,7 @@ export function WatchTogetherPeople() {
             );
           })}
         </div>
-        <p className="mt-3 text-xs text-ink-secondary">Profiles in your own household can always invite you.</p>
+        <p className="mt-3 text-xs text-ink-secondary">Profiles in your own household can invite you unless set to Nobody.</p>
       </section>
 
       <section className={card} aria-labelledby="wt-people">

@@ -547,6 +547,22 @@ func TestWatchTogetherInvitesAndPeople(t *testing.T) {
 	if rec := doJSON(t, h, http.MethodPost, "/api/v1/together/invites/"+roomID+"/accept", nil, lee, ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("accepting a declined invite = %d, want 404", rec.Code)
 	}
+
+	// "Nobody" blocks everyone, including household profiles.
+	kidRec := doJSON(t, h, http.MethodPost, "/api/v1/profiles", map[string]any{"display_name": "Kid"}, alex, "")
+	if kidRec.Code != http.StatusCreated {
+		t.Fatalf("create household profile = %d %s", kidRec.Code, kidRec.Body.String())
+	}
+	var kidResp struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(kidRec.Body.Bytes(), &kidResp)
+	if err := db.SetTogetherInvitePolicy(ctx, kidResp.ID, store.TogetherInvitesNobody); err != nil {
+		t.Fatalf("set kid policy nobody: %v", err)
+	}
+	if r := invite(alex, roomID, map[string]any{"user_ids": []string{kidResp.ID}}, http.StatusOK); firstResult(r).Status != "unavailable" {
+		t.Fatalf("household invite with nobody policy = %+v, want unavailable", r)
+	}
 }
 
 func firstResult[T any](m map[string]T) T {

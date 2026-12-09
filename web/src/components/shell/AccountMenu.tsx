@@ -8,7 +8,15 @@ import { type ShellNavProps } from './nav';
 interface Props
   extends Pick<
     ShellNavProps,
-    'user' | 'activeKey' | 'hrefFor' | 'onNavigate' | 'onOpenPreferences' | 'onOpenProfileSwitcher' | 'onSignOut'
+    | 'user'
+    | 'activeKey'
+    | 'watchTogetherEnabled'
+    | 'watchTogetherInviteCount'
+    | 'hrefFor'
+    | 'onNavigate'
+    | 'onOpenPreferences'
+    | 'onOpenProfileSwitcher'
+    | 'onSignOut'
   > {
   /** `rail`: full-width sidebar row that opens upwards. `avatar`: round phone top-bar button that opens downwards. */
   variant: 'rail' | 'avatar';
@@ -22,6 +30,8 @@ export function AccountMenu({
   variant,
   user,
   activeKey,
+  watchTogetherEnabled,
+  watchTogetherInviteCount,
   hrefFor,
   onNavigate,
   onOpenPreferences,
@@ -140,6 +150,25 @@ export function AccountMenu({
 
           {variant === 'avatar' && (
             <>
+              {watchTogetherEnabled && (
+                <AppLink
+                  role="menuitem"
+                  href={hrefFor({ kind: 'together' })}
+                  onNavigate={() => {
+                    setOpen(false);
+                    onNavigate({ kind: 'together' });
+                  }}
+                  className={`${itemClass} ${activeKey === 'together' ? 'bg-tone/[0.08]' : ''}`}
+                >
+                  <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+                  <span className="flex-1 truncate">Watch Together</span>
+                  {watchTogetherInviteCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-telemetry/18 text-telemetry text-[11px] font-semibold tabular-nums">
+                      {watchTogetherInviteCount}
+                    </span>
+                  )}
+                </AppLink>
+              )}
               <AppLink
                 role="menuitem"
                 href={hrefFor({ kind: 'pair' })}

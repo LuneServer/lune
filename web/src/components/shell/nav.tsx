@@ -9,6 +9,7 @@ export type ShellTarget =
   | { kind: 'collections' }
   | { kind: 'requests' }
   | { kind: 'library'; libraryId: string }
+  | { kind: 'together' }
   | { kind: 'pair' }
   | { kind: 'console'; section: ConsoleSection };
 
@@ -24,6 +25,8 @@ export interface ShellNavProps {
   activeKey: ShellActiveKey;
   canAccessRequests: boolean;
   collectionsEnabled: boolean;
+  watchTogetherEnabled: boolean;
+  watchTogetherInviteCount: number;
   hrefFor: (target: ShellTarget) => string;
   onNavigate: (target: ShellTarget) => void;
   onOpenSearch: () => void;

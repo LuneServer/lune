@@ -45,7 +45,7 @@ type TogetherPeopleResponse struct {
 		People []TogetherPersonDTO `json:"people"`
 		Groups []TogetherGroupDTO  `json:"groups"`
 		// InvitePolicy is who may invite you: everyone on the server, only your favourites, or
-		// nobody. Your own household can always invite you.
+		// nobody. When set to nobody, no one—including your household—can invite you.
 		InvitePolicy string `json:"invite_policy" enum:"everyone,favourites,nobody"`
 	}
 }
@@ -151,21 +151,22 @@ func togetherReachable(viewer, target store.User) bool {
 }
 
 // togetherInvitable applies the invitee's "who can invite me" setting on top of reachability.
+// Setting "nobody" blocks everyone, including household profiles.
 func togetherInvitable(ctx context.Context, st *store.Store, inviter, invitee store.User) bool {
 	if !togetherReachable(inviter, invitee) {
 		return false
-	}
-	if invitee.HouseholdOwnerID() == inviter.HouseholdOwnerID() {
-		return true
 	}
 	policy, err := st.TogetherInvitePolicy(ctx, invitee.ID)
 	if err != nil {
 		return false
 	}
-	switch policy {
-	case store.TogetherInvitesNobody:
+	if policy == store.TogetherInvitesNobody {
 		return false
-	case store.TogetherInvitesFavourites:
+	}
+	if invitee.HouseholdOwnerID() == inviter.HouseholdOwnerID() {
+		return true
+	}
+	if policy == store.TogetherInvitesFavourites {
 		fav, err := st.IsTogetherFavourite(ctx, invitee.ID, inviter.ID)
 		return err == nil && fav
 	}

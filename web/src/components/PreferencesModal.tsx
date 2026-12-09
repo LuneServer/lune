@@ -33,6 +33,7 @@ import {
   type TOTPSetupResponse,
   type AutoSkipMode,
   type AnimeAudioMode,
+  type TogetherInvitePolicy,
   type UserPreferences,
 } from '../lib/api';
 import { POSTER_BADGE_OPTIONS } from '../lib/posterBadges';
@@ -67,6 +68,8 @@ interface Props {
   onAvatarChanged?: (avatar: { avatar_url?: string; avatar_icon?: string }) => void;
   onWatchStateImported?: () => void;
   onOpenProfiles?: () => void;
+  watchTogetherEnabled?: boolean;
+  onOpenWatchTogether?: () => void;
 }
 
 const LANGUAGES = [
@@ -241,6 +244,8 @@ export function PreferencesModal({
   onAvatarChanged,
   onWatchStateImported,
   onOpenProfiles,
+  watchTogetherEnabled = false,
+  onOpenWatchTogether,
 }: Props) {
   useBodyScrollLock(true);
   const [section, setSection] = useState<SectionId>('playback');
@@ -280,6 +285,40 @@ export function PreferencesModal({
   const subStyleTouchedRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Watch Together invite policy (loaded on demand when enabled)
+  const [togetherPolicy, setTogetherPolicy] = useState<TogetherInvitePolicy | null>(null);
+  const [togetherPolicyBusy, setTogetherPolicyBusy] = useState(false);
+  const [togetherPolicyError, setTogetherPolicyError] = useState('');
+
+  useEffect(() => {
+    if (!watchTogetherEnabled) return;
+    let cancelled = false;
+    api
+      .getTogetherPeople()
+      .then((res) => {
+        if (!cancelled) setTogetherPolicy(res.invite_policy);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [watchTogetherEnabled]);
+
+  const handleTogetherPolicyChange = async (next: TogetherInvitePolicy) => {
+    const prev = togetherPolicy;
+    setTogetherPolicy(next);
+    setTogetherPolicyBusy(true);
+    setTogetherPolicyError('');
+    try {
+      await api.setTogetherInvitePolicy(next);
+    } catch (e) {
+      setTogetherPolicy(prev);
+      setTogetherPolicyError(e instanceof ApiError ? e.message : 'Failed to save Watch Together setting.');
+    } finally {
+      setTogetherPolicyBusy(false);
+    }
+  };
 
   // Two-Factor Authentication (TOTP) state
   const [totpEnabled, setTotpEnabled] = useState(false);
@@ -726,6 +765,51 @@ export function PreferencesModal({
                     control={skipSelect('Skip credits', autoSkipCredits, setAutoSkipCredits)}
                   />
                 </SettingsGroup>
+
+                {watchTogetherEnabled && (
+                  <SettingsGroup
+                    title="Watch Together"
+                    footer="Profiles in your own household can invite you unless you choose Nobody."
+                  >
+                    <SettingRow
+                      title="Who can invite you"
+                      description="Controls who can send you Watch Together room invites."
+                      control={
+                        <select
+                          value={togetherPolicy ?? 'everyone'}
+                          disabled={togetherPolicy === null || togetherPolicyBusy}
+                          onChange={(e) => void handleTogetherPolicyChange(e.target.value as TogetherInvitePolicy)}
+                          aria-label="Who can invite you to Watch Together"
+                          className={`${selectClass} sm:w-56`}
+                        >
+                          <option value="everyone">Anyone on this server</option>
+                          <option value="favourites">Only my favourites</option>
+                          <option value="nobody">Nobody</option>
+                        </select>
+                      }
+                    >
+                      {togetherPolicyError && (
+                        <p className="text-xs text-danger">{togetherPolicyError}</p>
+                      )}
+                    </SettingRow>
+                    {onOpenWatchTogether && (
+                      <SettingRow
+                        title="Rooms, favourites & groups"
+                        description="Join a room by code, answer pending invites, and manage your saved favourites and groups."
+                        control={
+                          <button
+                            type="button"
+                            onClick={onOpenWatchTogether}
+                            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-tone/[0.08] hover:bg-tone/[0.14] border border-hairline text-sm font-medium text-ink cursor-pointer"
+                          >
+                            <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+                            Open Watch Together
+                          </button>
+                        }
+                      />
+                    )}
+                  </SettingsGroup>
+                )}
               </>
             )}
 
