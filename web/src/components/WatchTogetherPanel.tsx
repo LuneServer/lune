@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Crown, Loader2, LogOut, UserMinus, Users } from 'lucide-react';
+import { Check, Copy, Crown, Loader2, LogOut, QrCode, UserMinus, Users } from 'lucide-react';
 import { ApiError, type TogetherMember, type TogetherRoom } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import {
@@ -9,6 +9,7 @@ import {
   type WatchTogetherSession,
 } from '../lib/watchTogether';
 import { ProfileAvatar } from './ProfileAvatar';
+import { QRCode } from './QRCode';
 import { Switch } from './Switch';
 
 /**
@@ -75,6 +76,7 @@ function RoomDetails({
   onLeave: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [showQR, setShowQR] = useState(false);
   const [err, setErr] = useState('');
   const isHost = session.isHost;
 
@@ -96,20 +98,42 @@ function RoomDetails({
           <span className="text-[28px] font-semibold tracking-[0.12em] tabular-nums select-all">
             {formatTogetherCode(room.code)}
           </span>
-          <button
-            type="button"
-            onClick={async () => {
-              if (await copyText(togetherJoinUrl(room.code))) {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 2000);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-[13px] font-semibold cursor-pointer"
-          >
-            {copied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
-            {copied ? 'Copied' : 'Copy link'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowQR((v) => !v)}
+              aria-pressed={showQR}
+              aria-label={showQR ? 'Hide QR code' : 'Show QR code'}
+              title={showQR ? 'Hide QR code' : 'Show QR code'}
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-full cursor-pointer ${
+                showQR ? 'bg-white/[0.22]' : 'bg-white/[0.1] hover:bg-white/[0.16]'
+              }`}
+            >
+              <QrCode className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (await copyText(togetherJoinUrl(room.code))) {
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 2000);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-[13px] font-semibold cursor-pointer"
+            >
+              {copied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+              {copied ? 'Copied' : 'Copy link'}
+            </button>
+          </div>
         </div>
+        {showQR && (
+          <div className="mt-3 flex flex-col items-center gap-2">
+            <div className="rounded-xl bg-white p-2">
+              <QRCode value={togetherJoinUrl(room.code)} label={`QR code to join room ${formatTogetherCode(room.code)}`} />
+            </div>
+            <span className="text-xs text-white/60">Scan with a phone camera to join</span>
+          </div>
+        )}
         <p className="mt-2 text-xs leading-relaxed text-white/60">
           Anyone with an account on this server can join with the link, or by entering the code under
           Join Watch Together.
