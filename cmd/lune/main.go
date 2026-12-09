@@ -191,7 +191,7 @@ func main() {
 
 	importerSvc := importer.NewService(db, logger)
 	eventHub := events.NewHub(ctx)
-	togetherMgr := api.NewTogetherManager(ctx, db)
+	togetherMgr := api.NewTogetherManager(ctx, db, eventHub)
 
 	handler := api.NewHandler(api.Dependencies{
 		Config:      cfg,

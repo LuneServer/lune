@@ -111,7 +111,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		deps.Events = events.NewHub(context.Background())
 	}
 	if deps.Together == nil {
-		deps.Together = NewTogetherManager(context.Background(), deps.Store)
+		deps.Together = NewTogetherManager(context.Background(), deps.Store, deps.Events)
 	}
 	deps.Library.SetScanCompletedHook(func(libraryID string, status library.ScanStatus) {
 		if status.Added > 0 || status.Updated > 0 || status.Removed > 0 {

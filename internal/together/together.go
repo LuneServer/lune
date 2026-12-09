@@ -24,6 +24,9 @@ import (
 
 // Room playback states.
 const (
+	// StateLobby is a room that hasn't started yet: members gather (and load the media) until
+	// everyone presses Start, or the host starts it anyway.
+	StateLobby   = "lobby"
 	StatePlaying = "playing"
 	StatePaused  = "paused"
 	// StateWaiting means the room wants to play but is holding until every participant is ready
@@ -55,6 +58,13 @@ const (
 	ActionStall = "stall"
 	// ActionResume is recorded (never requested) when a waiting room starts playing.
 	ActionResume = "resume"
+	// ActionReady and ActionUnready are a member's "I'm ready to start" vote in the lobby. Any
+	// member may vote, whatever the control mode.
+	ActionReady   = "ready"
+	ActionUnready = "unready"
+	// ActionStart starts a lobby now, without waiting for every vote (host only). It is also
+	// recorded when the last vote starts the room.
+	ActionStart = "start"
 )
 
 // Close reasons delivered to subscribers.
@@ -148,21 +158,23 @@ type Participant struct {
 
 // RoomMember is a member as other participants see it.
 type RoomMember struct {
-	ID          string    `json:"id"`
-	UserID      string    `json:"user_id"`
-	DisplayName string    `json:"display_name"`
-	AvatarURL   string    `json:"avatar_url,omitempty"`
-	AvatarIcon  string    `json:"avatar_icon,omitempty"`
-	IsHost      bool      `json:"is_host"`
-	Status      string    `json:"status" enum:"loading,ready,buffering,away"`
-	CanWatch    bool      `json:"can_watch"`
-	PositionMS  int64     `json:"position_ms"`
-	JoinedAt    time.Time `json:"joined_at"`
+	ID          string `json:"id"`
+	UserID      string `json:"user_id"`
+	DisplayName string `json:"display_name"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	AvatarIcon  string `json:"avatar_icon,omitempty"`
+	IsHost      bool   `json:"is_host"`
+	Status      string `json:"status" enum:"loading,ready,buffering,away"`
+	CanWatch    bool   `json:"can_watch"`
+	// StartReady is the member's lobby vote ("ready to start"). Cleared once the room starts.
+	StartReady bool      `json:"start_ready"`
+	PositionMS int64     `json:"position_ms"`
+	JoinedAt   time.Time `json:"joined_at"`
 }
 
 // RoomAction describes the most recent change to the room's playback, for "Sam paused" toasts.
 type RoomAction struct {
-	Kind        string    `json:"kind" enum:"play,pause,seek,set_item,stall,resume"`
+	Kind        string    `json:"kind" enum:"play,pause,seek,set_item,stall,resume,ready,unready,start"`
 	MemberID    string    `json:"member_id,omitempty"`
 	DisplayName string    `json:"display_name,omitempty"`
 	PositionMS  int64     `json:"position_ms"`
@@ -180,7 +192,7 @@ type RoomState struct {
 	// epoch they have synced to; only members on the current epoch count as ready.
 	Epoch  uint64 `json:"epoch"`
 	ItemID string `json:"item_id"`
-	State  string `json:"state" enum:"playing,paused,waiting"`
+	State  string `json:"state" enum:"lobby,playing,paused,waiting"`
 	// PositionMS is the media position at AnchorServerTimeMS. While playing, the expected
 	// position is PositionMS + max(0, now - AnchorServerTimeMS). An anchor in the future is a
 	// synchronized start: hold at PositionMS until then.
@@ -194,8 +206,10 @@ type RoomState struct {
 	HostMemberID       string       `json:"host_member_id"`
 	MaxParticipants    int          `json:"max_participants"`
 	Members            []RoomMember `json:"members"`
-	LastAction         *RoomAction  `json:"last_action,omitempty"`
-	CreatedAt          time.Time    `json:"created_at"`
+	// Invited lists people invited who haven't joined or declined yet.
+	Invited    []RoomInvitee `json:"invited"`
+	LastAction *RoomAction   `json:"last_action,omitempty"`
+	CreatedAt  time.Time     `json:"created_at"`
 }
 
 // RoomSummary is a joinable room as listed for a household member.
@@ -203,7 +217,7 @@ type RoomSummary struct {
 	ID              string `json:"id"`
 	Code            string `json:"code"`
 	ItemID          string `json:"item_id"`
-	State           string `json:"state" enum:"playing,paused,waiting"`
+	State           string `json:"state" enum:"lobby,playing,paused,waiting"`
 	HostDisplayName string `json:"host_display_name"`
 	MemberCount     int    `json:"member_count"`
 }
@@ -212,10 +226,8 @@ type RoomSummary struct {
 type CreateOptions struct {
 	ItemID          string
 	StartPositionMS int64
-	// Paused creates the room paused; otherwise it is playing from StartPositionMS.
-	Paused      bool
-	ControlMode string
-	WaitForAll  *bool
+	ControlMode     string
+	WaitForAll      *bool
 }
 
 // Control is a playback command from a member.
@@ -254,13 +266,17 @@ type Options struct {
 	// TickInterval drives timeouts and transitions; 0 means 250ms, negative disables the
 	// background loop (tests call Tick directly).
 	TickInterval time.Duration
+	// OnInvitesChanged is told (asynchronously) which users' pending invites changed, so they
+	// can be notified to refresh.
+	OnInvitesChanged func(userIDs []string)
 }
 
 // Manager owns all rooms. A single mutex guards everything: rooms are few and small, and
 // holding one lock keeps transitions atomic.
 type Manager struct {
-	access AccessFunc
-	now    func() time.Time
+	access    AccessFunc
+	now       func() time.Time
+	onInvites func(userIDs []string)
 
 	mu        sync.Mutex
 	cfg       WatchTogetherConfig
@@ -291,6 +307,8 @@ type room struct {
 	members      map[string]*member
 	lastAction   *RoomAction
 	subs         map[*Subscription]struct{}
+	// invites are pending invitations by invitee user ID.
+	invites map[string]*invite
 }
 
 type member struct {
@@ -304,6 +322,7 @@ type member struct {
 	positionMS  int64
 	canWatch    bool
 	excused     bool
+	startReady  bool
 	// awayShown records that the derived "away" status has been published.
 	awayShown bool
 	conns     int
@@ -374,6 +393,7 @@ func NewManager(ctx context.Context, opts Options) *Manager {
 	m := &Manager{
 		access:    opts.Access,
 		now:       opts.Now,
+		onInvites: opts.OnInvitesChanged,
 		cfg:       DefaultConfig(),
 		rooms:     make(map[string]*room),
 		byCode:    make(map[string]*room),
@@ -497,21 +517,18 @@ func (m *Manager) Create(ctx context.Context, p Participant, opts CreateOptions)
 		seq:         1,
 		itemID:      opts.ItemID,
 		durationMS:  info.DurationMS,
-		state:       StatePaused,
+		state:       StateLobby,
 		positionMS:  clampPosition(opts.StartPositionMS, info.DurationMS),
 		anchor:      now,
 		controlMode: controlMode,
 		waitForAll:  opts.WaitForAll == nil || *opts.WaitForAll,
 		members:     make(map[string]*member),
 		subs:        make(map[*Subscription]struct{}),
+		invites:     make(map[string]*invite),
 	}
+	// Every room opens in the lobby, paused at the start position, until everyone votes to
+	// start or the host starts it.
 	mb := newMember(p, now)
-	// The host is already watching at the start position, so the room carries on from there
-	// without a countdown; others joining hold it briefly while they load.
-	mb.status = StatusReady
-	if !opts.Paused {
-		r.state = StatePlaying
-	}
 	r.members[mb.id] = mb
 	r.hostID = mb.id
 	m.rooms[r.id] = r
@@ -526,13 +543,19 @@ func (m *Manager) Join(ctx context.Context, p Participant, code string) (RoomSta
 	if len(code) != codeLength {
 		return RoomState{}, "", ErrNotFound
 	}
+	return m.join(ctx, p, func() *room { return m.byCode[code] }, false)
+}
+
+// join adds p to the room find returns (called with m.mu held). viaInvite requires a pending
+// invite for p's user and lets them into a locked room.
+func (m *Manager) join(ctx context.Context, p Participant, find func() *room, viaInvite bool) (RoomState, string, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		m.mu.Lock()
 		if m.closed || !m.cfg.Enabled {
 			m.mu.Unlock()
 			return RoomState{}, "", ErrDisabled
 		}
-		r := m.byCode[code]
+		r := find()
 		if r == nil {
 			m.mu.Unlock()
 			return RoomState{}, "", ErrNotFound
@@ -542,13 +565,9 @@ func (m *Manager) Join(ctx context.Context, p Participant, code string) (RoomSta
 			m.mu.Unlock()
 			return snap, mb.id, nil
 		}
-		if r.locked {
+		if err := m.canEnterLocked(r, p, viaInvite); err != nil {
 			m.mu.Unlock()
-			return RoomState{}, "", ErrRoomLocked
-		}
-		if len(r.members) >= m.cfg.MaxParticipants {
-			m.mu.Unlock()
-			return RoomState{}, "", ErrRoomFull
+			return RoomState{}, "", err
 		}
 		itemID := r.itemID
 		m.mu.Unlock()
@@ -558,18 +577,14 @@ func (m *Manager) Join(ctx context.Context, p Participant, code string) (RoomSta
 		}
 
 		m.mu.Lock()
-		if m.byCode[code] != r || r.itemID != itemID {
+		if find() != r || r.itemID != itemID {
 			// The room ended or switched items while we checked access; try again.
 			m.mu.Unlock()
 			continue
 		}
-		if r.locked {
+		if err := m.canEnterLocked(r, p, viaInvite); err != nil {
 			m.mu.Unlock()
-			return RoomState{}, "", ErrRoomLocked
-		}
-		if len(r.members) >= m.cfg.MaxParticipants {
-			m.mu.Unlock()
-			return RoomState{}, "", ErrRoomFull
+			return RoomState{}, "", err
 		}
 		if prev := m.bySession[p.SessionID]; prev != nil && prev != r {
 			m.removeMemberLocked(prev, m.memberBySessionLocked(prev, p.SessionID), CloseLeft)
@@ -578,12 +593,30 @@ func (m *Manager) Join(ctx context.Context, p Participant, code string) (RoomSta
 		mb := newMember(p, now)
 		r.members[mb.id] = mb
 		m.bySession[p.SessionID] = r
+		if r.invites[p.User.ID] != nil {
+			delete(r.invites, p.User.ID)
+			m.notifyInvitesLocked([]string{p.User.ID})
+		}
 		m.publishLocked(r, now)
 		snap := m.snapshotLocked(r, now)
 		m.mu.Unlock()
 		return snap, mb.id, nil
 	}
 	return RoomState{}, "", ErrConflict
+}
+
+func (m *Manager) canEnterLocked(r *room, p Participant, viaInvite bool) error {
+	if viaInvite {
+		if r.invites[p.User.ID] == nil {
+			return ErrNotFound
+		}
+	} else if r.locked {
+		return ErrRoomLocked
+	}
+	if len(r.members) >= m.cfg.MaxParticipants {
+		return ErrRoomFull
+	}
+	return nil
 }
 
 // Get returns the room snapshot for a member.
@@ -679,6 +712,8 @@ func (m *Manager) UpdateSettings(sessionID, roomID string, s Settings) (RoomStat
 // Control applies a play/pause/seek/set_item command.
 func (m *Manager) Control(ctx context.Context, sessionID, roomID string, c Control) (RoomState, error) {
 	switch c.Action {
+	case ActionReady, ActionUnready, ActionStart:
+		return m.lobbyControl(sessionID, roomID, c.Action)
 	case ActionPlay:
 	case ActionPause:
 		if c.PositionMS != nil && *c.PositionMS < 0 {
@@ -695,6 +730,18 @@ func (m *Manager) Control(ctx context.Context, sessionID, roomID string, c Contr
 		return m.setItem(ctx, sessionID, roomID, c)
 	default:
 		return RoomState{}, ErrInvalid
+	}
+
+	if c.Action == ActionPlay || c.Action == ActionPause {
+		// In the lobby, play/pause (a remote's play button, the space bar) are start votes,
+		// which every member may cast whatever the control mode.
+		vote := ActionReady
+		if c.Action == ActionPause {
+			vote = ActionUnready
+		}
+		if snap, ok, err := m.voteIfLobby(sessionID, roomID, vote); ok || err != nil {
+			return snap, err
+		}
 	}
 
 	m.mu.Lock()
@@ -739,7 +786,7 @@ func (m *Manager) Control(ctx context.Context, sessionID, roomID string, c Contr
 		for _, other := range r.members {
 			other.excused = false
 		}
-		if r.state != StatePaused {
+		if r.state != StatePaused && r.state != StateLobby {
 			m.startOrWaitLocked(r, now)
 		}
 	}
@@ -812,7 +859,9 @@ func (m *Manager) setItem(ctx context.Context, sessionID, roomID string, c Contr
 		other.status = StatusLoading
 		other.statusSince = now
 	}
-	m.startOrWaitLocked(r, now)
+	if r.state != StateLobby {
+		m.startOrWaitLocked(r, now)
+	}
 	r.lastAction = &RoomAction{Kind: ActionSetItem, MemberID: mb.id, DisplayName: mb.p.User.DisplayName, PositionMS: r.positionMS, At: now}
 	m.publishLocked(r, now)
 	return m.snapshotLocked(r, now), nil
@@ -961,7 +1010,7 @@ func (m *Manager) Tick() {
 		if m.rooms[r.id] == nil {
 			continue
 		}
-		changed := false
+		changed := m.expireInvitesLocked(r, now)
 		for _, mb := range r.members {
 			if !mb.awayShown && now.Sub(mb.lastSeen) > awayAfter {
 				mb.awayShown = true
@@ -1060,6 +1109,14 @@ func (m *Manager) removeMemberLocked(r *room, mb *member, reason string) {
 }
 
 func (m *Manager) endRoomLocked(r *room) {
+	if len(r.invites) > 0 {
+		ids := make([]string, 0, len(r.invites))
+		for id := range r.invites {
+			ids = append(ids, id)
+		}
+		r.invites = map[string]*invite{}
+		m.notifyInvitesLocked(ids)
+	}
 	for s := range r.subs {
 		s.closeLocked(CloseRoomEnded)
 	}
@@ -1102,6 +1159,98 @@ func (m *Manager) allReadyLocked(r *room, now time.Time) bool {
 	return true
 }
 
+// lobbyControl applies a lobby vote, or the host's start.
+func (m *Manager) lobbyControl(sessionID, roomID, action string) (RoomState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, mb, err := m.roomMemberLocked(sessionID, roomID)
+	if err != nil {
+		return RoomState{}, err
+	}
+	now := m.now()
+	mb.lastSeen = now
+	if r.state != StateLobby {
+		// Late votes after the room started are harmless no-ops.
+		return m.snapshotLocked(r, now), nil
+	}
+	if action == ActionStart {
+		if r.hostID != mb.id {
+			return RoomState{}, ErrNotPermitted
+		}
+		m.beginLocked(r, mb, now)
+		m.publishLocked(r, now)
+		return m.snapshotLocked(r, now), nil
+	}
+	return m.voteLocked(r, mb, action, now), nil
+}
+
+// voteIfLobby casts a start vote when the room is in the lobby; ok is false otherwise.
+func (m *Manager) voteIfLobby(sessionID, roomID, action string) (RoomState, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, mb, err := m.roomMemberLocked(sessionID, roomID)
+	if err != nil {
+		return RoomState{}, false, err
+	}
+	if r.state != StateLobby {
+		return RoomState{}, false, nil
+	}
+	now := m.now()
+	mb.lastSeen = now
+	return m.voteLocked(r, mb, action, now), true, nil
+}
+
+// voteLocked records a member's start vote and starts the room when it was the last one.
+func (m *Manager) voteLocked(r *room, mb *member, action string, now time.Time) RoomState {
+	want := action == ActionReady
+	if mb.startReady != want {
+		mb.startReady = want
+		r.lastAction = &RoomAction{Kind: action, MemberID: mb.id, DisplayName: mb.p.User.DisplayName, PositionMS: r.positionMS, At: now}
+		m.evaluateLocked(r, now)
+		m.publishLocked(r, now)
+	}
+	return m.snapshotLocked(r, now)
+}
+
+// allVotedLocked reports whether every member the lobby waits for has voted to start. Away
+// members and members who can't watch the item don't hold it up.
+func (m *Manager) allVotedLocked(r *room, now time.Time) bool {
+	voters := 0
+	for _, mb := range r.members {
+		if !mb.canWatch || now.Sub(mb.lastSeen) > awayAfter {
+			continue
+		}
+		if !mb.startReady {
+			return false
+		}
+		voters++
+	}
+	return voters > 0
+}
+
+// beginLocked leaves the lobby: a synchronized start, through the readiness barrier when the
+// room waits for everyone's media.
+func (m *Manager) beginLocked(r *room, by *member, now time.Time) {
+	for _, mb := range r.members {
+		mb.startReady = false
+	}
+	r.anchor = now
+	if r.waitForAll && !m.allReadyLocked(r, now) {
+		r.state = StateWaiting
+		r.waitingSince = now
+	} else {
+		r.state = StatePlaying
+		r.anchor = now.Add(leadResume)
+	}
+	r.seq++
+	action := &RoomAction{Kind: ActionStart, PositionMS: r.positionMS, At: now}
+	if by != nil {
+		action.MemberID = by.id
+		action.DisplayName = by.p.User.DisplayName
+	}
+	r.lastAction = action
+}
+
 // startOrWaitLocked moves a room that wants to play into waiting or a synchronized start.
 func (m *Manager) startOrWaitLocked(r *room, now time.Time) {
 	if r.waitForAll {
@@ -1116,6 +1265,12 @@ func (m *Manager) startOrWaitLocked(r *room, now time.Time) {
 // evaluateLocked applies automatic transitions. It reports whether the room changed.
 func (m *Manager) evaluateLocked(r *room, now time.Time) bool {
 	switch r.state {
+	case StateLobby:
+		if !m.allVotedLocked(r, now) {
+			return false
+		}
+		m.beginLocked(r, nil, now)
+		return true
 	case StateWaiting:
 		ready := !r.waitForAll || m.allReadyLocked(r, now)
 		if !ready && now.Sub(r.waitingSince) >= maxWait {
@@ -1204,6 +1359,7 @@ func (m *Manager) snapshotLocked(r *room, now time.Time) RoomState {
 			IsHost:      mb.id == r.hostID,
 			Status:      status,
 			CanWatch:    mb.canWatch,
+			StartReady:  mb.startReady,
 			PositionMS:  mb.positionMS,
 			JoinedAt:    mb.joinedAt,
 		})
@@ -1236,6 +1392,7 @@ func (m *Manager) snapshotLocked(r *room, now time.Time) RoomState {
 		HostMemberID:       r.hostID,
 		MaxParticipants:    m.cfg.MaxParticipants,
 		Members:            members,
+		Invited:            r.inviteesSnapshot(),
 		LastAction:         last,
 		CreatedAt:          r.createdAt,
 	}

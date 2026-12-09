@@ -12,6 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/together"
@@ -21,8 +22,15 @@ import (
 const watchTogetherConfigKey = "watch_together_config"
 
 // NewTogetherManager builds the Watch Together room manager. Rooms end when ctx is cancelled.
-func NewTogetherManager(ctx context.Context, st *store.Store) *together.Manager {
-	m := together.NewManager(ctx, together.Options{Access: togetherAccess(st)})
+func NewTogetherManager(ctx context.Context, st *store.Store, hub *events.Hub) *together.Manager {
+	m := together.NewManager(ctx, together.Options{
+		Access: togetherAccess(st),
+		OnInvitesChanged: func(userIDs []string) {
+			for _, id := range userIDs {
+				hub.Publish(events.Event{Type: events.TypeTogetherInvites, UserID: id})
+			}
+		},
+	})
 	if st != nil {
 		if raw, err := st.GetSetting(ctx, watchTogetherConfigKey); err == nil && strings.TrimSpace(raw) != "" {
 			cfg := together.DefaultConfig()
@@ -74,6 +82,8 @@ type TogetherOverviewResponse struct {
 		Current *TogetherRoomResponseBody `json:"current,omitempty"`
 		// Joinable lists rooms hosted within the caller's household that they may join.
 		Joinable []together.RoomSummary `json:"joinable"`
+		// Invites lists rooms people have invited the caller to, newest first.
+		Invites []together.Invite `json:"invites"`
 	}
 }
 
@@ -81,9 +91,8 @@ type CreateTogetherRoomInput struct {
 	Body struct {
 		ItemID          string `json:"item_id" minLength:"1"`
 		StartPositionMS int64  `json:"start_position_ms,omitempty" minimum:"0"`
-		// Paused creates the room paused; otherwise it is playing from start_position_ms (the
-		// host is already watching there).
-		Paused      bool   `json:"paused,omitempty"`
+		// Rooms open in the lobby, paused at start_position_ms, until everyone presses Start
+		// (control action `ready`) or the host starts it (`start`).
 		ControlMode string `json:"control_mode,omitempty" enum:"everyone,host"`
 		WaitForAll  *bool  `json:"wait_for_all,omitempty"`
 	}
@@ -111,7 +120,10 @@ type UpdateTogetherRoomInput struct {
 type TogetherControlInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Action string `json:"action" enum:"play,pause,seek,set_item"`
+		// Action: play/pause/seek/set_item steer playback (subject to the control mode). In the
+		// lobby, ready/unready are a member's Start vote (anyone; play/pause count as votes
+		// there too) and start begins it without waiting for every vote (host only).
+		Action string `json:"action" enum:"play,pause,seek,set_item,ready,unready,start"`
 		// PositionMS is required for seek; optional for set_item (start point) and pause (the
 		// frame the pauser sees, honoured when within 2s of the shared timeline).
 		PositionMS *int64 `json:"position_ms,omitempty"`
@@ -195,6 +207,7 @@ func mapTogetherError(err error) error {
 }
 
 func registerTogetherRoutes(r chi.Router, api huma.API, st *store.Store, mgr *together.Manager, edgeGuard *security.EdgeGuard) {
+	registerTogetherPeopleRoutes(api, st, mgr, edgeGuard)
 	huma.Register(api, huma.Operation{
 		OperationID: "get-together-overview",
 		Method:      http.MethodGet,
@@ -211,6 +224,7 @@ func registerTogetherRoutes(r chi.Router, api huma.API, st *store.Store, mgr *to
 			out.Body.Current = &TogetherRoomResponseBody{Room: snap, MemberID: memberID}
 		}
 		out.Body.Joinable = []together.RoomSummary{}
+		out.Body.Invites = mgr.Invites(p.User.ID)
 		if mgr.Config().Enabled {
 			out.Body.Joinable = mgr.List(ctx, p)
 		}
@@ -232,7 +246,6 @@ func registerTogetherRoutes(r chi.Router, api huma.API, st *store.Store, mgr *to
 		snap, memberID, err := mgr.Create(ctx, p, together.CreateOptions{
 			ItemID:          in.Body.ItemID,
 			StartPositionMS: in.Body.StartPositionMS,
-			Paused:          in.Body.Paused,
 			ControlMode:     in.Body.ControlMode,
 			WaitForAll:      in.Body.WaitForAll,
 		})
@@ -269,6 +282,7 @@ func registerTogetherRoutes(r chi.Router, api huma.API, st *store.Store, mgr *to
 			}
 			return nil, mapTogetherError(err)
 		}
+		recordTogetherCompanions(ctx, st, mgr, p.User.ID, snap.ID)
 		return &TogetherRoomResponse{Body: TogetherRoomResponseBody{Room: snap, MemberID: memberID}}, nil
 	})
 

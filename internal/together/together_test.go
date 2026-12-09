@@ -79,6 +79,25 @@ func ready(t *testing.T, m *Manager, p Participant, roomID string, epoch uint64)
 	}
 }
 
+// startRoom has the host start the lobby straight away.
+func startRoom(t *testing.T, m *Manager, host Participant, roomID string) RoomState {
+	t.Helper()
+	s, err := m.Control(context.Background(), host.SessionID, roomID, Control{Action: ActionStart})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	return s
+}
+
+func startReady(s RoomState, name string) bool {
+	for _, mb := range s.Members {
+		if mb.DisplayName == name {
+			return mb.StartReady
+		}
+	}
+	return false
+}
+
 func mustGet(t *testing.T, m *Manager, p Participant, roomID string) RoomState {
 	t.Helper()
 	snap, _, err := m.Get(p.SessionID, roomID)
@@ -92,11 +111,11 @@ func TestCreateJoinAndSynchronizedStart(t *testing.T) {
 	m, clock := newTestManager(t)
 	host, guest := participant("alex"), participant("sam")
 
-	snap, hostMember, err := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, StartPositionMS: 60_000, Paused: true})
+	snap, hostMember, err := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, StartPositionMS: 60_000})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if snap.State != StatePaused || snap.HostMemberID != hostMember || len(snap.Code) != codeLength {
+	if snap.State != StateLobby || snap.HostMemberID != hostMember || len(snap.Code) != codeLength {
 		t.Fatalf("unexpected new room: %+v", snap)
 	}
 
@@ -108,17 +127,29 @@ func TestCreateJoinAndSynchronizedStart(t *testing.T) {
 		t.Fatalf("unexpected membership: %+v", joined)
 	}
 
-	// Play waits while the guest loads; the host alone being ready isn't enough.
-	ready(t, m, host, snap.ID, 0)
-	if s, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionPlay}); err != nil || s.State != StateWaiting {
-		t.Fatalf("play with guest loading: state=%s err=%v, want waiting", s.State, err)
+	// Changing your mind un-votes.
+	if s, _ := m.Control(context.Background(), guest.SessionID, snap.ID, Control{Action: ActionReady}); !startReady(s, "sam") || s.State != StateLobby {
+		t.Fatal("sam's vote wasn't recorded")
 	}
-	if s := mustGet(t, m, host, snap.ID); s.State != StateWaiting {
-		t.Fatalf("state = %s, want waiting until the guest is ready", s.State)
+	if s, _ := m.Control(context.Background(), guest.SessionID, snap.ID, Control{Action: ActionUnready}); startReady(s, "sam") || s.State != StateLobby {
+		t.Fatalf("unready: state=%s sam=%v", s.State, startReady(s, "sam"))
+	}
+	// The lobby waits for every Start vote; play counts as one.
+	ready(t, m, host, snap.ID, 0)
+	if s, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionPlay}); err != nil || s.State != StateLobby || !startReady(s, "alex") || startReady(s, "sam") {
+		t.Fatalf("host vote: state=%s err=%v, want lobby with only alex ready", s.State, err)
+	}
+	// The last vote starts the room, through the media barrier while sam is still loading.
+	s, err := m.Control(context.Background(), guest.SessionID, snap.ID, Control{Action: ActionReady})
+	if err != nil || s.State != StateWaiting || s.LastAction == nil || s.LastAction.Kind != ActionStart {
+		t.Fatalf("last vote: state=%s last=%+v err=%v, want waiting after start", s.State, s.LastAction, err)
+	}
+	if startReady(s, "alex") || startReady(s, "sam") {
+		t.Fatal("votes should clear once the room starts")
 	}
 
 	ready(t, m, guest, snap.ID, 0)
-	s := mustGet(t, m, host, snap.ID)
+	s = mustGet(t, m, host, snap.ID)
 	if s.State != StatePlaying {
 		t.Fatalf("state = %s, want playing once everyone is ready", s.State)
 	}
@@ -154,20 +185,44 @@ func TestCreateJoinAndSynchronizedStart(t *testing.T) {
 	}
 }
 
-func TestCreatePlayingContinuesWithoutCountdown(t *testing.T) {
+func TestLobbyHostStartAndVotesInHostOnlyRooms(t *testing.T) {
 	m, clock := newTestManager(t)
-	host := participant("alex")
-	snap, _, err := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, StartPositionMS: 90_000})
-	if err != nil {
-		t.Fatal(err)
+	host, guest, kim := participant("alex"), participant("sam"), participant("kim")
+	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, StartPositionMS: 90_000, ControlMode: ControlHost})
+	_, _, _ = m.Join(context.Background(), guest, snap.Code)
+	_, _, _ = m.Join(context.Background(), kim, snap.Code)
+
+	// Voting isn't control: a guest's play button votes even in a host-only room.
+	if s, err := m.Control(context.Background(), guest.SessionID, snap.ID, Control{Action: ActionPlay}); err != nil || !startReady(s, "sam") {
+		t.Fatalf("guest vote in host-only room: err=%v", err)
 	}
-	if snap.State != StatePlaying || snap.AnchorServerTimeMS != clock.Now().UnixMilli() || snap.Members[0].Status != StatusReady {
-		t.Fatalf("a playing host's new room should keep playing: %+v", snap)
+	if _, err := m.Control(context.Background(), guest.SessionID, snap.ID, Control{Action: ActionStart}); !errors.Is(err, ErrNotPermitted) {
+		t.Fatalf("guest start err = %v, want ErrNotPermitted", err)
 	}
-	clock.Advance(4 * time.Second)
-	m.Tick()
-	if s := mustGet(t, m, host, snap.ID); s.State != StatePlaying {
-		t.Fatalf("state = %s, want playing", s.State)
+	// Members who've gone quiet don't hold the vote up.
+	clock.Advance(awayAfter + time.Second)
+	ready(t, m, host, snap.ID, 0)
+	ready(t, m, guest, snap.ID, 0)
+	if s, _ := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionReady}); s.State != StatePlaying {
+		t.Fatalf("state = %s, away kim must not block the start", s.State)
+	}
+
+	// The host can start without waiting for votes; everyone's media is ready, so it counts down.
+	m2, clock2 := newTestManager(t)
+	snap2, _, _ := m2.Create(context.Background(), host, CreateOptions{ItemID: movieID, StartPositionMS: 90_000})
+	_, _, _ = m2.Join(context.Background(), guest, snap2.Code)
+	ready(t, m2, host, snap2.ID, 0)
+	ready(t, m2, guest, snap2.ID, 0)
+	s := startRoom(t, m2, host, snap2.ID)
+	if s.State != StatePlaying || s.AnchorServerTimeMS-clock2.Now().UnixMilli() != leadResume.Milliseconds() || s.PositionMS != 90_000 {
+		t.Fatalf("host start: %+v", s)
+	}
+	if s.LastAction == nil || s.LastAction.Kind != ActionStart || s.LastAction.DisplayName != "alex" {
+		t.Fatalf("last action = %+v, want alex started", s.LastAction)
+	}
+	// Votes after the start are harmless.
+	if s, err := m2.Control(context.Background(), guest.SessionID, snap2.ID, Control{Action: ActionReady}); err != nil || s.State != StatePlaying {
+		t.Fatalf("late vote: state=%s err=%v", s.State, err)
 	}
 }
 
@@ -178,7 +233,9 @@ func TestPauseFreezesOnPausersFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock.Advance(10 * time.Second) // timeline is now at 70s
+	ready(t, m, host, snap.ID, 0)
+	startRoom(t, m, host, snap.ID)
+	clock.Advance(leadResume + 10*time.Second) // timeline is now at 70s
 
 	// A pauser 180ms behind the timeline freezes everyone on their frame.
 	s, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionPause, PositionMS: ptr(int64(69_820))})
@@ -209,16 +266,14 @@ func TestPauseFreezesOnPausersFrame(t *testing.T) {
 func TestStallPausesRoomAndResumes(t *testing.T) {
 	m, clock := newTestManager(t)
 	host, guest := participant("alex"), participant("sam")
-	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, Paused: true})
+	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
 	if _, _, err := m.Join(context.Background(), guest, snap.Code); err != nil {
 		t.Fatal(err)
 	}
 	ready(t, m, host, snap.ID, 0)
 	ready(t, m, guest, snap.ID, 0)
-	if _, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionPlay}); err != nil {
-		t.Fatal(err)
-	}
-	clock.Advance(leadPlay + 5*time.Second)
+	startRoom(t, m, host, snap.ID)
+	clock.Advance(leadResume + 5*time.Second)
 
 	if _, err := m.Heartbeat(guest.SessionID, snap.ID, Heartbeat{Status: StatusBuffering}); err != nil {
 		t.Fatal(err)
@@ -253,6 +308,7 @@ func TestSeekRequiresEveryoneOnNewEpoch(t *testing.T) {
 	_, _, _ = m.Join(context.Background(), guest, snap.Code)
 	ready(t, m, host, snap.ID, 0)
 	ready(t, m, guest, snap.ID, 0)
+	startRoom(t, m, host, snap.ID)
 	clock.Advance(3 * time.Second)
 
 	s, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionSeek, PositionMS: ptr(int64(600_000))})
@@ -289,9 +345,10 @@ func TestSeekRequiresEveryoneOnNewEpoch(t *testing.T) {
 func TestWaitingTimesOutAndExcusesSlowMember(t *testing.T) {
 	m, clock := newTestManager(t)
 	host, guest := participant("alex"), participant("sam")
-	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, Paused: true})
+	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
 	_, _, _ = m.Join(context.Background(), guest, snap.Code)
-	if s, _ := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionPlay}); s.State != StateWaiting {
+	ready(t, m, host, snap.ID, 0)
+	if s := startRoom(t, m, host, snap.ID); s.State != StateWaiting {
 		t.Fatalf("state = %s, want waiting for the loading guest", s.State)
 	}
 	for elapsed := time.Duration(0); elapsed < maxWait; elapsed += 5 * time.Second {
@@ -326,6 +383,10 @@ func TestDontWaitForAllStartsImmediately(t *testing.T) {
 	if _, _, err := m.Join(context.Background(), participant("sam"), snap.Code); err != nil {
 		t.Fatal(err)
 	}
+	// Starting doesn't wait for the loading guest.
+	if s := startRoom(t, m, host, snap.ID); s.State != StatePlaying {
+		t.Fatalf("state = %s, a no-wait room starts without the guest", s.State)
+	}
 	// Seeking doesn't wait for the loading guest either; it starts after a short lead.
 	s, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionSeek, PositionMS: ptr(int64(10_000))})
 	if err != nil {
@@ -346,6 +407,7 @@ func TestHostOnlyControlAndSettings(t *testing.T) {
 	host, guest := participant("alex"), participant("sam")
 	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, ControlMode: ControlHost})
 	_, _, _ = m.Join(context.Background(), guest, snap.Code)
+	startRoom(t, m, host, snap.ID)
 
 	if _, err := m.Control(context.Background(), guest.SessionID, snap.ID, Control{Action: ActionPause}); !errors.Is(err, ErrNotPermitted) {
 		t.Fatalf("guest pause err = %v, want ErrNotPermitted", err)
@@ -367,7 +429,7 @@ func TestHostOnlyControlAndSettings(t *testing.T) {
 func TestStaleBaseSeqConflicts(t *testing.T) {
 	m, _ := newTestManager(t)
 	host, guest := participant("alex"), participant("sam")
-	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID, Paused: true})
+	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
 	_, _, _ = m.Join(context.Background(), guest, snap.Code)
 
 	s, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionSeek, PositionMS: ptr(int64(1000)), BaseSeq: snap.Seq})
@@ -388,6 +450,7 @@ func TestSetItemChecksAccessPerMember(t *testing.T) {
 	kid.User.IsKids = true
 	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
 	_, kidMember, _ := m.Join(context.Background(), kid, snap.Code)
+	startRoom(t, m, host, snap.ID)
 
 	if _, err := m.Control(context.Background(), kid.SessionID, snap.ID, Control{Action: ActionSetItem, ItemID: restrictedID}); !errors.Is(err, ErrItemUnavailable) {
 		t.Fatalf("kid set_item err = %v, want ErrItemUnavailable", err)
@@ -474,6 +537,8 @@ func TestSilentMembersGoAwayThenAreRemoved(t *testing.T) {
 	host, guest := participant("alex"), participant("sam")
 	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
 	_, _, _ = m.Join(context.Background(), guest, snap.Code)
+	ready(t, m, host, snap.ID, 0)
+	startRoom(t, m, host, snap.ID)
 
 	for elapsed := time.Duration(0); elapsed <= awayAfter; elapsed += time.Second {
 		ready(t, m, host, snap.ID, 0)
@@ -551,5 +616,96 @@ func TestConfigLimitsAndDisable(t *testing.T) {
 	}
 	if _, _, err := m.Create(context.Background(), participant("alex"), CreateOptions{ItemID: movieID}); !errors.Is(err, ErrDisabled) {
 		t.Fatalf("create while disabled err = %v", err)
+	}
+}
+
+func TestInvitesLetPeopleIntoLockedRooms(t *testing.T) {
+	notified := make(chan []string, 16)
+	clock := &fakeClock{now: time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)}
+	m := NewManager(context.Background(), Options{Now: clock.Now, TickInterval: -1, OnInvitesChanged: func(ids []string) { notified <- ids }})
+	t.Cleanup(m.Close)
+	waitNotified := func(want string) {
+		t.Helper()
+		select {
+		case ids := <-notified:
+			for _, id := range ids {
+				if id == want {
+					return
+				}
+			}
+			t.Fatalf("notified %v, want %s", ids, want)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no invite notification for %s", want)
+		}
+	}
+
+	host, guest, sam, kim := participant("alex"), participant("jo"), participant("sam"), participant("kim")
+	snap, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
+	_, _, _ = m.Join(context.Background(), guest, snap.Code)
+	if _, err := m.UpdateSettings(host.SessionID, snap.ID, Settings{Locked: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Only the host invites into a locked room.
+	if _, err := m.Invite(guest.SessionID, snap.ID, []Invitee{{User: sam.User}}); !errors.Is(err, ErrRoomLocked) {
+		t.Fatalf("guest invite into locked room err = %v, want ErrRoomLocked", err)
+	}
+	res, err := m.Invite(host.SessionID, snap.ID, []Invitee{{User: sam.User}, {User: guest.User}, {User: kim.User}})
+	if err != nil || res[sam.User.ID] != InviteSent || res[guest.User.ID] != InviteAlready {
+		t.Fatalf("invite results = %v err=%v", res, err)
+	}
+	waitNotified(sam.User.ID)
+	if s := mustGet(t, m, host, snap.ID); len(s.Invited) != 2 {
+		t.Fatalf("invited = %+v, want sam and kim pending", s.Invited)
+	}
+	invites := m.Invites(sam.User.ID)
+	if len(invites) != 1 || invites[0].RoomID != snap.ID || invites[0].FromDisplayName != "alex" || invites[0].State != StateLobby {
+		t.Fatalf("sam's invites = %+v", invites)
+	}
+
+	// The code alone doesn't get past the lock; the invite does, once.
+	if _, _, err := m.Join(context.Background(), sam, snap.Code); !errors.Is(err, ErrRoomLocked) {
+		t.Fatalf("code join to locked room err = %v", err)
+	}
+	if _, _, err := m.AcceptInvite(context.Background(), sam, snap.ID); err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	waitNotified(sam.User.ID)
+	if len(m.Invites(sam.User.ID)) != 0 {
+		t.Fatal("accepted invite should be gone")
+	}
+	other := participant("sam2")
+	other.User.ID = "user-nobody"
+	if _, _, err := m.AcceptInvite(context.Background(), other, snap.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("accept without invite err = %v, want ErrNotFound", err)
+	}
+
+	// Declining drops it; ending the room clears the rest.
+	if err := m.DeclineInvite(kim.User.ID, snap.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitNotified(kim.User.ID)
+	_, _ = m.Invite(host.SessionID, snap.ID, []Invitee{{User: kim.User}})
+	waitNotified(kim.User.ID)
+	if err := m.End(snap.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitNotified(kim.User.ID)
+	if len(m.Invites(kim.User.ID)) != 0 {
+		t.Fatal("invites must end with the room")
+	}
+
+	// Unanswered invites expire.
+	snap2, _, _ := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
+	_, _ = m.Invite(host.SessionID, snap2.ID, []Invitee{{User: kim.User}})
+	waitNotified(kim.User.ID)
+	for elapsed := time.Duration(0); elapsed <= inviteTTL; elapsed += 30 * time.Second {
+		ready(t, m, host, snap2.ID, 0)
+		clock.Advance(30 * time.Second)
+	}
+	ready(t, m, host, snap2.ID, 0)
+	m.Tick()
+	if len(m.Invites(kim.User.ID)) != 0 {
+		t.Fatal("invite should have expired")
 	}
 }
