@@ -59,8 +59,8 @@ export function WatchTogetherJoin({
   }
 
   return (
-    <div className="max-w-md mx-auto rounded-2xl bg-surface border border-tone/10 p-7">
-      <div className="flex items-center gap-3 mb-5">
+    <div className="rounded-2xl bg-surface border border-tone/10 p-5 sm:p-6">
+      <div className="flex items-center gap-3 mb-4">
         <div className="w-10 h-10 rounded-xl bg-tone/10 border border-tone/15 flex items-center justify-center text-ink">
           <Users className="w-5 h-5" />
         </div>
@@ -70,7 +70,7 @@ export function WatchTogetherJoin({
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
         <input
           type="text"
           required
@@ -84,12 +84,12 @@ export function WatchTogetherJoin({
             if (err) setErr('');
           }}
           placeholder="K7Q-2MX"
-          className="w-full text-center tracking-[0.25em] font-semibold tabular-nums text-xl rounded-xl bg-canvas border border-hairline py-3.5 text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+          className="flex-1 min-w-0 text-center tracking-[0.25em] font-semibold tabular-nums text-lg rounded-xl bg-canvas border border-hairline h-12 px-4 text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
         />
         <button
           type="submit"
           disabled={busy}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+          className="sm:w-44 shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-12 px-5 transition-colors cursor-pointer"
         >
           {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
           {busy ? 'Joining…' : 'Join room'}
