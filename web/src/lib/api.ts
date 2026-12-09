@@ -9,6 +9,8 @@ export interface SystemInfo {
   requests_enabled?: boolean;
   collections_enabled?: boolean;
   available_rating_sources?: RatingSource[];
+  /** False when an admin has turned Watch Together off (absent on older servers). */
+  watch_together_enabled?: boolean;
 }
 
 export type RatingSource = 'imdb' | 'rt_critic' | 'rt_audience' | 'metacritic' | 'tmdb';
@@ -676,6 +678,91 @@ export interface PlaybackLaunchOptions {
   subtitleIndex?: number | null;
   burnSubtitleStreamIndex?: number;
   startPositionMS?: number;
+}
+
+// --- Watch Together ---------------------------------------------------------------------------
+
+export type TogetherRoomStateKind = 'playing' | 'paused' | 'waiting';
+export type TogetherMemberStatus = 'loading' | 'ready' | 'buffering' | 'away';
+export type TogetherControlMode = 'everyone' | 'host';
+export type TogetherActionKind = 'play' | 'pause' | 'seek' | 'set_item' | 'stall' | 'resume';
+
+export interface TogetherMember {
+  id: string;
+  user_id: string;
+  display_name: string;
+  avatar_url?: string;
+  avatar_icon?: string;
+  is_host: boolean;
+  status: TogetherMemberStatus;
+  /** False when the room's current item is outside this member's libraries or rating limit. */
+  can_watch: boolean;
+  position_ms: number;
+  joined_at: string;
+}
+
+export interface TogetherAction {
+  kind: TogetherActionKind;
+  member_id?: string;
+  display_name?: string;
+  position_ms: number;
+  at: string;
+}
+
+/**
+ * Full Watch Together room state. While `state === 'playing'`, the expected position is
+ * `position_ms + max(0, serverNow - anchor_server_time_ms)`; an anchor in the future is a
+ * synchronized start (hold at `position_ms` until then).
+ */
+export interface TogetherRoom {
+  id: string;
+  code: string;
+  seq: number;
+  epoch: number;
+  item_id: string;
+  state: TogetherRoomStateKind;
+  position_ms: number;
+  anchor_server_time_ms: number;
+  server_time_ms: number;
+  duration_ms?: number;
+  control_mode: TogetherControlMode;
+  wait_for_all: boolean;
+  locked: boolean;
+  host_member_id: string;
+  max_participants: number;
+  members: TogetherMember[];
+  last_action?: TogetherAction;
+  created_at: string;
+}
+
+export interface TogetherRoomResponse {
+  room: TogetherRoom;
+  member_id: string;
+}
+
+export interface TogetherRoomSummary {
+  id: string;
+  code: string;
+  item_id: string;
+  state: TogetherRoomStateKind;
+  host_display_name: string;
+  member_count: number;
+}
+
+export interface TogetherOverview {
+  current?: TogetherRoomResponse;
+  joinable: TogetherRoomSummary[];
+}
+
+export interface TogetherHeartbeatAck {
+  server_time_ms: number;
+  seq: number;
+  epoch: number;
+}
+
+export interface WatchTogetherConfig {
+  enabled: boolean;
+  max_participants: number;
 }
 
 export type DiscoverFilterKind = 'genre' | 'person' | 'studio';
@@ -1669,6 +1756,48 @@ export const api = {
       keepalive: true,
     }),
 
+  getTogetherOverview: () => request<TogetherOverview>('/api/v1/together'),
+  createTogetherRoom: (body: {
+    item_id: string;
+    start_position_ms?: number;
+    paused?: boolean;
+    control_mode?: TogetherControlMode;
+    wait_for_all?: boolean;
+  }) => request<TogetherRoomResponse>('/api/v1/together', { method: 'POST', body: JSON.stringify(body) }),
+  joinTogetherRoom: (code: string) =>
+    request<TogetherRoomResponse>('/api/v1/together/join', { method: 'POST', body: JSON.stringify({ code }) }),
+  getTogetherRoom: (roomId: string) => request<TogetherRoomResponse>(`/api/v1/together/${encodeURIComponent(roomId)}`),
+  updateTogetherRoom: (
+    roomId: string,
+    body: { control_mode?: TogetherControlMode; wait_for_all?: boolean; locked?: boolean },
+  ) =>
+    request<TogetherRoom>(`/api/v1/together/${encodeURIComponent(roomId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  controlTogetherRoom: (
+    roomId: string,
+    body: { action: 'play' | 'pause' | 'seek' | 'set_item'; position_ms?: number; item_id?: string; base_seq?: number },
+  ) =>
+    request<TogetherRoom>(`/api/v1/together/${encodeURIComponent(roomId)}/control`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  togetherHeartbeat: (
+    roomId: string,
+    body: { status: 'loading' | 'ready' | 'buffering'; position_ms: number; epoch: number },
+  ) =>
+    request<TogetherHeartbeatAck>(`/api/v1/together/${encodeURIComponent(roomId)}/heartbeat`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Leave with `memberId` "me", or (as host) remove another member. */
+  removeTogetherMember: (roomId: string, memberId: string) =>
+    request<void>(`/api/v1/together/${encodeURIComponent(roomId)}/members/${encodeURIComponent(memberId)}`, {
+      method: 'DELETE',
+      keepalive: true,
+    }),
+
   listActiveStreams: () => request<{ streams: ActiveStream[] }>('/api/v1/admin/streams'),
   listAuditEvents: (limit = 100) => request<{ events: AuditEvent[] }>(`/api/v1/admin/audit?limit=${limit}`),
   getDismissedAlerts: () => request<{ dismissed_ids: string[] }>('/api/v1/admin/alerts/dismissed'),
@@ -1827,6 +1956,16 @@ export const api = {
     request<{ enabled: boolean }>(`/api/v1/admin/users/${encodeURIComponent(userId)}/totp`, {
       method: 'DELETE',
     }),
+
+  adminGetTogether: () =>
+    request<{ config: WatchTogetherConfig; rooms: TogetherRoom[] }>('/api/v1/admin/together'),
+  adminSaveTogetherConfig: (cfg: WatchTogetherConfig) =>
+    request<WatchTogetherConfig>('/api/v1/admin/together/config', {
+      method: 'PUT',
+      body: JSON.stringify(cfg),
+    }),
+  adminEndTogetherRoom: (roomId: string) =>
+    request<void>(`/api/v1/admin/together/rooms/${encodeURIComponent(roomId)}`, { method: 'DELETE' }),
 
   adminGetStreamingConfig: () => request<StreamingConfig>('/api/v1/admin/streaming/config'),
   adminSaveStreamingConfig: (cfg: StreamingConfig) =>

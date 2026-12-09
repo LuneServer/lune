@@ -46,6 +46,7 @@ lune/
 │   ├── segments/                # Skip segments (MKV chapters + cached TheIntroDB/IntroDB)
 │   ├── store/                   # Pure-Go SQLite (modernc.org/sqlite) WAL split pools, FTS5, embedded migrations
 │   ├── stream/                  # Playback negotiation, HMAC-signed URLs, FFmpeg HLS transcoder, SRT/ASS→WebVTT
+│   ├── together/                # Watch Together: in-memory synced-playback rooms (shared timeline, readiness barrier)
 │   ├── version/                 # Build-time Version, Commit, BuildDate (-ldflags)
 │   └── web/                     # Static SPA handler serving LUNE_WEB_DIR
 ├── web/                         # React 19 + TS + Vite 6 + Tailwind v4 web client (see web/AGENTS.md)

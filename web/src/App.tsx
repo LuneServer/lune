@@ -40,8 +40,10 @@ import {
   type SortOption,
   type RatingSource,
   type SystemInfo,
+  type TogetherRoomResponse,
   type User,
 } from './lib/api';
+import { WatchTogetherSession, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
@@ -63,6 +65,7 @@ import { HomeHero, type HeroFeature } from './components/home/HomeHero';
 import { ItemDetailPage } from './components/ItemDetailPage';
 import { SeriesDetailPage } from './components/SeriesDetailPage';
 import { TheaterPlayer } from './components/TheaterPlayer';
+import { WatchTogetherJoin } from './components/WatchTogetherJoin';
 import { AdminConsole, type ConsoleSection } from './components/AdminConsole';
 import { DevicePair } from './components/DevicePair';
 import { PreferencesModal } from './components/PreferencesModal';
@@ -81,6 +84,7 @@ type View =
   | { kind: 'recent'; libraryId: string }
   | { kind: 'discover'; filterKind: DiscoverFilterKind; value: string }
   | { kind: 'pair' }
+  | { kind: 'together'; code?: string }
   | { kind: 'console'; section: ConsoleSection }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
@@ -143,6 +147,8 @@ function viewToPath(v: View): string {
       return `/watch/${encodeURIComponent(v.itemId)}`;
     case 'pair':
       return '/pair';
+    case 'together':
+      return v.code ? `/together/${encodeURIComponent(v.code)}` : '/together';
     case 'console':
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
   }
@@ -158,6 +164,7 @@ function pathToView(pathname: string): View {
   if (clean === '/collections') return { kind: 'collections' };
   if (clean === '/requests') return { kind: 'requests' };
   if (clean === '/pair') return { kind: 'pair' };
+  if (clean === '/together') return { kind: 'together' };
   if (clean === '/console') return { kind: 'console', section: 'overview' };
 
   const parts = clean.split('/').filter(Boolean);
@@ -199,6 +206,9 @@ function pathToView(pathname: string): View {
   }
   if (parts[0] === 'watch' && parts[1]) {
     return { kind: 'watch', itemId: decodeURIComponent(parts[1]) };
+  }
+  if (parts[0] === 'together' && parts[1]) {
+    return { kind: 'together', code: decodeURIComponent(parts[1]) };
   }
   return { kind: 'home' };
 }
@@ -593,6 +603,58 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Watch Together membership. It lives here, not in TheaterPlayer, because the player remounts
+  // whenever the room moves to another item.
+  const [together, setTogether] = useState<WatchTogetherSession | null>(null);
+  const togetherRef = useRef(together);
+  togetherRef.current = together;
+  const togetherRoom = useTogetherRoom(together);
+  const togetherClosed = useTogetherClosed(together);
+  useEffect(() => {
+    if (!together) return;
+    together.start();
+    return () => together.stop();
+  }, [together]);
+  useEffect(() => {
+    if (togetherClosed) setTogether(null);
+  }, [togetherClosed]);
+
+  const leaveTogether = useCallback(async () => {
+    const cur = togetherRef.current;
+    setTogether(null);
+    if (cur) await cur.leave();
+  }, []);
+
+  const joinTogether = useCallback((res: TogetherRoomResponse) => {
+    setTogether(new WatchTogetherSession(res));
+  }, []);
+
+  // Leaving the player leaves the room.
+  useEffect(() => {
+    if (together && view.kind !== 'watch' && view.kind !== 'together') void leaveTogether();
+  }, [together, view.kind, leaveTogether]);
+
+  // Follow the room to its current item (on joining, and when anyone changes episode).
+  const togetherItemId = togetherRoom?.item_id;
+  const togetherCanWatch = together?.me?.can_watch !== false;
+  useEffect(() => {
+    if (!together || !togetherItemId || !togetherCanWatch) return;
+    if (view.kind !== 'watch' && view.kind !== 'together') return;
+    if (view.kind === 'watch' && view.itemId === togetherItemId) return;
+    const nextView: View = {
+      kind: 'watch',
+      itemId: togetherItemId,
+      launchOptions: { startPositionMS: Math.floor(together.expectedPositionMs()) },
+    };
+    const state = window.history.state as LuneHistoryState | null;
+    window.history.replaceState(
+      { lune: true, entryId: currentEntryIdRef.current, prevPath: state?.prevPath } satisfies LuneHistoryState,
+      '',
+      viewToPath(nextView),
+    );
+    setView(nextView);
+  }, [together, togetherItemId, togetherCanWatch, view]);
+
   const bootstrap = useCallback(async () => {
     try {
       // Fetch both at once: /auth/me simply fails (401) while setup is required or signed out.
@@ -632,6 +694,21 @@ export function App() {
   useEffect(() => {
     bootstrap();
   }, [bootstrap]);
+
+  // Reloading the player keeps you in your Watch Together room.
+  const togetherRestoredRef = useRef(false);
+  useEffect(() => {
+    if (!user || togetherRestoredRef.current) return;
+    togetherRestoredRef.current = true;
+    if (!window.location.pathname.startsWith('/watch/')) return;
+    api
+      .getTogetherOverview()
+      .then((o) => {
+        const current = o.current;
+        if (current) setTogether((prev) => prev ?? new WatchTogetherSession(current));
+      })
+      .catch(() => {});
+  }, [user]);
 
   const loadData = useCallback(
     async (opts?: { force?: boolean; signal?: AbortSignal }) => {
@@ -688,6 +765,7 @@ export function App() {
         view.kind === 'series' ||
         view.kind === 'watch' ||
         view.kind === 'pair' ||
+        view.kind === 'together' ||
         view.kind === 'console' ||
         view.kind === 'requests'
       ) {
@@ -1089,6 +1167,7 @@ export function App() {
   }
 
   async function handleLogout() {
+    await leaveTogether();
     await api.logout().catch(() => {});
     clearAllCaches();
     setUser(null);
@@ -1097,6 +1176,7 @@ export function App() {
   }
 
   function handleProfileSwitched(nextUser: User) {
+    void leaveTogether();
     clearAllCaches();
     librariesRef.current = [];
     setLibraries([]);
@@ -1419,6 +1499,18 @@ export function App() {
       icon: <Smartphone className={iconClass} />,
       run: () => navigateTo({ kind: 'pair' }),
     },
+    ...(systemInfo.watch_together_enabled !== false
+      ? [
+          {
+            id: 'together',
+            label: 'Join Watch Together',
+            detail: 'Enter a room code to watch in sync with others',
+            keywords: 'watch party together sync friends room code',
+            icon: <Users className={iconClass} />,
+            run: () => navigateTo({ kind: 'together' }),
+          } satisfies PaletteCommand,
+        ]
+      : []),
     ...(user.role === 'admin'
       ? CONSOLE_SECTIONS.map(
           ({ id: section, label, keywords }): PaletteCommand => ({
@@ -1619,6 +1711,10 @@ export function App() {
           )}
 
           {view.kind === 'pair' && <DevicePair />}
+
+          {view.kind === 'together' && (
+            <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+          )}
 
           {isSearching && (
             <div className="space-y-6">
@@ -2420,6 +2516,17 @@ export function App() {
             handleCatalogMutated();
             setDetailRefreshKey((k) => k + 1);
           }}
+          together={together}
+          togetherEnabled={systemInfo.watch_together_enabled !== false}
+          onStartTogether={async ({ positionMs, paused }) => {
+            const res = await api.createTogetherRoom({
+              item_id: view.itemId,
+              start_position_ms: positionMs,
+              paused,
+            });
+            setTogether(new WatchTogetherSession(res));
+          }}
+          onLeaveTogether={() => void leaveTogether()}
         />
       )}
 

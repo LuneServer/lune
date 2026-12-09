@@ -24,6 +24,7 @@ import (
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
+	"github.com/LuneServer/lune/internal/together"
 	"github.com/LuneServer/lune/internal/version"
 	"github.com/LuneServer/lune/internal/web"
 )
@@ -40,6 +41,7 @@ type Dependencies struct {
 	Importer    *importer.Service
 	Ratings     *ratings.Service
 	Events      *events.Hub
+	Together    *together.Manager
 	Logger      *slog.Logger
 	StartedAt   time.Time
 }
@@ -66,6 +68,7 @@ type SystemInfoOutput struct {
 		CollectionsEnabled     bool     `json:"collections_enabled"`
 		AvailableRatingSources []string `json:"available_rating_sources"`
 		AuthMethods            []string `json:"auth_methods"`
+		WatchTogetherEnabled   bool     `json:"watch_together_enabled"`
 	}
 }
 
@@ -106,6 +109,9 @@ func NewHandler(deps Dependencies) http.Handler {
 	}
 	if deps.Events == nil {
 		deps.Events = events.NewHub(context.Background())
+	}
+	if deps.Together == nil {
+		deps.Together = NewTogetherManager(context.Background(), deps.Store)
 	}
 	deps.Library.SetScanCompletedHook(func(libraryID string, status library.ScanStatus) {
 		if status.Added > 0 || status.Updated > 0 || status.Removed > 0 {
@@ -244,6 +250,7 @@ func NewHandler(deps Dependencies) http.Handler {
 			out.Body.AvailableRatingSources = []string{"tmdb"}
 		}
 		out.Body.AuthMethods = []string{"password", "device_code"}
+		out.Body.WatchTogetherEnabled = deps.Together.Config().Enabled
 		return out, nil
 	})
 
@@ -264,6 +271,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	if deps.Stream != nil {
 		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events)
 	}
+	registerTogetherRoutes(r, api, deps.Store, deps.Together, edgeGuard)
 	if deps.Config.WebDir != "" {
 		r.NotFound(web.NewSPAHandler(deps.Config.WebDir).ServeHTTP)
 	}

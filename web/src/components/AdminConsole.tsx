@@ -18,6 +18,7 @@ import { ConsoleInvites } from './console/ConsoleInvites';
 import { ConsoleActivity } from './console/ConsoleActivity';
 import { ConsoleRequests } from './console/ConsoleRequests';
 import { ConsolePlayback } from './console/ConsolePlayback';
+import { ConsoleWatchTogether } from './console/ConsoleWatchTogether';
 import { ConsoleNetwork } from './console/ConsoleNetwork';
 import { ConsoleMaintenance } from './console/ConsoleMaintenance';
 import { buildConsoleAlerts } from './console/auditUtils';
@@ -348,7 +349,12 @@ export function AdminConsole({
             />
           )}
 
-          {section === 'playback' && <ConsolePlayback />}
+          {section === 'playback' && (
+            <div className="space-y-6">
+              <ConsolePlayback />
+              <ConsoleWatchTogether />
+            </div>
+          )}
 
           {section === 'network' && (
             <ConsoleNetwork

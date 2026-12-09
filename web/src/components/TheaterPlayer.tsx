@@ -27,6 +27,7 @@ import {
   ListVideo,
   X,
   RefreshCw,
+  Users,
 } from 'lucide-react';
 import {
   api,
@@ -61,6 +62,14 @@ import {
 import { resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { episodeCode } from './home/BackdropCard';
+import { WatchTogetherPanel } from './WatchTogetherPanel';
+import {
+  useTogetherClosed,
+  useTogetherRoom,
+  waitingOn,
+  type LocalTogetherStatus,
+  type WatchTogetherSession,
+} from '../lib/watchTogether';
 
 interface Props {
   itemId: string;
@@ -72,6 +81,13 @@ interface Props {
   onClose: () => void;
   onSelectItem: (next: MediaItemSummary) => void;
   onProgressUpdated: () => void;
+  /** Active Watch Together membership; the player follows the room's shared timeline. */
+  together?: WatchTogetherSession | null;
+  /** Whether the server offers Watch Together (shows the player button). */
+  togetherEnabled?: boolean;
+  /** Starts a room for this item at the given position, with this user as host. */
+  onStartTogether?: (opts: { positionMs: number; paused: boolean }) => Promise<void>;
+  onLeaveTogether?: () => void;
 }
 
 interface Cue {
@@ -166,6 +182,10 @@ export function TheaterPlayer({
   onClose,
   onSelectItem,
   onProgressUpdated,
+  together = null,
+  togetherEnabled = false,
+  onStartTogether,
+  onLeaveTogether,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -190,6 +210,89 @@ export function TheaterPlayer({
   const seekDebounceRef = useRef<number | null>(null);
   const renegotiatingRef = useRef(false);
   const hlsRef = useRef<Hls | null>(null);
+
+  // Watch Together: while in a room, the room (not this player) decides when to play and where.
+  const togetherRoom = useTogetherRoom(together);
+  const togetherClosed = useTogetherClosed(together);
+  const activeTogether = together && !togetherClosed ? together : null;
+  const activeTogetherRef = useRef<WatchTogetherSession | null>(null);
+  activeTogetherRef.current = activeTogether;
+  /** Room epoch (timeline discontinuity count) this player has caught up with. */
+  const syncedEpochRef = useRef(-1);
+  /** Briefly stops the sync loop overriding a local action until the room reflects it. */
+  const togetherHoldRef = useRef({ until: 0, seq: -1 });
+  const togetherSeekTimerRef = useRef<number | null>(null);
+  const togetherNoticeTimerRef = useRef<number | null>(null);
+  const lastTogetherActionRef = useRef<string | undefined>(together?.room.last_action?.at);
+  const loadingRef = useRef(true);
+  const bufferingRef = useRef(false);
+  const playbackRateRef = useRef(1);
+  const onSelectItemRef = useRef(onSelectItem);
+  onSelectItemRef.current = onSelectItem;
+  const [togetherNotice, setTogetherNotice] = useState<string | null>(null);
+  const [togetherCountdown, setTogetherCountdown] = useState(false);
+  const [needsGesture, setNeedsGesture] = useState(false);
+
+  const showTogetherNotice = useCallback((message: string, ms = 3500) => {
+    if (togetherNoticeTimerRef.current !== null) window.clearTimeout(togetherNoticeTimerRef.current);
+    setTogetherNotice(message);
+    togetherNoticeTimerRef.current = window.setTimeout(() => {
+      togetherNoticeTimerRef.current = null;
+      setTogetherNotice(null);
+    }, ms);
+  }, []);
+  useEffect(
+    () => () => {
+      if (togetherNoticeTimerRef.current !== null) window.clearTimeout(togetherNoticeTimerRef.current);
+      if (togetherSeekTimerRef.current !== null) window.clearTimeout(togetherSeekTimerRef.current);
+    },
+    [],
+  );
+
+  const togetherError = useCallback(
+    (err: unknown) => showTogetherNotice(err instanceof Error ? err.message : 'Watch Together request failed'),
+    [showTogetherNotice],
+  );
+
+  /** Asks the room to play or pause; pausing applies locally at once. */
+  const requestTogetherPlayback = useCallback(
+    (t: WatchTogetherSession, play: boolean) => {
+      if (!t.canControl) {
+        showTogetherNotice('Only the host can control playback');
+        return;
+      }
+      if (play) {
+        t.control('play').catch(togetherError);
+        return;
+      }
+      togetherHoldRef.current = { until: performance.now() + 2000, seq: t.room.seq };
+      const v = videoRef.current;
+      v?.pause();
+      // Send the exact frame we stopped on so the room freezes where this viewer sees it.
+      const activePlan = planRef.current;
+      const offsetSec = activePlan && activePlan.mode !== 'direct' ? activePlan.resume_position_ms / 1000 : 0;
+      const positionMs = v && Number.isFinite(v.currentTime) ? Math.floor((offsetSec + v.currentTime) * 1000) : undefined;
+      t.control('pause', positionMs !== undefined ? { position_ms: positionMs } : undefined).catch(togetherError);
+    },
+    [showTogetherNotice, togetherError],
+  );
+
+  /** Changes item: in a room, for everyone (the app follows the room); otherwise just here. */
+  const selectItem = useCallback(
+    (next: MediaItemSummary) => {
+      const t = activeTogetherRef.current;
+      if (!t) {
+        onSelectItemRef.current(next);
+        return;
+      }
+      if (!t.canControl) {
+        showTogetherNotice('Only the host can change what’s playing');
+        return;
+      }
+      t.control('set_item', { item_id: next.id }).catch(togetherError);
+    },
+    [showTogetherNotice, togetherError],
+  );
 
   const [detail, setDetail] = useState<MediaItemDetail | null>(null);
   const [nextItem, setNextItem] = useState<MediaItemSummary | null>(null);
@@ -245,7 +348,7 @@ export function TheaterPlayer({
   // OSD & popovers
   const [osdVisible, setOsdVisible] = useState(true);
   // Side panels: Audio & Subtitles ("playback") and Episodes / Chapters ("episodes").
-  const [openMenu, setOpenMenu] = useState<'none' | 'playback' | 'episodes'>('none');
+  const [openMenu, setOpenMenu] = useState<'none' | 'playback' | 'episodes' | 'together'>('none');
   const [playbackTab, setPlaybackTab] = useState<'tracks' | 'look' | 'quality'>('tracks');
   const [episodesTab, setEpisodesTab] = useState<'chapters' | 'episodes'>('episodes');
   const [seasonEpisodes, setSeasonEpisodes] = useState<{ key: string; episodes: SeriesEpisode[] } | null>(null);
@@ -267,6 +370,9 @@ export function TheaterPlayer({
   userPreferencesRef.current = userPreferences;
   const onPreferencesSavedRef = useRef(onPreferencesSaved);
   onPreferencesSavedRef.current = onPreferencesSaved;
+  loadingRef.current = loading;
+  bufferingRef.current = buffering;
+  playbackRateRef.current = playbackRate;
 
   const flushSubStyle = useCallback(() => {
     if (subStyleSaveTimerRef.current !== null) {
@@ -662,7 +768,7 @@ export function TheaterPlayer({
           return;
         }
       }
-      if (shouldAutoPlayRef.current) {
+      if (shouldAutoPlayRef.current && !activeTogetherRef.current) {
         video.play().catch(() => {});
       } else {
         setBuffering(false);
@@ -677,7 +783,7 @@ export function TheaterPlayer({
       setCurrentTime(abs);
       if (pendingResumeSeek) {
         pendingResumeSeek = false;
-        if (shouldAutoPlayRef.current) {
+        if (shouldAutoPlayRef.current && !activeTogetherRef.current) {
           video.play().catch(() => {});
         } else {
           setBuffering(false);
@@ -764,7 +870,13 @@ export function TheaterPlayer({
         window.clearTimeout(directStartupTimer);
         directStartupTimer = null;
       }
-      if (shouldAutoPlayRef.current && video.paused && !pendingResumeSeek && !isStaleSession()) {
+      if (
+        shouldAutoPlayRef.current &&
+        !activeTogetherRef.current &&
+        video.paused &&
+        !pendingResumeSeek &&
+        !isStaleSession()
+      ) {
         video.play().catch(() => {});
       }
       setBuffering(false);
@@ -1089,14 +1201,14 @@ export function TheaterPlayer({
   useEffect(() => {
     if (upNextCountdown === null || !nextItem) return;
     if (upNextCountdown <= 0) {
-      onSelectItem(nextItem);
+      selectItem(nextItem);
       return;
     }
     const timer = window.setTimeout(() => {
       setUpNextCountdown((c) => (c !== null ? c - 1 : null));
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [upNextCountdown, nextItem, onSelectItem]);
+  }, [upNextCountdown, nextItem, selectItem]);
 
   // Track fullscreen & Picture-in-Picture changes
   useEffect(() => {
@@ -1215,16 +1327,22 @@ export function TheaterPlayer({
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
+    const t = activeTogetherRef.current;
+    if (t) {
+      requestTogetherPlayback(t, t.room.state === 'paused');
+      wakeOSD();
+      return;
+    }
     if (v.paused) {
       v.play().catch(() => {});
     } else {
       v.pause();
     }
     wakeOSD();
-  }, [wakeOSD]);
+  }, [requestTogetherPlayback, wakeOSD]);
 
   // True seeking across both Direct Play and server-side HLS remux/transcode sessions.
-  const seekTo = useCallback(
+  const seekToLocal = useCallback(
     (targetSec: number, immediate = false) => {
       const v = videoRef.current;
       const activePlan = planRef.current;
@@ -1280,6 +1398,191 @@ export function TheaterPlayer({
     },
     [buffering, buildCurrentOpts, loading, negotiate, wakeOSD],
   );
+
+  const seekToLocalRef = useRef(seekToLocal);
+  seekToLocalRef.current = seekToLocal;
+
+  // User seeks: in a room they move everyone (applied here at once, sent after a short pause so
+  // rapid key presses coalesce).
+  const seekTo = useCallback(
+    (targetSec: number, immediate = false) => {
+      const t = activeTogetherRef.current;
+      if (!t) {
+        seekToLocal(targetSec, immediate);
+        return;
+      }
+      if (!t.canControl) {
+        showTogetherNotice('Only the host can control playback');
+        wakeOSD();
+        return;
+      }
+      const maxDur = durationRef.current;
+      const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, targetSec) : targetSec);
+      togetherHoldRef.current = { until: performance.now() + 2500, seq: t.room.seq };
+      seekToLocal(clamped, immediate);
+      if (togetherSeekTimerRef.current !== null) window.clearTimeout(togetherSeekTimerRef.current);
+      togetherSeekTimerRef.current = window.setTimeout(
+        () => {
+          togetherSeekTimerRef.current = null;
+          t.control('seek', { position_ms: Math.floor(clamped * 1000) }).catch(togetherError);
+        },
+        immediate ? 0 : 250,
+      );
+    },
+    [seekToLocal, showTogetherNotice, togetherError, wakeOSD],
+  );
+
+  // Watch Together sync loop: steer the local player onto the room's shared timeline and report
+  // whether it's ready. Small drift is corrected by nudging the playback rate, large drift by
+  // seeking; the room pauses everyone while a member buffers.
+  useEffect(() => {
+    const t = activeTogether;
+    if (!t) return;
+    let lastSeekAt = 0;
+    // Rate correction uses hysteresis so it doesn't flap around the deadband: start nudging past
+    // 25ms of drift (≈1.3% speed, inaudible), keep nudging until back within 8ms. Starting play()
+    // alone can leave a 40–60ms residual while the audio output spins up.
+    let correcting = false;
+    // A shared start lands between 200ms ticks; run one extra tick on the anchor itself so
+    // everyone calls play() on the same moment instead of up to a tick late.
+    let startTimer: number | null = null;
+    let scheduledAnchor = -1;
+    const tick = () => {
+      const v = videoRef.current;
+      const activePlan = planRef.current;
+      const room = t.room;
+      const nowPerf = performance.now();
+      const serverNow = t.serverNow();
+      setTogetherCountdown(room.item_id === itemId && t.isCountingDown(serverNow));
+      if (
+        room.state === 'playing' &&
+        room.anchor_server_time_ms > serverNow &&
+        room.anchor_server_time_ms !== scheduledAnchor
+      ) {
+        scheduledAnchor = room.anchor_server_time_ms;
+        if (startTimer !== null) window.clearTimeout(startTimer);
+        startTimer = window.setTimeout(() => {
+          startTimer = null;
+          tick();
+        }, room.anchor_server_time_ms - serverNow);
+      }
+      if (room.item_id !== itemId || t.me?.can_watch === false) {
+        // The app is switching to the room's new item, or it's off-limits here: hold still.
+        if (v && !v.paused) v.pause();
+        t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current);
+        return;
+      }
+      if (!v || !activePlan || loadingRef.current) {
+        t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current);
+        return;
+      }
+      const offsetSec = activePlan.mode !== 'direct' ? activePlan.resume_position_ms / 1000 : 0;
+      const abs = offsetSec + (Number.isFinite(v.currentTime) ? v.currentTime : 0);
+      const expected = t.expectedPositionMs(serverNow) / 1000;
+      const drift = abs - expected;
+      const wantPlaying = room.state === 'playing' && serverNow >= room.anchor_server_time_ms;
+      const hold = togetherHoldRef.current;
+      const held = nowPerf < hold.until && room.seq === hold.seq;
+      const settling = v.seeking || renegotiatingRef.current || nowPerf - lastSeekAt < 1000;
+      // While paused a seek is invisible and frame-accurate, so snap tightly; while playing, only
+      // jump for large drift and let the rate nudge close the rest.
+      const tolerance = wantPlaying ? 2 : 0.04;
+
+      if (!held && !draggingRef.current) {
+        if (Math.abs(drift) > tolerance && !settling) {
+          lastSeekAt = nowPerf;
+          seekToLocalRef.current(expected, true);
+        } else if (wantPlaying) {
+          if (v.paused && !v.ended && !settling) {
+            v.play().catch((err: unknown) => {
+              if (err instanceof DOMException && err.name === 'NotAllowedError') setNeedsGesture(true);
+            });
+          }
+          const absDrift = Math.abs(drift);
+          correcting = correcting ? absDrift > 0.008 : absDrift > 0.025;
+          const rate = correcting ? Math.min(1.08, Math.max(0.92, 1 - drift * 0.5)) : 1;
+          if (Math.abs(v.playbackRate - rate) > 0.004) v.playbackRate = rate;
+        } else {
+          if (!v.paused) v.pause();
+          if (v.playbackRate !== 1) v.playbackRate = 1;
+          correcting = false;
+        }
+      }
+
+      const aligned = Math.abs(drift) <= (wantPlaying ? 2 : 1);
+      if (aligned && !settling) syncedEpochRef.current = room.epoch;
+      const mediaReady = !v.seeking && !bufferingRef.current && v.readyState >= (v.paused ? 2 : 3);
+      const status: LocalTogetherStatus =
+        mediaReady && aligned && syncedEpochRef.current === room.epoch
+          ? 'ready'
+          : wantPlaying && !v.paused
+            ? 'buffering'
+            : 'loading';
+      t.report(status, abs * 1000, syncedEpochRef.current);
+    };
+    tick();
+    const timer = window.setInterval(tick, 200);
+    // React to play/pause/seek the moment they arrive rather than on the next tick.
+    let seenSeq = t.room.seq;
+    const unsubscribe = t.subscribe(() => {
+      if (t.room.seq === seenSeq) return;
+      seenSeq = t.room.seq;
+      tick();
+    });
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+      if (startTimer !== null) window.clearTimeout(startTimer);
+      setTogetherCountdown(false);
+      const v = videoRef.current;
+      if (v) v.playbackRate = playbackRateRef.current;
+    };
+  }, [activeTogether, itemId]);
+
+  // "Sam paused" toasts for other members' actions.
+  const lastTogetherAction = togetherRoom?.last_action;
+  useEffect(() => {
+    const a = lastTogetherAction;
+    if (!a || !activeTogether || a.at === lastTogetherActionRef.current) return;
+    lastTogetherActionRef.current = a.at;
+    if (a.member_id === activeTogether.memberId) return;
+    const name = a.display_name || 'Someone';
+    switch (a.kind) {
+      case 'play':
+        showTogetherNotice(`${name} pressed play`);
+        break;
+      case 'pause':
+        showTogetherNotice(`${name} paused`);
+        break;
+      case 'seek':
+        showTogetherNotice(`${name} jumped to ${formatClock(a.position_ms / 1000)}`);
+        break;
+      case 'set_item':
+        showTogetherNotice(`${name} changed what’s playing`);
+        break;
+    }
+  }, [lastTogetherAction, activeTogether, showTogetherNotice]);
+
+  useEffect(() => {
+    if (!togetherClosed) return;
+    setNeedsGesture(false);
+    if (togetherClosed === 'removed') showTogetherNotice('You were removed from the Watch Together room', 5000);
+    else if (togetherClosed === 'room_ended') showTogetherNotice('Watch Together ended', 5000);
+  }, [togetherClosed, showTogetherNotice]);
+
+  const handleStartTogether = useCallback(async () => {
+    if (!onStartTogether) return;
+    const v = videoRef.current;
+    const activePlan = planRef.current;
+    // Read the element directly: currentTimeRef only updates on timeupdate (~4Hz), which would
+    // put everyone who joins up to 250ms behind the host.
+    const offsetSec = activePlan && activePlan.mode !== 'direct' ? activePlan.resume_position_ms / 1000 : 0;
+    const posSec = v && Number.isFinite(v.currentTime) ? offsetSec + v.currentTime : currentTimeRef.current;
+    await onStartTogether({
+      positionMs: Math.floor(posSec * 1000),
+      paused: !v || v.paused,
+    });
+  }, [onStartTogether]);
 
   const seekBy = useCallback(
     (deltaSec: number) => {
@@ -1357,8 +1660,16 @@ export function TheaterPlayer({
         // unsupported action in this browser
       }
     };
-    safeHandler('play', () => videoRef.current?.play().catch(() => {}));
-    safeHandler('pause', () => videoRef.current?.pause());
+    safeHandler('play', () => {
+      const t = activeTogetherRef.current;
+      if (t) requestTogetherPlayback(t, true);
+      else videoRef.current?.play().catch(() => {});
+    });
+    safeHandler('pause', () => {
+      const t = activeTogetherRef.current;
+      if (t) requestTogetherPlayback(t, false);
+      else videoRef.current?.pause();
+    });
     safeHandler('seekbackward', () => seekBy(-10));
     safeHandler('seekforward', () => seekBy(30));
     safeHandler('seekto', (details) => {
@@ -1372,6 +1683,7 @@ export function TheaterPlayer({
       safeHandler('seekto', null);
     };
   }, [
+    requestTogetherPlayback,
     activeItem?.title,
     activeItem?.series_title,
     activeItem?.season_number,
@@ -1476,13 +1788,13 @@ export function TheaterPlayer({
       skipTrackerRef.current?.tracker.markHandled(seg);
       evaluateSkip();
       if (state.endsPlayback && nextItem && !upNextDismissed) {
-        onSelectItem(nextItem);
+        selectItem(nextItem);
         return;
       }
       const maxSec = durationRef.current;
       seekTo(maxSec > 1 ? Math.min(seg.end_ms / 1000, maxSec - 0.5) : seg.end_ms / 1000);
     },
-    [evaluateSkip, nextItem, upNextDismissed, onSelectItem, seekTo],
+    [evaluateSkip, nextItem, upNextDismissed, selectItem, seekTo],
   );
 
   const cancelAutoSkip = useCallback(() => {
@@ -1671,6 +1983,8 @@ export function TheaterPlayer({
   }
 
   function handleSpeedChange(rate: number) {
+    // The room keeps everyone at 1× (and nudges the rate itself to correct drift).
+    if (activeTogetherRef.current) return;
     setPlaybackRate(rate);
     if (videoRef.current) videoRef.current.playbackRate = rate;
   }
@@ -2318,7 +2632,7 @@ export function TheaterPlayer({
             <div className="flex flex-wrap items-center gap-2.5 mt-1">
               <button
                 type="button"
-                onClick={() => onSelectItem(nextItem)}
+                onClick={() => selectItem(nextItem)}
                 className="relative overflow-hidden inline-flex items-center gap-2.5 h-12 pl-5 pr-6 rounded-full bg-white hover:bg-white/90 text-[#09090B] text-[15px] font-semibold transition-colors cursor-pointer"
               >
                 <span
@@ -2341,6 +2655,63 @@ export function TheaterPlayer({
               </button>
             </div>
           </section>
+        )}
+
+        {/* Watch Together status: who we're waiting for, synchronized starts, others' actions */}
+        {(() => {
+          let text: string | null = null;
+          let spinner = false;
+          if (activeTogether && togetherRoom) {
+            if (activeTogether.me?.can_watch === false) {
+              text = 'The room is playing something your profile can’t watch';
+            } else if (togetherRoom.item_id !== itemId) {
+              text = 'Switching to what the room is watching…';
+              spinner = true;
+            } else if (togetherRoom.state === 'waiting') {
+              const names = waitingOn(togetherRoom)
+                .filter((m) => m.id !== activeTogether.memberId)
+                .map((m) => m.display_name);
+              text = names.length > 0 ? `Waiting for ${formatNames(names)}…` : 'Getting everyone ready…';
+              spinner = true;
+            } else if (togetherCountdown) {
+              text = 'Starting together…';
+              spinner = true;
+            }
+          }
+          if (!text) text = togetherNotice;
+          if (!text) return null;
+          return (
+            <div className="pointer-events-none absolute z-30 top-[72px] sm:top-[88px] inset-x-0 flex justify-center px-4">
+              <div
+                role="status"
+                className="inline-flex items-center gap-2 max-w-full h-10 px-4 rounded-full bg-[rgba(20,20,23,0.85)] backdrop-blur-xl backdrop-saturate-150 border border-white/12 shadow-lg text-sm font-medium text-white"
+              >
+                {spinner ? (
+                  <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">{text}</span>
+              </div>
+            </div>
+          );
+        })()}
+
+        {needsGesture && activeTogether && (
+          <div className="absolute z-30 inset-0 grid place-items-center bg-black/40">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setNeedsGesture(false);
+                videoRef.current?.play().catch(() => {});
+              }}
+              className="inline-flex items-center gap-2 h-12 px-6 rounded-full bg-white text-[#09090B] text-[15px] font-semibold shadow-2xl cursor-pointer"
+            >
+              <Play className="w-5 h-5 fill-current" aria-hidden="true" />
+              Join playback
+            </button>
+          </div>
         )}
 
         {/* Top OSD Bar */}
@@ -2554,7 +2925,7 @@ export function TheaterPlayer({
               {nextItem && (
                 <button
                   type="button"
-                  onClick={() => onSelectItem(nextItem)}
+                  onClick={() => selectItem(nextItem)}
                   title={`Next: ${nextItem.title}`}
                   className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 >
@@ -2608,6 +2979,27 @@ export function TheaterPlayer({
                   <Languages className="w-3.5 h-3.5 text-telemetry" />
                   <span className="hidden sm:inline">{isCurrentlyJapanese ? 'SUB · JP' : 'DUB · EN'}</span>
                   <span className="sm:hidden">{isCurrentlyJapanese ? 'JP' : 'EN'}</span>
+                </button>
+              )}
+
+              {(togetherEnabled || activeTogether) && (
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(openMenu === 'together' ? 'none' : 'together')}
+                  aria-pressed={openMenu === 'together'}
+                  aria-label="Watch Together"
+                  title="Watch Together"
+                  className={panelButtonClass(openMenu === 'together')}
+                >
+                  <span className="relative">
+                    <Users className="w-[18px] h-[18px]" aria-hidden="true" />
+                    {activeTogether && (
+                      <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-telemetry" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="hidden md:inline">
+                    {activeTogether && togetherRoom ? `Together · ${togetherRoom.members.length}` : 'Watch Together'}
+                  </span>
                 </button>
               )}
 
@@ -2666,6 +3058,17 @@ export function TheaterPlayer({
             </div>
           </div>
         </div>
+        {/* Watch Together panel */}
+        {openMenu === 'together' && (
+          <PlayerPanel title="Watch Together" onClose={() => setOpenMenu('none')}>
+            <WatchTogetherPanel
+              session={activeTogether}
+              onStart={handleStartTogether}
+              onLeave={() => onLeaveTogether?.()}
+            />
+          </PlayerPanel>
+        )}
+
         {/* Audio & Subtitles panel */}
         {openMenu === 'playback' && (
           <PlayerPanel title="Audio &amp; Subtitles" onClose={() => setOpenMenu('none')}>
@@ -2807,8 +3210,9 @@ export function TheaterPlayer({
                         key={spd}
                         type="button"
                         aria-pressed={playbackRate === spd}
+                        disabled={Boolean(activeTogether)}
                         onClick={() => handleSpeedChange(spd)}
-                        className={`flex-1 h-9 rounded-[9px] text-[13px] font-semibold tabular-nums cursor-pointer ${
+                        className={`flex-1 h-9 rounded-[9px] text-[13px] font-semibold tabular-nums cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                           playbackRate === spd ? 'bg-white text-[#09090B]' : 'text-white/80 hover:text-white'
                         }`}
                       >
@@ -2816,6 +3220,9 @@ export function TheaterPlayer({
                       </button>
                     ))}
                   </div>
+                  {activeTogether && (
+                    <p className="mx-3 mt-2 text-xs text-white/60">Speed stays at 1× during Watch Together.</p>
+                  )}
                 </>
               )}
             </div>
@@ -2899,7 +3306,7 @@ export function TheaterPlayer({
                           current={isCurrent}
                           onClick={() => {
                             setOpenMenu('none');
-                            if (!isCurrent) onSelectItem(ep);
+                            if (!isCurrent) selectItem(ep);
                           }}
                           thumb={ep.backdrop_url ? <img src={ep.backdrop_url} alt="" loading="lazy" className="w-full h-full object-cover" /> : null}
                           progressPct={isCurrent ? progressPct : watched ? 100 : pct}
@@ -3102,6 +3509,14 @@ function formatSubBadge(format: string): string {
     default:
       return format.toUpperCase();
   }
+}
+
+/** "Sam", "Sam and Jo", "Sam, Jo and 2 others". */
+function formatNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]}`;
+  return `${names[0]}, ${names[1]} and ${names.length - 2} others`;
 }
 
 function formatClock(totalSec: number): string {
