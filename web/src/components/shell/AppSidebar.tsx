@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, Bookmark, FolderKanban, Home, Inbox, Search, Server, Smartphone } from 'lucide-react';
+import { ArrowLeft, Bookmark, FolderKanban, Home, Inbox, Search, Server, Smartphone, Users } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
@@ -13,7 +13,19 @@ import { isApplePlatform, LibraryIcon, type ShellNavProps, type ShellTarget } fr
  * open (`consoleNav`), the main list is swapped for "Back to Lune" and the Console's sections.
  */
 export function AppSidebar(props: ShellNavProps) {
-  const { user, libraries, activeKey, canAccessRequests, collectionsEnabled, hrefFor, onNavigate, onOpenSearch, consoleNav } = props;
+  const {
+    user,
+    libraries,
+    activeKey,
+    canAccessRequests,
+    collectionsEnabled,
+    watchTogetherEnabled,
+    watchTogetherInviteCount,
+    hrefFor,
+    onNavigate,
+    onOpenSearch,
+    consoleNav,
+  } = props;
   const shortcut = isApplePlatform() ? '⌘K' : 'Ctrl K';
 
   const link = (target: ShellTarget, key: string, icon: ReactNode, label: string, trailing?: ReactNode, dot?: ReactNode) => (
@@ -142,6 +154,24 @@ export function AppSidebar(props: ShellNavProps) {
             'console',
             <Server className="w-[18px] h-[18px]" aria-hidden="true" />,
             'Console',
+          )}
+        {watchTogetherEnabled &&
+          link(
+            { kind: 'together' },
+            'together',
+            <Users className="w-[18px] h-[18px]" aria-hidden="true" />,
+            'Watch Together',
+            watchTogetherInviteCount > 0 ? (
+              <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-telemetry/18 text-telemetry text-[11px] font-semibold tabular-nums">
+                {watchTogetherInviteCount}
+              </span>
+            ) : undefined,
+            watchTogetherInviteCount > 0 ? (
+              <span
+                className="w-2 h-2 rounded-full bg-telemetry"
+                aria-label={`${watchTogetherInviteCount} pending Watch Together ${watchTogetherInviteCount === 1 ? 'invite' : 'invites'}`}
+              />
+            ) : undefined,
           )}
         {link({ kind: 'pair' }, 'pair', <Smartphone className="w-[18px] h-[18px]" aria-hidden="true" />, 'Pair a device')}
         <div className="mt-1.5">

@@ -31,6 +31,7 @@ func CompressMiddleware(next http.Handler) http.Handler {
 		p := r.URL.Path
 		if strings.HasPrefix(p, "/stream/") ||
 			p == "/api/v1/events" ||
+			(strings.HasPrefix(p, "/api/v1/together/") && strings.HasSuffix(p, "/events")) ||
 			strings.HasPrefix(p, "/api/v1/artwork/") ||
 			strings.Contains(p, "/artwork/") ||
 			strings.HasSuffix(p, "/avatar") {

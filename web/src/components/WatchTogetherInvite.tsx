@@ -1,0 +1,254 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Check, Loader2, Send, Star, Users } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type TogetherInviteResult,
+  type TogetherPeople,
+  type TogetherPerson,
+  type TogetherRoom,
+} from '../lib/api';
+import type { WatchTogetherSession } from '../lib/watchTogether';
+import { ProfileAvatar } from './ProfileAvatar';
+
+function resultText(r: TogetherInviteResult): string {
+  switch (r.status) {
+    case 'invited':
+      return `Invited ${r.name}`;
+    case 'already_here':
+      return `${r.name} is already here`;
+    case 'cant_watch':
+      return `${r.name} can’t watch this title`;
+    default:
+      return `Couldn’t invite ${r.name}. Check the username; they may not be taking invites.`;
+  }
+}
+
+/**
+ * Invite people into the room: by exact username, from people you've watched with and your
+ * favourites, or a whole saved group at once. Lives in the player's (always dark) room panel.
+ */
+export function WatchTogetherInvite({ session, room }: { session: WatchTogetherSession; room: TogetherRoom }) {
+  const [people, setPeople] = useState<TogetherPeople | null>(null);
+  const [username, setUsername] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [results, setResults] = useState<TogetherInviteResult[]>([]);
+  const [err, setErr] = useState('');
+
+  const loadPeople = useCallback(() => {
+    api
+      .getTogetherPeople()
+      .then(setPeople)
+      .catch(() => setPeople({ people: [], groups: [], invite_policy: 'everyone' }));
+  }, []);
+  useEffect(loadPeople, [loadPeople]);
+
+  // Only the host can invite into a locked room.
+  const canInvite = !room.locked || session.isHost;
+  const here = new Set(room.members.map((m) => m.user_id));
+  const invited = new Set(room.invited.map((i) => i.user_id));
+
+  const send = async (key: string, body: { usernames?: string[]; user_ids?: string[]; group_ids?: string[] }) => {
+    setBusy(key);
+    setErr('');
+    try {
+      const res = await session.invite(body);
+      setResults(res);
+      // Anyone you've invited joins your people list.
+      if (res.some((r) => r.status === 'invited')) loadPeople();
+      return res;
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Couldn’t send invites. Try again.');
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const name = username.trim().replace(/^@/, '');
+    if (!name) return;
+    const res = await send('username', { usernames: [name] });
+    if (res?.every((r) => r.status !== 'unavailable')) setUsername('');
+  };
+
+  const toggleFavourite = async (p: TogetherPerson) => {
+    setPeople((cur) =>
+      cur && {
+        ...cur,
+        people: cur.people.map((x) => (x.user_id === p.user_id ? { ...x, favourite: !p.favourite } : x)),
+      },
+    );
+    await api.setTogetherFavourite(p.user_id, !p.favourite).catch(loadPeople);
+  };
+
+  if (!canInvite) {
+    return <p className="px-3 text-xs text-white/60">The host has locked this room, so only they can invite people.</p>;
+  }
+
+  const sortedPeople = people?.people ?? [];
+
+  return (
+    <div className="space-y-1">
+      <form onSubmit={onSubmit} className="mx-2.5 flex items-center gap-2">
+        <input
+          type="text"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          placeholder="Username"
+          aria-label="Invite by username"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={64}
+          className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-white/[0.08] border border-white/10 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-white/35"
+        />
+        <button
+          type="submit"
+          disabled={!username.trim() || busy !== null}
+          className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-white text-[#09090B] text-[13px] font-semibold hover:bg-white/90 disabled:opacity-50 cursor-pointer"
+        >
+          {busy === 'username' ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+          Invite
+        </button>
+      </form>
+      <p className="px-3 pt-1 text-xs text-white/50">Type their exact username. They’ll get an invite wherever they’re signed in.</p>
+
+      {(results.length > 0 || err) && (
+        <ul role="status" className="mx-2.5 mt-2 space-y-1 rounded-xl bg-white/[0.05] px-3 py-2">
+          {err && <li className="text-xs text-[#FF6961]">{err}</li>}
+          {results.map((r, i) => (
+            <li
+              key={`${r.user_id ?? r.name}-${i}`}
+              className={`text-xs ${r.status === 'invited' || r.status === 'already_here' ? 'text-white/80' : 'text-[#FFD60A]'}`}
+            >
+              {resultText(r)}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {people && people.groups.length > 0 && (
+        <>
+          <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">Groups</div>
+          <ul>
+            {people.groups.map((g) => {
+              const pending = g.members.filter((m) => !here.has(m.user_id) && !invited.has(m.user_id));
+              return (
+                <li key={g.id} className="flex items-center gap-3 min-h-12 px-3 py-1.5">
+                  <span className="w-8 h-8 shrink-0 rounded-full grid place-items-center bg-white/[0.08]">
+                    <Users className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <span className="flex flex-col min-w-0 flex-1">
+                    <span className="text-sm font-medium truncate">{g.name}</span>
+                    <span className="text-xs text-white/55 truncate">
+                      {g.members.map((m) => m.display_name).join(', ') || 'No one yet'}
+                    </span>
+                  </span>
+                  <InviteButton
+                    done={g.members.length > 0 && pending.length === 0}
+                    busy={busy === `g:${g.id}`}
+                    disabled={busy !== null || g.members.length === 0}
+                    onClick={() => void send(`g:${g.id}`, { group_ids: [g.id] })}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+
+      {people === null ? (
+        <div className="px-3 pt-4 text-xs text-white/50">Loading your people…</div>
+      ) : (
+        sortedPeople.length > 0 && (
+          <>
+            <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">People</div>
+            <ul>
+              {sortedPeople.map((p) => {
+                const isHere = here.has(p.user_id);
+                const isInvited = invited.has(p.user_id);
+                return (
+                  <li key={p.user_id} className="flex items-center gap-3 min-h-12 px-3 py-1.5">
+                    <ProfileAvatar
+                      size="sm"
+                      displayName={p.display_name}
+                      avatarUrl={p.avatar_url}
+                      avatarIcon={p.avatar_icon}
+                      decorative
+                    />
+                    <span className="flex flex-col min-w-0 flex-1">
+                      <span className="text-sm font-medium truncate">{p.display_name}</span>
+                      <span className="text-xs text-white/55 truncate">
+                        {p.household ? 'Your household' : `@${p.username}`}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void toggleFavourite(p)}
+                      aria-pressed={p.favourite}
+                      aria-label={p.favourite ? `Remove ${p.display_name} from favourites` : `Add ${p.display_name} to favourites`}
+                      title={p.favourite ? 'Favourite' : 'Add to favourites'}
+                      className={`w-8 h-8 shrink-0 rounded-full grid place-items-center hover:bg-white/10 cursor-pointer ${
+                        p.favourite ? 'text-[#FFD60A]' : 'text-white/45 hover:text-white'
+                      }`}
+                    >
+                      <Star className={`w-4 h-4 ${p.favourite ? 'fill-current' : ''}`} aria-hidden="true" />
+                    </button>
+                    {isHere ? (
+                      <span className="w-[84px] text-right text-xs text-white/55">Here</span>
+                    ) : (
+                      <InviteButton
+                        done={isInvited}
+                        busy={busy === `p:${p.user_id}`}
+                        disabled={busy !== null}
+                        onClick={() => void send(`p:${p.user_id}`, { user_ids: [p.user_id] })}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )
+      )}
+    </div>
+  );
+}
+
+function InviteButton({
+  done,
+  busy,
+  disabled,
+  onClick,
+}: {
+  done: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  if (done) {
+    return (
+      <span className="inline-flex items-center justify-end gap-1 w-[84px] text-xs text-white/60">
+        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+        Invited
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="inline-flex items-center justify-center gap-1.5 w-[84px] h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.16] disabled:opacity-50 text-[13px] font-semibold cursor-pointer"
+    >
+      {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+      Invite
+    </button>
+  );
+}

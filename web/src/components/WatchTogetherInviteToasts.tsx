@@ -1,0 +1,141 @@
+import { useEffect, useState } from 'react';
+import { Loader2, Users, X } from 'lucide-react';
+import { api, ApiError, type MediaItemSummary, type TogetherInvite } from '../lib/api';
+import { ProfileAvatar } from './ProfileAvatar';
+
+/** "S1:E4 · Title" for episodes, "Title (Year)" for films. */
+export function togetherItemLabel(item: MediaItemSummary | undefined): string {
+  if (!item) return 'something';
+  if (item.series_title && item.season_number != null && item.episode_number != null) {
+    return `${item.series_title} S${item.season_number}:E${item.episode_number}`;
+  }
+  return item.year ? `${item.title} (${item.year})` : item.title;
+}
+
+/** Looks up the titles invites point at (they carry only the item ID). */
+export function useInviteItems(invites: TogetherInvite[]): Record<string, MediaItemSummary> {
+  const [items, setItems] = useState<Record<string, MediaItemSummary>>({});
+  const ids = [...new Set(invites.map((i) => i.item_id))].filter((id) => !(id in items));
+  const key = ids.join(',');
+  useEffect(() => {
+    if (!key) return;
+    let cancelled = false;
+    for (const id of key.split(',')) {
+      api
+        .getItem(id)
+        .then((it) => {
+          if (!cancelled) setItems((cur) => ({ ...cur, [id]: it }));
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+  return items;
+}
+
+/**
+ * Pops up anywhere in the app when someone invites you to Watch Together. Join takes you
+ * straight into the room (even a locked one); Decline tells the server; X just hides it here,
+ * leaving it under Join Watch Together.
+ */
+export function WatchTogetherInviteToasts({
+  invites,
+  onAccept,
+  onDecline,
+}: {
+  invites: TogetherInvite[];
+  onAccept: (invite: TogetherInvite) => Promise<void>;
+  onDecline: (invite: TogetherInvite) => Promise<void>;
+}) {
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<{ roomId: string; message: string } | null>(null);
+  const items = useInviteItems(invites);
+  const visible = invites.filter((i) => !hidden.has(`${i.room_id}:${i.invited_at}`)).slice(0, 3);
+  if (visible.length === 0) return null;
+
+  const act = async (inv: TogetherInvite, kind: 'accept' | 'decline') => {
+    setBusy(`${inv.room_id}:${kind}`);
+    setErr(null);
+    try {
+      await (kind === 'accept' ? onAccept(inv) : onDecline(inv));
+    } catch (e) {
+      setErr({
+        roomId: inv.room_id,
+        message: e instanceof ApiError ? e.message : kind === 'accept' ? 'Couldn’t join. Try again.' : 'Try again.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div
+      aria-live="polite"
+      className="fixed z-[60] right-3 left-3 sm:left-auto bottom-20 sm:bottom-5 sm:right-5 flex flex-col gap-2.5 sm:w-[380px]"
+    >
+      {visible.map((inv) => {
+        const item = items[inv.item_id];
+        return (
+          <section
+            key={inv.room_id}
+            aria-label={`Watch Together invite from ${inv.from_display_name}`}
+            className="rounded-2xl bg-[rgba(20,20,23,0.94)] backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-2xl text-white p-4"
+          >
+            <div className="flex items-start gap-3">
+              <ProfileAvatar
+                size="sm"
+                displayName={inv.from_display_name}
+                avatarUrl={inv.from_avatar_url}
+                avatarIcon={inv.from_avatar_icon}
+                decorative
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm leading-snug">
+                  <span className="font-semibold">{inv.from_display_name}</span> invited you to watch{' '}
+                  <span className="font-semibold">{togetherItemLabel(item)}</span>
+                </p>
+                <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-white/60">
+                  <Users className="w-3 h-3" aria-hidden="true" />
+                  {inv.state === 'lobby' ? 'Waiting to start' : 'Already watching'}
+                  {inv.member_count > 1 ? ` · ${inv.member_count} in the room` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHidden((cur) => new Set(cur).add(`${inv.room_id}:${inv.invited_at}`))}
+                aria-label="Hide invite"
+                title="Hide (you can still join from Join Watch Together)"
+                className="-mt-1 -mr-1 w-8 h-8 shrink-0 rounded-full grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            {err?.roomId === inv.room_id && <p className="mt-2 text-xs text-[#FF6961]">{err.message}</p>}
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act(inv, 'accept')}
+                className="flex-1 inline-flex items-center justify-center gap-2 h-10 rounded-full bg-white text-[#09090B] text-sm font-semibold hover:bg-white/90 disabled:opacity-60 cursor-pointer"
+              >
+                {busy === `${inv.room_id}:accept` && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                Join
+              </button>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act(inv, 'decline')}
+                className="flex-1 inline-flex items-center justify-center h-10 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold disabled:opacity-60 cursor-pointer"
+              >
+                Decline
+              </button>
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
