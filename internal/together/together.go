@@ -1187,8 +1187,13 @@ func (m *Manager) snapshotLocked(r *room, now time.Time) RoomState {
 	members := make([]RoomMember, 0, len(r.members))
 	for _, mb := range r.members {
 		status := mb.status
-		if now.Sub(mb.lastSeen) > awayAfter {
+		switch {
+		case now.Sub(mb.lastSeen) > awayAfter:
 			status = StatusAway
+		case status == StatusReady && mb.epoch != r.epoch:
+			// Ready on an old timeline (before a seek or item change) isn't ready for this one;
+			// report it the way the barrier sees it so clients can say who they're waiting for.
+			status = StatusLoading
 		}
 		members = append(members, RoomMember{
 			ID:          mb.id,

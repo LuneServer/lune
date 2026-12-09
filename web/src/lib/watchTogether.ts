@@ -291,6 +291,11 @@ export function formatTogetherCode(code: string): string {
   return code.length === 6 ? `${code.slice(0, 3)}-${code.slice(3)}` : code;
 }
 
-export function togetherJoinUrl(code: string): string {
-  return `${window.location.origin}/together/${encodeURIComponent(code)}`;
+/**
+ * Invite link for a room. Uses the server's configured public URL when set, so a host browsing on
+ * a LAN address still sends a link that works from outside.
+ */
+export function togetherJoinUrl(code: string, publicUrl?: string): string {
+  const origin = (publicUrl?.trim() || window.location.origin).replace(/\/+$/, '');
+  return `${origin}/together/${encodeURIComponent(code)}`;
 }

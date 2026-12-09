@@ -267,8 +267,13 @@ func TestSeekRequiresEveryoneOnNewEpoch(t *testing.T) {
 	ready(t, m, guest, snap.ID, 0)
 	if s := mustGet(t, m, host, snap.ID); s.State != StateWaiting {
 		t.Fatalf("state = %s, readiness from the old epoch must not start playback", s.State)
+	} else if got := memberStatus(s, "sam"); got != StatusLoading {
+		t.Fatalf("sam reported %q, want loading while ready only on the old epoch", got)
 	}
 	ready(t, m, host, snap.ID, 1)
+	if s := mustGet(t, m, host, snap.ID); memberStatus(s, "alex") != StatusReady || memberStatus(s, "sam") != StatusLoading {
+		t.Fatalf("statuses alex=%q sam=%q, want ready/loading", memberStatus(s, "alex"), memberStatus(s, "sam"))
+	}
 	ready(t, m, guest, snap.ID, 1)
 	if s := mustGet(t, m, host, snap.ID); s.State != StatePlaying {
 		t.Fatalf("state = %s, want playing", s.State)

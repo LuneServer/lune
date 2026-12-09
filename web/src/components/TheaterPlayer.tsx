@@ -85,6 +85,8 @@ interface Props {
   together?: WatchTogetherSession | null;
   /** Whether the server offers Watch Together (shows the player button). */
   togetherEnabled?: boolean;
+  /** Server's configured public URL, for Watch Together invite links. */
+  publicUrl?: string;
   /** Starts a room for this item at the given position, with this user as host. */
   onStartTogether?: (opts: { positionMs: number; paused: boolean }) => Promise<void>;
   onLeaveTogether?: () => void;
@@ -184,6 +186,7 @@ export function TheaterPlayer({
   onProgressUpdated,
   together = null,
   togetherEnabled = false,
+  publicUrl,
   onStartTogether,
   onLeaveTogether,
 }: Props) {
@@ -3063,6 +3066,7 @@ export function TheaterPlayer({
           <PlayerPanel title="Watch Together" onClose={() => setOpenMenu('none')}>
             <WatchTogetherPanel
               session={activeTogether}
+              publicUrl={publicUrl}
               onStart={handleStartTogether}
               onLeave={() => onLeaveTogether?.()}
             />

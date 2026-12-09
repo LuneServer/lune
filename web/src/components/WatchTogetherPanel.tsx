@@ -17,16 +17,19 @@ import { Switch } from './Switch';
  */
 export function WatchTogetherPanel({
   session,
+  publicUrl,
   onStart,
   onLeave,
 }: {
   session: WatchTogetherSession | null;
+  /** Server's configured public URL (`SystemInfo.public_url`), used for invite links. */
+  publicUrl?: string;
   onStart: () => Promise<void>;
   onLeave: () => void;
 }) {
   const room = useTogetherRoom(session);
   if (!session || !room) return <StartRoom onStart={onStart} />;
-  return <RoomDetails session={session} room={room} onLeave={onLeave} />;
+  return <RoomDetails session={session} room={room} publicUrl={publicUrl} onLeave={onLeave} />;
 }
 
 function StartRoom({ onStart }: { onStart: () => Promise<void> }) {
@@ -68,10 +71,12 @@ function StartRoom({ onStart }: { onStart: () => Promise<void> }) {
 function RoomDetails({
   session,
   room,
+  publicUrl,
   onLeave,
 }: {
   session: WatchTogetherSession;
   room: TogetherRoom;
+  publicUrl?: string;
   onLeave: () => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -99,7 +104,7 @@ function RoomDetails({
           <button
             type="button"
             onClick={async () => {
-              if (await copyText(togetherJoinUrl(room.code))) {
+              if (await copyText(togetherJoinUrl(room.code, publicUrl))) {
                 setCopied(true);
                 window.setTimeout(() => setCopied(false), 2000);
               }

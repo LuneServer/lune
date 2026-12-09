@@ -2518,6 +2518,7 @@ export function App() {
           }}
           together={together}
           togetherEnabled={systemInfo.watch_together_enabled !== false}
+          publicUrl={systemInfo.public_url}
           onStartTogether={async ({ positionMs, paused }) => {
             const res = await api.createTogetherRoom({
               item_id: view.itemId,
