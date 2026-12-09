@@ -16,6 +16,8 @@ import {
   Search,
   Pencil,
   ImageIcon,
+  Loader2,
+  Users,
 } from 'lucide-react';
 import {
   api,
@@ -23,6 +25,7 @@ import {
   type MediaItemSummary,
   type MetadataSearchResult,
   type PlaybackProgress,
+  type PlaybackLaunchOptions,
   type ImageCandidate,
   type ImageLockField,
   type SeriesDetail,
@@ -127,6 +130,8 @@ interface Props {
   onBack: () => void;
   onSelectEpisode: (ep: MediaItemSummary) => void;
   onPlayEpisode: (ep: MediaItemSummary) => void;
+  /** Opens a Watch Together room for the series' next-up episode (absent when off). */
+  onWatchTogether?: (item: MediaItemSummary, opts: PlaybackLaunchOptions) => Promise<void>;
   onSelectSeries: (libraryId: string, title: string, initialSeries?: SeriesSummary) => void;
   onDiscover: (filter: DiscoverFilter) => void;
   onMetadataUpdated: () => void;
@@ -141,6 +146,7 @@ export function SeriesDetailPage({
   onBack,
   onSelectEpisode,
   onPlayEpisode,
+  onWatchTogether,
   onSelectSeries,
   onDiscover,
   onMetadataUpdated,
@@ -161,6 +167,8 @@ export function SeriesDetailPage({
   const [loading, setLoading] = useState(!cachedSeries);
   const [togglingId, setTogglingId] = useState('');
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'series-watched' | 'season-watched' | null>(null);
+  const [togetherBusy, setTogetherBusy] = useState(false);
+  const [togetherErr, setTogetherErr] = useState('');
   const [error, setError] = useState('');
 
   // Admin menu & re-match
@@ -624,17 +632,42 @@ export function SeriesDetailPage({
             {/* Action Row */}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               {detail?.next_up && (
-                <button
-                  type="button"
-                  onClick={() => onPlayEpisode(detail.next_up!)}
-                  title={`${nextUpResuming ? 'Resume' : 'Play'} ${nextUpLabel}`}
-                  className="inline-flex items-center gap-2 max-w-full min-w-0 rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer"
-                >
-                  <Play className="w-4 h-4 fill-current shrink-0" />
-                  <span className="truncate">
-                    {nextUpResuming ? 'Resume' : 'Play'} {nextUpCode}
-                  </span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onPlayEpisode(detail.next_up!)}
+                    title={`${nextUpResuming ? 'Resume' : 'Play'} ${nextUpLabel}`}
+                    className="inline-flex items-center gap-2 max-w-full min-w-0 rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current shrink-0" />
+                    <span className="truncate">
+                      {nextUpResuming ? 'Resume' : 'Play'} {nextUpCode}
+                    </span>
+                  </button>
+
+                  {onWatchTogether && (
+                    <button
+                      type="button"
+                      disabled={togetherBusy}
+                      onClick={() => {
+                        if (!detail.next_up || togetherBusy) return;
+                        setTogetherBusy(true);
+                        setTogetherErr('');
+                        const startPositionMS = nextUpResuming && nextUpProgress ? nextUpProgress.position_ms : 0;
+                        void onWatchTogether(detail.next_up, { startPositionMS })
+                          .catch((e: unknown) =>
+                            setTogetherErr(e instanceof Error ? e.message : 'Couldn’t start Watch Together. Try again.'),
+                          )
+                          .finally(() => setTogetherBusy(false));
+                      }}
+                      title="Watch in sync with other people on this server"
+                      className="inline-flex items-center gap-2 rounded-full bg-surface hover:bg-elevated border border-hairline hover:border-tone/25 disabled:opacity-60 text-sm font-medium text-ink px-4 h-12 transition-colors cursor-pointer"
+                    >
+                      {togetherBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
+                      <span className="hidden sm:inline">Watch Together</span>
+                    </button>
+                  )}
+                </>
               )}
 
               {detail?.representative_item_id && (
@@ -772,6 +805,8 @@ export function SeriesDetailPage({
               )}
 
             </div>
+
+            {togetherErr && <p className="text-sm text-danger">{togetherErr}</p>}
 
             {error && (
               <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">

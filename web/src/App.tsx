@@ -1663,6 +1663,7 @@ export function App() {
               onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
               onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
               onPlayEpisode={(ep) => startPlayback(ep)}
+              onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
               onSelectSeries={(libraryId, title, initialSeries) =>
                 navigateTo({ kind: 'series', libraryId, title, initialSeries })
               }
