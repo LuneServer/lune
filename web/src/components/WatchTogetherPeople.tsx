@@ -179,11 +179,11 @@ export function WatchTogetherPeople() {
                   setData({ ...data, invite_policy: p.value });
                   void run(() => api.setTogetherInvitePolicy(p.value));
                 }}
-                className={`text-left rounded-xl border px-3.5 py-3 cursor-pointer transition-colors ${
+                className={`flex flex-col justify-start text-left rounded-xl border px-3.5 py-3 cursor-pointer transition-colors ${
                   on ? 'border-tone/45 bg-tone/[0.1]' : 'border-hairline hover:border-tone/25'
                 }`}
               >
-                <span className="flex items-center justify-between gap-2 text-sm font-medium text-ink">
+                <span className="w-full flex items-center justify-between gap-2 text-sm font-medium text-ink">
                   {p.label}
                   {on && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
                 </span>

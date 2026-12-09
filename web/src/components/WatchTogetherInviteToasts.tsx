@@ -3,11 +3,13 @@ import { Loader2, Users, X } from 'lucide-react';
 import { api, ApiError, type MediaItemSummary, type TogetherInvite } from '../lib/api';
 import { ProfileAvatar } from './ProfileAvatar';
 
-/** "S1:E4 · Title" for episodes, "Title (Year)" for films. */
+/** "Series S01:E04" for episodes, "Title (Year)" for films. */
 export function togetherItemLabel(item: MediaItemSummary | undefined): string {
   if (!item) return 'something';
   if (item.series_title && item.season_number != null && item.episode_number != null) {
-    return `${item.series_title} S${item.season_number}:E${item.episode_number}`;
+    const s = String(item.season_number).padStart(2, '0');
+    const e = String(item.episode_number).padStart(2, '0');
+    return `${item.series_title} S${s}:E${e}`;
   }
   return item.year ? `${item.title} (${item.year})` : item.title;
 }
