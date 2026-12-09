@@ -2,7 +2,8 @@ export type ServerEventType =
   | 'library.updated'
   | 'library.created'
   | 'library.deleted'
-  | 'user.state_changed';
+  | 'user.state_changed'
+  | 'together.invites';
 
 export interface ServerEvent {
   type: ServerEventType;
@@ -18,6 +19,7 @@ const EVENT_TYPES: readonly ServerEventType[] = [
   'library.created',
   'library.deleted',
   'user.state_changed',
+  'together.invites',
 ];
 
 /**

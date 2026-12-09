@@ -682,10 +682,22 @@ export interface PlaybackLaunchOptions {
 
 // --- Watch Together ---------------------------------------------------------------------------
 
-export type TogetherRoomStateKind = 'playing' | 'paused' | 'waiting';
+/** `lobby`: everyone is getting ready; the room starts once all have voted (or the host starts it). */
+export type TogetherRoomStateKind = 'lobby' | 'playing' | 'paused' | 'waiting';
 export type TogetherMemberStatus = 'loading' | 'ready' | 'buffering' | 'away';
 export type TogetherControlMode = 'everyone' | 'host';
-export type TogetherActionKind = 'play' | 'pause' | 'seek' | 'set_item' | 'stall' | 'resume';
+export type TogetherActionKind =
+  | 'play'
+  | 'pause'
+  | 'seek'
+  | 'set_item'
+  | 'stall'
+  | 'resume'
+  | 'ready'
+  | 'unready'
+  | 'start';
+/** Lobby: `ready`/`unready` are start votes (anyone); `start` is the host starting without waiting. */
+export type TogetherControlAction = 'play' | 'pause' | 'seek' | 'set_item' | 'ready' | 'unready' | 'start';
 
 export interface TogetherMember {
   id: string;
@@ -697,8 +709,69 @@ export interface TogetherMember {
   status: TogetherMemberStatus;
   /** False when the room's current item is outside this member's libraries or rating limit. */
   can_watch: boolean;
+  /** Voted to start while the room is in its lobby. */
+  start_ready: boolean;
   position_ms: number;
   joined_at: string;
+}
+
+/** Someone invited to the room who hasn't answered yet. */
+export interface TogetherRoomInvitee {
+  user_id: string;
+  display_name: string;
+  avatar_url?: string;
+  avatar_icon?: string;
+  invited_by: string;
+  invited_at: string;
+}
+
+/** An invite waiting for the signed-in user. */
+export interface TogetherInvite {
+  room_id: string;
+  code: string;
+  item_id: string;
+  state: TogetherRoomStateKind;
+  from_user_id: string;
+  from_display_name: string;
+  from_avatar_url?: string;
+  from_avatar_icon?: string;
+  member_count: number;
+  invited_at: string;
+}
+
+export type TogetherInvitePolicy = 'everyone' | 'favourites' | 'nobody';
+
+export interface TogetherPerson {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url?: string;
+  avatar_icon?: string;
+  favourite: boolean;
+  /** A profile in your own household. */
+  household: boolean;
+  last_watched_at?: string;
+}
+
+export interface TogetherGroup {
+  id: string;
+  name: string;
+  members: TogetherPerson[];
+}
+
+export interface TogetherPeople {
+  people: TogetherPerson[];
+  groups: TogetherGroup[];
+  invite_policy: TogetherInvitePolicy;
+}
+
+export type TogetherInviteStatus = 'invited' | 'already_here' | 'cant_watch' | 'unavailable';
+
+export interface TogetherInviteResult {
+  /** Display name, or the username as typed when they couldn't be invited. */
+  name: string;
+  user_id?: string;
+  status: TogetherInviteStatus;
 }
 
 export interface TogetherAction {
@@ -731,6 +804,7 @@ export interface TogetherRoom {
   host_member_id: string;
   max_participants: number;
   members: TogetherMember[];
+  invited: TogetherRoomInvitee[];
   last_action?: TogetherAction;
   created_at: string;
 }
@@ -752,6 +826,8 @@ export interface TogetherRoomSummary {
 export interface TogetherOverview {
   current?: TogetherRoomResponse;
   joinable: TogetherRoomSummary[];
+  /** Rooms people have invited you to, newest first. */
+  invites: TogetherInvite[];
 }
 
 export interface TogetherHeartbeatAck {
@@ -1760,7 +1836,6 @@ export const api = {
   createTogetherRoom: (body: {
     item_id: string;
     start_position_ms?: number;
-    paused?: boolean;
     control_mode?: TogetherControlMode;
     wait_for_all?: boolean;
   }) => request<TogetherRoomResponse>('/api/v1/together', { method: 'POST', body: JSON.stringify(body) }),
@@ -1777,7 +1852,7 @@ export const api = {
     }),
   controlTogetherRoom: (
     roomId: string,
-    body: { action: 'play' | 'pause' | 'seek' | 'set_item'; position_ms?: number; item_id?: string; base_seq?: number },
+    body: { action: TogetherControlAction; position_ms?: number; item_id?: string; base_seq?: number },
   ) =>
     request<TogetherRoom>(`/api/v1/together/${encodeURIComponent(roomId)}/control`, {
       method: 'POST',
@@ -1791,6 +1866,41 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  inviteToTogetherRoom: (
+    roomId: string,
+    body: { usernames?: string[]; user_ids?: string[]; group_ids?: string[] },
+  ) =>
+    request<{ results: TogetherInviteResult[] }>(`/api/v1/together/${encodeURIComponent(roomId)}/invites`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  acceptTogetherInvite: (roomId: string) =>
+    request<TogetherRoomResponse>(`/api/v1/together/invites/${encodeURIComponent(roomId)}/accept`, { method: 'POST' }),
+  declineTogetherInvite: (roomId: string) =>
+    request<void>(`/api/v1/together/invites/${encodeURIComponent(roomId)}`, { method: 'DELETE' }),
+  getTogetherPeople: () => request<TogetherPeople>('/api/v1/together/people'),
+  /** Adds someone as a favourite by their exact username (404 when there's no such person). */
+  addTogetherPerson: (username: string) =>
+    request<TogetherPerson>('/api/v1/together/people', { method: 'POST', body: JSON.stringify({ username }) }),
+  setTogetherFavourite: (userId: string, favourite: boolean) =>
+    request<void>(`/api/v1/together/people/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ favourite }),
+    }),
+  createTogetherGroup: (name: string, memberIds: string[]) =>
+    request<TogetherGroup>('/api/v1/together/groups', {
+      method: 'POST',
+      body: JSON.stringify({ name, member_ids: memberIds }),
+    }),
+  updateTogetherGroup: (groupId: string, body: { name?: string; member_ids?: string[] }) =>
+    request<TogetherGroup>(`/api/v1/together/groups/${encodeURIComponent(groupId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteTogetherGroup: (groupId: string) =>
+    request<void>(`/api/v1/together/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' }),
+  setTogetherInvitePolicy: (policy: TogetherInvitePolicy) =>
+    request<void>('/api/v1/together/settings', { method: 'PUT', body: JSON.stringify({ invite_policy: policy }) }),
   /** Leave with `memberId` "me", or (as host) remove another member. */
   removeTogetherMember: (roomId: string, memberId: string) =>
     request<void>(`/api/v1/together/${encodeURIComponent(roomId)}/members/${encodeURIComponent(memberId)}`, {

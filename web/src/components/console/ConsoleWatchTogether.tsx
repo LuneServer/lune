@@ -5,6 +5,7 @@ import { formatTogetherCode } from '../../lib/watchTogether';
 import { Switch } from '../Switch';
 
 const STATE_LABEL: Record<TogetherRoom['state'], string> = {
+  lobby: 'In lobby',
   playing: 'Playing',
   paused: 'Paused',
   waiting: 'Waiting',

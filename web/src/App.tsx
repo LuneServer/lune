@@ -40,10 +40,11 @@ import {
   type SortOption,
   type RatingSource,
   type SystemInfo,
+  type TogetherInvite,
   type TogetherRoomResponse,
   type User,
 } from './lib/api';
-import { WatchTogetherSession, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
+import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
@@ -66,6 +67,8 @@ import { ItemDetailPage } from './components/ItemDetailPage';
 import { SeriesDetailPage } from './components/SeriesDetailPage';
 import { TheaterPlayer } from './components/TheaterPlayer';
 import { WatchTogetherJoin } from './components/WatchTogetherJoin';
+import { WatchTogetherInviteToasts } from './components/WatchTogetherInviteToasts';
+import { WatchTogetherPendingInvites, WatchTogetherPeople } from './components/WatchTogetherPeople';
 import { AdminConsole, type ConsoleSection } from './components/AdminConsole';
 import { DevicePair } from './components/DevicePair';
 import { PreferencesModal } from './components/PreferencesModal';
@@ -629,6 +632,46 @@ export function App() {
     setTogether(new WatchTogetherSession(res));
   }, []);
 
+  // Watch Together from a detail page: open a room (in its lobby) and go straight to the player,
+  // which loads the title behind the lobby so it's ready when everyone presses Start.
+  const startTogether = useCallback(
+    async (item: MediaItemSummary, opts: PlaybackLaunchOptions) => {
+      const res = await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 });
+      setTogether(new WatchTogetherSession(res));
+      navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts });
+    },
+    [navigateTo],
+  );
+
+  // Invites waiting for this user, refreshed by the `together.invites` live event.
+  const [togetherInvites, setTogetherInvites] = useState<TogetherInvite[]>([]);
+  const refreshTogetherInvites = useCallback(() => {
+    api
+      .getTogetherOverview()
+      .then((o) => setTogetherInvites(o.invites ?? []))
+      .catch(() => {});
+  }, []);
+  const refreshTogetherInvitesRef = useRef(refreshTogetherInvites);
+  refreshTogetherInvitesRef.current = refreshTogetherInvites;
+
+  const acceptTogetherInvite = useCallback(
+    async (invite: TogetherInvite) => {
+      const res = await api.acceptTogetherInvite(invite.room_id);
+      setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
+      setTogether(new WatchTogetherSession(res));
+      navigateTo({
+        kind: 'watch',
+        itemId: res.room.item_id,
+        launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
+      });
+    },
+    [navigateTo],
+  );
+  const declineTogetherInvite = useCallback(async (invite: TogetherInvite) => {
+    await api.declineTogetherInvite(invite.room_id);
+    setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
+  }, []);
+
   // Leaving the player leaves the room.
   useEffect(() => {
     if (together && view.kind !== 'watch' && view.kind !== 'together') void leaveTogether();
@@ -1076,12 +1119,21 @@ export function App() {
   const handleCatalogMutatedRef = useRef(handleCatalogMutated);
   handleCatalogMutatedRef.current = handleCatalogMutated;
 
-  const liveEventsActive = Boolean(user && !(user.totp_required && !user.totp_enabled) && view.kind !== 'watch');
+  // The stream stays open in the player too, so Watch Together invites arrive while watching;
+  // catalog refreshes wait until the player closes.
+  const liveEventsActive = Boolean(user && !(user.totp_required && !user.totp_enabled));
+  const watchingRef = useRef(view.kind === 'watch');
+  watchingRef.current = view.kind === 'watch';
   useEffect(() => {
-    if (!liveEventsActive) return;
+    if (!liveEventsActive) {
+      setTogetherInvites([]);
+      return;
+    }
+    refreshTogetherInvitesRef.current();
     let debounceTimer: number | null = null;
 
     const triggerRefresh = () => {
+      if (watchingRef.current) return;
       // Skip echoes of our own local mutations within the last 2 seconds.
       if (Date.now() - lastRefreshAtRef.current < 2_000) return;
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
@@ -1092,11 +1144,16 @@ export function App() {
     };
 
     const unsubscribe = subscribeServerEvents({
-      onEvent: () => {
+      onEvent: (ev) => {
+        if (ev.type === 'together.invites') {
+          refreshTogetherInvitesRef.current();
+          return;
+        }
         triggerRefresh();
       },
       onVisibilityResume: () => {
-        handleCatalogMutatedRef.current();
+        refreshTogetherInvitesRef.current();
+        if (!watchingRef.current) handleCatalogMutatedRef.current();
       },
     });
 
@@ -1554,6 +1611,7 @@ export function App() {
               backLabel="Back"
               onBack={() => goBack({ kind: 'home' })}
               onPlay={(it, opts) => startPlayback(it, opts)}
+              onWatchTogether={systemInfo.watch_together_enabled !== false ? startTogether : undefined}
               onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
               onSelectSeries={(libraryId, title, initialSeries) =>
                 goToTargetOrBack({ kind: 'series', libraryId, title, initialSeries })
@@ -1713,7 +1771,15 @@ export function App() {
           {view.kind === 'pair' && <DevicePair />}
 
           {view.kind === 'together' && (
-            <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+            <div className="max-w-2xl mx-auto space-y-5">
+              <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+              <WatchTogetherPendingInvites
+                invites={togetherInvites}
+                onAccept={acceptTogetherInvite}
+                onDecline={declineTogetherInvite}
+              />
+              {systemInfo.watch_together_enabled !== false && <WatchTogetherPeople />}
+            </div>
           )}
 
           {isSearching && (
@@ -2517,16 +2583,7 @@ export function App() {
             setDetailRefreshKey((k) => k + 1);
           }}
           together={together}
-          togetherEnabled={systemInfo.watch_together_enabled !== false}
           publicUrl={systemInfo.public_url}
-          onStartTogether={async ({ positionMs, paused }) => {
-            const res = await api.createTogetherRoom({
-              item_id: view.itemId,
-              start_position_ms: positionMs,
-              paused,
-            });
-            setTogether(new WatchTogetherSession(res));
-          }}
           onLeaveTogether={() => void leaveTogether()}
         />
       )}
@@ -2556,6 +2613,15 @@ export function App() {
             setShowPrefs(false);
             setShowProfileSwitcher(true);
           }}
+        />
+      )}
+
+      {view.kind !== 'together' && (
+        <WatchTogetherInviteToasts
+          // Already in the room you were invited to: nothing to answer.
+          invites={togetherInvites.filter((i) => i.room_id !== togetherRoom?.id)}
+          onAccept={acceptTogetherInvite}
+          onDecline={declineTogetherInvite}
         />
       )}
 

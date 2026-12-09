@@ -26,6 +26,8 @@ import {
   ImageIcon,
   Layers,
   FolderKanban,
+  Users,
+  Loader2,
 } from 'lucide-react';
 import {
   api,
@@ -147,6 +149,8 @@ interface Props {
   backLabel: string;
   onBack: () => void;
   onPlay: (item: MediaItemSummary, opts?: PlaybackLaunchOptions) => void;
+  /** Opens a Watch Together room for this item and takes you to its lobby (absent when off). */
+  onWatchTogether?: (item: MediaItemSummary, opts: PlaybackLaunchOptions) => Promise<void>;
   onSelectItem: (item: MediaItemSummary) => void;
   onSelectSeries: (libraryId: string, title: string, initialSeries?: SeriesSummary) => void;
   onSelectCollection?: (collectionId: string) => void;
@@ -294,6 +298,7 @@ export function ItemDetailPage({
   backLabel,
   onBack,
   onPlay,
+  onWatchTogether,
   onSelectItem,
   onSelectSeries,
   onSelectCollection,
@@ -662,8 +667,7 @@ export function ItemDetailPage({
     }
   }
 
-  function launchPlayback(startOverrideMS?: number) {
-    if (!activeItem) return;
+  function launchOptions(startOverrideMS?: number): PlaybackLaunchOptions {
     const selectedSub =
       selectedSubIdx !== null
         ? (detail?.subtitles ?? []).find((s) => s.index === selectedSubIdx)
@@ -672,12 +676,31 @@ export function ItemDetailPage({
       selectedSub?.requires_burn_in && selectedSub.stream_index !== undefined
         ? selectedSub.stream_index
         : undefined;
-    onPlay(activeItem, {
+    return {
       ...(selectedAudioIdx !== undefined ? { audioStreamIndex: selectedAudioIdx } : {}),
       subtitleIndex: selectedSubIdx,
       ...(burnStreamIdx !== undefined ? { burnSubtitleStreamIndex: burnStreamIdx } : {}),
       ...(startOverrideMS !== undefined ? { startPositionMS: startOverrideMS } : {}),
-    });
+    };
+  }
+
+  function launchPlayback(startOverrideMS?: number) {
+    if (!activeItem) return;
+    onPlay(activeItem, launchOptions(startOverrideMS));
+  }
+
+  const [togetherBusy, setTogetherBusy] = useState(false);
+  const [togetherErr, setTogetherErr] = useState('');
+  async function launchTogether(startMS: number) {
+    if (!activeItem || !onWatchTogether) return;
+    setTogetherBusy(true);
+    setTogetherErr('');
+    try {
+      await onWatchTogether(activeItem, launchOptions(startMS));
+    } catch (e) {
+      setTogetherErr(e instanceof Error ? e.message : 'Couldn’t start Watch Together. Try again.');
+      setTogetherBusy(false);
+    }
   }
 
   const activeItem = detail ?? initialItem;
@@ -991,6 +1014,19 @@ export function ItemDetailPage({
                 </button>
               )}
 
+              {onWatchTogether && (
+                <button
+                  type="button"
+                  disabled={togetherBusy}
+                  onClick={() => void launchTogether(hasResume && progress ? progress.position_ms : 0)}
+                  title="Watch in sync with other people on this server"
+                  className="inline-flex items-center gap-2 rounded-full bg-surface hover:bg-elevated border border-hairline hover:border-tone/25 disabled:opacity-60 text-sm font-medium text-ink px-4 h-12 transition-colors cursor-pointer"
+                >
+                  {togetherBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
+                  <span className="hidden sm:inline">Watch Together</span>
+                </button>
+              )}
+
               {detail && (
                 <>
                   <button
@@ -1200,6 +1236,11 @@ export function ItemDetailPage({
                 </div>
               )}
             </div>
+            {togetherErr && (
+              <p role="alert" className="text-sm text-danger">
+                {togetherErr}
+              </p>
+            )}
 
             {/* Pre-play version, audio & subtitle choice: one compact row, only when there is a choice to make */}
             {detail && ((detail.versions?.length ?? 0) > 1 || audioTracks.length > 1 || subtitleTracks.length > 0) && (

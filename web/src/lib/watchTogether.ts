@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import {
   api,
   ApiError,
+  type TogetherControlAction,
   type TogetherMember,
   type TogetherRoom,
   type TogetherRoomResponse,
@@ -125,10 +126,27 @@ export class WatchTogetherSession {
     if (changed) this.sendHeartbeat();
   }
 
-  async control(action: 'play' | 'pause' | 'seek' | 'set_item', extra?: { position_ms?: number; item_id?: string }) {
+  async control(action: TogetherControlAction, extra?: { position_ms?: number; item_id?: string }) {
     const room = await api.controlTogetherRoom(this.roomId, { action, ...extra });
     this.applyRoom(room);
     return room;
+  }
+
+  /** Votes to start (or takes the vote back) while the room is in its lobby. */
+  async setStartReady(ready: boolean) {
+    await this.control(ready ? 'ready' : 'unready');
+  }
+
+  /** Host only: start without waiting for everyone's vote. */
+  async startNow() {
+    await this.control('start');
+  }
+
+  async invite(body: { usernames?: string[]; user_ids?: string[]; group_ids?: string[] }) {
+    const res = await api.inviteToTogetherRoom(this.roomId, body);
+    // The invitee list arrives over SSE; fetch it now so the UI doesn't lag behind the response.
+    void this.resync();
+    return res.results;
   }
 
   async updateSettings(body: { control_mode?: 'everyone' | 'host'; wait_for_all?: boolean; locked?: boolean }) {
@@ -280,6 +298,12 @@ export function useTogetherClosed(session: WatchTogetherSession | null | undefin
     session ? session.subscribe : noopSubscribe,
     () => (session ? session.closedReason : null),
   );
+}
+
+/** Members the lobby waits on to vote, and whether this member has. */
+export function lobbyVotes(room: TogetherRoom): { voted: number; total: number } {
+  const voters = room.members.filter((m) => m.can_watch && m.status !== 'away');
+  return { voted: voters.filter((m) => m.start_ready).length, total: voters.length };
 }
 
 /** Members holding the room up while it waits. */

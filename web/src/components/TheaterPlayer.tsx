@@ -62,6 +62,7 @@ import {
 import { resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { episodeCode } from './home/BackdropCard';
+import { WatchTogetherLobby } from './WatchTogetherLobby';
 import { WatchTogetherPanel } from './WatchTogetherPanel';
 import {
   useTogetherClosed,
@@ -83,12 +84,8 @@ interface Props {
   onProgressUpdated: () => void;
   /** Active Watch Together membership; the player follows the room's shared timeline. */
   together?: WatchTogetherSession | null;
-  /** Whether the server offers Watch Together (shows the player button). */
-  togetherEnabled?: boolean;
   /** Server's configured public URL, for Watch Together invite links. */
   publicUrl?: string;
-  /** Starts a room for this item at the given position, with this user as host. */
-  onStartTogether?: (opts: { positionMs: number; paused: boolean }) => Promise<void>;
   onLeaveTogether?: () => void;
 }
 
@@ -185,9 +182,7 @@ export function TheaterPlayer({
   onSelectItem,
   onProgressUpdated,
   together = null,
-  togetherEnabled = false,
   publicUrl,
-  onStartTogether,
   onLeaveTogether,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -257,9 +252,14 @@ export function TheaterPlayer({
     [showTogetherNotice],
   );
 
-  /** Asks the room to play or pause; pausing applies locally at once. */
+  /** Asks the room to play or pause; pausing applies locally at once. In the lobby, play and
+   *  pause are this member's Start vote, which anyone may cast. */
   const requestTogetherPlayback = useCallback(
     (t: WatchTogetherSession, play: boolean) => {
+      if (t.room.state === 'lobby') {
+        t.setStartReady(play).catch(togetherError);
+        return;
+      }
       if (!t.canControl) {
         showTogetherNotice('Only the host can control playback');
         return;
@@ -1332,7 +1332,7 @@ export function TheaterPlayer({
     if (!v) return;
     const t = activeTogetherRef.current;
     if (t) {
-      requestTogetherPlayback(t, t.room.state === 'paused');
+      requestTogetherPlayback(t, t.room.state === 'lobby' ? !t.me?.start_ready : t.room.state === 'paused');
       wakeOSD();
       return;
     }
@@ -1563,6 +1563,10 @@ export function TheaterPlayer({
       case 'set_item':
         showTogetherNotice(`${name} changed what’s playing`);
         break;
+      case 'start':
+        // Only a host starting early names someone; a start from everyone's votes doesn't.
+        if (a.member_id) showTogetherNotice(`${name} started for everyone`);
+        break;
     }
   }, [lastTogetherAction, activeTogether, showTogetherNotice]);
 
@@ -1572,20 +1576,6 @@ export function TheaterPlayer({
     if (togetherClosed === 'removed') showTogetherNotice('You were removed from the Watch Together room', 5000);
     else if (togetherClosed === 'room_ended') showTogetherNotice('Watch Together ended', 5000);
   }, [togetherClosed, showTogetherNotice]);
-
-  const handleStartTogether = useCallback(async () => {
-    if (!onStartTogether) return;
-    const v = videoRef.current;
-    const activePlan = planRef.current;
-    // Read the element directly: currentTimeRef only updates on timeupdate (~4Hz), which would
-    // put everyone who joins up to 250ms behind the host.
-    const offsetSec = activePlan && activePlan.mode !== 'direct' ? activePlan.resume_position_ms / 1000 : 0;
-    const posSec = v && Number.isFinite(v.currentTime) ? offsetSec + v.currentTime : currentTimeRef.current;
-    await onStartTogether({
-      positionMs: Math.floor(posSec * 1000),
-      paused: !v || v.paused,
-    });
-  }, [onStartTogether]);
 
   const seekBy = useCallback(
     (deltaSec: number) => {
@@ -2670,6 +2660,8 @@ export function TheaterPlayer({
             } else if (togetherRoom.item_id !== itemId) {
               text = 'Switching to what the room is watching…';
               spinner = true;
+            } else if (togetherRoom.state === 'lobby') {
+              text = null;
             } else if (togetherRoom.state === 'waiting') {
               const names = waitingOn(togetherRoom)
                 .filter((m) => m.id !== activeTogether.memberId)
@@ -2699,6 +2691,16 @@ export function TheaterPlayer({
             </div>
           );
         })()}
+
+        {activeTogether && togetherRoom?.state === 'lobby' && togetherRoom.item_id === itemId && (
+          <WatchTogetherLobby
+            session={activeTogether}
+            room={togetherRoom}
+            title={titleText}
+            onInvite={() => setOpenMenu('together')}
+            onLeave={() => onLeaveTogether?.()}
+          />
+        )}
 
         {needsGesture && activeTogether && (
           <div className="absolute z-30 inset-0 grid place-items-center bg-black/40">
@@ -2985,7 +2987,7 @@ export function TheaterPlayer({
                 </button>
               )}
 
-              {(togetherEnabled || activeTogether) && (
+              {activeTogether && (
                 <button
                   type="button"
                   onClick={() => setOpenMenu(openMenu === 'together' ? 'none' : 'together')}
@@ -2996,12 +2998,10 @@ export function TheaterPlayer({
                 >
                   <span className="relative">
                     <Users className="w-[18px] h-[18px]" aria-hidden="true" />
-                    {activeTogether && (
-                      <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-telemetry" aria-hidden="true" />
-                    )}
+                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-telemetry" aria-hidden="true" />
                   </span>
                   <span className="hidden md:inline">
-                    {activeTogether && togetherRoom ? `Together · ${togetherRoom.members.length}` : 'Watch Together'}
+                    {togetherRoom ? `Together · ${togetherRoom.members.length}` : 'Watch Together'}
                   </span>
                 </button>
               )}
@@ -3062,14 +3062,9 @@ export function TheaterPlayer({
           </div>
         </div>
         {/* Watch Together panel */}
-        {openMenu === 'together' && (
+        {openMenu === 'together' && activeTogether && (
           <PlayerPanel title="Watch Together" onClose={() => setOpenMenu('none')}>
-            <WatchTogetherPanel
-              session={activeTogether}
-              publicUrl={publicUrl}
-              onStart={handleStartTogether}
-              onLeave={() => onLeaveTogether?.()}
-            />
+            <WatchTogetherPanel session={activeTogether} publicUrl={publicUrl} onLeave={() => onLeaveTogether?.()} />
           </PlayerPanel>
         )}
 
