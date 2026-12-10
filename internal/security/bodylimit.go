@@ -12,6 +12,8 @@ const (
 	ImageUploadMaxBodyBytes int64 = 11 << 20
 	// ImportMaxBodyBytes covers JSON watch-state import payloads for large libraries.
 	ImportMaxBodyBytes int64 = 16 << 20
+	// BackupUploadMaxBodyBytes covers uploaded SQLite database restore files (512 MiB + 1 MiB framing).
+	BackupUploadMaxBodyBytes int64 = (512 << 20) + (1 << 20)
 )
 
 // BodyLimitMiddleware caps incoming request bodies at the HTTP layer to prevent
@@ -26,6 +28,8 @@ func BodyLimitMiddleware(next http.Handler) http.Handler {
 				limit = ImageUploadMaxBodyBytes
 			} else if strings.HasSuffix(r.URL.Path, "/import/watch-state") {
 				limit = ImportMaxBodyBytes
+			} else if r.URL.Path == "/api/v1/admin/maintenance/restore/upload" {
+				limit = BackupUploadMaxBodyBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}

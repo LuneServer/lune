@@ -122,6 +122,7 @@ export function AdminConsole({
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [restorePending, setRestorePending] = useState(false);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set(loadLocalDismissed()));
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingStreamId, setStoppingStreamId] = useState('');
@@ -138,7 +139,7 @@ export function AdminConsole({
   const refreshTelemetry = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [h, s, a, u, inv, dis, reqs] = await Promise.all([
+      const [h, s, a, u, inv, dis, reqs, maint] = await Promise.all([
         api.getHealth().catch(() => null),
         api.listActiveStreams().catch(() => ({ streams: [] })),
         api.listAuditEvents(100).catch(() => ({ events: [] })),
@@ -146,6 +147,7 @@ export function AdminConsole({
         api.listInvites().catch(() => ({ invites: [] })),
         api.getDismissedAlerts().catch(() => null),
         api.listRequests({ scope: 'all', status: 'pending', limit: 1 }).catch(() => null),
+        api.adminGetMaintenance().catch(() => null),
       ]);
       setHealth(h);
       setStreams(s.streams);
@@ -154,6 +156,9 @@ export function AdminConsole({
       setInvites(inv.invites);
       if (reqs) {
         setPendingRequestsCount(reqs.pending_count);
+      }
+      if (maint) {
+        setRestorePending(Boolean(maint.restart_required || maint.staged_restore));
       }
       if (dis?.dismissed_ids) {
         setDismissedIds((prev) => {
@@ -212,6 +217,7 @@ export function AdminConsole({
   if (pendingRequestsCount > 0) badges.requests = { text: String(pendingRequestsCount), tone: 'warn' };
   badges.users = { text: String(users.length), tone: 'default' };
   if (activeInvitesCount > 0) badges.invites = { text: String(activeInvitesCount), tone: 'default' };
+  if (restorePending) badges.maintenance = { text: 'Restart', tone: 'warn' };
   if (alertCount > 0) badges.activity = { text: String(alertCount), tone: 'warn' };
   const badgesKey = JSON.stringify(badges);
 
@@ -365,7 +371,9 @@ export function AdminConsole({
             />
           )}
 
-          {section === 'maintenance' && <ConsoleMaintenance />}
+          {section === 'maintenance' && (
+            <ConsoleMaintenance onStagedRestoreChange={setRestorePending} />
+          )}
 
           {section === 'activity' && <ConsoleActivity events={events} />}
         </div>

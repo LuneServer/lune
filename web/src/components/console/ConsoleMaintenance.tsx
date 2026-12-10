@@ -1,18 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  DatabaseBackup,
+  Download,
   Info,
   Loader2,
   Play,
+  RotateCcw,
   Save,
   Square,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import {
   api,
   ApiError,
   formatBytes,
+  type BackupList,
   type MaintenanceConfig,
   type MaintenanceStatus,
   type MaintenanceRunReport,
@@ -28,6 +35,7 @@ const TASK_LABELS: Record<MaintenanceTask, string> = {
   trickplay: 'Scrubbing Previews',
   optimize_db: 'SQLite Optimization',
   ratings: 'External Ratings',
+  backup: 'Database Backup',
 };
 
 function taskLabel(task: string): string {
@@ -77,6 +85,8 @@ const DEFAULT_CONFIG: MaintenanceConfig = {
   trickplay_interval_seconds: 10,
   trickplay_width: 320,
   sync_external_ratings: true,
+  backup_database: true,
+  backup_retention_count: 7,
 };
 
 const TRICKPLAY_INTERVALS = [5, 10, 20, 30];
@@ -114,10 +124,16 @@ function TogglePill(props: {
   return <Switch {...props} />;
 }
 
-export function ConsoleMaintenance() {
+interface Props {
+  onStagedRestoreChange?: (pending: boolean) => void;
+}
+
+export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
   const statusCardRef = useRef<HTMLDivElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<MaintenanceStatus | null>(null);
   const [cfg, setCfg] = useState<MaintenanceConfig>(DEFAULT_CONFIG);
+  const [backups, setBackups] = useState<BackupList | null>(null);
 
   const [intervalInput, setIntervalInput] = useState('24');
   const [useFixedTime, setUseFixedTime] = useState(true);
@@ -125,6 +141,7 @@ export function ConsoleMaintenance() {
   const [graceInput, setGraceInput] = useState('24');
   const [subDaysInput, setSubDaysInput] = useState('30');
   const [auditDaysInput, setAuditDaysInput] = useState('90');
+  const [backupRetentionInput, setBackupRetentionInput] = useState('7');
 
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -136,6 +153,23 @@ export function ConsoleMaintenance() {
   const [err, setErr] = useState('');
   const [feedback, setFeedback] = useState('');
   const [feedbackWarn, setFeedbackWarn] = useState(false);
+
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [uploadingRestore, setUploadingRestore] = useState(false);
+  const [restoreBusyName, setRestoreBusyName] = useState('');
+  const [deleteBusyName, setDeleteBusyName] = useState('');
+  const [cancelingRestore, setCancelingRestore] = useState(false);
+  const [confirmRestoreName, setConfirmRestoreName] = useState<string | null>(null);
+  const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(null);
+  const [backupErr, setBackupErr] = useState('');
+  const [backupFeedback, setBackupFeedback] = useState('');
+
+  function syncStagedRestore(list: BackupList | null, st?: MaintenanceStatus | null) {
+    const pending = Boolean(
+      list?.restart_required || list?.staged_restore || st?.restart_required || st?.staged_restore,
+    );
+    onStagedRestoreChange?.(pending);
+  }
 
   function hydrate(next: MaintenanceStatus) {
     setStatus(next);
@@ -151,14 +185,30 @@ export function ConsoleMaintenance() {
     setGraceInput(String(c.artwork_grace_hours));
     setSubDaysInput(String(c.subtitle_cache_days));
     setAuditDaysInput(String(c.audit_retention_days));
+    setBackupRetentionInput(String(c.backup_retention_count ?? 7));
+  }
+
+  async function refreshBackups() {
+    try {
+      const list = await api.adminListBackups();
+      setBackups(list);
+      syncStagedRestore(list);
+    } catch {
+      // Non-fatal if backups endpoint unavailable on older servers
+    }
   }
 
   async function loadInitial() {
     setLoading(true);
     setLoadErr('');
     try {
-      const res = await api.adminGetMaintenance();
+      const [res, list] = await Promise.all([
+        api.adminGetMaintenance(),
+        api.adminListBackups().catch(() => null),
+      ]);
       hydrate(res);
+      setBackups(list);
+      syncStagedRestore(list, res);
       setLoaded(true);
     } catch (error) {
       setLoadErr(error instanceof ApiError ? error.message : 'Failed to load maintenance settings');
@@ -171,11 +221,12 @@ export function ConsoleMaintenance() {
     let cancelled = false;
     setLoading(true);
     setLoadErr('');
-    api
-      .adminGetMaintenance()
-      .then((res) => {
+    Promise.all([api.adminGetMaintenance(), api.adminListBackups().catch(() => null)])
+      .then(([res, list]) => {
         if (!cancelled) {
           hydrate(res);
+          setBackups(list);
+          syncStagedRestore(list, res);
           setLoaded(true);
         }
       })
@@ -260,6 +311,16 @@ export function ConsoleMaintenance() {
       auditDays = parsed;
     }
 
+    let backupRetention = cfg.backup_retention_count ?? 7;
+    if (cfg.backup_database ?? true) {
+      const parsed = Number.parseInt(backupRetentionInput.trim(), 10);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 90) {
+        setErr('Backup retention count must be between 1 and 90 backups.');
+        return;
+      }
+      backupRetention = parsed;
+    }
+
     const trimmedTime = useFixedTime ? scheduleTimeInput.trim() : '';
     if (useFixedTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedTime)) {
       setErr('Preferred run time must be in 24-hour HH:MM format (e.g. 03:00).');
@@ -275,6 +336,8 @@ export function ConsoleMaintenance() {
         artwork_grace_hours: graceHours,
         subtitle_cache_days: subDays,
         audit_retention_days: auditDays,
+        backup_database: cfg.backup_database ?? true,
+        backup_retention_count: backupRetention,
       };
       const updated = await api.adminSaveMaintenanceConfig(payload);
       hydrate(updated);
@@ -304,6 +367,9 @@ export function ConsoleMaintenance() {
       const result = describeRun(label, updated.last_run);
       setFeedback(result.text);
       setFeedbackWarn(result.warn);
+      if (!task || task === 'backup') {
+        void refreshBackups();
+      }
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : 'Failed to run maintenance');
     } finally {
@@ -322,6 +388,96 @@ export function ConsoleMaintenance() {
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : 'Failed to cancel maintenance');
       setCanceling(false);
+    }
+  }
+
+  async function handleCreateBackup() {
+    setBackupErr('');
+    setBackupFeedback('');
+    setBackupBusy(true);
+    try {
+      const res = await api.adminCreateBackup();
+      setBackups({
+        backups: res.backups,
+        total_bytes: res.total_bytes,
+        staged_restore: res.staged_restore,
+        restart_required: res.restart_required,
+      });
+      syncStagedRestore(res);
+      setBackupFeedback(`Backup ${res.backup.name} created (${formatBytes(res.backup.size_bytes)}).`);
+    } catch (error) {
+      setBackupErr(error instanceof ApiError ? error.message : 'Failed to create database backup');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleUploadRestoreFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupErr('');
+    setBackupFeedback('');
+    setUploadingRestore(true);
+    try {
+      const staged = await api.adminUploadRestoreBackup(file);
+      await refreshBackups();
+      setBackupFeedback(
+        `Staged ${staged.source_name} for restore. Restart Lune Server to apply it.`,
+      );
+    } catch (error) {
+      setBackupErr(error instanceof ApiError ? error.message : 'Failed to upload backup file');
+    } finally {
+      setUploadingRestore(false);
+    }
+  }
+
+  async function handleStageRestore(name: string) {
+    setBackupErr('');
+    setBackupFeedback('');
+    setRestoreBusyName(name);
+    try {
+      const staged = await api.adminStageRestoreFromBackup(name);
+      setConfirmRestoreName(null);
+      await refreshBackups();
+      setBackupFeedback(
+        `Staged ${staged.source_name} for restore. Restart Lune Server to apply it.`,
+      );
+    } catch (error) {
+      setBackupErr(error instanceof ApiError ? error.message : 'Failed to stage database restore');
+    } finally {
+      setRestoreBusyName('');
+    }
+  }
+
+  async function handleCancelStagedRestore() {
+    setBackupErr('');
+    setBackupFeedback('');
+    setCancelingRestore(true);
+    try {
+      await api.adminCancelStagedRestore();
+      await refreshBackups();
+      setBackupFeedback('Staged database restore canceled.');
+    } catch (error) {
+      setBackupErr(error instanceof ApiError ? error.message : 'Failed to cancel staged restore');
+    } finally {
+      setCancelingRestore(false);
+    }
+  }
+
+  async function handleDeleteBackup(name: string) {
+    setBackupErr('');
+    setBackupFeedback('');
+    setDeleteBusyName(name);
+    try {
+      await api.adminDeleteBackup(name);
+      setConfirmDeleteName(null);
+      await refreshBackups();
+      setBackupFeedback(`Deleted ${name}.`);
+    } catch (error) {
+      setBackupErr(error instanceof ApiError ? error.message : 'Failed to delete backup');
+    } finally {
+      setDeleteBusyName('');
     }
   }
 
@@ -354,9 +510,47 @@ export function ConsoleMaintenance() {
   }
 
   const lastRun = status?.last_run;
+  const stagedRestore = backups?.staged_restore ?? status?.staged_restore;
 
   return (
     <div className="space-y-6">
+      {/* Pending Staged Restore Banner */}
+      {stagedRestore && (
+        <div className="rounded-xl bg-warning/10 border border-warning/30 p-4 text-sm text-warning flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <div className="font-semibold">
+                Database restore staged — restart Lune Server to apply
+              </div>
+              <p className="text-[13px] leading-relaxed">
+                Source <span className="font-mono">{stagedRestore.source_name}</span> (
+                {formatBytes(stagedRestore.size_bytes)}) · {stagedRestore.metadata.user_count}{' '}
+                {stagedRestore.metadata.user_count === 1 ? 'user' : 'users'},{' '}
+                {stagedRestore.metadata.library_count}{' '}
+                {stagedRestore.metadata.library_count === 1 ? 'library' : 'libraries'},{' '}
+                {stagedRestore.metadata.media_item_count}{' '}
+                {stagedRestore.metadata.media_item_count === 1 ? 'item' : 'items'}. Your current
+                database will be saved as a pre-restore backup before swapping.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={cancelingRestore}
+            onClick={() => void handleCancelStagedRestore()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-warning/15 hover:bg-warning/25 border border-warning/30 disabled:opacity-50 text-warning text-[13px] font-semibold h-8 px-3 transition-colors cursor-pointer shrink-0 self-start"
+          >
+            {cancelingRestore ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <X className="w-3.5 h-3.5" />
+            )}
+            Cancel staged restore
+          </button>
+        </div>
+      )}
+
       {/* Status & Manual Run Card */}
       <div
         ref={statusCardRef}
@@ -526,7 +720,7 @@ export function ConsoleMaintenance() {
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-sm tabular-nums">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-sm tabular-nums">
               <div>
                 <span className="text-ink-muted block text-xs">Orphaned Artwork</span>
                 <span className="text-ink font-medium">
@@ -602,6 +796,20 @@ export function ConsoleMaintenance() {
                 <span className="text-ink font-medium">
                   {lastRun.database_optimized ? 'Completed' : 'Skipped'}
                 </span>
+              </div>
+              <div>
+                <span className="text-ink-muted block text-xs">Database Backup</span>
+                <span className="text-ink font-medium">
+                  {lastRun.database_backed_up ? 'Completed' : 'Skipped'}
+                </span>
+                {(lastRun.backups_bytes ?? 0) > 0 && (
+                  <span className="block text-xs text-ink-muted">
+                    {formatBytes(lastRun.backups_bytes ?? 0)}
+                    {(lastRun.backups_pruned ?? 0) > 0
+                      ? ` · ${lastRun.backups_pruned} pruned`
+                      : ''}
+                  </span>
+                )}
               </div>
             </div>
             {lastRun.errors && lastRun.errors.length > 0 && (
@@ -1107,7 +1315,7 @@ export function ConsoleMaintenance() {
             </div>
 
             {/* SQLite Optimization */}
-            <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
                 <div className="text-sm font-medium text-ink">SQLite Optimization</div>
                 <p className="text-[13px] leading-relaxed text-ink-muted">
@@ -1133,6 +1341,68 @@ export function ConsoleMaintenance() {
                   className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
                 >
                   {runningTask === 'optimize_db' || status?.progress?.stage === 'optimize_db' ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                  )}
+                  Run
+                </button>
+              </div>
+            </div>
+
+            {/* Automated SQLite Backups */}
+            <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="space-y-1 max-w-lg">
+                <label
+                  htmlFor="lune-maint-backup-retention"
+                  className="block text-sm font-medium text-ink"
+                >
+                  Database Backups
+                </label>
+                <p className="text-[13px] leading-relaxed text-ink-muted">
+                  Creates a consistent online SQLite snapshot (<code>VACUUM INTO</code>) during each
+                  maintenance pass and prunes the oldest scheduled backups beyond the retention
+                  count (1–90).
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                {(cfg.backup_database ?? true) && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] text-ink-muted">Keep</span>
+                    <input
+                      id="lune-maint-backup-retention"
+                      type="number"
+                      min={1}
+                      max={90}
+                      step={1}
+                      inputMode="numeric"
+                      value={backupRetentionInput}
+                      onChange={(e) => {
+                        setBackupRetentionInput(e.target.value);
+                        clearFeedback();
+                      }}
+                      className="w-16 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                    />
+                    <span className="text-sm text-ink-muted">backups</span>
+                  </div>
+                )}
+                <TogglePill
+                  loading={!status}
+                  checked={cfg.backup_database ?? true}
+                  onChange={(v) => {
+                    setCfg((prev) => ({ ...prev, backup_database: v }));
+                    clearFeedback();
+                  }}
+                  label="Toggle automated database backups"
+                />
+                <button
+                  type="button"
+                  disabled={runningNow || status?.running}
+                  onClick={() => void handleRunNow('backup')}
+                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                >
+                  {runningTask === 'backup' || status?.progress?.stage === 'backup' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   ) : (
                     <Play className="w-2.5 h-2.5 fill-current" />
@@ -1187,6 +1457,218 @@ export function ConsoleMaintenance() {
           </div>
         </div>
       </form>
+
+      {/* Database Backups & Restore Card */}
+      <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-0.5 max-w-xl">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-semibold text-ink">Database Backups &amp; Restore</h2>
+              {backups && backups.total_bytes > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-canvas border border-hairline text-xs font-medium text-ink-secondary tabular-nums">
+                  {backups.backups.length}{' '}
+                  {backups.backups.length === 1 ? 'file' : 'files'} ·{' '}
+                  {formatBytes(backups.total_bytes)}
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-ink-secondary">
+              Download safe online snapshots of <span className="font-mono">lune.db</span> or stage
+              a validated backup to restore on next server restart. Backups contain secrets and are
+              stored owner-only (<span className="font-mono">0600</span>).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={uploadInputRef}
+              type="file"
+              accept=".db,.sqlite,.sqlite3"
+              onChange={(e) => void handleUploadRestoreFile(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={uploadingRestore}
+              onClick={() => uploadInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated border border-hairline disabled:opacity-50 text-ink text-sm font-medium h-10 px-3.5 transition-colors cursor-pointer"
+            >
+              {uploadingRestore ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              {uploadingRestore ? 'Validating…' : 'Upload backup…'}
+            </button>
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => void handleCreateBackup()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer"
+            >
+              {backupBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <DatabaseBackup className="w-3.5 h-3.5" />
+              )}
+              {backupBusy ? 'Backing up…' : 'Back up now'}
+            </button>
+          </div>
+        </div>
+
+        {backupErr && (
+          <div className="rounded-lg bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
+            {backupErr}
+          </div>
+        )}
+
+        {backupFeedback && (
+          <div
+            role="status"
+            className="rounded-lg bg-healthy/10 border border-healthy/25 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{backupFeedback}</span>
+          </div>
+        )}
+
+        {!backups || backups.backups.length === 0 ? (
+          <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-6 text-center text-sm text-ink-muted">
+            No database backups yet. Click <span className="text-ink font-medium">Back up now</span>{' '}
+            or enable automatic Database Backups above.
+          </div>
+        ) : (
+          <div className="divide-y divide-tone/[0.06] rounded-lg border border-tone/[0.08] overflow-hidden">
+            {backups.backups.map((b) => {
+              const isPreRestore = b.kind === 'pre_restore';
+              const confirmingRestore = confirmRestoreName === b.name;
+              const confirmingDelete = confirmDeleteName === b.name;
+              const busyRestore = restoreBusyName === b.name;
+              const busyDelete = deleteBusyName === b.name;
+
+              return (
+                <div key={b.name} className="bg-canvas/60 px-3.5 py-3 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-sm font-medium text-ink truncate">
+                          {b.name}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-xs font-medium ${
+                            isPreRestore
+                              ? 'bg-warning/15 text-warning'
+                              : 'bg-tone/10 text-ink-secondary'
+                          }`}
+                        >
+                          {isPreRestore ? 'Pre-restore' : 'Backup'}
+                        </span>
+                      </div>
+                      <div className="text-[13px] text-ink-muted mt-0.5 tabular-nums">
+                        {formatTimestamp(b.created_at)} · {formatBytes(b.size_bytes)}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <a
+                        href={api.adminBackupDownloadUrl(b.name)}
+                        download={b.name}
+                        className="inline-flex items-center gap-1 rounded-md bg-surface hover:bg-elevated border border-hairline text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download
+                      </a>
+                      <button
+                        type="button"
+                        disabled={Boolean(restoreBusyName || deleteBusyName)}
+                        onClick={() => {
+                          setConfirmDeleteName(null);
+                          setConfirmRestoreName(confirmingRestore ? null : b.name);
+                          setBackupErr('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md bg-surface hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Restore
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(restoreBusyName || deleteBusyName)}
+                        onClick={() => {
+                          setConfirmRestoreName(null);
+                          setConfirmDeleteName(confirmingDelete ? null : b.name);
+                          setBackupErr('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md bg-surface hover:bg-danger/15 border border-hairline hover:border-danger/30 disabled:opacity-40 text-ink-secondary hover:text-danger text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+
+                  {confirmingRestore && (
+                    <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2.5 text-[13px] text-warning flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <span>
+                        Staging this backup will replace <span className="font-mono">lune.db</span>{' '}
+                        on the next server restart. A pre-restore safety backup of your current
+                        database will be saved automatically first.
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyRestore}
+                          onClick={() => setConfirmRestoreName(null)}
+                          className="rounded-md bg-canvas hover:bg-elevated border border-hairline text-ink-secondary text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyRestore}
+                          onClick={() => void handleStageRestore(b.name)}
+                          className="inline-flex items-center gap-1 rounded-md bg-warning/20 hover:bg-warning/30 border border-warning/40 disabled:opacity-50 text-warning text-[13px] font-semibold h-8 px-3 transition-colors cursor-pointer"
+                        >
+                          {busyRestore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          Stage restore
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {confirmingDelete && (
+                    <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2.5 text-[13px] text-danger flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <span>
+                        Permanently delete <span className="font-mono">{b.name}</span>? This cannot
+                        be undone.
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyDelete}
+                          onClick={() => setConfirmDeleteName(null)}
+                          className="rounded-md bg-canvas hover:bg-elevated border border-hairline text-ink-secondary text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyDelete}
+                          onClick={() => void handleDeleteBackup(b.name)}
+                          className="inline-flex items-center gap-1 rounded-md bg-danger/20 hover:bg-danger/30 border border-danger/40 disabled:opacity-50 text-danger text-[13px] font-semibold h-8 px-3 transition-colors cursor-pointer"
+                        >
+                          {busyDelete && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          Delete backup
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

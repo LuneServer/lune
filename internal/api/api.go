@@ -303,7 +303,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerUserAdminRoutes(api, deps.Auth)
 	registerInviteRoutes(api, runtimeNet, deps.Auth)
 	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet)
-	registerMaintenanceAdminRoutes(api, deps.Maintenance, deps.Store)
+	registerMaintenanceAdminRoutes(r, api, deps.Maintenance, deps.Store)
 	registerRatingsAdminRoutes(api, deps.Ratings, deps.Store)
 	registerLibraryRoutes(r, api, deps.Store, deps.Library, deps.Auth, deps.Stream, deps.Ratings, deps.Events, deps.Config.DataDir)
 	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
