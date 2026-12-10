@@ -107,18 +107,9 @@ export function AppSidebar(props: ShellNavProps) {
               <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />,
               'My List',
             )}
-            {collectionsEnabled &&
-              link(
-                { kind: 'collections' },
-                'collections',
-                <FolderKanban className="w-[18px] h-[18px]" aria-hidden="true" />,
-                'Collections',
-              )}
-            {canAccessRequests &&
-              link({ kind: 'requests' }, 'requests', <Inbox className="w-[18px] h-[18px]" aria-hidden="true" />, 'Requests')}
           </div>
-  
-          {libraries.length > 0 && (
+
+          {(libraries.length > 0 || collectionsEnabled) && (
             <div className="flex flex-col gap-0.5">
               <div className="hidden lg:block px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
                 Libraries
@@ -141,6 +132,23 @@ export function AppSidebar(props: ShellNavProps) {
                   scanning ? <span className="w-1.5 h-1.5 rounded-full bg-telemetry" aria-label="Scanning" /> : undefined,
                 );
               })}
+              {collectionsEnabled &&
+                link(
+                  { kind: 'collections' },
+                  'collections',
+                  <FolderKanban className="w-[18px] h-[18px]" aria-hidden="true" />,
+                  'Collections',
+                )}
+            </div>
+          )}
+
+          {canAccessRequests && (
+            <div className="flex flex-col gap-0.5">
+              <div className="hidden lg:block px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
+                Discover
+              </div>
+              <div className="lg:hidden mx-3 mb-1.5 border-t border-tone/[0.08]" aria-hidden="true" />
+              {link({ kind: 'requests' }, 'requests', <Inbox className="w-[18px] h-[18px]" aria-hidden="true" />, 'Requests')}
             </div>
           )}
         </nav>

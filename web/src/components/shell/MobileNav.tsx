@@ -157,28 +157,30 @@ function LibrariesSheet({
               ) : undefined,
             );
           })}
-          {libraries.length === 0 && (
+          {collectionsEnabled &&
+            row(
+              'collections',
+              hrefFor({ kind: 'collections' }),
+              () => onNavigate({ kind: 'collections' }),
+              <FolderKanban className="w-5 h-5" aria-hidden="true" />,
+              'Collections',
+            )}
+          {libraries.length === 0 && !collectionsEnabled && (
             <p className="px-3 py-4 text-sm text-ink-secondary">No libraries you can open yet.</p>
           )}
-          {(collectionsEnabled || canAccessRequests) && (
+          {canAccessRequests && (
             <>
               <div className="mx-3 my-2 border-t border-tone/[0.08]" aria-hidden="true" />
-              {collectionsEnabled &&
-                row(
-                  'collections',
-                  hrefFor({ kind: 'collections' }),
-                  () => onNavigate({ kind: 'collections' }),
-                  <FolderKanban className="w-5 h-5" aria-hidden="true" />,
-                  'Collections',
-                )}
-              {canAccessRequests &&
-                row(
-                  'requests',
-                  hrefFor({ kind: 'requests' }),
-                  () => onNavigate({ kind: 'requests' }),
-                  <Inbox className="w-5 h-5" aria-hidden="true" />,
-                  'Requests',
-                )}
+              <div className="px-3 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
+                Discover
+              </div>
+              {row(
+                'requests',
+                hrefFor({ kind: 'requests' }),
+                () => onNavigate({ kind: 'requests' }),
+                <Inbox className="w-5 h-5" aria-hidden="true" />,
+                'Requests',
+              )}
             </>
           )}
         </div>
