@@ -123,7 +123,9 @@ lune-web/
 - All API calls go through `request<T>()` in `src/lib/api.ts` using `credentials: 'include'` so the browser sends `lune`'s `HttpOnly` `lune_session` cookie automatically.
 - On startup, `App.tsx` calls `GET /api/v1/system/info`:
   - `GET /api/v1/auth/me` is requested at the same time (its 401 is ignored while setup is required or signed out).
-  - If `setup_required` is `true`, `AuthScreen` renders initial administrator setup (`POST /api/v1/setup`).
+  - If `setup_required` is `true`, `AuthScreen` renders initial administrator setup (`POST /api/v1/setup`), with a setup-code field when `setup_token_required` is `true` or the server answers `X-Lune-Setup-Token-Required: true`.
+  - `DevicePair` looks a pairing code up (`POST /api/v1/auth/device/lookup`) and shows the device (name, address, time, an off-network warning) before Authorize (`/approve`) or Deny (`/deny`).
+  - The watch-state importer offers Plex/Jellyfin/Emby only to administrators (`allowServerSources`, passed as `isAdmin` from `PreferencesModal`); members get JSON import.
   - Otherwise, the `/auth/me` result hydrates the current user (and, via `viewCache.bindUser`, that user's reload snapshot of libraries + Home) or shows the sign-in screen (`POST /api/v1/auth/login` with `client_kind: 'web'`).
 - Admin-only UI (Console button, `AdminConsole`, metadata re-match in `PlayerModal`) is gated on `user.role === 'admin'` (server also enforces 403).
 

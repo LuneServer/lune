@@ -1230,6 +1230,7 @@ func probeKeyframesFFprobe(ctx context.Context, ffprobeBin, inputPath string) (K
 		"-skip_frame", "nokey",
 		"-show_entries", "packet=pts_time,dts_time,flags",
 		"-of", "csv=p=0",
+		"-protocol_whitelist", mediaInputProtocols,
 		inputPath,
 	)
 	out, err := cmd.Output()

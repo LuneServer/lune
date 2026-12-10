@@ -54,7 +54,7 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
 		if !canImportFromServer(user) {
-			return nil, huma.Error403Forbidden("this profile cannot connect to external servers")
+			return nil, huma.Error403Forbidden("importing from a Plex, Jellyfin or Emby server needs an administrator; import a JSON export instead, or ask an administrator to import for you")
 		}
 		res, err := importerSvc.TestConnection(importerContext(ctx, user), input.Body)
 		if err != nil {
@@ -75,7 +75,7 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
 		if input.Body.Source != importer.SourceJSON && !canImportFromServer(user) {
-			return nil, huma.Error403Forbidden("this profile cannot connect to external servers")
+			return nil, huma.Error403Forbidden("importing from a Plex, Jellyfin or Emby server needs an administrator; import a JSON export instead, or ask an administrator to import for you")
 		}
 		res, err := importerSvc.ImportWatchState(importerContext(ctx, user), user, input.Body)
 		if err != nil {
@@ -151,8 +151,12 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 
 // canImportFromServer reports whether user may make the server contact a Plex/Jellyfin/Emby
 // URL. Managed and Kids profiles may only import JSON.
+// canImportFromServer reports whether user may make Lune connect to a Plex, Jellyfin or Emby
+// URL. Only administrators may: the request comes from the server, so for anyone else it would
+// reach devices on the server's network that they cannot reach themselves. Members can import
+// a JSON export, or an administrator can import from a server on their behalf.
 func canImportFromServer(user store.User) bool {
-	return !user.IsManaged() && !user.IsKids
+	return user.Role == "admin" && !user.IsManaged() && !user.IsKids
 }
 
 // importerContext lets admin requests reach loopback addresses (a media server on the same

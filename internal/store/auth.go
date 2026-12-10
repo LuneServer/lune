@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -553,6 +554,7 @@ func (s *Store) RotateSessionTokens(ctx context.Context, id, oldRefreshHash, new
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE sessions
 		SET token_hash = ?, refresh_hash = ?, expires_at = ?, refresh_expires_at = ?,
+		    prev_refresh_hash = refresh_hash,
 		    ip_address = ?, last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		WHERE id = ? AND refresh_hash = ? AND revoked_at IS NULL
 	`, newTokenHash, newRefreshHash, formatTime(newExp), formatTime(newRefreshExp), ip, id, oldRefreshHash)
@@ -561,6 +563,88 @@ func (s *Store) RotateSessionTokens(ctx context.Context, id, oldRefreshHash, new
 	}
 	n, _ := res.RowsAffected()
 	if n != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetSessionByPrevRefreshHash finds the session whose last rotated-away refresh token hashes
+// to refreshHash, so a replayed refresh token can be detected.
+func (s *Store) GetSessionByPrevRefreshHash(ctx context.Context, refreshHash string) (Session, error) {
+	row := s.reader.QueryRowContext(ctx, `
+		SELECT id, user_id, token_hash, refresh_hash, client_name, client_kind,
+		       ip_address, user_agent, expires_at, refresh_expires_at, last_seen_at, revoked_at, created_at
+		FROM sessions
+		WHERE prev_refresh_hash = ?
+	`, refreshHash)
+	return scanSession(row)
+}
+
+// UserHasSignedInFromIP reports whether username has an active session last seen from ip, or
+// signed in from ip within the last 90 days. It lets a known IP past an account-wide lockout.
+func (s *Store) UserHasSignedInFromIP(ctx context.Context, username, ip string) (bool, error) {
+	if strings.TrimSpace(ip) == "" || strings.TrimSpace(username) == "" {
+		return false, nil
+	}
+	cutoff := formatTime(time.Now().UTC().Add(-90 * 24 * time.Hour))
+	var found int
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT 1 FROM users u
+		WHERE u.username = ? COLLATE NOCASE AND (
+			EXISTS (SELECT 1 FROM sessions s
+			        WHERE s.user_id = u.id AND s.ip_address = ? AND s.revoked_at IS NULL)
+			OR EXISTS (SELECT 1 FROM audit_events a
+			           WHERE a.actor_id = u.id AND a.client_ip = ? AND a.created_at >= ?
+			             AND a.event_type IN ('auth.login', 'auth.device_login', 'setup.completed', 'auth.invite_accepted'))
+		)
+		LIMIT 1
+	`, username, ip, ip, cutoff).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return found == 1, nil
+}
+
+// ConsumeUserTOTPRecoveryHashes swaps the stored recovery hashes from expected to remaining only
+// if they have not changed since they were read, so one recovery code cannot be used twice by
+// concurrent requests. It returns false when another request got there first.
+func (s *Store) ConsumeUserTOTPRecoveryHashes(ctx context.Context, userID, expected, remaining string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE users
+		SET totp_recovery_hashes = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE id = ? AND totp_recovery_hashes = ?
+	`, remaining, userID, expected)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// GetPendingDeviceCode returns a pending, unexpired device code by its user code.
+func (s *Store) GetPendingDeviceCode(ctx context.Context, userCode string, now time.Time) (DeviceCode, error) {
+	row := s.reader.QueryRowContext(ctx, `
+		SELECT device_code_hash, user_code, client_name, client_ip, status, approved_user_id, expires_at, created_at
+		FROM device_codes
+		WHERE user_code = ? AND status = 'pending' AND expires_at > ?
+	`, userCode, formatTime(now))
+	return scanDeviceCode(row)
+}
+
+// DenyDeviceCode marks a pending device code as denied so the device's next poll fails.
+func (s *Store) DenyDeviceCode(ctx context.Context, userCode string, now time.Time) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE device_codes
+		SET status = 'denied'
+		WHERE user_code = ? AND status = 'pending' AND expires_at > ?
+	`, userCode, formatTime(now))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
 	return nil

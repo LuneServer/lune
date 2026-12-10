@@ -160,6 +160,9 @@ type Service struct {
 	mu      sync.Mutex
 	active  map[string]*ActiveStream
 	revoked map[string]time.Time
+
+	authMu sync.Mutex
+	authOK map[string]time.Time
 }
 
 // NewService initializes the streaming & playback service and loads/generates the HMAC signing key.
@@ -212,6 +215,7 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 		segments:   resolver,
 		active:     make(map[string]*ActiveStream),
 		revoked:    make(map[string]time.Time),
+		authOK:     make(map[string]time.Time),
 	}, nil
 }
 
@@ -496,11 +500,12 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	sessionID := uuid.NewString()
 
 	token, err := SignToken(s.secret, TokenClaims{
-		SessionID: sessionID,
-		UserID:    user.ID,
-		ItemID:    item.ID,
-		Mode:      mode,
-		ExpiresAt: exp.Unix(),
+		SessionID:     sessionID,
+		UserID:        user.ID,
+		ItemID:        item.ID,
+		Mode:          mode,
+		ExpiresAt:     exp.Unix(),
+		AuthSessionID: authSessionFromContext(ctx),
 	})
 	if err != nil {
 		return PlaybackPlan{}, err
@@ -763,11 +768,12 @@ func (s *Service) CreateDirectLink(ctx context.Context, user store.User, itemID 
 	now := s.now().UTC()
 	exp := now.Add(streamTokenTTL)
 	token, err := SignToken(s.secret, TokenClaims{
-		SessionID: uuid.NewString(),
-		UserID:    user.ID,
-		ItemID:    item.ID,
-		Mode:      "direct",
-		ExpiresAt: exp.Unix(),
+		SessionID:     uuid.NewString(),
+		UserID:        user.ID,
+		ItemID:        item.ID,
+		Mode:          "direct",
+		ExpiresAt:     exp.Unix(),
+		AuthSessionID: authSessionFromContext(ctx),
 	})
 	if err != nil {
 		return DirectLink{}, err
@@ -779,14 +785,6 @@ func (s *Service) CreateDirectLink(ctx context.Context, user store.User, itemID 
 		Filename:    filepath.Base(item.FilePath),
 		ExpiresAt:   exp,
 	}, nil
-}
-
-func (s *Service) verifyActiveUser(ctx context.Context, userID string) error {
-	u, err := s.store.GetUserByID(ctx, userID)
-	if err != nil || u.Disabled {
-		return ErrForbidden
-	}
-	return nil
 }
 
 // ServeDirect streams a verified media file directly off disk with full HTTP Range support.
@@ -804,8 +802,8 @@ func (s *Service) ServeDirect(w http.ResponseWriter, r *http.Request, token stri
 		http.Error(w, "stream session was stopped", http.StatusUnauthorized)
 		return
 	}
-	if err := s.verifyActiveUser(r.Context(), claims.UserID); err != nil {
-		http.Error(w, "account disabled or unavailable", http.StatusForbidden)
+	if err := s.authorizeStream(r.Context(), claims); err != nil {
+		writeStreamAuthError(w, err)
 		return
 	}
 
@@ -850,8 +848,8 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		http.Error(w, "token mode mismatch", http.StatusBadRequest)
 		return
 	}
-	if err := s.verifyActiveUser(r.Context(), claims.UserID); err != nil {
-		http.Error(w, "account disabled or unavailable", http.StatusForbidden)
+	if err := s.authorizeStream(r.Context(), claims); err != nil {
+		writeStreamAuthError(w, err)
 		return
 	}
 
@@ -952,8 +950,8 @@ func (s *Service) ServeSubtitle(w http.ResponseWriter, r *http.Request, token, i
 		http.Error(w, "invalid or expired stream token", http.StatusUnauthorized)
 		return
 	}
-	if err := s.verifyActiveUser(r.Context(), claims.UserID); err != nil {
-		http.Error(w, "account disabled or unavailable", http.StatusForbidden)
+	if err := s.authorizeStream(r.Context(), claims); err != nil {
+		writeStreamAuthError(w, err)
 		return
 	}
 	item, err := s.store.GetMediaItem(r.Context(), claims.ItemID)

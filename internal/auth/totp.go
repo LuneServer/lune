@@ -49,22 +49,29 @@ func BuildTOTPURI(username, secret string) string {
 // VerifyTOTPCode validates a 6-digit RFC 6238 TOTP code against secret at time now
 // allowing +-1 time step (30s) for clock skew.
 func VerifyTOTPCode(secret, code string, now time.Time) bool {
+	_, ok := VerifyTOTPCodeStep(secret, code, now)
+	return ok
+}
+
+// VerifyTOTPCodeStep is VerifyTOTPCode that also returns the time step the code matched, so
+// callers can refuse a code that has already been used (RFC 6238 §5.2).
+func VerifyTOTPCodeStep(secret, code string, now time.Time) (int64, bool) {
 	code = normalizeTOTPCode(code)
 	if len(code) != totpDigits {
-		return false
+		return 0, false
 	}
 	key, err := totpBase32.DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
 	if err != nil || len(key) == 0 {
-		return false
+		return 0, false
 	}
 	step := now.UTC().Unix() / totpPeriodSeconds
 	for delta := int64(-totpSkewSteps); delta <= totpSkewSteps; delta++ {
 		expected := computeTOTPAtStep(key, step+delta)
 		if subtle.ConstantTimeCompare([]byte(code), []byte(expected)) == 1 {
-			return true
+			return step + delta, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 func computeTOTPAtStep(key []byte, step int64) string {

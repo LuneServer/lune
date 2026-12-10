@@ -22,6 +22,9 @@ type TokenClaims struct {
 	ItemID    string `json:"iid"`
 	Mode      string `json:"mode"` // "direct" | "remux" | "transcode"
 	ExpiresAt int64  `json:"exp"`
+	// AuthSessionID is the signed-in session that asked for playback. Signing out or revoking
+	// it ends the stream.
+	AuthSessionID string `json:"asid,omitempty"`
 }
 
 // SignToken encodes and signs TokenClaims with HMAC-SHA256.

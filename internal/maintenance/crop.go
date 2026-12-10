@@ -138,6 +138,7 @@ func (s *Service) cropdetectAt(ctx context.Context, filePath, at string) (cropRe
 		"-filter_threads", "1",
 		"-skip_frame", "nokey",
 		"-ss", at,
+		"-protocol_whitelist", "file",
 		"-i", filePath,
 		"-map", "0:v:0",
 		"-an", "-sn", "-dn",

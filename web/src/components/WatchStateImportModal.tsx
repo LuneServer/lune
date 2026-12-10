@@ -33,6 +33,12 @@ interface Props {
   targetUser?: TargetUser;
   onClose: () => void;
   onImported?: () => void;
+  /**
+   * Whether Plex/Jellyfin/Emby server imports are offered. The server only lets administrators
+   * connect to other servers (it would otherwise let any member probe the local network), so
+   * members get the JSON file import only. Defaults to true (the Admin Console).
+   */
+  allowServerSources?: boolean;
 }
 
 const SOURCE_TABS: { id: ImportSource; label: string }[] = [
@@ -45,10 +51,11 @@ const SOURCE_TABS: { id: ImportSource; label: string }[] = [
 const inputClass =
   'w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50';
 
-export function WatchStateImportModal({ targetUser, onClose, onImported }: Props) {
+export function WatchStateImportModal({ targetUser, onClose, onImported, allowServerSources = true }: Props) {
   useBodyScrollLock(true);
 
-  const [source, setSource] = useState<ImportSource>('plex');
+  const sourceTabs = allowServerSources ? SOURCE_TABS : SOURCE_TABS.filter((tab) => tab.id === 'json');
+  const [source, setSource] = useState<ImportSource>(allowServerSources ? 'plex' : 'json');
   const [serverUrl, setServerUrl] = useState('');
   const [token, setToken] = useState('');
   const [authMode, setAuthMode] = useState<'token' | 'password'>('token');
@@ -295,7 +302,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
           {/* Source Selector */}
           <div className="flex items-center gap-1.5 p-1 rounded-xl bg-canvas border border-tone/[0.08]">
-            {SOURCE_TABS.map((tab) => {
+            {sourceTabs.map((tab) => {
               const active = source === tab.id;
               return (
                 <button
@@ -311,6 +318,13 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
               );
             })}
           </div>
+
+          {!allowServerSources && (
+            <p className="text-xs text-ink-secondary">
+              Importing straight from a Plex, Jellyfin or Emby server needs an administrator. Export your history
+              to a Lune JSON file, or ask an admin to import it for you from the Admin Console.
+            </p>
+          )}
 
           {/* Plex / Jellyfin / Emby Form */}
           {source !== 'json' && (

@@ -2603,6 +2603,7 @@ export function App() {
           avatarIcon={user.avatar_icon}
           initialPrefs={user.preferences}
           isManaged={Boolean(user.is_managed)}
+          isAdmin={user.role === 'admin' && !user.is_managed}
           serverVersion={systemInfo.version}
           tagline={systemInfo.tagline}
           onClose={() => setShowPrefs(false)}

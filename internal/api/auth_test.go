@@ -195,6 +195,7 @@ func doJSON(t *testing.T, h http.Handler, method, path string, body any, cookie 
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	req.RemoteAddr = "198.51.100.77:55555"
+	setupFromLAN(req)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -207,4 +208,12 @@ func doJSON(t *testing.T, h http.Handler, method, path string, body any, cookie 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+// setupFromLAN sends first-run setup from loopback, which a local-mode server accepts without
+// the setup code. Tests that exercise the code itself set RemoteAddr explicitly.
+func setupFromLAN(req *http.Request) {
+	if req.URL.Path == "/api/v1/setup" {
+		req.RemoteAddr = "127.0.0.1:5555"
+	}
 }

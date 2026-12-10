@@ -501,9 +501,77 @@ func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+// IsBlocked reports whether addr is blocklisted or currently banned, without touching its rate
+// limit bucket. It is cheap, so it can run before work such as session lookups.
+func (g *EdgeGuard) IsBlocked(addr netip.Addr) (bool, int, time.Duration) {
+	if !addr.IsValid() {
+		return false, 0, 0
+	}
+	addr = addr.Unmap()
+	if g.IsAllowlisted(addr) {
+		return false, 0, 0
+	}
+	if g.IsBlocklisted(addr) {
+		return true, http.StatusForbidden, 0
+	}
+	ip := addr.String()
+	sh := g.shardFor(ip)
+	now := g.now()
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if e, ok := sh.entries[ip]; ok {
+		if e.permanent {
+			return true, http.StatusForbidden, 0
+		}
+		if now.Before(e.bannedTill) {
+			return true, http.StatusTooManyRequests, e.bannedTill.Sub(now)
+		}
+	}
+	return false, 0, 0
+}
+
+func writeGuardRejection(w http.ResponseWriter, status int, retryAfter time.Duration) {
+	if retryAfter > 0 {
+		secs := int(retryAfter.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if status == http.StatusForbidden {
+		_, _ = w.Write([]byte(`{"status":403,"title":"Forbidden","detail":"access denied"}`))
+	} else {
+		_, _ = w.Write([]byte(`{"status":429,"title":"Too Many Requests","detail":"rate limit exceeded"}`))
+	}
+}
+
+// EdgeBanMiddleware rejects blocklisted and banned IPs before any further work (such as
+// resolving a session) is done for them.
+func EdgeBanMiddleware(guard *EdgeGuard, resolver *ClientIPResolver) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if guard == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if blocked, status, retryAfter := guard.IsBlocked(resolver.Resolve(r)); blocked {
+				writeGuardRejection(w, status, retryAfter)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // EdgeGuardMiddleware enforces allowlist/blocklist, per-IP rate limits, and
 // automatic strike recording for forged stream tokens and API scanning.
-func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *slog.Logger) func(http.Handler) http.Handler {
+//
+// authenticated reports whether the request carried a valid session; only those get the higher
+// authenticated rate limit. Merely sending an Authorization header or cookie does not count, or
+// any client could claim the larger allowance with a made-up token. It must therefore run after
+// the session has been resolved. A nil authenticated treats every request as anonymous.
+func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *slog.Logger, authenticated func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if guard == nil {
 			return next
@@ -513,29 +581,11 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 			path := r.URL.Path
 			isStream := strings.HasPrefix(path, "/stream/")
 			isHashedAsset := strings.HasPrefix(path, "/assets/")
-			hasCreds := strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !hasCreds {
-				if c, err := r.Cookie("lune_session"); err == nil && c.Value != "" {
-					hasCreds = true
-				}
-			}
+			hasCreds := authenticated != nil && authenticated(r)
 
 			allowed, status, retryAfter := guard.CheckRequest(addr, hasCreds, isStream || isHashedAsset)
 			if !allowed {
-				if retryAfter > 0 {
-					secs := int(retryAfter.Seconds())
-					if secs < 1 {
-						secs = 1
-					}
-					w.Header().Set("Retry-After", strconv.Itoa(secs))
-				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(status)
-				if status == http.StatusForbidden {
-					_, _ = w.Write([]byte(`{"status":403,"title":"Forbidden","detail":"access denied"}`))
-				} else {
-					_, _ = w.Write([]byte(`{"status":429,"title":"Too Many Requests","detail":"rate limit exceeded"}`))
-				}
+				writeGuardRejection(w, status, retryAfter)
 				return
 			}
 

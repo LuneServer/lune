@@ -69,7 +69,41 @@ type SystemInfoOutput struct {
 		AvailableRatingSources []string `json:"available_rating_sources"`
 		AuthMethods            []string `json:"auth_methods"`
 		WatchTogetherEnabled   bool     `json:"watch_together_enabled"`
+		// SetupTokenRequired is true while setup_required when this client must also send the
+		// one-time setup code printed in the server log.
+		SetupTokenRequired bool `json:"setup_token_required"`
+		// DeviceApprovalLookup is true when POST /api/v1/auth/device/lookup and /deny exist, so
+		// clients can show which device asked before approving a pairing code.
+		DeviceApprovalLookup bool `json:"device_approval_lookup"`
 	}
+}
+
+// initSetupToken arms the one-time first-run setup code while the server has no users. Remote
+// first-run setup must present it, so whoever reaches a fresh server first cannot claim it.
+func initSetupToken(deps Dependencies) {
+	if deps.Store == nil || deps.Auth == nil {
+		return
+	}
+	if hasUsers, err := deps.Store.HasUsers(context.Background()); err != nil || hasUsers {
+		return
+	}
+	logger := deps.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if deps.Config.SetupToken != "" {
+		deps.Auth.SetSetupToken(deps.Config.SetupToken)
+		logger.Warn("first-run setup: setup code taken from LUNE_SETUP_TOKEN; needed to create the first administrator from outside the local network")
+		return
+	}
+	token, err := auth.GenerateSetupToken()
+	if err != nil {
+		logger.Error("first-run setup: could not generate a setup code", "error", err)
+		return
+	}
+	deps.Auth.SetSetupToken(token)
+	logger.Warn("first-run setup: enter this setup code to create the first administrator from outside the local network",
+		"setup_code", token)
 }
 
 // NewHandler constructs the chi router with Huma OpenAPI 3.1 endpoints.
@@ -182,18 +216,25 @@ func NewHandler(deps Dependencies) http.Handler {
 		edgeGuard.RecordAbuse(ip, reason, 5)
 	})
 	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard)
+	initSetupToken(deps)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
 	r.Use(security.BodyLimitMiddleware)
 	r.Use(security.HeadersMiddleware(ipResolver))
-	r.Use(security.EdgeGuardMiddleware(edgeGuard, ipResolver, deps.Logger))
-	r.Use(security.CompressMiddleware)
 	r.Use(requestMetaMiddleware(ipResolver))
+	// Banned IPs are turned away before their session is looked up. The rate limiter runs after
+	// it, so only requests with a valid session get the authenticated allowance.
+	r.Use(security.EdgeBanMiddleware(edgeGuard, ipResolver))
+	r.Use(optionalAuthMiddleware(deps.Auth, runtimeNet, ipResolver, edgeGuard))
+	r.Use(security.EdgeGuardMiddleware(edgeGuard, ipResolver, deps.Logger, func(req *http.Request) bool {
+		_, _, ok := currentPrincipal(req.Context())
+		return ok
+	}))
+	r.Use(security.CompressMiddleware)
 	r.Use(adminLANOnlyMiddleware(runtimeNet, ipResolver, edgeGuard))
 	r.Use(csrfMiddleware(runtimeNet))
-	r.Use(optionalAuthMiddleware(deps.Auth))
 	r.Use(totpEnrollmentGateMiddleware())
 
 	humaCfg := huma.DefaultConfig("Lune Server API", version.Version)
@@ -242,6 +283,8 @@ func NewHandler(deps Dependencies) http.Handler {
 		out.Body.EdgeMode = string(runtimeNet.EffectiveMode())
 		out.Body.PublicURL = runtimeNet.PublicURL()
 		out.Body.SetupRequired = !hasUsers
+		out.Body.SetupTokenRequired = !hasUsers && setupTokenRequired(ctx, runtimeNet)
+		out.Body.DeviceApprovalLookup = true
 		out.Body.RequestsEnabled = deps.Requests != nil && deps.Requests.IsEnabled(ctx)
 		out.Body.CollectionsEnabled = deps.Store != nil && deps.Store.IsCollectionsEnabled(ctx)
 		if deps.Ratings != nil {

@@ -108,6 +108,8 @@ docker compose up -d
 
 Open **`http://localhost:5863`** in your browser to create your admin account and add your libraries.
 
+From the same network in the default `local` mode, that's all. If you set up a server from elsewhere, or one running in `proxy`, `acme` or `tailscale` mode, Lune also asks for a one-time **setup code**. It's printed in the server log at startup (`docker compose logs lune | grep setup_code`), or you can choose your own with `LUNE_SETUP_TOKEN`. This stops anyone who finds a fresh server first from claiming it.
+
 ### Unraid
 
 Install directly from **Unraid Community Applications** via [LuneServer/unraid-templates](https://github.com/LuneServer/unraid-templates). Pass `/dev/dri` as a device for Intel/AMD iGPU transcoding — Lune handles GPU permissions automatically.

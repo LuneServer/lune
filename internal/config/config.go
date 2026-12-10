@@ -57,6 +57,10 @@ type Config struct {
 	IPBlocklist        []netip.Prefix
 	LogLevel           string
 	LogFormat          string
+
+	// SetupToken presets the one-time first-run setup code (LUNE_SETUP_TOKEN). When empty, a
+	// random code is generated and logged while the server has no administrator.
+	SetupToken string
 }
 
 // Load reads configuration from environment variables with safe defaults.
@@ -140,6 +144,7 @@ func Load() (Config, error) {
 		TMDBAPIKey:         tmdbKey,
 		TMDBBaseURL:        tmdbBaseURL,
 		MDBListAPIKey:      strings.TrimSpace(os.Getenv("LUNE_MDBLIST_API_KEY")),
+		SetupToken:         strings.TrimSpace(os.Getenv("LUNE_SETUP_TOKEN")),
 		RequestsEnabled:    requestsEnabled,
 		RadarrURL:          strings.TrimSpace(os.Getenv("LUNE_RADARR_URL")),
 		RadarrAPIKey:       strings.TrimSpace(os.Getenv("LUNE_RADARR_API_KEY")),

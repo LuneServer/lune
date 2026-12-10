@@ -148,6 +148,8 @@ func (p *FFProbe) Probe(ctx context.Context, path string) (ProbeResult, error) {
 		"-show_format",
 		"-show_streams",
 		"-show_chapters",
+		// Only read local files: a crafted container must not make ffprobe fetch URLs.
+		"-protocol_whitelist", "file",
 		"--",
 		path,
 	)
