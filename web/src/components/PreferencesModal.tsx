@@ -61,8 +61,6 @@ interface Props {
   avatarIcon?: string;
   initialPrefs?: UserPreferences;
   isManaged?: boolean;
-  /** Administrators can also import watch history straight from Plex, Jellyfin or Emby. */
-  isAdmin?: boolean;
   serverVersion?: string;
   tagline?: string;
   onClose: () => void;
@@ -239,7 +237,6 @@ export function PreferencesModal({
   avatarIcon: initialAvatarIcon,
   initialPrefs,
   isManaged: initialIsManaged = false,
-  isAdmin = false,
   serverVersion,
   tagline,
   onClose,
@@ -1579,7 +1576,6 @@ export function PreferencesModal({
 
       {showImporter && (
         <WatchStateImportModal
-          allowServerSources={isAdmin}
           onClose={() => setShowImporter(false)}
           onImported={onWatchStateImported}
         />

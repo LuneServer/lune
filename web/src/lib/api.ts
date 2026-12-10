@@ -20,6 +20,22 @@ export interface SystemInfo {
   device_approval_lookup?: boolean;
 }
 
+/** A media server members may import watch history from (approved by an administrator). */
+export interface ImportServer {
+  source: 'plex' | 'jellyfin' | 'emby';
+  /** Canonical base URL, e.g. http://192.168.1.10:32400 */
+  url: string;
+  label?: string;
+}
+
+/** Which servers the current user may import from. */
+export interface MyImportServers {
+  /** Administrators may import from any address. */
+  any_server: boolean;
+  /** For members: the approved servers (empty for profiles that can only import JSON). */
+  servers: ImportServer[];
+}
+
 /** The device behind a pairing code, shown before approving it. */
 export interface PendingDevice {
   user_code: string;
@@ -2238,6 +2254,13 @@ export const api = {
       },
     ),
   exportOwnWatchState: () => request<WatchStateExport>('/api/v1/users/me/watch-state/export'),
+  myImportServers: () => request<MyImportServers>('/api/v1/users/me/import/servers'),
+  adminGetImportServers: () => request<{ servers: ImportServer[] }>('/api/v1/admin/import/servers'),
+  adminSaveImportServers: (servers: ImportServer[]) =>
+    request<{ servers: ImportServer[] }>('/api/v1/admin/import/servers', {
+      method: 'PUT',
+      body: JSON.stringify({ servers }),
+    }),
 };
 
 function detectOutputAudioChannels(): number {

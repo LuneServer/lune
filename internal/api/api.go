@@ -311,6 +311,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerCollectionRoutes(r, api, deps.Store, deps.Library, deps.Auth)
 	registerRequestRoutes(api, deps.Requests, deps.Ratings)
 	registerImporterRoutes(api, deps.Importer, deps.Store)
+	registerImportServerRoutes(api, deps.Store)
 	if deps.Stream != nil {
 		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events)
 	}

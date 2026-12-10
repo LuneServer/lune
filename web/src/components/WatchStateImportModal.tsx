@@ -14,6 +14,7 @@ import {
   api,
   ApiError,
   type ImportSource,
+  type MyImportServers,
   type RemoteImportUser,
   type TestImportConnectionResult,
   type WatchStateExport,
@@ -33,12 +34,6 @@ interface Props {
   targetUser?: TargetUser;
   onClose: () => void;
   onImported?: () => void;
-  /**
-   * Whether Plex/Jellyfin/Emby server imports are offered. The server only lets administrators
-   * connect to other servers (it would otherwise let any member probe the local network), so
-   * members get the JSON file import only. Defaults to true (the Admin Console).
-   */
-  allowServerSources?: boolean;
 }
 
 const SOURCE_TABS: { id: ImportSource; label: string }[] = [
@@ -51,11 +46,21 @@ const SOURCE_TABS: { id: ImportSource; label: string }[] = [
 const inputClass =
   'w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50';
 
-export function WatchStateImportModal({ targetUser, onClose, onImported, allowServerSources = true }: Props) {
+export function WatchStateImportModal({ targetUser, onClose, onImported }: Props) {
   useBodyScrollLock(true);
 
-  const sourceTabs = allowServerSources ? SOURCE_TABS : SOURCE_TABS.filter((tab) => tab.id === 'json');
-  const [source, setSource] = useState<ImportSource>(allowServerSources ? 'plex' : 'json');
+  // Administrators (and the Admin Console, which imports for a target user) may use any server
+  // address. Members may only import from servers an administrator approved, because the request
+  // comes from the Lune server and could otherwise reach anything on its network.
+  const [importServers, setImportServers] = useState<MyImportServers | null>(
+    targetUser ? { any_server: true, servers: [] } : null,
+  );
+  const anyServer = importServers?.any_server ?? false;
+  const approvedServers = importServers?.servers ?? [];
+  const sourceTabs = anyServer
+    ? SOURCE_TABS
+    : SOURCE_TABS.filter((tab) => tab.id === 'json' || approvedServers.some((s) => s.source === tab.id));
+  const [source, setSource] = useState<ImportSource>(targetUser ? 'plex' : 'json');
   const [serverUrl, setServerUrl] = useState('');
   const [token, setToken] = useState('');
   const [authMode, setAuthMode] = useState<'token' | 'password'>('token');
@@ -99,8 +104,33 @@ export function WatchStateImportModal({ targetUser, onClose, onImported, allowSe
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, importing]);
 
+  useEffect(() => {
+    if (targetUser) return;
+    let cancelled = false;
+    api
+      .myImportServers()
+      .catch(() => ({ any_server: false, servers: [] }) as MyImportServers)
+      .then((res) => {
+        if (cancelled) return;
+        setImportServers(res);
+        if (res.any_server) {
+          setSource('plex');
+        } else if (res.servers.length > 0) {
+          setSource(res.servers[0].source);
+          setServerUrl(res.servers[0].url);
+          if (res.servers[0].source !== 'plex') setAuthMode('password');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUser]);
+
   function handleSourceChange(next: ImportSource) {
     setSource(next);
+    if (!anyServer && next !== 'json') {
+      setServerUrl(approvedServers.find((s) => s.source === next)?.url ?? '');
+    }
     setTestResult(null);
     setTestError('');
     setImportError('');
@@ -319,10 +349,11 @@ export function WatchStateImportModal({ targetUser, onClose, onImported, allowSe
             })}
           </div>
 
-          {!allowServerSources && (
+          {importServers && !anyServer && (
             <p className="text-xs text-ink-secondary">
-              Importing straight from a Plex, Jellyfin or Emby server needs an administrator. Export your history
-              to a Lune JSON file, or ask an admin to import it for you from the Admin Console.
+              {approvedServers.length > 0
+                ? 'You can import from the media servers your administrator has approved, signing in with your own account. For anything else, use a Lune JSON export.'
+                : 'Importing straight from a Plex, Jellyfin or Emby server needs your administrator to approve that server first (Admin Console → Users). Until then, use a Lune JSON export, or ask an admin to import for you.'}
             </p>
           )}
 
@@ -333,13 +364,25 @@ export function WatchStateImportModal({ targetUser, onClose, onImported, allowSe
                 <label className="block text-xs font-medium text-ink-secondary">
                   {source === 'plex' ? 'Plex Server URL' : source === 'jellyfin' ? 'Jellyfin Server URL' : 'Emby Server URL'}
                 </label>
-                <input
-                  type="url"
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder={source === 'plex' ? 'http://192.168.1.10:32400' : 'http://192.168.1.10:8096'}
-                  className={inputClass}
-                />
+                {anyServer ? (
+                  <input
+                    type="url"
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    placeholder={source === 'plex' ? 'http://192.168.1.10:32400' : 'http://192.168.1.10:8096'}
+                    className={inputClass}
+                  />
+                ) : (
+                  <select value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} className={inputClass}>
+                    {approvedServers
+                      .filter((s) => s.source === source)
+                      .map((s) => (
+                        <option key={s.url} value={s.url}>
+                          {s.label ? `${s.label} (${s.url})` : s.url}
+                        </option>
+                      ))}
+                  </select>
+                )}
               </div>
 
               {(source === 'jellyfin' || source === 'emby') && (

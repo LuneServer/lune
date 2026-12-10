@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -228,7 +229,15 @@ func TestAdminLANOnlyDropsAdminRoleOutsideLAN(t *testing.T) {
 	}
 }
 
-func TestServerImportsNeedAdministrator(t *testing.T) {
+func TestServerImportsNeedAdministratorOrApprovedServer(t *testing.T) {
+	// A Jellyfin stand-in that rejects every sign-in.
+	var hits atomic.Int32
+	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer jellyfin.Close()
+
 	e := newHardeningEnv(t, config.Config{})
 	adminCookie := e.setupAdmin("owner", "owner-password-1")
 	e.createMember(adminCookie, "member", "member-password-1")
@@ -236,18 +245,78 @@ func TestServerImportsNeedAdministrator(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("member login status=%d", code)
 	}
-	probe := map[string]any{"source": "plex", "server_url": "http://192.168.1.1:80", "token": "x"}
-	if rec := e.call(http.MethodPost, "/api/v1/users/me/import/test", probe, "192.168.1.70:1000", nil, member.AccessToken); rec.Code != http.StatusForbidden {
-		t.Fatalf("member server import test status=%d, want 403", rec.Code)
+	const memberAddr = "192.168.1.70:1000"
+	test := func(serverURL string) *httptest.ResponseRecorder {
+		body := map[string]any{"source": "jellyfin", "server_url": serverURL, "username": "member", "password": "guess"}
+		return e.call(http.MethodPost, "/api/v1/users/me/import/test", body, memberAddr, nil, member.AccessToken)
 	}
-	importBody := map[string]any{"source": "jellyfin", "server_url": "http://192.168.1.1:80", "token": "x", "dry_run": true}
-	if rec := e.call(http.MethodPost, "/api/v1/users/me/import/watch-state", importBody, "192.168.1.70:1000", nil, member.AccessToken); rec.Code != http.StatusForbidden {
+
+	// Nothing is approved yet: members are refused before any request leaves the server.
+	if rec := test(jellyfin.URL); rec.Code != http.StatusForbidden {
+		t.Fatalf("member import from unapproved server status=%d, want 403", rec.Code)
+	}
+	importBody := map[string]any{"source": "plex", "server_url": "http://192.168.1.1:80", "token": "x", "dry_run": true}
+	if rec := e.call(http.MethodPost, "/api/v1/users/me/import/watch-state", importBody, memberAddr, nil, member.AccessToken); rec.Code != http.StatusForbidden {
 		t.Fatalf("member server import status=%d, want 403", rec.Code)
 	}
-	// An administrator is allowed through to the connection attempt (an invalid URL is a 422).
-	bad := map[string]any{"source": "plex", "server_url": "not a url", "token": "x"}
-	if rec := e.call(http.MethodPost, "/api/v1/users/me/import/test", bad, "127.0.0.1:5000", adminCookie, ""); rec.Code == http.StatusForbidden {
+
+	// Approving servers is admin-only and validated.
+	approve := map[string]any{"servers": []map[string]any{{"source": "jellyfin", "url": strings.ToUpper(jellyfin.URL) + "/", "label": "Jellyfin"}}}
+	if rec := e.call(http.MethodPut, "/api/v1/admin/import/servers", approve, memberAddr, nil, member.AccessToken); rec.Code != http.StatusForbidden {
+		t.Fatalf("member approving a server status=%d, want 403", rec.Code)
+	}
+	bad := map[string]any{"servers": []map[string]any{{"source": "jellyfin", "url": jellyfin.URL + "/?redirect=elsewhere"}}}
+	if rec := e.call(http.MethodPut, "/api/v1/admin/import/servers", bad, "127.0.0.1:5000", adminCookie, ""); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("approving a URL with a query status=%d, want 422", rec.Code)
+	}
+	if rec := e.call(http.MethodPut, "/api/v1/admin/import/servers", approve, "127.0.0.1:5000", adminCookie, ""); rec.Code != http.StatusOK {
+		t.Fatalf("approve server status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var mine struct {
+		AnyServer bool              `json:"any_server"`
+		Servers   []ImportServerDTO `json:"servers"`
+	}
+	_ = json.Unmarshal(e.call(http.MethodGet, "/api/v1/users/me/import/servers", nil, memberAddr, nil, member.AccessToken).Body.Bytes(), &mine)
+	if mine.AnyServer || len(mine.Servers) != 1 || mine.Servers[0].URL != jellyfin.URL {
+		t.Fatalf("member's import servers = %+v, want the one approved server stored as %s", mine, jellyfin.URL)
+	}
+
+	// Only the exact approved address works: no other path, query, credentials or source.
+	for _, u := range []string{jellyfin.URL + "/other", jellyfin.URL + "?x=1", strings.Replace(jellyfin.URL, "http://", "http://user:pw@", 1), "http://192.168.1.1:80"} {
+		if rec := test(u); rec.Code != http.StatusForbidden {
+			t.Fatalf("member import from %q status=%d, want 403", u, rec.Code)
+		}
+	}
+	plexBody := map[string]any{"source": "plex", "server_url": jellyfin.URL, "token": "x"}
+	if rec := e.call(http.MethodPost, "/api/v1/users/me/import/test", plexBody, memberAddr, nil, member.AccessToken); rec.Code != http.StatusForbidden {
+		t.Fatalf("approved URL under another source status=%d, want 403", rec.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("refused imports still reached the media server %d times", hits.Load())
+	}
+
+	// The approved server (spelled differently) is reachable, and repeated wrong passwords
+	// are cut off so Lune cannot be used to guess them.
+	for i := 0; i < 5; i++ {
+		if rec := test(jellyfin.URL + "/"); rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("wrong password #%d status=%d body=%s, want 422", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := test(jellyfin.URL); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("sixth wrong password status=%d, want 429 with Retry-After", rec.Code)
+	}
+	if hits.Load() != 5 {
+		t.Fatalf("media server saw %d sign-ins, want 5", hits.Load())
+	}
+
+	// Administrators may still use any address (an invalid URL fails validation, not 403).
+	badURL := map[string]any{"source": "plex", "server_url": "not a url", "token": "x"}
+	if rec := e.call(http.MethodPost, "/api/v1/users/me/import/test", badURL, "127.0.0.1:5000", adminCookie, ""); rec.Code == http.StatusForbidden {
 		t.Fatalf("admin server import test was forbidden: %s", rec.Body.String())
+	}
+	_ = json.Unmarshal(e.call(http.MethodGet, "/api/v1/users/me/import/servers", nil, "127.0.0.1:5000", adminCookie, "").Body.Bytes(), &mine)
+	if !mine.AnyServer {
+		t.Fatal("admin's import servers should report any_server")
 	}
 }
 
