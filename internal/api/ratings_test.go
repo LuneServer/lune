@@ -60,6 +60,7 @@ func TestExternalRatingsAPIAndPreferences(t *testing.T) {
 	// Setup admin user.
 	setupBody := `{"username":"admin","password":"Password123!","display_name":"Admin"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewBufferString(setupBody))
+	setupFromLAN(req)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -251,6 +252,7 @@ func TestRatingsSettingsChangeStartsSync(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewBufferString(`{"username":"admin","password":"Password123!","display_name":"Admin"}`))
+	setupFromLAN(req)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -309,6 +311,7 @@ func TestEpisodesAreRatedByTheirOwnID(t *testing.T) {
 		Library: library.NewService(st, nil, nil),
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/setup", bytes.NewBufferString(`{"username":"admin","password":"Password123!","display_name":"Admin"}`))
+	setupFromLAN(req)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)

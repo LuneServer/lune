@@ -1398,7 +1398,7 @@ func (s *Service) ClearInactiveInvites(ctx context.Context, actor store.User, cl
 
 // InspectInvite validates an invite token for onboarding UI display.
 func (s *Service) InspectInvite(ctx context.Context, rawToken, clientIP string) (store.UserInvite, error) {
-	if allowed, retryAfter := s.limiter.Check(clientIP, "invite"); !allowed {
+	if allowed, retryAfter := s.limiter.Check("invite:"+clientIP, ""); !allowed {
 		return store.UserInvite{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 	rawToken = strings.TrimSpace(rawToken)
@@ -1408,7 +1408,7 @@ func (s *Service) InspectInvite(ctx context.Context, rawToken, clientIP string) 
 	inv, err := s.store.GetUserInviteByTokenHash(ctx, hashToken(rawToken))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.limiter.RecordFailure(clientIP, "invite")
+			s.limiter.RecordFailure("invite:"+clientIP, "")
 			return store.UserInvite{}, ErrNotFound
 		}
 		return store.UserInvite{}, err
@@ -1428,18 +1428,18 @@ func (s *Service) InspectInvite(ctx context.Context, rawToken, clientIP string) 
 
 // AcceptInvite claims a valid invite token, creates the user account, and issues a session.
 func (s *Service) AcceptInvite(ctx context.Context, rawToken, username, displayName, password, clientKind, clientName, clientIP, userAgent string) (AuthResult, error) {
-	if allowed, retryAfter := s.limiter.Check(clientIP, "invite"); !allowed {
+	if allowed, retryAfter := s.limiter.Check("invite:"+clientIP, ""); !allowed {
 		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" {
-		s.limiter.RecordFailure(clientIP, "invite")
+		s.limiter.RecordFailure("invite:"+clientIP, "")
 		return AuthResult{}, ErrNotFound
 	}
 	tokenHash := hashToken(rawToken)
 	inviteKey := "invite:" + tokenHash[:12]
-	if allowed, retryAfter := s.limiter.Check(clientIP, inviteKey); !allowed {
+	if allowed, retryAfter := s.limiter.Check("invite:"+clientIP, inviteKey); !allowed {
 		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 
@@ -1447,22 +1447,22 @@ func (s *Service) AcceptInvite(ctx context.Context, rawToken, username, displayN
 	invPre, err := s.store.GetUserInviteByTokenHash(ctx, tokenHash)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.limiter.RecordFailure(clientIP, inviteKey)
+			s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 			return AuthResult{}, ErrNotFound
 		}
 		return AuthResult{}, err
 	}
 	now := s.now().UTC()
 	if invPre.RevokedAt != nil {
-		s.limiter.RecordFailure(clientIP, inviteKey)
+		s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 		return AuthResult{}, ErrInviteRevoked
 	}
 	if !invPre.ExpiresAt.After(now) {
-		s.limiter.RecordFailure(clientIP, inviteKey)
+		s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 		return AuthResult{}, ErrInviteExpired
 	}
 	if invPre.UseCount >= invPre.MaxUses {
-		s.limiter.RecordFailure(clientIP, inviteKey)
+		s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 		return AuthResult{}, ErrInviteExhausted
 	}
 
@@ -1493,6 +1493,9 @@ func (s *Service) AcceptInvite(ctx context.Context, rawToken, username, displayN
 
 	hash, err := HashPassword(password)
 	if err != nil {
+		if errors.Is(err, ErrServerBusy) {
+			return AuthResult{}, err
+		}
 		return AuthResult{}, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 
@@ -1506,27 +1509,26 @@ func (s *Service) AcceptInvite(ctx context.Context, rawToken, username, displayN
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			s.limiter.RecordFailure(clientIP, inviteKey)
+			s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 			return AuthResult{}, ErrNotFound
 		case errors.Is(err, store.ErrInviteRevoked):
-			s.limiter.RecordFailure(clientIP, inviteKey)
+			s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 			return AuthResult{}, ErrInviteRevoked
 		case errors.Is(err, store.ErrInviteExpired):
-			s.limiter.RecordFailure(clientIP, inviteKey)
+			s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 			return AuthResult{}, ErrInviteExpired
 		case errors.Is(err, store.ErrInviteExhausted):
-			s.limiter.RecordFailure(clientIP, inviteKey)
+			s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 			return AuthResult{}, ErrInviteExhausted
 		case errors.Is(err, store.ErrAlreadyExists):
-			s.limiter.RecordFailure(clientIP, inviteKey)
+			s.limiter.RecordFailure("invite:"+clientIP, inviteKey)
 			return AuthResult{}, fmt.Errorf("%w: username already exists", ErrConflict)
 		default:
 			return AuthResult{}, err
 		}
 	}
 
-	s.limiter.RecordSuccess(clientIP, inviteKey)
-	s.limiter.RecordSuccess(clientIP, "invite")
+	s.limiter.RecordSuccess("invite:"+clientIP, inviteKey)
 	res, err := s.issueSession(ctx, created, clientKind, clientName, clientIP, userAgent)
 	if err != nil {
 		return AuthResult{}, err

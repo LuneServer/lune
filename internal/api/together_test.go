@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,7 +66,12 @@ func newTogetherTestEnv(t *testing.T) togetherTestEnv {
 	mgr := NewTogetherManager(ctx, db, hub)
 	t.Cleanup(mgr.Close)
 	h := NewHandler(Dependencies{
-		Config:    config.Config{EdgeMode: config.EdgeModeDev},
+		// The people tests make ~40 quick requests from doJSON's single address, more than the
+		// edge rate limiter's burst allows, so that address is allowlisted here.
+		Config: config.Config{
+			EdgeMode:    config.EdgeModeDev,
+			IPAllowlist: []netip.Prefix{netip.MustParsePrefix("198.51.100.77/32")},
+		},
 		Store:     db,
 		Auth:      authSvc,
 		Library:   libSvc,

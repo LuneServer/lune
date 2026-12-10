@@ -51,17 +51,20 @@ func TestCSRFMiddleware(t *testing.T) {
 
 	h := NewHandler(Dependencies{
 		Config: config.Config{
-			EdgeMode:  config.EdgeModeProxy,
-			PublicURL: "https://media.example.com",
+			EdgeMode:   config.EdgeModeProxy,
+			PublicURL:  "https://media.example.com",
+			SetupToken: "TEST-SETUP-CODE",
 		},
 		Store:     db,
 		StartedAt: time.Now(),
 	})
 
-	// Setup admin to obtain a session cookie and an app bearer token.
+	// Setup admin to obtain a session cookie and an app bearer token. Proxy mode always needs
+	// the setup code, even from loopback.
 	rec := doJSON(t, h, http.MethodPost, "/api/v1/setup", map[string]any{
-		"username": "dan",
-		"password": "orbit-secret-99",
+		"username":    "dan",
+		"password":    "orbit-secret-99",
+		"setup_token": "TEST-SETUP-CODE",
 	}, nil, "")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("setup status = %d", rec.Code)

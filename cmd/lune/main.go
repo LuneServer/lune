@@ -84,6 +84,14 @@ func main() {
 		logger.Warn("failed to load stored network configuration; falling back to environment", "error", err)
 	}
 
+	if cfg.EdgeMode == config.EdgeModeProxy && config.UsesDefaultTrustedProxies(cfg) {
+		// Every private range is trusted by default so a proxy in another container works out of
+		// the box, but then any device on the LAN can also set X-Forwarded-For and appear to
+		// come from any address.
+		logger.Warn("proxy mode trusts X-Forwarded-For from every private network address; set trusted proxies (LUNE_TRUSTED_PROXIES or Console → Network) to your reverse proxy's address",
+			"trusted_proxies", config.FormatCIDRs(cfg.TrustedProxies))
+	}
+
 	authSvc := auth.NewService(db, security.NewAuthRateLimiter())
 	authSvc.SetDataDir(cfg.DataDir)
 	go func() {

@@ -6,10 +6,12 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -29,6 +31,9 @@ type Store struct {
 func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	if err := restrictDBFiles(dbPath); err != nil {
+		return nil, err
 	}
 
 	// _txlock=immediate acquires write locks up front (avoiding mid-tx SQLITE_BUSY).
@@ -201,6 +206,30 @@ func (s *Store) migrate(ctx context.Context) error {
 		_ = rows.Close()
 		if hasViolation {
 			return fmt.Errorf("migration %s: foreign key integrity check failed", name)
+		}
+	}
+	return nil
+}
+
+// restrictDBFiles makes the database owner-only (0600). It holds TOTP secrets, the stream
+// signing key and integration API keys, and the data directory may be shared with a group (the
+// container's default UMASK is 002) or created by someone else with looser permissions. SQLite
+// gives its -wal and -shm files the database file's mode, so creating the database 0600 up
+// front covers them too; existing files are tightened in place.
+func restrictDBFiles(dbPath string) error {
+	if dbPath == "" || dbPath == ":memory:" || strings.HasPrefix(dbPath, "file:") {
+		return nil
+	}
+	f, err := os.OpenFile(dbPath, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("open database file: %w", err)
+	}
+	_ = f.Close()
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		// Best effort: a file owned by another user (e.g. after changing PUID) cannot be
+		// chmod-ed, and that must not stop the server from starting.
+		if err := os.Chmod(p, 0o600); err != nil && !os.IsNotExist(err) {
+			slog.Warn("could not restrict database file permissions to 0600", "path", p, "error", err)
 		}
 	}
 	return nil

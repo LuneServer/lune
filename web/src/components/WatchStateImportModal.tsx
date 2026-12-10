@@ -14,6 +14,7 @@ import {
   api,
   ApiError,
   type ImportSource,
+  type MyImportServers,
   type RemoteImportUser,
   type TestImportConnectionResult,
   type WatchStateExport,
@@ -48,7 +49,18 @@ const inputClass =
 export function WatchStateImportModal({ targetUser, onClose, onImported }: Props) {
   useBodyScrollLock(true);
 
-  const [source, setSource] = useState<ImportSource>('plex');
+  // Administrators (and the Admin Console, which imports for a target user) may use any server
+  // address. Members may only import from servers an administrator approved, because the request
+  // comes from the Lune server and could otherwise reach anything on its network.
+  const [importServers, setImportServers] = useState<MyImportServers | null>(
+    targetUser ? { any_server: true, servers: [] } : null,
+  );
+  const anyServer = importServers?.any_server ?? false;
+  const approvedServers = importServers?.servers ?? [];
+  const sourceTabs = anyServer
+    ? SOURCE_TABS
+    : SOURCE_TABS.filter((tab) => tab.id === 'json' || approvedServers.some((s) => s.source === tab.id));
+  const [source, setSource] = useState<ImportSource>(targetUser ? 'plex' : 'json');
   const [serverUrl, setServerUrl] = useState('');
   const [token, setToken] = useState('');
   const [authMode, setAuthMode] = useState<'token' | 'password'>('token');
@@ -92,8 +104,33 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, importing]);
 
+  useEffect(() => {
+    if (targetUser) return;
+    let cancelled = false;
+    api
+      .myImportServers()
+      .catch(() => ({ any_server: false, servers: [] }) as MyImportServers)
+      .then((res) => {
+        if (cancelled) return;
+        setImportServers(res);
+        if (res.any_server) {
+          setSource('plex');
+        } else if (res.servers.length > 0) {
+          setSource(res.servers[0].source);
+          setServerUrl(res.servers[0].url);
+          if (res.servers[0].source !== 'plex') setAuthMode('password');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUser]);
+
   function handleSourceChange(next: ImportSource) {
     setSource(next);
+    if (!anyServer && next !== 'json') {
+      setServerUrl(approvedServers.find((s) => s.source === next)?.url ?? '');
+    }
     setTestResult(null);
     setTestError('');
     setImportError('');
@@ -295,7 +332,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
           {/* Source Selector */}
           <div className="flex items-center gap-1.5 p-1 rounded-xl bg-canvas border border-tone/[0.08]">
-            {SOURCE_TABS.map((tab) => {
+            {sourceTabs.map((tab) => {
               const active = source === tab.id;
               return (
                 <button
@@ -312,6 +349,14 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
             })}
           </div>
 
+          {importServers && !anyServer && (
+            <p className="text-xs text-ink-secondary">
+              {approvedServers.length > 0
+                ? 'You can import from the media servers your administrator has approved, signing in with your own account. For anything else, use a Lune JSON export.'
+                : 'Importing straight from a Plex, Jellyfin or Emby server needs your administrator to approve that server first (Admin Console → Users). Until then, use a Lune JSON export, or ask an admin to import for you.'}
+            </p>
+          )}
+
           {/* Plex / Jellyfin / Emby Form */}
           {source !== 'json' && (
             <div className="rounded-xl bg-canvas/50 border border-tone/[0.08] p-4 space-y-3.5">
@@ -319,13 +364,25 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                 <label className="block text-xs font-medium text-ink-secondary">
                   {source === 'plex' ? 'Plex Server URL' : source === 'jellyfin' ? 'Jellyfin Server URL' : 'Emby Server URL'}
                 </label>
-                <input
-                  type="url"
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder={source === 'plex' ? 'http://192.168.1.10:32400' : 'http://192.168.1.10:8096'}
-                  className={inputClass}
-                />
+                {anyServer ? (
+                  <input
+                    type="url"
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    placeholder={source === 'plex' ? 'http://192.168.1.10:32400' : 'http://192.168.1.10:8096'}
+                    className={inputClass}
+                  />
+                ) : (
+                  <select value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} className={inputClass}>
+                    {approvedServers
+                      .filter((s) => s.source === source)
+                      .map((s) => (
+                        <option key={s.url} value={s.url}>
+                          {s.label ? `${s.label} (${s.url})` : s.url}
+                        </option>
+                      ))}
+                  </select>
+                )}
               </div>
 
               {(source === 'jellyfin' || source === 'emby') && (

@@ -41,13 +41,20 @@ func requestMetaMiddleware(resolver *security.ClientIPResolver) func(http.Handle
 }
 
 // optionalAuthMiddleware resolves either Bearer token or HttpOnly session cookie when present.
-func optionalAuthMiddleware(authSvc *auth.Service) func(http.Handler) http.Handler {
+//
+// When the admin console is restricted to the local network, an administrator connecting from
+// anywhere else is treated as a member for that request. Every admin-only operation is then
+// refused wherever it lives (not only under /api/v1/admin/), while they can still watch.
+func optionalAuthMiddleware(authSvc *auth.Service, runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rawToken := extractToken(r)
 			if rawToken != "" {
 				user, sess, err := authSvc.Authenticate(r.Context(), rawToken, clientIPFromContext(r.Context()))
 				if err == nil {
+					if user.Role == "admin" && !adminAllowedFrom(runtimeNet, resolver, guard, r) {
+						user.Role = "member"
+					}
 					ctx := context.WithValue(r.Context(), ctxKeyUser, user)
 					ctx = context.WithValue(ctx, ctxKeySession, sess)
 					r = r.WithContext(ctx)
@@ -81,17 +88,25 @@ func totpEnrollmentGateMiddleware() func(http.Handler) http.Handler {
 	}
 }
 
+// adminAllowedFrom reports whether administrator privileges may be used for r: always, unless
+// AdminLANOnly is on and the client is neither on the local network nor allowlisted.
+func adminAllowedFrom(runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard, r *http.Request) bool {
+	if runtimeNet == nil || !runtimeNet.AdminLANOnly() {
+		return true
+	}
+	addr := resolver.Resolve(r)
+	return security.IsPrivateOrLocalIP(addr) || (guard != nil && guard.IsAllowlisted(addr))
+}
+
 // adminLANOnlyMiddleware restricts /api/v1/admin/* endpoints to loopback, LAN/RFC1918,
-// Tailscale CGNAT, or explicitly allowlisted IPs when AdminLANOnly is enabled.
+// Tailscale CGNAT, or explicitly allowlisted IPs when AdminLANOnly is enabled. Admin-only
+// routes elsewhere are covered by optionalAuthMiddleware dropping the admin role.
 func adminLANOnlyMiddleware(runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if runtimeNet != nil && runtimeNet.AdminLANOnly() && strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
-				addr := resolver.Resolve(r)
-				if !security.IsPrivateOrLocalIP(addr) && (guard == nil || !guard.IsAllowlisted(addr)) {
-					writeJSONError(w, http.StatusForbidden, "admin console is restricted to local network or allowlisted IPs")
-					return
-				}
+			if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") && !adminAllowedFrom(runtimeNet, resolver, guard, r) {
+				writeJSONError(w, http.StatusForbidden, "admin console is restricted to local network or allowlisted IPs")
+				return
 			}
 			next.ServeHTTP(w, r)
 		})

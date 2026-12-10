@@ -21,6 +21,11 @@ import (
 	"time"
 )
 
+// mediaInputProtocols limits FFmpeg to reading local files for library media. Library files can
+// come from download clients, and a crafted container (such as an HLS playlist renamed to
+// .mkv) would otherwise make FFmpeg fetch arbitrary URLs from the server's network.
+const mediaInputProtocols = "file"
+
 var (
 	ErrFFmpegUnavailable = errors.New("ffmpeg binary not available for remux/transcoding")
 	ErrInvalidSegment    = errors.New("invalid HLS segment name")
@@ -1053,6 +1058,7 @@ func (t *Transcoder) ResolveSeekKeyframeMS(ctx context.Context, inputPath string
 		"-noaccurate_seek",
 		"-ss", fmt.Sprintf("%.3f", targetSec),
 		"-copyts",
+		"-protocol_whitelist", mediaInputProtocols,
 		"-i", inputPath,
 		"-map", "0:v:0",
 		"-c:v", "copy",
@@ -1205,6 +1211,7 @@ func (t *Transcoder) ExtractSubtitleVTT(ctx context.Context, cacheKey, inputPath
 
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-y",
+		"-protocol_whitelist", mediaInputProtocols,
 		"-i", inputPath,
 		"-map", fmt.Sprintf("0:%d", streamIndex),
 		"-vn", "-an", "-dn",
@@ -1275,6 +1282,7 @@ func (t *Transcoder) StreamSubtitleVTT(ctx context.Context, w http.ResponseWrite
 		args = append(args, "-ss", fmt.Sprintf("%.3f", startSec), "-copyts")
 	}
 	args = append(args,
+		"-protocol_whitelist", mediaInputProtocols,
 		"-i", inputPath,
 		"-map", fmt.Sprintf("0:%d", streamIndex),
 		"-vn", "-an", "-dn",
@@ -1575,7 +1583,7 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 	if opts.AudioStreamIndex != nil && *opts.AudioStreamIndex >= 0 {
 		audioMap = fmt.Sprintf("0:%d?", *opts.AudioStreamIndex)
 	}
-	args = append(args, "-i", inputPath)
+	args = append(args, "-protocol_whitelist", mediaInputProtocols, "-i", inputPath)
 
 	if opts.Mode == "remux" {
 		args = append(args, "-map", "0:v:0?", "-map", audioMap, "-sn", "-dn")

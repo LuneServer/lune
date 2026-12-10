@@ -53,6 +53,13 @@ func DefaultTrustedProxiesForMode(mode EdgeMode) []netip.Prefix {
 	}
 }
 
+// UsesDefaultTrustedProxies reports whether cfg trusts exactly the default proxy ranges for its
+// mode, i.e. the operator has not narrowed them to their proxy's address.
+func UsesDefaultTrustedProxies(cfg Config) bool {
+	def := DefaultTrustedProxiesForMode(cfg.EdgeMode)
+	return len(def) > 0 && prefixesEqual(cfg.TrustedProxies, def)
+}
+
 // ParseCIDRs parses a comma-separated list of IP addresses or CIDR prefixes.
 func ParseCIDRs(raw string) ([]netip.Prefix, error) {
 	raw = strings.TrimSpace(raw)

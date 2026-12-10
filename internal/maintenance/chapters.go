@@ -343,6 +343,7 @@ func (s *Service) extractChapterStill(ctx context.Context, filePath, seekSec str
 			"-threads", "1",
 			"-filter_threads", "1",
 			"-ss", seekSec,
+			"-protocol_whitelist", "file",
 			"-i", filePath,
 			"-map", "0:v:0",
 			"-frames:v", "1",

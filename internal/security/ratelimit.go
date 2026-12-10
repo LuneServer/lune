@@ -2,6 +2,7 @@ package security
 
 import (
 	"math"
+	"strings"
 	"sync"
 	"time"
 )
@@ -20,6 +21,8 @@ type AuthRateLimiter struct {
 	maxFailures int
 	baseLockout time.Duration
 	maxLockout  time.Duration
+	// globalMax is the failure threshold for the account-wide bucket shared by every IP.
+	globalMax   int
 	buckets     map[string]*failureBucket
 	lastCleanup time.Time
 }
@@ -44,19 +47,41 @@ func NewAuthRateLimiterWithClock(
 	baseLockout time.Duration,
 	maxLockout time.Duration,
 ) *AuthRateLimiter {
+	globalMax := globalAccountMaxFailures
+	if maxFailures*4 > globalMax {
+		globalMax = maxFailures * 4
+	}
 	return &AuthRateLimiter{
 		now:         now,
 		window:      window,
 		maxFailures: maxFailures,
 		baseLockout: baseLockout,
 		maxLockout:  maxLockout,
+		globalMax:   globalMax,
 		buckets:     make(map[string]*failureBucket),
 		lastCleanup: now(),
 	}
 }
 
+// NewPINRateLimiter returns a limiter for short numeric secrets (profile PINs). A 4-digit PIN
+// has only 10,000 values, so the account-wide bucket locks after as few failures as a single
+// IP and lockouts grow to a day: guessing a PIN takes years rather than days.
+func NewPINRateLimiter() *AuthRateLimiter {
+	l := NewAuthRateLimiterWithClock(time.Now, time.Hour, 5, time.Minute, 24*time.Hour)
+	l.globalMax = 5
+	return l
+}
+
 // Check verifies whether an auth attempt from ip (and optional account) is currently permitted.
 func (l *AuthRateLimiter) Check(ip, username string) (bool, time.Duration) {
+	allowed, wait, _ := l.CheckDetailed(ip, username)
+	return allowed, wait
+}
+
+// CheckDetailed is Check that also reports whether the only lock in force is the account-wide
+// one shared by every IP. Callers can let an IP the account has used before through such a
+// lock, so attackers elsewhere cannot keep the real owner locked out.
+func (l *AuthRateLimiter) CheckDetailed(ip, username string) (allowed bool, retryAfter time.Duration, onlyGlobal bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -64,21 +89,25 @@ func (l *AuthRateLimiter) Check(ip, username string) (bool, time.Duration) {
 	l.maybeCleanupLocked(now)
 
 	var maxWait time.Duration
+	localLocked, globalLocked := false, false
 	for _, key := range bucketKeys(ip, username) {
 		b, ok := l.buckets[key]
-		if !ok {
+		if !ok || !now.Before(b.lockedUntil) {
 			continue
 		}
-		if now.Before(b.lockedUntil) {
-			if wait := b.lockedUntil.Sub(now); wait > maxWait {
-				maxWait = wait
-			}
+		if strings.HasPrefix(key, "globalacct:") {
+			globalLocked = true
+		} else {
+			localLocked = true
+		}
+		if wait := b.lockedUntil.Sub(now); wait > maxWait {
+			maxWait = wait
 		}
 	}
 	if maxWait > 0 {
-		return false, maxWait
+		return false, maxWait, globalLocked && !localLocked
 	}
-	return true, 0
+	return true, 0, false
 }
 
 // RecordFailure increments failure counters and applies progressive lockout if threshold is exceeded.
@@ -145,14 +174,10 @@ func (l *AuthRateLimiter) bucketSpecs(ip, username string) []bucketSpec {
 	if username == "" {
 		return []bucketSpec{{key: "ip:" + ip, maxFailures: l.maxFailures}}
 	}
-	globalMax := globalAccountMaxFailures
-	if l.maxFailures*4 > globalMax {
-		globalMax = l.maxFailures * 4
-	}
 	return []bucketSpec{
 		{key: "ip:" + ip, maxFailures: l.maxFailures},
 		{key: "acct:" + ip + ":" + username, maxFailures: l.maxFailures},
-		{key: "globalacct:" + username, maxFailures: globalMax},
+		{key: "globalacct:" + username, maxFailures: l.globalMax},
 	}
 }
 

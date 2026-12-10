@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -57,6 +58,10 @@ var (
 	ErrInviteExhausted        = errors.New("invite has reached its maximum uses")
 	ErrPayloadTooLarge        = errors.New("payload too large")
 	ErrValidation             = errors.New("validation error")
+	// ErrSetupTokenRequired / ErrInvalidSetupToken: first-run setup from a remote address must
+	// present the one-time setup code printed in the server log.
+	ErrSetupTokenRequired = errors.New("setup code required")
+	ErrInvalidSetupToken  = errors.New("invalid setup code")
 )
 
 // RateLimitError signals that the client is temporarily locked out.
@@ -72,12 +77,21 @@ func (e *RateLimitError) Error() string {
 type Service struct {
 	store          *store.Store
 	limiter        *security.AuthRateLimiter
+	pinLimiter     *security.AuthRateLimiter
 	dataDir        string
 	now            func() time.Time
 	onLockoutMu    sync.RWMutex
 	onLockout      func(ip, reason string)
 	devicePollMu   sync.Mutex
 	deviceLastPoll map[string]time.Time
+
+	// totpLastStep remembers the newest TOTP time step each user has signed in with, so an
+	// intercepted code cannot be replayed inside its validity window.
+	totpMu       sync.Mutex
+	totpLastStep map[string]int64
+
+	setupMu        sync.RWMutex
+	setupTokenHash string
 }
 
 // NewService constructs an auth Service.
@@ -88,9 +102,52 @@ func NewService(s *store.Store, limiter *security.AuthRateLimiter) *Service {
 	return &Service{
 		store:          s,
 		limiter:        limiter,
+		pinLimiter:     security.NewPINRateLimiter(),
 		now:            time.Now,
 		deviceLastPoll: make(map[string]time.Time),
+		totpLastStep:   make(map[string]int64),
 	}
+}
+
+// SetSetupToken sets the one-time code that first-run setup from a remote address must present.
+func (s *Service) SetSetupToken(token string) {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if strings.TrimSpace(token) == "" {
+		s.setupTokenHash = ""
+		return
+	}
+	s.setupTokenHash = hashToken(normalizeSetupToken(token))
+}
+
+func (s *Service) setupTokenMatches(provided string) bool {
+	s.setupMu.RLock()
+	want := s.setupTokenHash
+	s.setupMu.RUnlock()
+	if want == "" || strings.TrimSpace(provided) == "" {
+		return false
+	}
+	got := hashToken(normalizeSetupToken(provided))
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+// GenerateSetupToken returns a random one-time setup code formatted like XXXX-XXXX-XXXX.
+func GenerateSetupToken() (string, error) {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	chars := make([]byte, len(b))
+	for i := range b {
+		chars[i] = userCodeAlphabet[int(b[i])%len(userCodeAlphabet)]
+	}
+	return string(chars[:4]) + "-" + string(chars[4:8]) + "-" + string(chars[8:]), nil
+}
+
+func normalizeSetupToken(raw string) string {
+	clean := strings.ToUpper(strings.TrimSpace(raw))
+	clean = strings.ReplaceAll(clean, "-", "")
+	return strings.ReplaceAll(clean, " ", "")
 }
 
 // SetDataDir configures the base data directory used for user assets such as avatars.
@@ -129,6 +186,12 @@ type DeviceStartResult struct {
 
 // SetupAdmin creates the first administrator account and opens an initial web session.
 func (s *Service) SetupAdmin(ctx context.Context, username, displayName, password, clientIP, userAgent string) (AuthResult, error) {
+	return s.SetupAdminWithToken(ctx, username, displayName, password, "", false, clientIP, userAgent)
+}
+
+// SetupAdminWithToken is SetupAdmin that, when requireToken is set, first checks setupToken
+// against the one-time setup code.
+func (s *Service) SetupAdminWithToken(ctx context.Context, username, displayName, password, setupToken string, requireToken bool, clientIP, userAgent string) (AuthResult, error) {
 	if allowed, retryAfter := s.limiter.Check("setup:"+clientIP, ""); !allowed {
 		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
 	}
@@ -140,6 +203,20 @@ func (s *Service) SetupAdmin(ctx context.Context, username, displayName, passwor
 	if hasUsers {
 		s.limiter.RecordFailure("setup:"+clientIP, "")
 		return AuthResult{}, ErrSetupCompleted
+	}
+	if requireToken {
+		if strings.TrimSpace(setupToken) == "" {
+			return AuthResult{}, ErrSetupTokenRequired
+		}
+		if !s.setupTokenMatches(setupToken) {
+			s.limiter.RecordFailure("setup:"+clientIP, "")
+			_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+				EventType: "setup.invalid_code",
+				ClientIP:  clientIP,
+				Detail:    "first-run setup rejected: wrong setup code",
+			})
+			return AuthResult{}, ErrInvalidSetupToken
+		}
 	}
 
 	username = strings.TrimSpace(username)
@@ -153,6 +230,9 @@ func (s *Service) SetupAdmin(ctx context.Context, username, displayName, passwor
 
 	hash, err := HashPassword(password)
 	if err != nil {
+		if errors.Is(err, ErrServerBusy) {
+			return AuthResult{}, err
+		}
 		return AuthResult{}, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
 
@@ -171,6 +251,8 @@ func (s *Service) SetupAdmin(ctx context.Context, username, displayName, passwor
 		}
 		return AuthResult{}, err
 	}
+	// The setup code is single-use: once an administrator exists it can never be used again.
+	s.SetSetupToken("")
 
 	_ = s.store.TouchUserLastLogin(ctx, user.ID)
 	if refreshed, err := s.store.GetUserByID(ctx, user.ID); err == nil {
@@ -209,7 +291,16 @@ func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totpCod
 		}
 	}
 
-	if allowed, retryAfter := s.limiter.Check(clientIP, strings.ToLower(username)); !allowed {
+	allowed, retryAfter, onlyGlobal := s.limiter.CheckDetailed(clientIP, strings.ToLower(username))
+	if !allowed && onlyGlobal {
+		// The account is locked by failures from elsewhere, but this IP is not. Let it through
+		// if the account has signed in from here before, so attackers spraying the account from
+		// many addresses cannot keep its real owner locked out.
+		if known, err := s.store.UserHasSignedInFromIP(ctx, username, clientIP); err == nil && known {
+			allowed = true
+		}
+	}
+	if !allowed {
 		_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 			EventType: "auth.rate_limited",
 			ClientIP:  clientIP,
@@ -222,7 +313,9 @@ func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totpCod
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// Equalize Argon2id timing against invalid usernames.
-			_ = VerifyPassword(password, dummyHash)
+			if _, busy := VerifyPasswordPublic(password, dummyHash); busy != nil {
+				return AuthResult{}, busy
+			}
 			s.recordLoginFailure(ctx, clientIP, username, "unknown username")
 			return AuthResult{}, ErrInvalidCredentials
 		}
@@ -231,12 +324,18 @@ func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totpCod
 
 	if user.IsManaged() || user.PasswordHash == "" {
 		// Equalize Argon2id timing against passwordless managed profiles.
-		_ = VerifyPassword(password, dummyHash)
+		if _, busy := VerifyPasswordPublic(password, dummyHash); busy != nil {
+			return AuthResult{}, busy
+		}
 		s.recordLoginFailure(ctx, clientIP, username, "managed profile login rejected")
 		return AuthResult{}, ErrInvalidCredentials
 	}
 
-	if !VerifyPassword(password, user.PasswordHash) {
+	ok, err := VerifyPasswordPublic(password, user.PasswordHash)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	if !ok {
 		s.recordLoginFailure(ctx, clientIP, username, "bad password")
 		return AuthResult{}, ErrInvalidCredentials
 	}
@@ -281,8 +380,17 @@ func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totpCod
 }
 
 func (s *Service) verifyUserTOTPOrRecovery(ctx context.Context, user store.User, code, clientIP string) bool {
-	if VerifyTOTPCode(user.TOTPSecret, code, s.now()) {
-		return true
+	if step, ok := VerifyTOTPCodeStep(user.TOTPSecret, code, s.now()); ok {
+		if s.claimTOTPStep(user.ID, step) {
+			return true
+		}
+		_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+			EventType: "auth.totp_replay",
+			ActorID:   user.ID,
+			ClientIP:  clientIP,
+			Detail:    "rejected an already-used two-factor code",
+		})
+		return false
 	}
 	if strings.TrimSpace(user.TOTPRecoveryHashes) == "" {
 		return false
@@ -296,13 +404,29 @@ func (s *Service) verifyUserTOTPOrRecovery(ctx context.Context, user store.User,
 		return false
 	}
 	raw, _ := json.Marshal(remaining)
-	_ = s.store.UpdateUserTOTPRecoveryHashes(ctx, user.ID, string(raw))
+	// Compare-and-swap so two concurrent requests cannot both spend the same recovery code.
+	consumed, err := s.store.ConsumeUserTOTPRecoveryHashes(ctx, user.ID, user.TOTPRecoveryHashes, string(raw))
+	if err != nil || !consumed {
+		return false
+	}
 	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 		EventType: "auth.totp_recovery_used",
 		ActorID:   user.ID,
 		ClientIP:  clientIP,
 		Detail:    fmt.Sprintf("recovery code consumed (%d remaining)", len(remaining)),
 	})
+	return true
+}
+
+// claimTOTPStep records step as used for userID, refusing it if that step (or a newer one) was
+// already used.
+func (s *Service) claimTOTPStep(userID string, step int64) bool {
+	s.totpMu.Lock()
+	defer s.totpMu.Unlock()
+	if last, ok := s.totpLastStep[userID]; ok && step <= last {
+		return false
+	}
+	s.totpLastStep[userID] = step
 	return true
 }
 
@@ -492,6 +616,21 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, clientIP string)
 	}
 	oldRefreshHash := hashToken(rawRefreshToken)
 	sess, err := s.store.GetSessionByRefreshHash(ctx, oldRefreshHash)
+	if errors.Is(err, store.ErrNotFound) {
+		if prev, perr := s.store.GetSessionByPrevRefreshHash(ctx, oldRefreshHash); perr == nil {
+			// A refresh token that was already rotated away came back, so two parties hold the
+			// session (RFC 9700 §4.14.2). End it: whichever of them is the thief loses access.
+			if prev.RevokedAt == nil {
+				_ = s.store.RevokeSession(ctx, prev.ID)
+			}
+			_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+				EventType: "auth.refresh_reuse",
+				ActorID:   prev.UserID,
+				ClientIP:  clientIP,
+				Detail:    fmt.Sprintf("rotated refresh token reused; session %s revoked", prev.ID),
+			})
+		}
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.limiter.RecordFailure("refresh:"+clientIP, "")
@@ -634,6 +773,61 @@ func (s *Service) ApproveDeviceFlow(ctx context.Context, actor store.User, userC
 		ActorID:   actor.ID,
 		ClientIP:  clientIP,
 		Detail:    fmt.Sprintf("device code %s approved", normalized),
+	})
+	return nil
+}
+
+// PendingDevice describes a device waiting for approval, so the approver can check it is theirs.
+type PendingDevice struct {
+	UserCode    string
+	ClientName  string
+	ClientIP    string
+	RequestedAt time.Time
+	ExpiresAt   time.Time
+}
+
+// LookupDeviceFlow returns the pending device behind userCode without approving it. It shares
+// ApproveDeviceFlow's rate limit, so it cannot be used to guess codes faster.
+func (s *Service) LookupDeviceFlow(ctx context.Context, actor store.User, userCode, clientIP string) (PendingDevice, error) {
+	if allowed, retryAfter := s.limiter.Check("device_approve:"+clientIP, "device_approve:"+actor.ID); !allowed {
+		return PendingDevice{}, &RateLimitError{RetryAfter: retryAfter}
+	}
+	normalized := normalizeUserCode(userCode)
+	dc, err := s.store.GetPendingDeviceCode(ctx, normalized, s.now().UTC())
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.limiter.RecordFailure("device_approve:"+clientIP, "device_approve:"+actor.ID)
+			return PendingDevice{}, ErrNotFound
+		}
+		return PendingDevice{}, err
+	}
+	return PendingDevice{
+		UserCode:    dc.UserCode,
+		ClientName:  dc.ClientName,
+		ClientIP:    dc.ClientIP,
+		RequestedAt: dc.CreatedAt,
+		ExpiresAt:   dc.ExpiresAt,
+	}, nil
+}
+
+// DenyDeviceFlow rejects a pending user_code so the requesting device cannot sign in with it.
+func (s *Service) DenyDeviceFlow(ctx context.Context, actor store.User, userCode, clientIP string) error {
+	if allowed, retryAfter := s.limiter.Check("device_approve:"+clientIP, "device_approve:"+actor.ID); !allowed {
+		return &RateLimitError{RetryAfter: retryAfter}
+	}
+	normalized := normalizeUserCode(userCode)
+	if err := s.store.DenyDeviceCode(ctx, normalized, s.now().UTC()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.limiter.RecordFailure("device_approve:"+clientIP, "device_approve:"+actor.ID)
+			return ErrNotFound
+		}
+		return err
+	}
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "auth.device_denied",
+		ActorID:   actor.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("device code %s denied", normalized),
 	})
 	return nil
 }
@@ -912,14 +1106,8 @@ func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSessio
 	}
 
 	limitIP := "pin:" + clientIP
-	limitTarget := "pin:" + targetID
-	if allowed, retryAfter := s.limiter.Check(limitIP, limitTarget); !allowed {
-		_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
-			EventType: "auth.pin_rate_limited",
-			ActorID:   actor.ID,
-			ClientIP:  clientIP,
-			Detail:    fmt.Sprintf("blocked profile switch to %q (rate limited)", targetID),
-		})
+	if allowed, retryAfter := s.pinLimiter.Check(limitIP, ""); !allowed {
+		s.auditPINRateLimited(ctx, actor.ID, clientIP, targetID)
 		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 
@@ -927,7 +1115,7 @@ func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSessio
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			_ = VerifyPassword(pin, dummyHash)
-			s.limiter.RecordFailure(limitIP, limitTarget)
+			s.pinLimiter.RecordFailure(limitIP, "")
 			return AuthResult{}, ErrNotFound
 		}
 		return AuthResult{}, err
@@ -957,34 +1145,49 @@ func (s *Service) SwitchProfile(ctx context.Context, actor store.User, curSessio
 		}
 	}
 	pin = strings.TrimSpace(pin)
-	switch SwitchRequirementFor(actor, owner, target) {
+	requirement := SwitchRequirementFor(actor, owner, target)
+	// Lockouts are keyed by whose secret is being guessed: the target's PIN, or the owner's PIN
+	// or password. Keying by target alone would let a profile try the owner's PIN once per
+	// sibling profile.
+	secretOwner := target
+	if requirement == SwitchRequiresOwnerPIN || requirement == SwitchRequiresOwnerPassword {
+		secretOwner = owner
+	}
+	limitTarget := "pin:" + secretOwner.ID
+	if requirement != SwitchRequiresNothing {
+		if allowed, retryAfter := s.pinLimiter.Check(limitIP, limitTarget); !allowed {
+			s.auditPINRateLimited(ctx, actor.ID, clientIP, targetID)
+			return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
+		}
+	}
+	switch requirement {
 	case SwitchRequiresPIN:
 		if pin == "" {
 			return AuthResult{}, ErrPINRequired
 		}
 		if !VerifyPIN(pin, target.PINHash) {
-			s.recordPINFailure(ctx, clientIP, actor.ID, target)
+			s.recordPINFailure(ctx, clientIP, actor.ID, target, secretOwner.ID)
 			return AuthResult{}, ErrInvalidPIN
 		}
-		s.limiter.RecordSuccess(limitIP, limitTarget)
+		s.pinLimiter.RecordSuccess(limitIP, limitTarget)
 	case SwitchRequiresOwnerPIN:
 		if pin == "" {
 			return AuthResult{}, ErrOwnerPINRequired
 		}
 		if !VerifyPIN(pin, owner.PINHash) {
-			s.recordPINFailure(ctx, clientIP, actor.ID, target)
+			s.recordPINFailure(ctx, clientIP, actor.ID, target, secretOwner.ID)
 			return AuthResult{}, ErrInvalidPIN
 		}
-		s.limiter.RecordSuccess(limitIP, limitTarget)
+		s.pinLimiter.RecordSuccess(limitIP, limitTarget)
 	case SwitchRequiresOwnerPassword:
 		if password == "" {
 			return AuthResult{}, ErrOwnerPasswordRequired
 		}
 		if !VerifyPassword(password, owner.PasswordHash) {
-			s.recordPINFailure(ctx, clientIP, actor.ID, target)
+			s.recordPINFailure(ctx, clientIP, actor.ID, target, secretOwner.ID)
 			return AuthResult{}, ErrInvalidOwnerPassword
 		}
-		s.limiter.RecordSuccess(limitIP, limitTarget)
+		s.pinLimiter.RecordSuccess(limitIP, limitTarget)
 	}
 
 	_ = s.store.TouchUserLastLogin(ctx, target.ID)
@@ -1132,8 +1335,17 @@ func (s *Service) SetOwnPIN(ctx context.Context, actor store.User, newPIN, curre
 	return true, nil
 }
 
-func (s *Service) recordPINFailure(ctx context.Context, clientIP, actorID string, target store.User) {
-	locked, retryAfter := s.limiter.RecordFailure("pin:"+clientIP, "pin:"+target.ID)
+func (s *Service) auditPINRateLimited(ctx context.Context, actorID, clientIP, targetID string) {
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "auth.pin_rate_limited",
+		ActorID:   actorID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("blocked profile switch to %q (rate limited)", targetID),
+	})
+}
+
+func (s *Service) recordPINFailure(ctx context.Context, clientIP, actorID string, target store.User, secretOwnerID string) {
+	locked, retryAfter := s.pinLimiter.RecordFailure("pin:"+clientIP, "pin:"+secretOwnerID)
 	detail := fmt.Sprintf("failed profile PIN for %q", target.Username)
 	if locked {
 		detail += fmt.Sprintf("; locked for %s", retryAfter.Round(time.Second))

@@ -27,6 +27,7 @@ func doReq(h http.Handler, method, path, body string, cookie *http.Cookie, beare
 		buf = &bytes.Buffer{}
 	}
 	req := httptest.NewRequest(method, path, buf)
+	setupFromLAN(req)
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

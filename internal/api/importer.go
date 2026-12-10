@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/LuneServer/lune/internal/importer"
+	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -41,6 +43,9 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 	if importerSvc == nil {
 		return
 	}
+	// Members importing from an approved server sign in to it with their own credentials; limit
+	// failed sign-ins so Lune cannot be used to guess passwords on that server.
+	limiter := security.NewAuthRateLimiter()
 
 	huma.Register(api, huma.Operation{
 		OperationID: "test-import-connection",
@@ -53,11 +58,15 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		if !canImportFromServer(user) {
-			return nil, huma.Error403Forbidden("this profile cannot connect to external servers")
-		}
-		res, err := importerSvc.TestConnection(importerContext(ctx, user), input.Body)
+		req := input.Body
+		importCtx, serverURL, limitKey, err := authorizeServerImport(ctx, st, limiter, user, req.Source, req.ServerURL)
 		if err != nil {
+			return nil, err
+		}
+		req.ServerURL = serverURL
+		res, err := importerSvc.TestConnection(importCtx, req)
+		if err != nil {
+			recordImportFailure(limiter, limitKey, err)
 			return nil, mapImporterError(err)
 		}
 		return &TestImportConnectionResponse{Body: res}, nil
@@ -74,11 +83,15 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		if input.Body.Source != importer.SourceJSON && !canImportFromServer(user) {
-			return nil, huma.Error403Forbidden("this profile cannot connect to external servers")
-		}
-		res, err := importerSvc.ImportWatchState(importerContext(ctx, user), user, input.Body)
+		req := input.Body
+		importCtx, serverURL, limitKey, err := authorizeServerImport(ctx, st, limiter, user, req.Source, req.ServerURL)
 		if err != nil {
+			return nil, err
+		}
+		req.ServerURL = serverURL
+		res, err := importerSvc.ImportWatchState(importCtx, user, req)
+		if err != nil {
+			recordImportFailure(limiter, limitKey, err)
 			return nil, mapImporterError(err)
 		}
 		if !res.DryRun && st != nil {
@@ -149,10 +162,58 @@ func registerImporterRoutes(api huma.API, importerSvc *importer.Service, st *sto
 	})
 }
 
-// canImportFromServer reports whether user may make the server contact a Plex/Jellyfin/Emby
-// URL. Managed and Kids profiles may only import JSON.
-func canImportFromServer(user store.User) bool {
+// canImportFromAnyServer reports whether user may make Lune connect to any Plex, Jellyfin or
+// Emby URL: top-level administrators only. The request comes from the server, so for anyone else
+// it could reach devices on the server's network that they cannot reach themselves.
+func canImportFromAnyServer(user store.User) bool {
+	return user.Role == "admin" && !user.IsManaged() && !user.IsKids
+}
+
+// canImportFromApprovedServer reports whether user may import from a server an administrator
+// approved (GET/PUT /api/v1/admin/import/servers): top-level, non-Kids members.
+func canImportFromApprovedServer(user store.User) bool {
 	return !user.IsManaged() && !user.IsKids
+}
+
+// authorizeServerImport decides whether user may import from source at serverURL. JSON needs no
+// server. Administrators may use any URL. Members may use only an approved server, matched
+// exactly (scheme, host, port and path), and the request then goes to the approved URL as stored,
+// never the member's spelling of it. It returns the context and URL to import with, and the rate
+// limit key for failed sign-ins ("" when not limited).
+func authorizeServerImport(ctx context.Context, st *store.Store, limiter *security.AuthRateLimiter, user store.User, source, serverURL string) (context.Context, string, string, error) {
+	if source == importer.SourceJSON {
+		return ctx, serverURL, "", nil
+	}
+	if canImportFromAnyServer(user) {
+		return importerContext(ctx, user), serverURL, "", nil
+	}
+	if !canImportFromApprovedServer(user) {
+		return nil, "", "", huma.Error403Forbidden("this profile can only import a JSON export")
+	}
+	approved, ok := approvedImportServer(ctx, st, source, serverURL)
+	if !ok {
+		return nil, "", "", huma.Error403Forbidden("that server isn't on your administrator's list of approved import servers; choose an approved server, import a JSON export, or ask an administrator to import for you")
+	}
+	key := "import:" + user.ID
+	if allowed, wait := limiter.Check(key, ""); !allowed {
+		secs := int(wait.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		return nil, "", "", huma.ErrorWithHeaders(
+			huma.Error429TooManyRequests("too many failed sign-ins to the media server; try again later"),
+			http.Header{"Retry-After": []string{strconv.Itoa(secs)}},
+		)
+	}
+	// The administrator chose this address, so it may be on the server's own host.
+	return importer.WithLoopbackAllowed(ctx), approved.URL, key, nil
+}
+
+// recordImportFailure counts a rejected sign-in to the media server against a member.
+func recordImportFailure(limiter *security.AuthRateLimiter, key string, err error) {
+	if key != "" && errors.Is(err, importer.ErrUpstreamAuth) {
+		limiter.RecordFailure(key, "")
+	}
 }
 
 // importerContext lets admin requests reach loopback addresses (a media server on the same

@@ -23,6 +23,10 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
   const [password, setPassword] = useState('');
   const [totpRequired, setTotpRequired] = useState(false);
   const [totpCode, setTotpCode] = useState('');
+  // The one-time setup code from the server log, needed unless this is a local-mode server
+  // reached from the LAN. The server can also ask for it on submit (older info, changed network).
+  const [setupCodeRequired, setSetupCodeRequired] = useState(Boolean(systemInfo.setup_token_required));
+  const [setupCode, setSetupCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -60,7 +64,12 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
     setSubmitting(true);
     try {
       const res = isSetup
-        ? await api.setup({ username, display_name: displayName || undefined, password })
+        ? await api.setup({
+            username,
+            display_name: displayName || undefined,
+            password,
+            setup_token: setupCodeRequired ? setupCode.trim() : undefined,
+          })
         : isInvite && inviteToken
           ? await api.acceptInvite(inviteToken, {
               username,
@@ -77,6 +86,9 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
     } catch (err) {
       if (err instanceof ApiError && err.totpRequired) {
         setTotpRequired(true);
+        setError('');
+      } else if (isSetup && err instanceof ApiError && err.setupTokenRequired && !setupCodeRequired) {
+        setSetupCodeRequired(true);
         setError('');
       } else {
         setError(err instanceof ApiError ? err.message : 'Unable to reach Lune Server');
@@ -175,6 +187,27 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
                   className="w-full rounded-lg bg-canvas border border-hairline px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 transition-colors"
                 />
               </div>
+
+              {isSetup && setupCodeRequired && (
+                <div>
+                  <label className="block text-xs font-medium text-ink-secondary mb-1.5">Setup code</label>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    value={setupCode}
+                    onChange={(e) => setSetupCode(e.target.value)}
+                    placeholder="XXXX-XXXX-XXXX"
+                    className="w-full rounded-lg bg-canvas border border-tone/40 px-3.5 py-2.5 text-base sm:text-sm font-mono tracking-wider text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/70 transition-colors"
+                  />
+                  <p className="text-[11px] text-ink-muted mt-1">
+                    Printed in the server log at startup (look for <span className="font-mono">setup_code</span>), or the
+                    value of <span className="font-mono">LUNE_SETUP_TOKEN</span>. It proves you run this server.
+                  </p>
+                </div>
+              )}
 
               {totpRequired && !isSetup && !isInvite && (
                 <div>

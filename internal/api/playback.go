@@ -136,11 +136,11 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		Summary:     "Negotiate playback mode and issue a short-lived signed stream URL",
 		Tags:        []string{"Playback"},
 	}, func(ctx context.Context, in *PlaybackRequestInput) (*PlaybackPlanResponse, error) {
-		user, _, ok := currentPrincipal(ctx)
+		user, sess, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		plan, err := streamSvc.Negotiate(ctx, user, in.ID, stream.ClientCapabilities{
+		plan, err := streamSvc.Negotiate(stream.WithAuthSession(ctx, sess.ID), user, in.ID, stream.ClientCapabilities{
 			Containers:                   in.Body.Containers,
 			VideoCodecs:                  in.Body.VideoCodecs,
 			AudioCodecs:                  in.Body.AudioCodecs,
@@ -172,11 +172,11 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		Summary:     "Generate short-lived signed direct stream and download URLs for an item",
 		Tags:        []string{"Playback"},
 	}, func(ctx context.Context, in *ItemIDInput) (*DirectLinkResponse, error) {
-		user, _, ok := currentPrincipal(ctx)
+		user, sess, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		link, err := streamSvc.CreateDirectLink(ctx, user, in.ID)
+		link, err := streamSvc.CreateDirectLink(stream.WithAuthSession(ctx, sess.ID), user, in.ID)
 		if err != nil {
 			return nil, mapStreamError(err)
 		}

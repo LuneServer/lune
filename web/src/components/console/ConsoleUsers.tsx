@@ -23,6 +23,7 @@ import {
 } from '../../lib/api';
 import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
+import { ImportServersCard } from './ImportServersCard';
 
 const CONTENT_RATINGS: { value: string; label: string }[] = [
   { value: '', label: 'Unrestricted' },
@@ -817,6 +818,8 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
           })}
         </div>
       </div>
+
+      <ImportServersCard />
 
       {importTarget && (
         <WatchStateImportModal

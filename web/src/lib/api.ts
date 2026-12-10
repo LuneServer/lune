@@ -11,6 +11,40 @@ export interface SystemInfo {
   available_rating_sources?: RatingSource[];
   /** False when an admin has turned Watch Together off (absent on older servers). */
   watch_together_enabled?: boolean;
+  /**
+   * While setup_required: true when this browser must also enter the one-time setup code
+   * printed in the server log (anything but a local-mode server reached from the LAN).
+   */
+  setup_token_required?: boolean;
+  /** True when the server can describe a pairing code's device before it is approved. */
+  device_approval_lookup?: boolean;
+}
+
+/** A media server members may import watch history from (approved by an administrator). */
+export interface ImportServer {
+  source: 'plex' | 'jellyfin' | 'emby';
+  /** Canonical base URL, e.g. http://192.168.1.10:32400 */
+  url: string;
+  label?: string;
+}
+
+/** Which servers the current user may import from. */
+export interface MyImportServers {
+  /** Administrators may import from any address. */
+  any_server: boolean;
+  /** For members: the approved servers (empty for profiles that can only import JSON). */
+  servers: ImportServer[];
+}
+
+/** The device behind a pairing code, shown before approving it. */
+export interface PendingDevice {
+  user_code: string;
+  client_name: string;
+  client_ip: string;
+  requested_at: string;
+  expires_at: string;
+  /** The device asked from this browser's address, or both are on the local network. */
+  same_network: boolean;
 }
 
 export type RatingSource = 'imdb' | 'rt_critic' | 'rt_audience' | 'metacritic' | 'tmdb';
@@ -1414,11 +1448,20 @@ export class ApiError extends Error {
   status: number;
   totpRequired: boolean;
   profileAuthError?: ProfileAuthError;
-  constructor(status: number, message: string, totpRequired = false, profileAuthError?: ProfileAuthError) {
+  /** First-run setup was refused because the one-time setup code is missing. */
+  setupTokenRequired: boolean;
+  constructor(
+    status: number,
+    message: string,
+    totpRequired = false,
+    profileAuthError?: ProfileAuthError,
+    setupTokenRequired = false,
+  ) {
     super(message);
     this.status = status;
     this.totpRequired = totpRequired;
     this.profileAuthError = profileAuthError;
+    this.setupTokenRequired = setupTokenRequired;
   }
 }
 
@@ -1468,7 +1511,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     const totpRequired = res.headers.get('X-Lune-TOTP-Required') === 'true';
     const profileAuthError = (res.headers.get('X-Lune-Profile-Auth-Error') || undefined) as ProfileAuthError | undefined;
-    throw new ApiError(res.status, msg, totpRequired, profileAuthError);
+    const setupTokenRequired = res.headers.get('X-Lune-Setup-Token-Required') === 'true';
+    throw new ApiError(res.status, msg, totpRequired, profileAuthError, setupTokenRequired);
   }
   return data as T;
 }
@@ -1477,7 +1521,7 @@ export const api = {
   getSystemInfo: () => request<SystemInfo>('/api/v1/system/info'),
   getHealth: () => request<HealthStatus>('/healthz'),
 
-  setup: (body: { username: string; display_name?: string; password: string }) =>
+  setup: (body: { username: string; display_name?: string; password: string; setup_token?: string }) =>
     request<{ user: User }>('/api/v1/setup', { method: 'POST', body: JSON.stringify(body) }),
 
   login: (body: { username: string; password: string; totp_code?: string }) =>
@@ -1565,6 +1609,16 @@ export const api = {
 
   approveDevice: (user_code: string) =>
     request<{ approved: boolean }>('/api/v1/auth/device/approve', {
+      method: 'POST',
+      body: JSON.stringify({ user_code }),
+    }),
+  lookupDevice: (user_code: string) =>
+    request<PendingDevice>('/api/v1/auth/device/lookup', {
+      method: 'POST',
+      body: JSON.stringify({ user_code }),
+    }),
+  denyDevice: (user_code: string) =>
+    request<{ denied: boolean }>('/api/v1/auth/device/deny', {
       method: 'POST',
       body: JSON.stringify({ user_code }),
     }),
@@ -2200,6 +2254,13 @@ export const api = {
       },
     ),
   exportOwnWatchState: () => request<WatchStateExport>('/api/v1/users/me/watch-state/export'),
+  myImportServers: () => request<MyImportServers>('/api/v1/users/me/import/servers'),
+  adminGetImportServers: () => request<{ servers: ImportServer[] }>('/api/v1/admin/import/servers'),
+  adminSaveImportServers: (servers: ImportServer[]) =>
+    request<{ servers: ImportServer[] }>('/api/v1/admin/import/servers', {
+      method: 'PUT',
+      body: JSON.stringify({ servers }),
+    }),
 };
 
 function detectOutputAudioChannels(): number {

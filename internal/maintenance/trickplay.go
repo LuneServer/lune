@@ -532,6 +532,7 @@ func (s *Service) renderTrickplayTiles(ctx context.Context, filePath, outDir str
 	}
 	args = append(args,
 		"-skip_frame", "nokey",
+		"-protocol_whitelist", "file",
 		"-i", filePath,
 		"-map", "0:v:0",
 		"-an", "-sn", "-dn",

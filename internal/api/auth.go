@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/LuneServer/lune/internal/auth"
+	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -122,6 +125,10 @@ type SetupInput struct {
 		Username    string `json:"username" minLength:"2" maxLength:"64"`
 		DisplayName string `json:"display_name,omitempty" maxLength:"64"`
 		Password    string `json:"password" minLength:"8" maxLength:"128"`
+		// SetupToken is the one-time setup code from the server log. It is required unless the
+		// request comes from the local network to a server in local mode (see
+		// system/info setup_token_required).
+		SetupToken string `json:"setup_token,omitempty" maxLength:"64"`
 	}
 }
 
@@ -219,6 +226,27 @@ type DeviceApproveResponse struct {
 	}
 }
 
+// DeviceLookupResponse describes the device behind a pairing code so the approver can confirm
+// it is theirs before approving.
+type DeviceLookupResponse struct {
+	Body struct {
+		UserCode    string    `json:"user_code"`
+		ClientName  string    `json:"client_name"`
+		ClientIP    string    `json:"client_ip"`
+		RequestedAt time.Time `json:"requested_at"`
+		ExpiresAt   time.Time `json:"expires_at"`
+		// SameNetwork is true when the device asked from the approver's own address or both are
+		// on the local network. A code from somewhere else deserves a second look.
+		SameNetwork bool `json:"same_network"`
+	}
+}
+
+type DeviceDenyResponse struct {
+	Body struct {
+		Denied bool `json:"denied"`
+	}
+}
+
 type DeviceTokenInput struct {
 	Body struct {
 		DeviceCode string `json:"device_code" minLength:"1"`
@@ -256,7 +284,8 @@ func registerAuthRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Auth"},
 	}, func(ctx context.Context, in *SetupInput) (*AuthResponse, error) {
-		res, err := authSvc.SetupAdmin(ctx, in.Body.Username, in.Body.DisplayName, in.Body.Password, clientIPFromContext(ctx), userAgentFromContext(ctx))
+		res, err := authSvc.SetupAdminWithToken(ctx, in.Body.Username, in.Body.DisplayName, in.Body.Password,
+			in.Body.SetupToken, setupTokenRequired(ctx, runtimeNet), clientIPFromContext(ctx), userAgentFromContext(ctx))
 		if err != nil {
 			return nil, mapAuthError(err)
 		}
@@ -437,6 +466,50 @@ func registerAuthRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.
 		}
 		out := &DeviceApproveResponse{}
 		out.Body.Approved = true
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "auth-device-lookup",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/auth/device/lookup",
+		Summary:     "Show which device is asking to sign in with a code, before approving it",
+		Tags:        []string{"Auth"},
+	}, func(ctx context.Context, in *DeviceApproveInput) (*DeviceLookupResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		dev, err := authSvc.LookupDeviceFlow(ctx, user, in.Body.UserCode, clientIPFromContext(ctx))
+		if err != nil {
+			return nil, mapAuthError(err)
+		}
+		out := &DeviceLookupResponse{}
+		out.Body.UserCode = dev.UserCode
+		out.Body.ClientName = dev.ClientName
+		out.Body.ClientIP = dev.ClientIP
+		out.Body.RequestedAt = dev.RequestedAt
+		out.Body.ExpiresAt = dev.ExpiresAt
+		out.Body.SameNetwork = sameNetwork(clientIPFromContext(ctx), dev.ClientIP)
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "auth-device-deny",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/auth/device/deny",
+		Summary:     "Reject a pending device login code",
+		Tags:        []string{"Auth"},
+	}, func(ctx context.Context, in *DeviceApproveInput) (*DeviceDenyResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if err := authSvc.DenyDeviceFlow(ctx, user, in.Body.UserCode, clientIPFromContext(ctx)); err != nil {
+			return nil, mapAuthError(err)
+		}
+		out := &DeviceDenyResponse{}
+		out.Body.Denied = true
 		return out, nil
 	})
 
@@ -759,7 +832,49 @@ func profileAuthError(detail, code, pinRequired, ownerAuth string) error {
 	return huma.ErrorWithHeaders(huma.Error401Unauthorized(detail), h)
 }
 
+// setupTokenRequired reports whether first-run setup must present the setup code. Only a
+// server in local mode, reached directly from the local network, can be set up without it:
+// behind a proxy, over ACME, or via Tailscale the peer address cannot vouch for the client.
+func setupTokenRequired(ctx context.Context, runtimeNet *runtimeNetwork) bool {
+	if runtimeNet == nil {
+		return true
+	}
+	switch runtimeNet.EffectiveMode() {
+	case config.EdgeModeLocal, config.EdgeModeDev:
+	default:
+		return true
+	}
+	addr, err := netip.ParseAddr(clientIPFromContext(ctx))
+	if err != nil {
+		return true
+	}
+	return !security.IsPrivateOrLocalIP(addr)
+}
+
+// sameNetwork reports whether two client addresses look like the same household: identical,
+// or both on the local network. It is a hint for the device approval prompt, not a check.
+func sameNetwork(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	pa, errA := netip.ParseAddr(a)
+	pb, errB := netip.ParseAddr(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return security.IsPrivateOrLocalIP(pa) && security.IsPrivateOrLocalIP(pb)
+}
+
 func mapAuthError(err error) error {
+	if errors.Is(err, auth.ErrServerBusy) {
+		return huma.ErrorWithHeaders(
+			huma.Error503ServiceUnavailable(err.Error()),
+			http.Header{"Retry-After": []string{"2"}},
+		)
+	}
 	var rlErr *auth.RateLimitError
 	if errors.As(err, &rlErr) {
 		secs := int(rlErr.RetryAfter.Seconds())
@@ -773,6 +888,13 @@ func mapAuthError(err error) error {
 	}
 
 	switch {
+	case errors.Is(err, auth.ErrSetupTokenRequired):
+		return huma.ErrorWithHeaders(
+			huma.Error401Unauthorized("setup code required: find it in the server log"),
+			http.Header{"X-Lune-Setup-Token-Required": []string{"true"}},
+		)
+	case errors.Is(err, auth.ErrInvalidSetupToken):
+		return huma.Error403Forbidden("invalid setup code")
 	case errors.Is(err, auth.ErrSetupCompleted):
 		return huma.Error409Conflict("initial setup has already been completed")
 	case errors.Is(err, auth.ErrInvalidCredentials):
