@@ -5,19 +5,46 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 )
 
 type Library struct {
-	ID        string
-	Name      string
-	Kind      string // "movies" | "shows" | "anime" | "music" | "other"
-	RootPath  string
-	ItemCount int
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID              string
+	Name            string
+	Kind            string // "movies" | "shows" | "anime" | "music" | "other"
+	RootPath        string
+	AdditionalPaths []string
+	IgnorePatterns  []string
+	ItemCount       int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// AllPaths returns all configured root paths for the library (primary RootPath followed by
+// AdditionalPaths), cleaned, non-empty, and deduplicated while preserving order.
+func (l Library) AllPaths() []string {
+	out := make([]string, 0, 1+len(l.AdditionalPaths))
+	seen := make(map[string]struct{}, 1+len(l.AdditionalPaths))
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	add(l.RootPath)
+	for _, p := range l.AdditionalPaths {
+		add(p)
+	}
+	return out
 }
 
 type MediaItem struct {
@@ -135,19 +162,58 @@ type LibraryFacets struct {
 }
 
 func (s *Store) CreateLibrary(ctx context.Context, lib Library) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO libraries (id, name, kind, root_path)
-		VALUES (?, ?, ?, ?)
-	`, lib.ID, lib.Name, lib.Kind, lib.RootPath)
+	addJSON, err := encodeStringSliceJSON(lib.AdditionalPaths)
+	if err != nil {
+		return err
+	}
+	ignoreJSON, err := encodeStringSliceJSON(lib.IgnorePatterns)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO libraries (id, name, kind, root_path, additional_paths_json, ignore_patterns_json)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, lib.ID, lib.Name, lib.Kind, lib.RootPath, addJSON, ignoreJSON)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return ErrAlreadyExists
 	}
 	return err
 }
 
+func (s *Store) UpdateLibrary(ctx context.Context, lib Library) error {
+	addJSON, err := encodeStringSliceJSON(lib.AdditionalPaths)
+	if err != nil {
+		return err
+	}
+	ignoreJSON, err := encodeStringSliceJSON(lib.IgnorePatterns)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE libraries
+		SET name = ?,
+		    root_path = ?,
+		    additional_paths_json = ?,
+		    ignore_patterns_json = ?,
+		    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE id = ?
+	`, lib.Name, lib.RootPath, addJSON, ignoreJSON, lib.ID)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return ErrAlreadyExists
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) GetLibrary(ctx context.Context, id string) (Library, error) {
 	row := s.reader.QueryRowContext(ctx, `
-		SELECT l.id, l.name, l.kind, l.root_path, COUNT(m.id), l.created_at, l.updated_at
+		SELECT l.id, l.name, l.kind, l.root_path, l.additional_paths_json, l.ignore_patterns_json,
+		       COUNT(m.id), l.created_at, l.updated_at
 		FROM libraries l
 		LEFT JOIN media_items m ON m.library_id = l.id
 		WHERE l.id = ?
@@ -176,7 +242,8 @@ func (s *Store) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, 
 		whereSQL = "WHERE l.id IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT l.id, l.name, l.kind, l.root_path, COUNT(m.id), l.created_at, l.updated_at
+		SELECT l.id, l.name, l.kind, l.root_path, l.additional_paths_json, l.ignore_patterns_json,
+		       COUNT(m.id), l.created_at, l.updated_at
 		FROM libraries l
 		LEFT JOIN media_items m ON m.library_id = l.id
 		`+whereSQL+`
@@ -1374,16 +1441,40 @@ func (s *Store) HasIndexedPersonPhoto(ctx context.Context, filename string) (boo
 
 func scanLibrary(row rowScanner) (Library, error) {
 	var lib Library
-	var createdStr, updatedStr string
-	if err := row.Scan(&lib.ID, &lib.Name, &lib.Kind, &lib.RootPath, &lib.ItemCount, &createdStr, &updatedStr); err != nil {
+	var addJSON, ignoreJSON, createdStr, updatedStr string
+	if err := row.Scan(&lib.ID, &lib.Name, &lib.Kind, &lib.RootPath, &addJSON, &ignoreJSON, &lib.ItemCount, &createdStr, &updatedStr); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Library{}, ErrNotFound
 		}
 		return Library{}, err
 	}
+	lib.AdditionalPaths = decodeStringSliceJSON(addJSON)
+	lib.IgnorePatterns = decodeStringSliceJSON(ignoreJSON)
 	lib.CreatedAt = parseTime(createdStr)
 	lib.UpdatedAt = parseTime(updatedStr)
 	return lib, nil
+}
+
+func encodeStringSliceJSON(list []string) (string, error) {
+	if len(list) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return "[]", err
+	}
+	return string(b), nil
+}
+
+func decodeStringSliceJSON(raw string) []string {
+	var out []string
+	if raw != "" && raw != "[]" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 func scanMediaItem(row rowScanner) (MediaItem, error) {

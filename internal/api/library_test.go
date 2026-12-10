@@ -12,6 +12,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/metadata"
 	"github.com/LuneServer/lune/internal/store"
@@ -268,5 +269,194 @@ func TestItemArtworkLazyResolutionAndStatusMapping(t *testing.T) {
 	libSvc.SetEnricher(nil)
 	if r := doJSON(t, h, http.MethodGet, artURL, nil, cookie, ""); r.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for directory artwork path, got %d", r.Code)
+	}
+}
+
+func TestMultiRootAndPatchLibraryAPI(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+
+	root1 := t.TempDir()
+	root2 := t.TempDir()
+	root3 := t.TempDir()
+	nestedIn1 := filepath.Join(root1, "nested")
+	_ = os.MkdirAll(filepath.Join(root1, "Extras"), 0o755)
+	_ = os.MkdirAll(nestedIn1, 0o755)
+	_ = os.WriteFile(filepath.Join(root1, "Dune (2021).mkv"), []byte("a"), 0o644)
+	_ = os.WriteFile(filepath.Join(root1, "Extras", "Bonus.mkv"), []byte("b"), 0o644)
+	_ = os.WriteFile(filepath.Join(root2, "Arrival (2016).mkv"), []byte("c"), 0o644)
+	_ = os.WriteFile(filepath.Join(root3, "Blade Runner 2049 (2017).mkv"), []byte("d"), 0o644)
+
+	authSvc := auth.NewService(db, nil)
+	libSvc := library.NewService(db, stubProber{}, nil)
+	hub := events.NewHub(ctx)
+	defer hub.Close()
+
+	h := NewHandler(Dependencies{
+		Config:    config.Config{EdgeMode: config.EdgeModeDev},
+		Store:     db,
+		Auth:      authSvc,
+		Library:   libSvc,
+		Events:    hub,
+		StartedAt: time.Now(),
+	})
+
+	// Setup admin.
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/setup", map[string]any{
+		"username": "admin",
+		"password": "orbit-secret-99",
+	}, nil, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d", rec.Code)
+	}
+	adminCookie := rec.Result().Cookies()[0]
+
+	// Create a non-admin member to check auth and DTO redaction.
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/users", map[string]any{
+		"username":      "member1",
+		"display_name":  "Member One",
+		"password":      "member-secret-99",
+		"role":          "member",
+		"all_libraries": true,
+	}, adminCookie, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create member status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username":    "member1",
+		"password":    "member-secret-99",
+		"client_kind": "web",
+	}, nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("member login status = %d", rec.Code)
+	}
+	memberCookie := rec.Result().Cookies()[0]
+
+	// 1. Backward-compatible create with root_path only returns paths:[root3] and ignore_patterns:[].
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name":      "Classic Movies",
+		"kind":      "movies",
+		"root_path": root3,
+	}, adminCookie, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("legacy create status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var legacyLib LibraryDTO
+	_ = json.Unmarshal(rec.Body.Bytes(), &legacyLib)
+	if legacyLib.RootPath != root3 || len(legacyLib.Paths) != 1 || legacyLib.Paths[0] != root3 || legacyLib.IgnorePatterns == nil || len(legacyLib.IgnorePatterns) != 0 {
+		t.Fatalf("unexpected legacy lib DTO: %+v (raw=%s)", legacyLib, rec.Body.String())
+	}
+
+	// 2. Multi-root create with paths + ignore_patterns.
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name":            "Movies",
+		"kind":            "movies",
+		"paths":           []string{root1, root2},
+		"ignore_patterns": []string{"Extras/"},
+	}, adminCookie, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("multi-root create status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var libResp LibraryDTO
+	_ = json.Unmarshal(rec.Body.Bytes(), &libResp)
+	if libResp.RootPath != root1 || len(libResp.Paths) != 2 || libResp.Paths[1] != root2 || len(libResp.IgnorePatterns) != 1 || libResp.IgnorePatterns[0] != "Extras/" {
+		t.Fatalf("unexpected multi-root DTO: %+v", libResp)
+	}
+
+	// Scan indexes both roots and ignores Extras/.
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/libraries/"+libResp.ID+"/scan?sync=true", nil, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scan status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var scanRes library.ScanStatus
+	_ = json.Unmarshal(rec.Body.Bytes(), &scanRes)
+	if scanRes.Added != 2 || scanRes.Errors != 0 {
+		t.Fatalf("expected 2 items across 2 roots (ignoring Extras/), got %+v", scanRes)
+	}
+
+	// 3. Non-admin GET /api/v1/libraries hides paths and returns empty arrays.
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/libraries", nil, memberCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("member list libraries = %d", rec.Code)
+	}
+	var memberList struct {
+		Libraries []LibraryDTO `json:"libraries"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &memberList)
+	for _, l := range memberList.Libraries {
+		if l.RootPath != "" || l.Paths == nil || len(l.Paths) != 0 || l.IgnorePatterns == nil || len(l.IgnorePatterns) != 0 {
+			t.Fatalf("non-admin library leaked paths/ignores: %+v", l)
+		}
+	}
+
+	// 4. PATCH /api/v1/libraries/{id}: auth checks.
+	if r := doJSON(t, h, http.MethodPatch, "/api/v1/libraries/"+libResp.ID, map[string]any{"name": "Nope"}, nil, ""); r.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth patch = %d, want 401", r.Code)
+	}
+	if r := doJSON(t, h, http.MethodPatch, "/api/v1/libraries/"+libResp.ID, map[string]any{"name": "Nope"}, memberCookie, ""); r.Code != http.StatusForbidden {
+		t.Fatalf("member patch = %d, want 403", r.Code)
+	}
+
+	// 5. PATCH validation errors: nested roots (422), duplicate root from other library (409), empty paths (422).
+	if r := doJSON(t, h, http.MethodPatch, "/api/v1/libraries/"+libResp.ID, map[string]any{
+		"paths": []string{root1, nestedIn1},
+	}, adminCookie, ""); r.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("nested patch = %d, want 422 (%s)", r.Code, r.Body.String())
+	}
+	if r := doJSON(t, h, http.MethodPatch, "/api/v1/libraries/"+libResp.ID, map[string]any{
+		"paths": []string{root1, root3},
+	}, adminCookie, ""); r.Code != http.StatusConflict {
+		t.Fatalf("conflict patch = %d, want 409 (%s)", r.Code, r.Body.String())
+	}
+	if r := doJSON(t, h, http.MethodPatch, "/api/v1/libraries/"+libResp.ID, map[string]any{
+		"paths": []string{},
+	}, adminCookie, ""); r.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("empty paths patch = %d, want 422 (%s)", r.Code, r.Body.String())
+	}
+
+	// 6. Successful PATCH emits library.updated SSE event and audit event.
+	sub := hub.Subscribe("admin-sub")
+	defer sub.Close()
+
+	rec = doJSON(t, h, http.MethodPatch, "/api/v1/libraries/"+libResp.ID, map[string]any{
+		"name":            "4K & HD Movies",
+		"paths":           []string{root2, root1},
+		"ignore_patterns": []string{"Extras/", "*.sample.mkv"},
+	}, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var updatedDTO LibraryDTO
+	_ = json.Unmarshal(rec.Body.Bytes(), &updatedDTO)
+	if updatedDTO.Name != "4K & HD Movies" || updatedDTO.RootPath != root2 || len(updatedDTO.Paths) != 2 || updatedDTO.Paths[0] != root2 || updatedDTO.Paths[1] != root1 || len(updatedDTO.IgnorePatterns) != 2 {
+		t.Fatalf("unexpected patched DTO: %+v", updatedDTO)
+	}
+
+	select {
+	case ev := <-sub.Events():
+		if ev.Type != events.TypeLibraryUpdated || ev.LibraryID != libResp.ID {
+			t.Fatalf("unexpected SSE event: %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected library.updated SSE event")
+	}
+
+	auditEvents, err := db.ListAuditEvents(ctx, 20)
+	if err != nil {
+		t.Fatalf("ListAuditEvents: %v", err)
+	}
+	foundAudit := false
+	for _, ae := range auditEvents {
+		if ae.EventType == "admin.library_updated" {
+			foundAudit = true
+			break
+		}
+	}
+	if !foundAudit {
+		t.Fatalf("expected admin.library_updated audit event in %+v", auditEvents)
 	}
 }

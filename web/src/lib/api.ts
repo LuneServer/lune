@@ -478,9 +478,25 @@ export interface Library {
   name: string;
   kind: 'movies' | 'shows' | 'anime' | 'music' | 'other';
   root_path: string;
+  paths?: string[];
+  ignore_patterns?: string[];
   item_count: number;
   scan: ScanStatus;
   created_at: string;
+}
+
+export interface CreateLibraryPayload {
+  name: string;
+  kind: Library['kind'];
+  root_path?: string;
+  paths?: string[];
+  ignore_patterns?: string[];
+}
+
+export interface UpdateLibraryPayload {
+  name?: string;
+  paths?: string[];
+  ignore_patterns?: string[];
 }
 
 export interface MediaFolder {
@@ -1681,8 +1697,13 @@ export const api = {
 
   listLibraries: (signal?: AbortSignal) =>
     request<{ libraries: Library[] }>('/api/v1/libraries', signal ? { signal } : undefined),
-  createLibrary: (body: { name: string; kind: Library['kind']; root_path: string }) =>
+  createLibrary: (body: CreateLibraryPayload) =>
     request<Library>('/api/v1/libraries', { method: 'POST', body: JSON.stringify(body) }),
+  updateLibrary: (id: string, body: UpdateLibraryPayload) =>
+    request<Library>(`/api/v1/libraries/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   listMediaFolders: (path?: string, signal?: AbortSignal) =>
     request<MediaFolderListing>(
       `/api/v1/admin/media-folders${path ? `?path=${encodeURIComponent(path)}` : ''}`,

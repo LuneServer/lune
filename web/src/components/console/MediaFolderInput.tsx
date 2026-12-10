@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 import { api, type MediaFolder, type MediaFolderListing } from '../../lib/api';
 
@@ -11,6 +11,10 @@ interface Props {
   placeholderLeaf: string;
   /** Changes when libraries are added or removed, so "in use" markers refresh. */
   refreshKey: string;
+  /** When editing an existing library, allow re-selecting folders already assigned to that library. */
+  allowLibraryId?: string;
+  required?: boolean;
+  ariaLabel?: string;
   className?: string;
 }
 
@@ -18,11 +22,22 @@ interface Props {
  * The library root path field. Typing still works; focusing or clicking it opens a list of
  * the folders mounted into the server's media directory (LUNE_MEDIA_DIR) to pick from.
  */
-export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, refreshKey, className = '' }: Props) {
+export function MediaFolderInput({
+  value,
+  onChange,
+  onPick,
+  placeholderLeaf,
+  refreshKey,
+  allowLibraryId,
+  required = true,
+  ariaLabel = 'Library folder',
+  className = '',
+}: Props) {
   const [open, setOpen] = useState(false);
   const [browsePath, setBrowsePath] = useState('');
   const [listing, setListing] = useState<MediaFolderListing | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -84,11 +99,11 @@ export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, ref
     >
       <input
         type="text"
-        required
+        required={required}
         role={available ? 'combobox' : undefined}
         aria-expanded={available ? open : undefined}
-        aria-controls={available ? 'media-folder-list' : undefined}
-        aria-label="Library folder"
+        aria-controls={available ? listId : undefined}
+        aria-label={ariaLabel}
         placeholder={`Folder, e.g. ${base}/${placeholderLeaf}`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -98,7 +113,7 @@ export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, ref
           if (e.key === 'Escape') setOpen(false);
           if (e.key === 'ArrowDown') openList();
         }}
-        className={`w-full h-10 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:font-sans placeholder:text-ink-muted focus:outline-none focus:border-tone/50 ${
+        className={`w-full h-10 rounded-lg bg-canvas border border-hairline px-3 text-base sm:text-sm font-mono text-ink placeholder:font-sans placeholder:text-ink-muted focus:outline-none focus:border-tone/50 ${
           available ? 'pr-9' : ''
         }`}
       />
@@ -117,7 +132,7 @@ export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, ref
 
       {open && listing && (
         <div
-          id="media-folder-list"
+          id={listId}
           // Keep focus in the field while clicking in the list (Safari does not focus buttons on click).
           onMouseDown={(e) => e.preventDefault()}
           className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5"
@@ -155,17 +170,17 @@ export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, ref
           ) : (
             <ul role="listbox" aria-label="Folders" className="max-h-64 overflow-y-auto space-y-0.5">
               {listing.folders.map((f) => {
-                const inUse = Boolean(f.library_id);
+                const inUseByOther = Boolean(f.library_id && f.library_id !== allowLibraryId);
                 const selected = selectedPath === f.path;
                 return (
-                  <li key={f.path} role="option" aria-selected={selected} aria-disabled={inUse} className="flex items-stretch">
+                  <li key={f.path} role="option" aria-selected={selected} aria-disabled={inUseByOther} className="flex items-stretch">
                     <button
                       type="button"
-                      disabled={inUse}
-                      title={inUse ? `Already used by the ${f.library_name} library` : f.path}
+                      disabled={inUseByOther}
+                      title={inUseByOther ? `Already used by the ${f.library_name} library` : f.path}
                       onClick={() => pick(f)}
                       className={`flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
-                        selected ? 'bg-accent/10 text-ink' : inUse ? 'text-ink-muted' : 'text-ink hover:bg-tone/10'
+                        selected ? 'bg-accent/10 text-ink' : inUseByOther ? 'text-ink-muted' : 'text-ink hover:bg-tone/10'
                       }`}
                     >
                       {selected ? (
@@ -174,7 +189,7 @@ export function MediaFolderInput({ value, onChange, onPick, placeholderLeaf, ref
                         <Folder className="w-4 h-4 shrink-0 text-ink-secondary" />
                       )}
                       <span className="font-mono truncate">{f.name}</span>
-                      {inUse && <span className="ml-auto text-xs shrink-0">Used by {f.library_name}</span>}
+                      {inUseByOther && <span className="ml-auto text-xs shrink-0">Used by {f.library_name}</span>}
                     </button>
                     {f.has_children && (
                       <button

@@ -52,7 +52,9 @@ func TestMediaFoldersListing(t *testing.T) {
 	cookie := rec.Result().Cookies()[0]
 
 	rec = doJSON(t, h, http.MethodPost, "/api/v1/libraries", map[string]any{
-		"name": "Movies", "kind": "movies", "root_path": filepath.Join(mediaRoot, "movies"),
+		"name":  "Movies",
+		"kind":  "movies",
+		"paths": []string{filepath.Join(mediaRoot, "movies"), filepath.Join(mediaRoot, "anime")},
 	}, cookie, "")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create library: %d %s", rec.Code, rec.Body.String())
@@ -93,9 +95,9 @@ func TestMediaFoldersListing(t *testing.T) {
 	}
 	for _, f := range top.Folders {
 		switch f.Name {
-		case "movies":
+		case "movies", "anime":
 			if f.LibraryName != "Movies" || f.LibraryID == "" || f.HasChildren {
-				t.Fatalf("movies folder: %+v", f)
+				t.Fatalf("%s folder (expected marked in use by Movies): %+v", f.Name, f)
 			}
 		case "Shows":
 			if !f.HasChildren || f.LibraryID != "" {
