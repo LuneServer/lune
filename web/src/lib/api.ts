@@ -181,6 +181,10 @@ export interface MaintenanceConfig {
   trickplay_width?: number;
   /** Refresh external ratings in full passes. Server default: true; older servers omit it. */
   sync_external_ratings?: boolean;
+  /** Create an online SQLite database backup in full passes. Server default: true; older servers omit it. */
+  backup_database?: boolean;
+  /** Number of scheduled SQLite backups to retain (1–90, default 7). */
+  backup_retention_count?: number;
 }
 
 export type MaintenanceTask =
@@ -190,7 +194,8 @@ export type MaintenanceTask =
   | 'chapter_thumbnails'
   | 'trickplay'
   | 'optimize_db'
-  | 'ratings';
+  | 'ratings'
+  | 'backup';
 
 export interface MaintenanceProgress {
   stage: string;
@@ -234,6 +239,10 @@ export interface MaintenanceRunReport {
   ratings_synced?: boolean;
   ratings_imdb_matched?: number;
   ratings_mdblist_fetched?: number;
+  database_backed_up?: boolean;
+  backup_file?: string;
+  backups_pruned?: number;
+  backups_bytes?: number;
   errors?: string[];
   /** Overall result; `skipped` means nothing requested could run (older servers omit it). */
   outcome?: 'completed' | 'partial' | 'skipped' | 'canceled' | string;
@@ -247,6 +256,38 @@ export interface MaintenanceSkippedTask {
   reason: string;
 }
 
+export interface BackupMetadata {
+  schema_migrations: number;
+  user_count: number;
+  library_count: number;
+  media_item_count: number;
+}
+
+export interface BackupEntry {
+  name: string;
+  size_bytes: number;
+  created_at: string;
+  kind: 'backup' | 'pre_restore' | string;
+}
+
+export interface StagedRestoreInfo {
+  source_name: string;
+  staged_at: string;
+  size_bytes: number;
+  metadata: BackupMetadata;
+}
+
+export interface BackupList {
+  backups: BackupEntry[];
+  total_bytes: number;
+  staged_restore?: StagedRestoreInfo;
+  restart_required: boolean;
+}
+
+export interface CreateBackupResponse extends BackupList {
+  backup: BackupEntry;
+}
+
 export interface MaintenanceStatus {
   config: MaintenanceConfig;
   running: boolean;
@@ -258,6 +299,10 @@ export interface MaintenanceStatus {
   chapters_resume_pending?: boolean;
   /** True while a chapter stills / trickplay pass for newly scanned media waits for the server to be idle. */
   new_media_pending?: boolean;
+  /** Pending database restore staged to be applied on next server restart. */
+  staged_restore?: StagedRestoreInfo;
+  /** True when a staged database restore is waiting for a server restart. */
+  restart_required?: boolean;
 }
 
 export interface HealthStatus {
@@ -2157,6 +2202,35 @@ export const api = {
     request<MaintenanceStatus>('/api/v1/admin/maintenance/cancel', {
       method: 'POST',
     }),
+  adminListBackups: () => request<BackupList>('/api/v1/admin/maintenance/backups'),
+  adminCreateBackup: () =>
+    request<CreateBackupResponse>('/api/v1/admin/maintenance/backups', {
+      method: 'POST',
+    }),
+  adminDeleteBackup: (name: string) =>
+    request<void>(`/api/v1/admin/maintenance/backups/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  adminStageRestoreFromBackup: (name: string) =>
+    request<StagedRestoreInfo>(
+      `/api/v1/admin/maintenance/backups/${encodeURIComponent(name)}/restore`,
+      { method: 'POST' },
+    ),
+  adminUploadRestoreBackup: (file: File) =>
+    request<StagedRestoreInfo>(
+      `/api/v1/admin/maintenance/restore/upload?filename=${encodeURIComponent(file.name)}`,
+      {
+        method: 'POST',
+        body: file,
+        headers: { 'Content-Type': 'application/octet-stream' },
+      },
+    ),
+  adminCancelStagedRestore: () =>
+    request<void>('/api/v1/admin/maintenance/restore', {
+      method: 'DELETE',
+    }),
+  adminBackupDownloadUrl: (name: string) =>
+    `/api/v1/admin/maintenance/backups/${encodeURIComponent(name)}/download`,
 
   // Collections (feature-flagged, off by default)
   listCollections: (params?: { q?: string; limit?: number; offset?: number }, signal?: AbortSignal) => {

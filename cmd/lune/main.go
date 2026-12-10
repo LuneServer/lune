@@ -56,6 +56,19 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if applied, err := store.ApplyStagedRestore(ctx, cfg.DataDir, cfg.DBPath(), logger); err != nil {
+		logger.Error("staged database restore could not be applied; continuing with existing database", "error", err)
+	} else if applied != nil {
+		logger.Info("applied staged SQLite database restore",
+			"source", applied.SourceName,
+			"safety_backup", applied.SafetyBackup,
+			"users", applied.Metadata.UserCount,
+			"libraries", applied.Metadata.LibraryCount,
+			"media_items", applied.Metadata.MediaItemCount,
+			"schema_migrations", applied.Metadata.SchemaMigrations,
+		)
+	}
+
 	db, err := store.Open(ctx, cfg.DBPath())
 	if err != nil {
 		logger.Error("failed to initialize database", "error", err)

@@ -37,6 +37,7 @@ const (
 	TaskTrickplay         = "trickplay"
 	TaskOptimizeDB        = "optimize_db"
 	TaskRatings           = "ratings"
+	TaskBackup            = "backup"
 
 	// taskNewMedia is internal (not accepted by RunTask): it runs the enabled per-item
 	// generators (chapter stills, trickplay) after a scan adds or changes media files.
@@ -59,7 +60,7 @@ func isBackgroundTrigger(trigger string) bool {
 
 func isValidTask(task string) bool {
 	switch task {
-	case "", TaskArtwork, TaskTranscodeCache, TaskAudit, TaskChapterThumbnails, TaskTrickplay, TaskOptimizeDB, TaskRatings:
+	case "", TaskArtwork, TaskTranscodeCache, TaskAudit, TaskChapterThumbnails, TaskTrickplay, TaskOptimizeDB, TaskRatings, TaskBackup:
 		return true
 	default:
 		return false
@@ -87,6 +88,10 @@ type Config struct {
 	// SyncExternalRatings includes the external ratings refresh in full passes. A pointer so
 	// that an update omitting it keeps the stored value.
 	SyncExternalRatings *bool `json:"sync_external_ratings" required:"false"` // default true
+	// BackupDatabase takes an online SQLite snapshot during full passes. A pointer so that an
+	// update omitting it keeps the stored value.
+	BackupDatabase       *bool `json:"backup_database" required:"false"`        // default true
+	BackupRetentionCount int   `json:"backup_retention_count" required:"false"` // 1..90 (default 7)
 }
 
 const (
@@ -99,6 +104,13 @@ func (c Config) normalize() Config {
 	if c.SyncExternalRatings == nil {
 		on := true
 		c.SyncExternalRatings = &on
+	}
+	if c.BackupDatabase == nil {
+		on := true
+		c.BackupDatabase = &on
+	}
+	if c.BackupRetentionCount == 0 {
+		c.BackupRetentionCount = DefaultBackupRetentionCount
 	}
 	if c.TrickplayIntervalSeconds == 0 {
 		c.TrickplayIntervalSeconds = DefaultTrickplayIntervalSeconds
@@ -126,6 +138,7 @@ func DefaultConfig() Config {
 		GenerateTrickplay:         true,
 		TrickplayIntervalSeconds:  DefaultTrickplayIntervalSeconds,
 		TrickplayWidth:            DefaultTrickplayWidth,
+		BackupRetentionCount:      DefaultBackupRetentionCount,
 	}.normalize()
 }
 
@@ -172,6 +185,9 @@ func (c Config) Validate() error {
 	if c.TrickplayWidth < 160 || c.TrickplayWidth > 480 || c.TrickplayWidth%2 != 0 {
 		return fmt.Errorf("%w: trickplay_width must be an even number between 160 and 480", ErrInvalidConfig)
 	}
+	if c.BackupRetentionCount < 1 || c.BackupRetentionCount > MaxBackupRetentionCount {
+		return fmt.Errorf("%w: backup_retention_count must be between 1 and %d", ErrInvalidConfig, MaxBackupRetentionCount)
+	}
 	return nil
 }
 
@@ -217,6 +233,10 @@ type RunReport struct {
 	RatingsSynced                 bool      `json:"ratings_synced,omitempty"`
 	RatingsIMDbMatched            int       `json:"ratings_imdb_matched,omitempty"`
 	RatingsMDBListFetched         int       `json:"ratings_mdblist_fetched,omitempty"`
+	DatabaseBackedUp              bool      `json:"database_backed_up,omitempty"`
+	BackupFile                    string    `json:"backup_file,omitempty"`
+	BackupsPruned                 int       `json:"backups_pruned,omitempty"`
+	BackupsBytes                  int64     `json:"backups_bytes,omitempty"`
 	Errors                        []string  `json:"errors,omitempty"`
 	// Outcome summarizes the pass: "completed", "partial" (some tasks skipped or errored),
 	// "skipped" (nothing requested could run) or "canceled".
@@ -258,7 +278,9 @@ type Status struct {
 	ChaptersResumePending bool `json:"chapters_resume_pending,omitempty"`
 	// NewMediaPending is true while a pass for newly added media waits to start (scan
 	// finished, no FFmpeg playback session, no other pass running; direct play is fine).
-	NewMediaPending bool `json:"new_media_pending,omitempty"`
+	NewMediaPending bool               `json:"new_media_pending,omitempty"`
+	StagedRestore   *StagedRestoreInfo `json:"staged_restore,omitempty"`
+	RestartRequired bool               `json:"restart_required,omitempty"`
 }
 
 const (
@@ -331,6 +353,7 @@ type Service struct {
 	tpEnc           trickplayEncoder
 
 	updateMu        sync.Mutex
+	backupMu        sync.Mutex
 	mu              sync.Mutex
 	cfg             Config
 	running         bool
@@ -431,12 +454,18 @@ func (s *Service) Status() Status {
 		t := *s.nextRunAt
 		out.NextRunAt = &t
 	}
+	if staged := s.stagedRestoreInfo(); staged != nil {
+		out.StagedRestore = staged
+		out.RestartRequired = true
+	}
 	return out
 }
 
 // UpdateConfig validates, persists, and hot-reloads the maintenance schedule.
 func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (Status, error) {
 	omittedRatings := cfg.SyncExternalRatings == nil
+	omittedBackup := cfg.BackupDatabase == nil
+	omittedBackupRetention := cfg.BackupRetentionCount == 0
 	cfg = cfg.normalize()
 	if err := cfg.Validate(); err != nil {
 		return Status{}, err
@@ -444,9 +473,17 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (Status, error) 
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
 
-	if omittedRatings {
+	if omittedRatings || omittedBackup || omittedBackupRetention {
 		s.mu.Lock()
-		cfg.SyncExternalRatings = s.cfg.SyncExternalRatings
+		if omittedRatings {
+			cfg.SyncExternalRatings = s.cfg.SyncExternalRatings
+		}
+		if omittedBackup {
+			cfg.BackupDatabase = s.cfg.BackupDatabase
+		}
+		if omittedBackupRetention && s.cfg.BackupRetentionCount >= 1 && s.cfg.BackupRetentionCount <= MaxBackupRetentionCount {
+			cfg.BackupRetentionCount = s.cfg.BackupRetentionCount
+		}
 		s.mu.Unlock()
 	}
 
@@ -694,6 +731,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	wantTrickplay := perItem && cfg.GenerateTrickplay || task == TaskTrickplay
 	wantOptimize := task == "" && cfg.OptimizeDatabase || task == TaskOptimizeDB
 	wantRatings := task == "" && *cfg.SyncExternalRatings && s.syncExternalRatings != nil || task == TaskRatings
+	wantBackup := task == "" && *cfg.BackupDatabase || task == TaskBackup
 
 	runArtwork := wantArtwork && s.dataDir != "" && s.store != nil
 	runTranscode := wantTranscode && s.dataDir != ""
@@ -702,6 +740,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	runTrickplay := wantTrickplay && s.dataDir != "" && s.store != nil && s.ffmpegBin != ""
 	runOptimize := wantOptimize && s.store != nil
 	runRatings := wantRatings && s.syncExternalRatings != nil
+	runBackup := wantBackup && s.dataDir != "" && s.store != nil
 
 	var skipped []SkippedTask
 	skip := func(name, reason string) {
@@ -726,6 +765,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		{TaskTrickplay, wantTrickplay, runTrickplay, true},
 		{TaskOptimizeDB, wantOptimize, runOptimize, false},
 		{TaskRatings, wantRatings, runRatings, false},
+		{TaskBackup, wantBackup, runBackup, false},
 	} {
 		if t.want && !t.run {
 			unavailable(t.name, t.needsFFmpeg)
@@ -762,6 +802,9 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		totalSteps++
 	}
 	if runRatings {
+		totalSteps++
+	}
+	if runBackup {
 		totalSteps++
 	}
 	if totalSteps == 0 {
@@ -949,6 +992,23 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		setProgress("ratings", "Syncing external ratings", "", 1, 1, 1)
 	}
 
+	// 8. Online SQLite hot backup + retention pruning.
+	if runCtx.Err() == nil && runBackup {
+		stepNum++
+		setProgress("backup", "Backing up SQLite database", "", 0, 0, 0)
+		ran++
+		created, pruned, totalBytes, err := s.createBackupAndPrune(runCtx, cfg.BackupRetentionCount)
+		if err != nil && runCtx.Err() == nil {
+			report.Errors = append(report.Errors, "database backup: "+err.Error())
+		} else if err == nil {
+			report.DatabaseBackedUp = true
+			report.BackupFile = created.Name
+			report.BackupsPruned = pruned
+			report.BackupsBytes = totalBytes
+		}
+		setProgress("backup", "Backing up SQLite database", created.Name, 1, 1, 1)
+	}
+
 	if runCtx.Err() != nil {
 		report.Canceled = true
 	}
@@ -1005,6 +1065,8 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		"audit_pruned", report.AuditEventsPruned,
 		"chapter_thumbnails_generated", report.ChapterThumbnailsGenerated,
 		"db_optimized", report.DatabaseOptimized,
+		"db_backed_up", report.DatabaseBackedUp,
+		"backup_file", report.BackupFile,
 		"ratings_synced", report.RatingsSynced,
 		"errors", len(report.Errors),
 	)
