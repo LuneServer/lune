@@ -84,7 +84,9 @@ func (s *Service) ListMediaFolders(ctx context.Context, mediaRoot, path string) 
 	}
 	byRoot := make(map[string]int, len(libs))
 	for i, l := range libs {
-		byRoot[filepath.Clean(l.RootPath)] = i
+		for _, p := range l.AllPaths() {
+			byRoot[filepath.Clean(p)] = i
+		}
 	}
 
 	for _, e := range entries {

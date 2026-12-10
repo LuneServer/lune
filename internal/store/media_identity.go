@@ -86,19 +86,25 @@ func ComputeVersionGroupKey(item MediaItem) string {
 // VersionGroupBackfillRow is the minimal media item state needed to recompute edition and
 // version_group_key without re-probing or re-enriching.
 type VersionGroupBackfillRow struct {
-	Item       MediaItem
-	RootPath   string
-	LibKind    string
-	OldEdition string
-	OldKey     string
+	Item            MediaItem
+	RootPath        string
+	AdditionalPaths []string
+	LibKind         string
+	OldEdition      string
+	OldKey          string
 }
 
-// ListVersionGroupBackfillRows returns every movie and episode with its library root and kind.
+// AllPaths returns the ordered root paths of the row's library.
+func (r VersionGroupBackfillRow) AllPaths() []string {
+	return Library{RootPath: r.RootPath, AdditionalPaths: r.AdditionalPaths}.AllPaths()
+}
+
+// ListVersionGroupBackfillRows returns every movie and episode with its library roots and kind.
 func (s *Store) ListVersionGroupBackfillRows(ctx context.Context) ([]VersionGroupBackfillRow, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT m.id, m.library_id, m.kind, m.title, m.year, m.series_title, m.season_number, m.episode_number,
 		       m.tmdb_id, m.imdb_id, m.episode_tmdb_id, m.episode_imdb_id, m.file_path, m.locked_fields,
-		       m.edition, m.version_group_key, l.root_path, l.kind
+		       m.edition, m.version_group_key, l.root_path, l.additional_paths_json, l.kind
 		FROM media_items m
 		JOIN libraries l ON l.id = m.library_id
 		WHERE m.kind IN ('movie', 'episode')
@@ -111,12 +117,13 @@ func (s *Store) ListVersionGroupBackfillRows(ctx context.Context) ([]VersionGrou
 	for rows.Next() {
 		var r VersionGroupBackfillRow
 		var year, season, episode sql.NullInt64
-		var locked string
+		var locked, addPathsJSON string
 		if err := rows.Scan(&r.Item.ID, &r.Item.LibraryID, &r.Item.Kind, &r.Item.Title, &year, &r.Item.SeriesTitle,
 			&season, &episode, &r.Item.TMDBID, &r.Item.IMDBID, &r.Item.EpisodeTMDBID, &r.Item.EpisodeIMDBID,
-			&r.Item.FilePath, &locked, &r.OldEdition, &r.OldKey, &r.RootPath, &r.LibKind); err != nil {
+			&r.Item.FilePath, &locked, &r.OldEdition, &r.OldKey, &r.RootPath, &addPathsJSON, &r.LibKind); err != nil {
 			return nil, err
 		}
+		r.AdditionalPaths = decodeStringSliceJSON(addPathsJSON)
 		if year.Valid {
 			v := int(year.Int64)
 			r.Item.Year = &v

@@ -60,6 +60,7 @@ type ScanError struct {
 
 const (
 	maxScanErrorSamples = 10
+	maxLibraryRootPaths = 50
 	// CurrentMetadataVersion is bumped whenever parser, scanner, or enricher logic changes
 	// (e.g. credits, cast, content rating, release date, IMDb IDs, or Sonarr/TV year & group parsing)
 	// so incremental scans and startup backfill automatically upgrade previously indexed items.
@@ -164,7 +165,8 @@ func (s *Service) BackfillVersionGroups(ctx context.Context) error {
 	for _, r := range rows {
 		item := r.Item
 		if !slices.Contains(item.LockedFields, FieldEdition) {
-			item.Edition = ParseMediaPath(r.RootPath, item.FilePath, r.LibKind).Edition
+			root := matchingRootFromPaths(r.AllPaths(), item.FilePath)
+			item.Edition = ParseMediaPath(root, item.FilePath, r.LibKind).Edition
 		}
 		key := store.ComputeVersionGroupKey(item)
 		if item.Edition != r.OldEdition || key != r.OldKey {
@@ -203,24 +205,31 @@ func (s *Service) SetWatcher(w *Watcher) {
 }
 
 func (s *Service) CreateLibrary(ctx context.Context, name, kind, rootPath string) (store.Library, error) {
+	return s.CreateLibraryWithConfig(ctx, name, kind, []string{rootPath}, nil)
+}
+
+// CreateLibraryWithConfig registers a library with one or more root folders and optional ignore patterns.
+func (s *Service) CreateLibraryWithConfig(ctx context.Context, name, kind string, paths []string, ignorePatterns []string) (store.Library, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return store.Library{}, fmt.Errorf("%w: name is required", ErrInvalidPath)
 	}
-	absPath, err := filepath.Abs(strings.TrimSpace(rootPath))
+	cleanPaths, err := s.validateLibraryPaths(ctx, "", paths)
 	if err != nil {
-		return store.Library{}, fmt.Errorf("%w: %v", ErrInvalidPath, err)
+		return store.Library{}, err
 	}
-	info, err := os.Stat(absPath)
-	if err != nil || !info.IsDir() {
-		return store.Library{}, fmt.Errorf("%w: directory does not exist: %s", ErrInvalidPath, absPath)
+	cleanIgnores, err := validateIgnorePatterns(ignorePatterns)
+	if err != nil {
+		return store.Library{}, err
 	}
 
 	lib := store.Library{
-		ID:       uuid.NewString(),
-		Name:     name,
-		Kind:     kind,
-		RootPath: absPath,
+		ID:              uuid.NewString(),
+		Name:            name,
+		Kind:            kind,
+		RootPath:        cleanPaths[0],
+		AdditionalPaths: cleanPaths[1:],
+		IgnorePatterns:  cleanIgnores,
 	}
 	if err := s.store.CreateLibrary(ctx, lib); err != nil {
 		if errors.Is(err, store.ErrAlreadyExists) {
@@ -230,6 +239,153 @@ func (s *Service) CreateLibrary(ctx context.Context, name, kind, rootPath string
 	}
 	s.watcher.NotifyLibrariesChanged()
 	return s.store.GetLibrary(ctx, lib.ID)
+}
+
+// UpdateLibrary updates a library's name, root folders, and per-library ignore patterns,
+// refreshing filesystem watches afterwards.
+func (s *Service) UpdateLibrary(ctx context.Context, id, name string, paths []string, ignorePatterns []string) (store.Library, error) {
+	lib, err := s.GetLibrary(ctx, id)
+	if err != nil {
+		return store.Library{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return store.Library{}, fmt.Errorf("%w: name is required", ErrInvalidPath)
+	}
+	cleanPaths, err := s.validateLibraryPaths(ctx, id, paths)
+	if err != nil {
+		return store.Library{}, err
+	}
+	cleanIgnores, err := validateIgnorePatterns(ignorePatterns)
+	if err != nil {
+		return store.Library{}, err
+	}
+
+	lib.Name = name
+	lib.RootPath = cleanPaths[0]
+	lib.AdditionalPaths = cleanPaths[1:]
+	lib.IgnorePatterns = cleanIgnores
+
+	if err := s.store.UpdateLibrary(ctx, lib); err != nil {
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return store.Library{}, ErrAlreadyExists
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return store.Library{}, ErrNotFound
+		}
+		return store.Library{}, err
+	}
+	s.watcher.NotifyLibrariesChanged()
+	return s.store.GetLibrary(ctx, id)
+}
+
+func (s *Service) validateLibraryPaths(ctx context.Context, excludeLibID string, rawPaths []string) ([]string, error) {
+	if len(rawPaths) == 0 {
+		return nil, fmt.Errorf("%w: at least one folder path is required", ErrInvalidPath)
+	}
+	cleanPaths := make([]string, 0, len(rawPaths))
+	seen := make(map[string]struct{}, len(rawPaths))
+	for _, raw := range rawPaths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil, fmt.Errorf("%w: folder path cannot be empty", ErrInvalidPath)
+		}
+		if !filepath.IsAbs(trimmed) {
+			return nil, fmt.Errorf("%w: folder path must be absolute: %s", ErrInvalidPath, trimmed)
+		}
+		clean := filepath.Clean(trimmed)
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		cleanPaths = append(cleanPaths, clean)
+	}
+	if len(cleanPaths) == 0 {
+		return nil, fmt.Errorf("%w: at least one folder path is required", ErrInvalidPath)
+	}
+	if len(cleanPaths) > maxLibraryRootPaths {
+		return nil, fmt.Errorf("%w: at most %d root folders are allowed per library", ErrInvalidPath, maxLibraryRootPaths)
+	}
+	for _, p := range cleanPaths {
+		info, err := os.Stat(p)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("%w: directory does not exist: %s", ErrInvalidPath, p)
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, fmt.Errorf("%w: directory is not readable: %s", ErrInvalidPath, p)
+		}
+		_ = f.Close()
+	}
+	// Reject nested/overlapping roots within the same library so files are never double-walked.
+	for i := 0; i < len(cleanPaths); i++ {
+		for j := 0; j < len(cleanPaths); j++ {
+			if i == j {
+				continue
+			}
+			if isSubpath(cleanPaths[i], cleanPaths[j]) {
+				return nil, fmt.Errorf("%w: overlapping folders %s and %s in the same library", ErrInvalidPath, cleanPaths[i], cleanPaths[j])
+			}
+		}
+	}
+	// Reject duplicate roots already assigned to another library.
+	existingLibs, err := s.store.ListLibraries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range existingLibs {
+		if other.ID == excludeLibID {
+			continue
+		}
+		for _, op := range other.AllPaths() {
+			if _, conflict := seen[op]; conflict {
+				return nil, fmt.Errorf("%w: %s is already registered to library %q", ErrAlreadyExists, op, other.Name)
+			}
+		}
+	}
+	return cleanPaths, nil
+}
+
+func validateIgnorePatterns(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(p, "\r"))
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > MaxIgnorePatternLength {
+			return nil, fmt.Errorf("%w: ignore pattern exceeds %d characters", ErrInvalidPath, MaxIgnorePatternLength)
+		}
+		out = append(out, trimmed)
+		if len(out) > MaxLibraryIgnorePatterns {
+			return nil, fmt.Errorf("%w: at most %d ignore patterns are allowed per library", ErrInvalidPath, MaxLibraryIgnorePatterns)
+		}
+	}
+	return out, nil
+}
+
+// matchingRoot returns the specific configured root folder of lib that contains filePath,
+// falling back to lib.RootPath when no root matches.
+func matchingRoot(lib store.Library, filePath string) string {
+	return matchingRootFromPaths(lib.AllPaths(), filePath)
+}
+
+func matchingRootFromPaths(paths []string, filePath string) string {
+	cleanFile := filepath.Clean(filePath)
+	best := ""
+	for _, r := range paths {
+		cleanRoot := filepath.Clean(r)
+		if isSubpath(cleanRoot, cleanFile) && len(cleanRoot) > len(best) {
+			best = cleanRoot
+		}
+	}
+	if best != "" {
+		return best
+	}
+	if len(paths) > 0 {
+		return filepath.Clean(paths[0])
+	}
+	return ""
 }
 
 func (s *Service) ListLibraries(ctx context.Context) ([]store.Library, error) {
@@ -413,6 +569,7 @@ func (s *Service) beginScan(libraryID string) (ScanStatus, error) {
 }
 
 type discoveredFile struct {
+	rootPath       string
 	path           string
 	size           int64
 	mtime          int64
@@ -476,76 +633,146 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	sidecars := newSidecarIndex()
 	scanStart := s.clock()
 
-	walkErr := filepath.WalkDir(lib.RootPath, func(path string, d fs.DirEntry, err error) error {
+	roots := lib.AllPaths()
+	var unavailableRoots []string
+
+	for _, root := range roots {
 		if ctx.Err() != nil {
+			s.recordScanErr(lib.ID, ctx.Err())
 			return ctx.Err()
 		}
-		if err != nil {
-			s.recordItemErr(lib.ID, path, fmt.Errorf("walk: %w", err), 1)
-			return nil
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if name != "." && (strings.HasPrefix(name, ".") || name == "@eaDir" || name == "#recycle") {
-				return filepath.SkipDir
+		info, statErr := os.Stat(root)
+		if statErr != nil || !info.IsDir() {
+			errMsg := statErr
+			if errMsg == nil {
+				errMsg = errors.New("not a directory")
 			}
-			return nil
+			s.recordItemErr(lib.ID, root, fmt.Errorf("root unavailable: %w", errMsg), 1)
+			unavailableRoots = append(unavailableRoots, root)
+			continue
 		}
-		if !IsSupportedMedia(path, lib.Kind) {
-			if err := sidecars.add(path, d); err != nil {
-				s.logger.Debug("failed to stat sidecar", "path", path, "error", err)
-			}
-			return nil
+		f, openErr := os.Open(root)
+		if openErr != nil {
+			s.recordItemErr(lib.ID, root, fmt.Errorf("root unavailable: %w", openErr), 1)
+			unavailableRoots = append(unavailableRoots, root)
+			continue
 		}
+		_ = f.Close()
 
-		info, statErr := d.Info()
-		if statErr != nil {
-			s.recordItemErr(lib.ID, path, fmt.Errorf("stat: %w", statErr), 1)
-			return nil
-		}
+		ignore := NewIgnoreMatcher(root, lib.IgnorePatterns)
+		rootFailed := false
 
-		seen[path] = true
-		mtime := info.ModTime().UnixNano()
-		if fp, ok := existing[path]; ok {
-			enrichable := s.enricher != nil && isEnrichableLibraryKind(lib.Kind)
-			needsBackfill := enrichable && fp.MetadataVersion < CurrentMetadataVersion
-			needsTitle := enrichable && titleRecheckDue(fp, scanStart)
-			job := discoveredFile{
-				path: path, size: info.Size(), mtime: mtime, isNew: false, id: fp.ID, existingTMDBID: fp.TMDBID, hasLocks: fp.HasLockedFields,
-				fileChanged: fp.FileSize != info.Size() || fp.FileMtime != mtime, storedSidecarSig: fp.SidecarSig,
+		walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
-			if !fp.TitlePendingSince.IsZero() {
-				since := fp.TitlePendingSince
-				job.titlePendingSince = &since
-			}
-			if !force && !job.fileChanged && !needsBackfill && !needsTitle {
-				unchanged = append(unchanged, job)
+			if err != nil {
+				if filepath.Clean(path) == root {
+					rootFailed = true
+					s.recordItemErr(lib.ID, root, fmt.Errorf("root unavailable: %w", err), 1)
+					return nil
+				}
+				s.recordItemErr(lib.ID, path, fmt.Errorf("walk: %w", err), 1)
 				return nil
 			}
-			toProcess = append(toProcess, job)
-			return nil
-		}
+			if d.IsDir() {
+				if filepath.Clean(path) != root {
+					name := d.Name()
+					if name != "." && (strings.HasPrefix(name, ".") || name == "@eaDir" || name == "#recycle") {
+						return filepath.SkipDir
+					}
+					ignore.PopTo(path)
+					if ignore.MatchEntry(path, true) {
+						return filepath.SkipDir
+					}
+				}
+				if lErr := ignore.EnterDir(path); lErr != nil {
+					s.logger.Debug("failed to read .luneignore", "dir", path, "error", lErr)
+				}
+				return nil
+			}
+			if d.Name() == IgnoreFileName {
+				return nil
+			}
+			ignore.PopTo(filepath.Dir(path))
+			if ignore.MatchEntry(path, false) {
+				return nil
+			}
+			if !IsSupportedMedia(path, lib.Kind) {
+				if err := sidecars.add(path, d); err != nil {
+					s.logger.Debug("failed to stat sidecar", "path", path, "error", err)
+				}
+				return nil
+			}
 
-		toProcess = append(toProcess, discoveredFile{
-			path: path, size: info.Size(), mtime: mtime, isNew: true, fileChanged: true, id: uuid.NewString(),
+			fInfo, fStatErr := d.Info()
+			if fStatErr != nil {
+				s.recordItemErr(lib.ID, path, fmt.Errorf("stat: %w", fStatErr), 1)
+				return nil
+			}
+
+			seen[path] = true
+			mtime := fInfo.ModTime().UnixNano()
+			if fp, ok := existing[path]; ok {
+				enrichable := s.enricher != nil && isEnrichableLibraryKind(lib.Kind)
+				needsBackfill := enrichable && fp.MetadataVersion < CurrentMetadataVersion
+				needsTitle := enrichable && titleRecheckDue(fp, scanStart)
+				job := discoveredFile{
+					rootPath: root, path: path, size: fInfo.Size(), mtime: mtime, isNew: false, id: fp.ID, existingTMDBID: fp.TMDBID, hasLocks: fp.HasLockedFields,
+					fileChanged: fp.FileSize != fInfo.Size() || fp.FileMtime != mtime, storedSidecarSig: fp.SidecarSig,
+				}
+				if !fp.TitlePendingSince.IsZero() {
+					since := fp.TitlePendingSince
+					job.titlePendingSince = &since
+				}
+				if !force && !job.fileChanged && !needsBackfill && !needsTitle {
+					unchanged = append(unchanged, job)
+					return nil
+				}
+				toProcess = append(toProcess, job)
+				return nil
+			}
+
+			toProcess = append(toProcess, discoveredFile{
+				rootPath: root, path: path, size: fInfo.Size(), mtime: mtime, isNew: true, fileChanged: true, id: uuid.NewString(),
+			})
+			return nil
 		})
-		return nil
-	})
-	if walkErr != nil {
-		s.recordScanErr(lib.ID, walkErr)
-		return walkErr
+		if walkErr != nil {
+			if ctx.Err() != nil {
+				s.recordScanErr(lib.ID, walkErr)
+				return walkErr
+			}
+			rootFailed = true
+			s.recordItemErr(lib.ID, root, fmt.Errorf("walk root: %w", walkErr), 1)
+		}
+		if rootFailed {
+			unavailableRoots = append(unavailableRoots, root)
+		}
+	}
+
+	// Preserve existing items belonging to any root that was unavailable during this scan
+	// (e.g. an unmounted disk or offline NFS share). Items under walked roots or under roots
+	// explicitly removed from the library remain eligible for pruning.
+	isUnderUnavailableRoot := func(filePath string) bool {
+		for _, ur := range unavailableRoots {
+			if isSubpath(ur, filePath) {
+				return true
+			}
+		}
+		return false
 	}
 
 	// Unchanged media files are re-processed only when their sidecars changed. A missing
 	// stored signature (items indexed before signatures existed) is recorded as is, so an
 	// upgrade does not re-process the whole library.
 	for i := range toProcess {
-		toProcess[i].sidecarSig = sidecarSignature(lib.RootPath, toProcess[i].path, sidecars)
+		toProcess[i].sidecarSig = sidecarSignature(toProcess[i].rootPath, toProcess[i].path, sidecars)
 	}
 	skipped := 0
 	recordSigs := map[string]string{}
 	for _, job := range unchanged {
-		job.sidecarSig = sidecarSignature(lib.RootPath, job.path, sidecars)
+		job.sidecarSig = sidecarSignature(job.rootPath, job.path, sidecars)
 		switch job.storedSidecarSig {
 		case job.sidecarSig:
 			skipped++
@@ -573,7 +800,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	// rename in the same scan updates the existing media_items row in place.
 	var missingIDs []string
 	for path, fp := range existing {
-		if !seen[path] {
+		if !seen[path] && !isUnderUnavailableRoot(path) {
 			missingIDs = append(missingIDs, fp.ID)
 		}
 	}
@@ -751,7 +978,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 	// by migrating to a live sibling or archiving for future re-addition).
 	var staleIDs []string
 	for path, fp := range existing {
-		if !seen[path] && !matcher.isClaimed(fp.ID) {
+		if !seen[path] && !isUnderUnavailableRoot(path) && !matcher.isClaimed(fp.ID) {
 			staleIDs = append(staleIDs, fp.ID)
 		}
 	}
@@ -789,7 +1016,11 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool) er
 }
 
 func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job discoveredFile) (store.MediaItem, *metadata.TMDBCollection, bool) {
-	parsed := ParseMediaPath(lib.RootPath, job.path, lib.Kind)
+	itemRoot := job.rootPath
+	if itemRoot == "" {
+		itemRoot = matchingRoot(lib, job.path)
+	}
+	parsed := ParseMediaPath(itemRoot, job.path, lib.Kind)
 
 	probeRes, probeErr := s.prober.Probe(ctx, job.path)
 	var probedAt *time.Time
@@ -876,7 +1107,7 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 
 	// 1. Offline local NFO sidecar enrichment (Kodi/Radarr/Sonarr XML, including parent tvshow.nfo for episodes).
 	titleFromNFO := false
-	if nfo, ok := metadata.ParseLocalNFOForKind(lib.RootPath, job.path, item.Kind); ok {
+	if nfo, ok := metadata.ParseLocalNFOForKind(itemRoot, job.path, item.Kind); ok {
 		// A "TBA" .nfo title (Sonarr copies TMDB's) is no title: the filename's stays.
 		if nfo.Title != "" && !isUnannouncedTitle(nfo.Title) {
 			titleFromNFO = true
@@ -1158,7 +1389,8 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 		item.FileSize = info.Size()
 		item.FileMtime = info.ModTime().UnixNano()
 	}
-	item.SidecarSig = sidecarSignature(lib.RootPath, item.FilePath, diskSidecars{})
+	itemRoot := matchingRoot(lib, item.FilePath)
+	item.SidecarSig = sidecarSignature(itemRoot, item.FilePath, diskSidecars{})
 
 	if subs := DiscoverSubtitles(item.FilePath); len(subs) > 0 {
 		if b, err := json.Marshal(subs); err == nil {
@@ -1168,7 +1400,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 		item.SubtitlesJSON = "[]"
 	}
 
-	parsed := ParseMediaPath(lib.RootPath, item.FilePath, lib.Kind)
+	parsed := ParseMediaPath(itemRoot, item.FilePath, lib.Kind)
 	item.Edition = parsed.Edition
 	// Episode numbers come from the filename, as in a scan, rather than the stored ones: those
 	// may be TMDB's remapped numbers, or from an older parser that missed some (such as the

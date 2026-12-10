@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FolderPlus, MoreHorizontal, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { FolderPlus, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -12,6 +12,22 @@ import {
 } from '../../lib/api';
 import { MediaFolderInput } from './MediaFolderInput';
 import { Switch } from '../Switch';
+
+function libraryPaths(lib: Library): string[] {
+  if (lib.paths && lib.paths.length > 0) return lib.paths;
+  return lib.root_path ? [lib.root_path] : [];
+}
+
+function parseIgnoreText(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+function formatIgnoreText(patterns?: string[]): string {
+  return patterns && patterns.length > 0 ? patterns.join('\n') : '';
+}
 
 // Guesses a library type from a folder name ("TV Shows" -> shows) for the folder picker.
 function guessKind(folderName: string): Library['kind'] | null {
@@ -40,14 +56,22 @@ export function ConsoleLibraries({
 }: Props) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Library['kind']>('movies');
-  const [rootPath, setRootPath] = useState('');
+  const [paths, setPaths] = useState<string[]>(['']);
+  const [showAddIgnores, setShowAddIgnores] = useState(false);
+  const [ignoreText, setIgnoreText] = useState('');
   const [formErr, setFormErr] = useState('');
   const [creating, setCreating] = useState(false);
   const [busyID, setBusyID] = useState('');
   const [expandedErrors, setExpandedErrors] = useState<Set<string>>(new Set());
-  // Library whose ⋯ menu is open, and library awaiting "Re-scan all files" confirmation.
+  // Library whose ⋯ menu is open, library awaiting "Re-scan all files" confirmation, and inline editor state.
   const [menuFor, setMenuFor] = useState('');
   const [confirmRescanFor, setConfirmRescanFor] = useState('');
+  const [editingID, setEditingID] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editPaths, setEditPaths] = useState<string[]>(['']);
+  const [editIgnoreText, setEditIgnoreText] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editErr, setEditErr] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Collections feature configuration (off by default)
@@ -210,26 +234,52 @@ export function ConsoleLibraries({
     });
   }
 
-  // Picking a folder fills the path, and the name and type too while no name was typed.
-  function handlePickFolder(folder: MediaFolder) {
-    setRootPath(folder.path);
-    if (!name.trim()) {
+  // Picking a folder fills the path, and the name and type too while no name was typed (for the primary folder).
+  function handlePickAddFolder(index: number, folder: MediaFolder) {
+    setPaths((prev) => prev.map((p, i) => (i === index ? folder.path : p)));
+    if (index === 0 && !name.trim()) {
       setName(folder.name.charAt(0).toUpperCase() + folder.name.slice(1));
       const guessed = guessKind(folder.name);
       if (guessed) setKind(guessed);
     }
   }
 
+  function updateAddPath(index: number, value: string) {
+    setPaths((prev) => prev.map((p, i) => (i === index ? value : p)));
+  }
+
+  function addExtraPathRow() {
+    setPaths((prev) => [...prev, '']);
+  }
+
+  function removeAddPathRow(index: number) {
+    setPaths((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
+  }
+
   async function handleAddLibrary(e: FormEvent) {
     e.preventDefault();
     if (creating) return;
+    const cleanedPaths = paths.map((p) => p.trim()).filter(Boolean);
+    if (cleanedPaths.length === 0) {
+      setFormErr('Please enter at least one folder path.');
+      return;
+    }
     setFormErr('');
     setCreating(true);
     let lib: Library;
     try {
-      lib = await api.createLibrary({ name, kind, root_path: rootPath });
+      const ignorePatterns = parseIgnoreText(ignoreText);
+      lib = await api.createLibrary({
+        name,
+        kind,
+        root_path: cleanedPaths[0],
+        paths: cleanedPaths,
+        ignore_patterns: ignorePatterns,
+      });
       setName('');
-      setRootPath('');
+      setPaths(['']);
+      setIgnoreText('');
+      setShowAddIgnores(false);
       onLibrariesChanged();
       onRefreshTelemetry();
     } catch (err) {
@@ -246,6 +296,62 @@ export function ConsoleLibraries({
       setBusyID('');
     }
   }
+
+  function startEditLibrary(lib: Library) {
+    setMenuFor('');
+    setConfirmRescanFor('');
+    setEditingID(lib.id);
+    setEditName(lib.name);
+    const curPaths = libraryPaths(lib);
+    setEditPaths(curPaths.length > 0 ? curPaths : ['']);
+    setEditIgnoreText(formatIgnoreText(lib.ignore_patterns));
+    setEditErr('');
+  }
+
+  function cancelEditLibrary() {
+    setEditingID('');
+    setEditErr('');
+  }
+
+  async function handleSaveEdit(libId: string, andScan: boolean) {
+    if (savingEdit) return;
+    const cleanedName = editName.trim();
+    const cleanedPaths = editPaths.map((p) => p.trim()).filter(Boolean);
+    if (!cleanedName) {
+      setEditErr('Library name is required.');
+      return;
+    }
+    if (cleanedPaths.length === 0) {
+      setEditErr('At least one folder path is required.');
+      return;
+    }
+    setSavingEdit(true);
+    setEditErr('');
+    try {
+      await api.updateLibrary(libId, {
+        name: cleanedName,
+        paths: cleanedPaths,
+        ignore_patterns: parseIgnoreText(editIgnoreText),
+      });
+      setEditingID('');
+      onLibrariesChanged();
+      onRefreshTelemetry();
+    } catch (err) {
+      setEditErr(err instanceof ApiError ? err.message : 'Failed to update library');
+      return;
+    } finally {
+      setSavingEdit(false);
+    }
+
+    if (andScan) {
+      await handleScan(libId, false);
+    }
+  }
+
+  const foldersRefreshKey = libraries
+    .flatMap((l) => libraryPaths(l))
+    .join('|');
+  const addIgnoreCount = parseIgnoreText(ignoreText).length;
 
   async function handleScan(id: string, force = false) {
     setBusyID(id);
@@ -278,50 +384,128 @@ export function ConsoleLibraries({
         </p>
       </div>
 
-      <form onSubmit={handleAddLibrary} className="grid grid-cols-1 md:grid-cols-12 gap-3">
-        <input
-          type="text"
-          required
-          placeholder={
-            kind === 'anime'
-              ? 'Library name (e.g. Anime)'
-              : kind === 'shows'
-                ? 'Library name (e.g. TV Shows)'
-                : kind === 'music'
-                  ? 'Library name (e.g. Music)'
-                  : 'Library name (e.g. Movies)'
-          }
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
-        />
-        <select
-          value={kind}
-          onChange={(e) => setKind(e.target.value as Library['kind'])}
-          className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
-        >
-          <option value="movies">Movies</option>
-          <option value="shows">TV Shows</option>
-          <option value="anime">Anime</option>
-          <option value="music">Music</option>
-          <option value="other">Other</option>
-        </select>
-        <MediaFolderInput
-          value={rootPath}
-          onChange={setRootPath}
-          onPick={handlePickFolder}
-          placeholderLeaf={kind}
-          refreshKey={libraries.map((l) => l.root_path).join('|')}
-          className="md:col-span-5"
-        />
-        <button
-          type="submit"
-          disabled={creating}
-          className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:pointer-events-none text-on-accent font-semibold text-sm h-10 px-3 transition-colors cursor-pointer"
-        >
-          <FolderPlus className="w-4 h-4" />
-          {creating ? 'Adding…' : 'Add & Scan'}
-        </button>
+      <form onSubmit={handleAddLibrary} className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <input
+            type="text"
+            required
+            placeholder={
+              kind === 'anime'
+                ? 'Library name (e.g. Anime)'
+                : kind === 'shows'
+                  ? 'Library name (e.g. TV Shows)'
+                  : kind === 'music'
+                    ? 'Library name (e.g. Music)'
+                    : 'Library name (e.g. Movies)'
+            }
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+          />
+          <select
+            value={kind}
+            onChange={(e) => setKind(e.target.value as Library['kind'])}
+            className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+          >
+            <option value="movies">Movies</option>
+            <option value="shows">TV Shows</option>
+            <option value="anime">Anime</option>
+            <option value="music">Music</option>
+            <option value="other">Other</option>
+          </select>
+          <MediaFolderInput
+            value={paths[0] ?? ''}
+            onChange={(v) => updateAddPath(0, v)}
+            onPick={(folder) => handlePickAddFolder(0, folder)}
+            placeholderLeaf={kind}
+            refreshKey={foldersRefreshKey}
+            className="md:col-span-5"
+          />
+          <button
+            type="submit"
+            disabled={creating}
+            className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:pointer-events-none text-on-accent font-semibold text-sm h-10 px-3 transition-colors cursor-pointer"
+          >
+            <FolderPlus className="w-4 h-4" />
+            {creating ? 'Adding…' : 'Add & Scan'}
+          </button>
+        </div>
+
+        {paths.slice(1).map((extraPath, idx) => {
+          const rowIndex = idx + 1;
+          return (
+            <div key={rowIndex} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+              <div className="hidden md:block md:col-span-5 text-right text-[13px] text-ink-muted pr-1">
+                Additional folder
+              </div>
+              <div className="md:col-span-5">
+                <MediaFolderInput
+                  value={extraPath}
+                  onChange={(v) => updateAddPath(rowIndex, v)}
+                  onPick={(folder) => handlePickAddFolder(rowIndex, folder)}
+                  placeholderLeaf={kind}
+                  refreshKey={foldersRefreshKey}
+                  ariaLabel={`Additional library folder ${rowIndex + 1}`}
+                />
+              </div>
+              <div className="md:col-span-2 flex items-center">
+                <button
+                  type="button"
+                  onClick={() => removeAddPathRow(rowIndex)}
+                  aria-label="Remove folder"
+                  title="Remove folder"
+                  className="inline-flex items-center gap-1.5 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 h-10 px-2.5 text-sm transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                  <span className="md:hidden">Remove</span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={addExtraPathRow}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-[13px] font-medium text-ink h-8 px-2.5 transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add folder
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddIgnores((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer ${
+              showAddIgnores || addIgnoreCount > 0
+                ? 'bg-tone/12 text-ink'
+                : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
+            }`}
+          >
+            Ignore patterns{addIgnoreCount > 0 ? ` (${addIgnoreCount})` : ''}
+          </button>
+        </div>
+
+        {showAddIgnores && (
+          <div className="rounded-lg bg-canvas border border-tone/12 p-3 space-y-1.5">
+            <label htmlFor="add-library-ignores" className="block text-[13px] font-medium text-ink">
+              Ignore patterns (optional)
+            </label>
+            <textarea
+              id="add-library-ignores"
+              rows={3}
+              value={ignoreText}
+              onChange={(e) => setIgnoreText(e.target.value)}
+              placeholder={'Extras/\nFeaturettes/\n*.sample.mkv\n!keep.mkv'}
+              className="w-full rounded-lg bg-surface border border-hairline px-3 py-2 text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 resize-y"
+            />
+            <p className="text-[13px] text-ink-secondary">
+              One gitignore-style glob per line (case-insensitive, supports <code className="font-mono">**</code> and{' '}
+              <code className="font-mono">!</code> negation). <code className="font-mono">.luneignore</code> files inside
+              media folders are also applied automatically.
+            </p>
+          </div>
+        )}
       </form>
 
       {formErr && (
@@ -337,6 +521,9 @@ export function ConsoleLibraries({
           libraries.map((lib) => {
             const scanning = !!lib.scan?.running;
             const pct = scanPercent(lib.scan);
+            const allPaths = libraryPaths(lib);
+            const ignoreCount = lib.ignore_patterns?.length ?? 0;
+            const isEditing = editingID === lib.id;
             return (
             <div key={lib.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
@@ -346,6 +533,11 @@ export function ConsoleLibraries({
                     {lib.kind}
                   </span>
                   <span className="text-sm tabular-nums text-ink-secondary">{lib.item_count} items</span>
+                  {ignoreCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium text-ink-secondary tabular-nums">
+                      {ignoreCount} ignore {ignoreCount === 1 ? 'rule' : 'rules'}
+                    </span>
+                  )}
                   {lib.scan?.running && (
                     <span className="px-2 py-0.5 rounded-full bg-telemetry/15 text-xs font-medium tabular-nums text-telemetry">
                       {pct === null ? 'scanning' : `scanning ${pct}%`}
@@ -363,7 +555,19 @@ export function ConsoleLibraries({
                     </button>
                   )}
                 </div>
-                <div className="text-sm font-mono text-ink-muted truncate mt-0.5">{lib.root_path}</div>
+                {allPaths.length > 0 && (
+                  <div className="mt-0.5 space-y-0.5">
+                    {allPaths.map((p, i) => (
+                      <div
+                        key={p}
+                        title={p}
+                        className={`font-mono text-ink-muted truncate ${i === 0 ? 'text-sm' : 'text-[13px]'}`}
+                      >
+                        {p}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {lib.scan && lib.scan.errors > 0 && lib.scan.last_error && !expandedErrors.has(lib.id) && (
                   <button
                     type="button"
@@ -385,6 +589,18 @@ export function ConsoleLibraries({
                     className={`w-3.5 h-3.5 ${busyID === lib.id || scanning ? 'animate-spin' : ''}`}
                   />
                   {scanning ? (pct === null ? 'Scanning…' : `Scanning… ${pct}%`) : 'Scan now'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (isEditing ? cancelEditLibrary() : startEditLibrary(lib))}
+                  className={`inline-flex items-center gap-1.5 rounded-lg text-sm font-medium h-8 px-2.5 transition-colors cursor-pointer ${
+                    isEditing
+                      ? 'bg-tone/12 text-ink'
+                      : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
+                  }`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Edit
                 </button>
                 <div className="relative" ref={menuFor === lib.id ? menuRef : undefined}>
                   <button
@@ -430,6 +646,124 @@ export function ConsoleLibraries({
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
+
+              {isEditing && (
+                <div
+                  role="region"
+                  aria-label={`Edit ${lib.name}`}
+                  className="basis-full rounded-lg border border-tone/12 bg-canvas p-4 space-y-4"
+                >
+                  <div className="space-y-1.5">
+                    <label htmlFor={`edit-lib-name-${lib.id}`} className="block text-[13px] font-medium text-ink">
+                      Library name
+                    </label>
+                    <input
+                      id={`edit-lib-name-${lib.id}`}
+                      type="text"
+                      maxLength={64}
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="w-full max-w-sm rounded-lg bg-surface border border-hairline h-10 px-3 text-sm text-ink focus:outline-none focus:border-tone/50"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-[13px] font-medium text-ink">Folders</div>
+                    <div className="space-y-2">
+                      {editPaths.map((p, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <MediaFolderInput
+                            value={p}
+                            onChange={(val) =>
+                              setEditPaths((prev) => prev.map((cur, i) => (i === idx ? val : cur)))
+                            }
+                            onPick={(folder) =>
+                              setEditPaths((prev) => prev.map((cur, i) => (i === idx ? folder.path : cur)))
+                            }
+                            placeholderLeaf={lib.kind}
+                            refreshKey={foldersRefreshKey}
+                            allowLibraryId={lib.id}
+                            ariaLabel={`Folder ${idx + 1} for ${lib.name}`}
+                            className="flex-1 min-w-0 max-w-xl"
+                          />
+                          {editPaths.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label="Remove folder"
+                              title="Remove folder"
+                              onClick={() =>
+                                setEditPaths((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)))
+                              }
+                              className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditPaths((prev) => [...prev, ''])}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-[13px] font-medium text-ink h-8 px-2.5 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add folder
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor={`edit-lib-ignores-${lib.id}`} className="block text-[13px] font-medium text-ink">
+                      Ignore patterns
+                    </label>
+                    <textarea
+                      id={`edit-lib-ignores-${lib.id}`}
+                      rows={4}
+                      value={editIgnoreText}
+                      onChange={(e) => setEditIgnoreText(e.target.value)}
+                      placeholder={'Extras/\nFeaturettes/\n*.sample.mkv\n!keep.mkv'}
+                      className="w-full max-w-xl rounded-lg bg-surface border border-hairline px-3 py-2 text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 resize-y"
+                    />
+                    <p className="text-[13px] text-ink-secondary">
+                      One glob per line, rooted at each library folder. <code className="font-mono">.luneignore</code>{' '}
+                      files inside media folders are also applied automatically.
+                    </p>
+                  </div>
+
+                  {editErr && (
+                    <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+                      {editErr}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={() => void handleSaveEdit(lib.id, false)}
+                      className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-sm font-semibold text-on-accent h-8 px-3 transition-colors cursor-pointer"
+                    >
+                      {savingEdit ? 'Saving…' : 'Save changes'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingEdit || scanning}
+                      onClick={() => void handleSaveEdit(lib.id, true)}
+                      className="rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer"
+                    >
+                      Save &amp; Scan
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={cancelEditLibrary}
+                      className="rounded-lg text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 h-8 px-3 transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {confirmRescanFor === lib.id && !scanning && (
                 <div

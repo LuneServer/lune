@@ -25,13 +25,15 @@ import (
 )
 
 type LibraryDTO struct {
-	ID        string             `json:"id"`
-	Name      string             `json:"name"`
-	Kind      string             `json:"kind"`
-	RootPath  string             `json:"root_path,omitempty"`
-	ItemCount int                `json:"item_count"`
-	Scan      library.ScanStatus `json:"scan"`
-	CreatedAt time.Time          `json:"created_at"`
+	ID             string             `json:"id"`
+	Name           string             `json:"name"`
+	Kind           string             `json:"kind"`
+	RootPath       string             `json:"root_path,omitempty"`
+	Paths          []string           `json:"paths"`
+	IgnorePatterns []string           `json:"ignore_patterns"`
+	ItemCount      int                `json:"item_count"`
+	Scan           library.ScanStatus `json:"scan"`
+	CreatedAt      time.Time          `json:"created_at"`
 }
 
 type MediaItemSummaryDTO struct {
@@ -125,9 +127,20 @@ type MediaItemDetailDTO struct {
 
 type CreateLibraryInput struct {
 	Body struct {
-		Name     string `json:"name" minLength:"1" maxLength:"64"`
-		Kind     string `json:"kind" enum:"movies,shows,anime,music,other"`
-		RootPath string `json:"root_path" minLength:"1"`
+		Name           string   `json:"name" minLength:"1" maxLength:"64"`
+		Kind           string   `json:"kind" enum:"movies,shows,anime,music,other"`
+		RootPath       string   `json:"root_path,omitempty" doc:"Primary library root directory (optional when paths is provided)"`
+		Paths          []string `json:"paths,omitempty" maxItems:"50" doc:"Ordered list of library root folders; when non-empty, paths[0] is the primary root"`
+		IgnorePatterns []string `json:"ignore_patterns,omitempty" maxItems:"200" doc:"Gitignore-style patterns rooted at each library folder"`
+	}
+}
+
+type UpdateLibraryInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		Name           *string   `json:"name,omitempty" minLength:"1" maxLength:"64"`
+		Paths          *[]string `json:"paths,omitempty" minItems:"1" maxItems:"50" doc:"Replaces the library's root folders in order"`
+		IgnorePatterns *[]string `json:"ignore_patterns,omitempty" maxItems:"200" doc:"Replaces the library's per-library ignore patterns"`
 	}
 }
 
@@ -338,12 +351,60 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if user.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		lib, err := libSvc.CreateLibrary(ctx, in.Body.Name, in.Body.Kind, in.Body.RootPath)
+		paths := in.Body.Paths
+		if len(paths) == 0 && strings.TrimSpace(in.Body.RootPath) != "" {
+			paths = []string{in.Body.RootPath}
+		}
+		lib, err := libSvc.CreateLibraryWithConfig(ctx, in.Body.Name, in.Body.Kind, paths, in.Body.IgnorePatterns)
 		if err != nil {
 			return nil, mapLibraryError(err)
 		}
 		hub.Publish(events.Event{Type: events.TypeLibraryCreated, LibraryID: lib.ID})
 		return &LibraryResponse{Body: toLibraryDTO(lib, libSvc.GetScanStatus(lib.ID), true)}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-update-library",
+		Method:      http.MethodPatch,
+		Path:        "/api/v1/libraries/{id}",
+		Summary:     "Update a library's name, root folders, or ignore patterns (admin only)",
+		Tags:        []string{"Libraries"},
+	}, func(ctx context.Context, in *UpdateLibraryInput) (*LibraryResponse, error) {
+		user, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if user.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		existing, err := libSvc.GetLibrary(ctx, in.ID)
+		if err != nil {
+			return nil, mapLibraryError(err)
+		}
+		name := existing.Name
+		if in.Body.Name != nil {
+			name = *in.Body.Name
+		}
+		paths := existing.AllPaths()
+		if in.Body.Paths != nil {
+			paths = *in.Body.Paths
+		}
+		ignores := existing.IgnorePatterns
+		if in.Body.IgnorePatterns != nil {
+			ignores = *in.Body.IgnorePatterns
+		}
+		updated, err := libSvc.UpdateLibrary(ctx, in.ID, name, paths, ignores)
+		if err != nil {
+			return nil, mapLibraryError(err)
+		}
+		hub.Publish(events.Event{Type: events.TypeLibraryUpdated, LibraryID: updated.ID})
+		_ = st.InsertAuditEvent(ctx, store.AuditEvent{
+			EventType: "admin.library_updated",
+			ActorID:   user.ID,
+			ClientIP:  clientIPFromContext(ctx),
+			Detail:    fmt.Sprintf("library=%s name=%q paths=%d ignore_patterns=%d", updated.ID, updated.Name, len(updated.AllPaths()), len(updated.IgnorePatterns)),
+		})
+		return &LibraryResponse{Body: toLibraryDTO(updated, libSvc.GetScanStatus(updated.ID), true)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -959,19 +1020,31 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 
 func toLibraryDTO(l store.Library, scan library.ScanStatus, isAdmin bool) LibraryDTO {
 	rootPath := l.RootPath
+	paths := l.AllPaths()
+	if paths == nil {
+		paths = []string{}
+	}
+	ignorePatterns := l.IgnorePatterns
+	if ignorePatterns == nil {
+		ignorePatterns = []string{}
+	}
 	if !isAdmin {
 		rootPath = ""
+		paths = []string{}
+		ignorePatterns = []string{}
 		scan.LastError = ""
 		scan.ErrorSamples = nil
 	}
 	return LibraryDTO{
-		ID:        l.ID,
-		Name:      l.Name,
-		Kind:      l.Kind,
-		RootPath:  rootPath,
-		ItemCount: l.ItemCount,
-		Scan:      scan,
-		CreatedAt: l.CreatedAt,
+		ID:             l.ID,
+		Name:           l.Name,
+		Kind:           l.Kind,
+		RootPath:       rootPath,
+		Paths:          paths,
+		IgnorePatterns: ignorePatterns,
+		ItemCount:      l.ItemCount,
+		Scan:           scan,
+		CreatedAt:      l.CreatedAt,
 	}
 }
 
@@ -1223,7 +1296,7 @@ func mapLibraryError(err error) error {
 	case errors.Is(err, library.ErrNotFound):
 		return huma.Error404NotFound("library or media item not found")
 	case errors.Is(err, library.ErrAlreadyExists):
-		return huma.Error409Conflict("a library is already registered for that path")
+		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, library.ErrInvalidPath), errors.Is(err, library.ErrInvalidMetadata):
 		return huma.Error422UnprocessableEntity(err.Error())
 	case errors.Is(err, library.ErrSeriesTitleTaken):
