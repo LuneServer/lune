@@ -27,6 +27,7 @@ import {
   ListVideo,
   X,
   RefreshCw,
+  Settings,
   Users,
 } from 'lucide-react';
 import {
@@ -351,8 +352,8 @@ export function TheaterPlayer({
   // OSD & popovers
   const [osdVisible, setOsdVisible] = useState(true);
   // Side panels: Audio & Subtitles ("playback") and Episodes / Chapters ("episodes").
-  const [openMenu, setOpenMenu] = useState<'none' | 'playback' | 'episodes' | 'together'>('none');
-  const [playbackTab, setPlaybackTab] = useState<'tracks' | 'look' | 'quality'>('tracks');
+  const [openMenu, setOpenMenu] = useState<'none' | 'playback' | 'settings' | 'episodes' | 'together'>('none');
+  const [playbackTab, setPlaybackTab] = useState<'tracks' | 'look'>('tracks');
   const [episodesTab, setEpisodesTab] = useState<'chapters' | 'episodes'>('episodes');
   const [seasonEpisodes, setSeasonEpisodes] = useState<{ key: string; episodes: SeriesEpisode[] } | null>(null);
   // Seconds the current Up Next countdown started from (credits: longer; end of file: shorter).
@@ -3101,7 +3102,7 @@ export function TheaterPlayer({
                 type="button"
                 onClick={() => setOpenMenu(openMenu === 'playback' ? 'none' : 'playback')}
                 aria-pressed={openMenu === 'playback'}
-                aria-label="Audio, subtitles and quality"
+                aria-label="Audio and subtitles"
                 title="Audio & Subtitles (C toggles subtitles)"
                 className={panelButtonClass(openMenu === 'playback')}
               >
@@ -3112,6 +3113,20 @@ export function TheaterPlayer({
                   )}
                 </span>
                 <span className="hidden md:inline">Audio &amp; Subtitles</span>
+              </button>
+
+              {/* Settings: quality and playback speed */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'settings' ? 'none' : 'settings')}
+                aria-pressed={openMenu === 'settings'}
+                aria-label="Settings: quality and speed"
+                title="Settings (quality and speed)"
+                className={`w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full transition-colors cursor-pointer ${
+                  openMenu === 'settings' ? 'bg-white/20 text-white' : 'text-white/90 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Settings className="w-[18px] h-[18px]" aria-hidden="true" />
               </button>
 
               {/* Picture-in-Picture */}
@@ -3150,7 +3165,6 @@ export function TheaterPlayer({
               tabs={[
                 { id: 'tracks', label: 'Tracks' },
                 { id: 'look', label: 'Subtitle look' },
-                { id: 'quality', label: 'Quality & speed' },
               ]}
               active={playbackTab}
               onChange={(id) => setPlaybackTab(id as typeof playbackTab)}
@@ -3260,44 +3274,47 @@ export function TheaterPlayer({
                   <p className="text-xs leading-relaxed text-white/55">Size and colour sync to your other devices.</p>
                 </div>
               )}
+            </div>
+          </PlayerPanel>
+        )}
 
-              {playbackTab === 'quality' && (
-                <>
-                  <PanelHeading>
-                    Quality
-                    {plan && !plan.transcode_enabled ? ' · this server only plays the original' : ''}
-                  </PanelHeading>
-                  {availablePresets.map((preset) => (
-                    <PanelOption
-                      key={preset.id}
-                      active={qualityId === preset.id}
-                      disabled={Boolean(preset.forceTranscode && plan && !plan.transcode_enabled)}
-                      onClick={() => handleQualityChange(preset)}
-                      label={preset.label}
-                      detail={qualityId === preset.id && modeBadgeLabel ? modeBadgeLabel : undefined}
-                    />
-                  ))}
-                  <PanelHeading>Speed</PanelHeading>
-                  <div role="group" aria-label="Playback speed" className="mx-3 flex gap-1 p-[3px] rounded-xl bg-white/[0.06]">
-                    {SPEEDS.map((spd) => (
-                      <button
-                        key={spd}
-                        type="button"
-                        aria-pressed={playbackRate === spd}
-                        disabled={Boolean(activeTogether)}
-                        onClick={() => handleSpeedChange(spd)}
-                        className={`flex-1 h-9 rounded-[9px] text-[13px] font-semibold tabular-nums cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                          playbackRate === spd ? 'bg-white text-[#09090B]' : 'text-white/80 hover:text-white'
-                        }`}
-                      >
-                        {spd}×
-                      </button>
-                    ))}
-                  </div>
-                  {activeTogether && (
-                    <p className="mx-3 mt-2 text-xs text-white/60">Speed stays at 1× during Watch Together.</p>
-                  )}
-                </>
+        {/* Settings panel: quality and playback speed */}
+        {openMenu === 'settings' && (
+          <PlayerPanel title="Settings" onClose={() => setOpenMenu('none')}>
+            <div className="flex-1 overflow-y-auto px-2.5 pb-5 pt-1">
+              <PanelHeading>
+                Quality
+                {plan && !plan.transcode_enabled ? ' · this server only plays the original' : ''}
+              </PanelHeading>
+              {availablePresets.map((preset) => (
+                <PanelOption
+                  key={preset.id}
+                  active={qualityId === preset.id}
+                  disabled={Boolean(preset.forceTranscode && plan && !plan.transcode_enabled)}
+                  onClick={() => handleQualityChange(preset)}
+                  label={preset.label}
+                  detail={qualityId === preset.id && modeBadgeLabel ? modeBadgeLabel : undefined}
+                />
+              ))}
+              <PanelHeading>Speed</PanelHeading>
+              <div role="group" aria-label="Playback speed" className="mx-3 flex gap-1 p-[3px] rounded-xl bg-white/[0.06]">
+                {SPEEDS.map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    aria-pressed={playbackRate === spd}
+                    disabled={Boolean(activeTogether)}
+                    onClick={() => handleSpeedChange(spd)}
+                    className={`flex-1 h-9 rounded-[9px] text-[13px] font-semibold tabular-nums cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      playbackRate === spd ? 'bg-white text-[#09090B]' : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {spd}×
+                  </button>
+                ))}
+              </div>
+              {activeTogether && (
+                <p className="mx-3 mt-2 text-xs text-white/60">Speed stays at 1× during Watch Together.</p>
               )}
             </div>
           </PlayerPanel>
