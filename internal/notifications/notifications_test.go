@@ -1,0 +1,421 @@
+package notifications
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/LuneServer/lune/internal/store"
+)
+
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func testAdmin() store.User {
+	return store.User{ID: "admin-1", Username: "admin", DisplayName: "Admin", Role: "admin"}
+}
+
+func TestDiscordDelivery(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := openTestStore(t)
+	svc := NewService(ctx, st, Options{})
+
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	ch, err := svc.CreateChannel(ctx, testAdmin(), "Discord Ops", ProviderDiscord, true, []string{EventRequestSubmitted}, ChannelConfig{
+		WebhookURL: srv.URL + "/webhooks/123/secretToken99",
+		Username:   "Lune Bot",
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	if ch.Config.WebhookURL != "" || !ch.Config.HasWebhookURL {
+		t.Fatalf("expected webhook_url masked, got %+v", ch.Config)
+	}
+	if !strings.HasSuffix(ch.Config.WebhookURLHint, "en99") {
+		t.Fatalf("unexpected webhook_url_hint: %q", ch.Config.WebhookURLHint)
+	}
+
+	res, err := svc.TestChannel(ctx, testAdmin(), ch.ID, "https://lune.example.com", "127.0.0.1")
+	if err != nil || !res.OK || res.StatusCode != http.StatusNoContent {
+		t.Fatalf("TestChannel = %+v, err=%v", res, err)
+	}
+
+	var payload struct {
+		Username string `json:"username"`
+		Embeds   []struct {
+			Title string `json:"title"`
+			Color int    `json:"color"`
+		} `json:"embeds"`
+	}
+	if err := json.Unmarshal(gotBody, &payload); err != nil {
+		t.Fatalf("unmarshal discord payload: %v", err)
+	}
+	if payload.Username != "Lune Bot" || len(payload.Embeds) != 1 || payload.Embeds[0].Title != "Lune Test Notification" {
+		t.Fatalf("unexpected discord payload: %+v", payload)
+	}
+}
+
+func TestNtfyDeliveryAndAuth(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := openTestStore(t)
+	svc := NewService(ctx, st, Options{})
+
+	var gotAuth, gotTitle, gotPath, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotTitle = r.Header.Get("Title")
+		gotPath = r.URL.Path
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	prio := 4
+	ch, err := svc.CreateChannel(ctx, testAdmin(), "My ntfy", ProviderNtfy, true, []string{EventSecurityIPBanned}, ChannelConfig{
+		ServerURL: srv.URL,
+		Topic:     "lune-alerts",
+		Token:     "tk_secret123",
+		Priority:  &prio,
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	if ch.Config.Token != "" || !ch.Config.HasToken {
+		t.Fatalf("expected ntfy token masked, got %+v", ch.Config)
+	}
+
+	ev := BuildSecurityIPBannedEvent("203.0.113.42", "too many auth failures", 30*time.Minute, false, "https://lune.example.com")
+	svc.DeliverNow(ctx, ev)
+
+	if gotPath != "/lune-alerts" || gotAuth != "Bearer tk_secret123" {
+		t.Fatalf("unexpected ntfy request: path=%q auth=%q", gotPath, gotAuth)
+	}
+	if !strings.Contains(gotTitle, "203.0.113.42") || !strings.Contains(gotBody, "too many auth failures") {
+		t.Fatalf("unexpected ntfy content: title=%q body=%q", gotTitle, gotBody)
+	}
+}
+
+func TestPushoverDelivery(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := openTestStore(t)
+	svc := NewService(ctx, st, Options{})
+
+	var gotForm url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotForm, _ = url.ParseQuery(string(b))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	svc.SetPushoverEndpoint(srv.URL)
+
+	ch, err := svc.CreateChannel(ctx, testAdmin(), "Phone Pushover", ProviderPushover, true, []string{EventMediaAdded}, ChannelConfig{
+		APIToken: "app_tok_123",
+		UserKey:  "usr_key_456",
+		Device:   "iphone",
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	if ch.Config.APIToken != "" || ch.Config.UserKey != "" || !ch.Config.HasAPIToken || !ch.Config.HasUserKey {
+		t.Fatalf("expected pushover secrets masked, got %+v", ch.Config)
+	}
+
+	yr := 2021
+	ev := BuildMediaAddedEvent(store.Library{ID: "lib-1", Name: "Movies"}, []store.MediaItem{
+		{ID: "item-1", Kind: "movie", Title: "Dune", Year: &yr, VideoHeight: 2160},
+	}, 1, "https://lune.example.com")
+	svc.DeliverNow(ctx, ev)
+
+	if gotForm.Get("token") != "app_tok_123" || gotForm.Get("user") != "usr_key_456" || gotForm.Get("device") != "iphone" {
+		t.Fatalf("unexpected pushover form: %v", gotForm)
+	}
+	if !strings.Contains(gotForm.Get("title"), "Dune (2021)") {
+		t.Fatalf("unexpected pushover title: %q", gotForm.Get("title"))
+	}
+}
+
+func TestSignedWebhookDeliveryAndRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := openTestStore(t)
+	svc := NewService(ctx, st, Options{})
+	svc.SetRetryBackoff(10 * time.Millisecond)
+
+	var attempts atomic.Int32
+	var gotSig, gotTS, gotEvent, gotCustom string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		gotSig = r.Header.Get("X-Lune-Signature-256")
+		gotTS = r.Header.Get("X-Lune-Timestamp")
+		gotEvent = r.Header.Get("X-Lune-Event")
+		gotCustom = r.Header.Get("X-Custom-Header")
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	secret := "whsec_super_secret_key"
+	ch, err := svc.CreateChannel(ctx, testAdmin(), "Automation Hook", ProviderWebhook, true, []string{EventRequestAvailable}, ChannelConfig{
+		URL:     srv.URL + "/hook",
+		Secret:  secret,
+		Headers: map[string]string{"X-Custom-Header": "ok"},
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	if ch.Config.Secret != "" || !ch.Config.HasSecret {
+		t.Fatalf("expected webhook secret masked, got %+v", ch.Config)
+	}
+
+	ev := BuildRequestAvailableEvent(store.MediaRequestWithUser{
+		MediaRequest: store.MediaRequest{ID: "req-1", MediaType: "movie", TMDBID: 438631, Title: "Dune"},
+		Username:     "alex",
+		DisplayName:  "Alex",
+	}, "https://lune.example.com")
+	svc.DeliverNow(ctx, ev)
+
+	if attempts.Load() != 2 {
+		t.Fatalf("expected 2 attempts (1 retry after 500), got %d", attempts.Load())
+	}
+	if gotEvent != EventRequestAvailable || gotCustom != "ok" {
+		t.Fatalf("unexpected headers: event=%q custom=%q", gotEvent, gotCustom)
+	}
+	ts, err := strconv.ParseInt(gotTS, 10, 64)
+	if err != nil {
+		t.Fatalf("invalid timestamp header %q: %v", gotTS, err)
+	}
+	wantSig := SignWebhookPayload(secret, ts, gotBody)
+	if gotSig != wantSig {
+		t.Fatalf("signature mismatch: got %q want %q", gotSig, wantSig)
+	}
+}
+
+func TestSMTPDeliveryPlainMockServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	var mu sync.Mutex
+	var receivedData strings.Builder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
+		writeLine := func(s string) {
+			_, _ = rw.WriteString(s + "\r\n")
+			_ = rw.Flush()
+		}
+		writeLine("220 mock.smtp ESMTP")
+		inData := false
+		for {
+			line, err := rw.ReadString('\n')
+			if err != nil {
+				return
+			}
+			trimmed := strings.TrimRight(line, "\r\n")
+			if inData {
+				if trimmed == "." {
+					inData = false
+					writeLine("250 OK")
+					continue
+				}
+				mu.Lock()
+				receivedData.WriteString(line)
+				mu.Unlock()
+				continue
+			}
+			upper := strings.ToUpper(trimmed)
+			switch {
+			case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
+				writeLine("250-mock.smtp")
+				writeLine("250 OK")
+			case strings.HasPrefix(upper, "MAIL FROM:"):
+				writeLine("250 OK")
+			case strings.HasPrefix(upper, "RCPT TO:"):
+				writeLine("250 OK")
+			case upper == "DATA":
+				inData = true
+				writeLine("354 Go ahead")
+			case upper == "QUIT":
+				writeLine("221 Bye")
+				return
+			default:
+				writeLine("250 OK")
+			}
+		}
+	}()
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := openTestStore(t)
+	svc := NewService(ctx, st, Options{})
+
+	ch, err := svc.CreateChannel(ctx, testAdmin(), "Local Mailpit", ProviderSMTP, true, []string{EventScanError}, ChannelConfig{
+		Host:    host,
+		Port:    port,
+		TLSMode: "none",
+		From:    "lune@example.com",
+		To:      "ops@example.com",
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateChannel smtp: %v", err)
+	}
+
+	res, err := svc.TestChannel(ctx, testAdmin(), ch.ID, "https://lune.example.com", "127.0.0.1")
+	if err != nil || !res.OK {
+		t.Fatalf("TestChannel smtp = %+v, err=%v", res, err)
+	}
+	<-done
+
+	mu.Lock()
+	body := receivedData.String()
+	mu.Unlock()
+	if !strings.Contains(body, "Subject: [Lune] Lune Test Notification") || !strings.Contains(body, "From: <lune@example.com>") {
+		t.Fatalf("unexpected smtp message:\n%s", body)
+	}
+}
+
+func TestSecretPreservationAndOriginReset(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := openTestStore(t)
+	svc := NewService(ctx, st, Options{})
+
+	ch, err := svc.CreateChannel(ctx, testAdmin(), "Hook", ProviderWebhook, true, []string{EventMediaAdded}, ChannelConfig{
+		URL:    "https://hooks.example.com/v1",
+		Secret: "initial-secret",
+		Headers: map[string]string{
+			"Authorization": "Bearer super-secret-token",
+			"X-Env":         "prod",
+		},
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	if ch.Config.Headers["Authorization"] != maskedSecretSentinel || ch.Config.Headers["X-Env"] != "prod" {
+		t.Fatalf("expected sensitive header masked and non-sensitive preserved: %+v", ch.Config.Headers)
+	}
+
+	// Updating same origin without sending secret or sensitive header preserves both.
+	updated, err := svc.UpdateChannel(ctx, testAdmin(), ch.ID, nil, nil, nil, &ChannelConfig{
+		URL:    "https://hooks.example.com/v2",
+		Secret: maskedSecretSentinel,
+		Headers: map[string]string{
+			"Authorization": maskedSecretSentinel,
+			"X-Env":         "prod",
+		},
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("UpdateChannel same origin: %v", err)
+	}
+	if !updated.Config.HasSecret || updated.Config.Headers["Authorization"] != maskedSecretSentinel {
+		t.Fatalf("expected secret and sensitive header preserved on same origin: %+v", updated.Config)
+	}
+
+	// Changing origin without sending a new secret clears both secret and sensitive header.
+	updated2, err := svc.UpdateChannel(ctx, testAdmin(), ch.ID, nil, nil, nil, &ChannelConfig{
+		URL:    "https://other.example.org/hook",
+		Secret: "",
+		Headers: map[string]string{
+			"Authorization": maskedSecretSentinel,
+			"X-Env":         "prod",
+		},
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("UpdateChannel new origin: %v", err)
+	}
+	if updated2.Config.HasSecret {
+		t.Fatalf("expected secret cleared when webhook origin changed")
+	}
+	if _, stillSet := updated2.Config.Headers["Authorization"]; stillSet {
+		t.Fatalf("expected sensitive Authorization header cleared when webhook origin changed")
+	}
+}
+
+func TestSSRFNetguardBlocksMetadata(t *testing.T) {
+	blocked := []string{
+		"169.254.169.254",
+		"::ffff:169.254.169.254",
+		"fd00:ec2::254",
+		"0.0.0.0",
+		"0.1.2.3",
+		"224.0.0.1",
+		"fe80::1",
+	}
+	for _, s := range blocked {
+		ip := net.ParseIP(s)
+		if err := CheckAddress(ip); err == nil {
+			t.Fatalf("expected %s to be blocked by CheckAddress", s)
+		}
+	}
+	allowed := []string{"127.0.0.1", "192.168.1.50", "10.0.0.10", "1.1.1.1"}
+	for _, s := range allowed {
+		ip := net.ParseIP(s)
+		if err := CheckAddress(ip); err != nil {
+			t.Fatalf("expected %s to be allowed, got %v", s, err)
+		}
+	}
+}
+
+func TestBatchedMediaAddedSummary(t *testing.T) {
+	s1, e1, e2 := 1, 1, 2
+	yr := 2023
+	ev := BuildMediaAddedEvent(store.Library{ID: "lib-1", Name: "Anime"}, []store.MediaItem{
+		{ID: "1", Kind: "episode", SeriesTitle: "Frieren", SeasonNumber: &s1, EpisodeNumber: &e1},
+		{ID: "2", Kind: "episode", SeriesTitle: "Frieren", SeasonNumber: &s1, EpisodeNumber: &e2},
+		{ID: "3", Kind: "movie", Title: "Suzume", Year: &yr},
+	}, 3, "https://lune.example.com")
+
+	if ev.Title != "3 New Items Added to Anime" {
+		t.Fatalf("unexpected title: %q", ev.Title)
+	}
+	if !strings.Contains(ev.Message, "Frieren (2 episodes)") || !strings.Contains(ev.Message, "Suzume (2023)") {
+		t.Fatalf("unexpected batched message: %q", ev.Message)
+	}
+}

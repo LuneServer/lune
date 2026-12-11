@@ -1,4 +1,5 @@
 import {
+  Bell,
   FolderOpen,
   Globe,
   Inbox,
@@ -19,6 +20,7 @@ export type ConsoleSection =
   | 'invites'
   | 'playback'
   | 'network'
+  | 'notifications'
   | 'maintenance'
   | 'activity';
 
@@ -39,6 +41,12 @@ export const CONSOLE_SECTIONS: ConsoleSectionInfo[] = [
   { id: 'invites', label: 'Invites', icon: Link2, keywords: 'invite link' },
   { id: 'playback', label: 'Playback', icon: SlidersHorizontal, keywords: 'transcoding hardware ffmpeg introdb theintrodb skip intro watch together party' },
   { id: 'network', label: 'Network', icon: Globe, keywords: 'acme https proxy tailscale ip ban' },
+  {
+    id: 'notifications',
+    label: 'Notifications',
+    icon: Bell,
+    keywords: 'notifications webhooks discord ntfy pushover smtp email api keys automation radarr sonarr bazarr scan',
+  },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench, keywords: 'housekeeping trickplay chapter stills run' },
   { id: 'activity', label: 'Activity & Security', icon: ShieldAlert, keywords: 'audit log' },
 ];

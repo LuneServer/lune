@@ -103,6 +103,7 @@ const VALID_CONSOLE_SECTIONS = new Set<ConsoleSection>([
   'invites',
   'playback',
   'network',
+  'notifications',
   'maintenance',
   'activity',
 ]);

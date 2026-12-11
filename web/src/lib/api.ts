@@ -463,8 +463,100 @@ export interface ScanStatus {
   errors: number;
   last_error?: string;
   error_samples?: { path?: string; message: string }[];
+  target_path?: string;
   started_at?: string;
   finished_at?: string;
+}
+
+export type NotificationProvider = 'discord' | 'ntfy' | 'pushover' | 'smtp' | 'webhook';
+
+export interface NotificationEventDefinition {
+  type: string;
+  category: string;
+  label: string;
+  description: string;
+}
+
+export interface NotificationChannelConfig {
+  // Discord
+  webhook_url?: string;
+  has_webhook_url?: boolean;
+  webhook_url_hint?: string;
+  username?: string;
+  avatar_url?: string;
+
+  // ntfy
+  server_url?: string;
+  topic?: string;
+  token?: string;
+  has_token?: boolean;
+  password?: string;
+  has_password?: boolean;
+  priority?: number;
+  tags?: string;
+
+  // Pushover
+  api_token?: string;
+  has_api_token?: boolean;
+  user_key?: string;
+  has_user_key?: boolean;
+  device?: string;
+  sound?: string;
+
+  // SMTP / Email
+  host?: string;
+  port?: number;
+  from?: string;
+  to?: string;
+  tls_mode?: 'starttls' | 'tls' | 'none';
+  skip_tls_verify?: boolean;
+
+  // Generic Signed Webhook
+  url?: string;
+  secret?: string;
+  has_secret?: boolean;
+  headers?: Record<string, string>;
+}
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  provider: NotificationProvider;
+  enabled: boolean;
+  events: string[];
+  config: NotificationChannelConfig;
+  last_event?: string;
+  last_sent_at?: string;
+  last_error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationTestResult {
+  ok: boolean;
+  status_code?: number;
+  latency_ms: number;
+  error?: string;
+}
+
+export interface APIKeyScopeDefinition {
+  scope: string;
+  label: string;
+  description: string;
+}
+
+export interface ScopedAPIKey {
+  id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  status: 'active' | 'expired' | 'revoked';
+  created_by: string;
+  expires_at?: string;
+  last_used_at?: string;
+  last_used_ip?: string;
+  revoked_at?: string;
+  created_at: string;
 }
 
 /** Whole-number scan progress (0-100), or null while the total is unknown. */
@@ -1712,10 +1804,11 @@ export const api = {
       signal ? { signal } : undefined,
     ),
   deleteLibrary: (id: string) => request<void>(`/api/v1/libraries/${id}`, { method: 'DELETE' }),
-  scanLibrary: (id: string, sync = false, force = false) => {
+  scanLibrary: (id: string, sync = false, force = false, path?: string) => {
     const qs = new URLSearchParams();
     if (sync) qs.set('sync', 'true');
     if (force) qs.set('force', 'true');
+    if (path && path.trim()) qs.set('path', path.trim());
     const qStr = qs.toString();
     return request<ScanStatus>(`/api/v1/libraries/${id}/scan${qStr ? `?${qStr}` : ''}`, { method: 'POST' });
   },
@@ -2357,6 +2450,65 @@ export const api = {
     request<{ servers: ImportServer[] }>('/api/v1/admin/import/servers', {
       method: 'PUT',
       body: JSON.stringify({ servers }),
+    }),
+
+  // Outbound Notifications & Webhooks
+  adminListNotificationChannels: () =>
+    request<{
+      channels: NotificationChannel[];
+      available_events: NotificationEventDefinition[];
+    }>('/api/v1/admin/notifications'),
+  adminCreateNotificationChannel: (body: {
+    name: string;
+    provider: NotificationProvider;
+    enabled?: boolean;
+    events: string[];
+    config: NotificationChannelConfig;
+  }) =>
+    request<NotificationChannel>('/api/v1/admin/notifications', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminUpdateNotificationChannel: (
+    id: string,
+    body: {
+      name?: string;
+      enabled?: boolean;
+      events?: string[];
+      config?: NotificationChannelConfig;
+    },
+  ) =>
+    request<NotificationChannel>(`/api/v1/admin/notifications/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  adminDeleteNotificationChannel: (id: string) =>
+    request<void>(`/api/v1/admin/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  adminTestNotificationChannel: (id: string) =>
+    request<NotificationTestResult>(`/api/v1/admin/notifications/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+
+  // Scoped API Keys
+  adminListAPIKeys: () =>
+    request<{
+      keys: ScopedAPIKey[];
+      available_scopes: APIKeyScopeDefinition[];
+    }>('/api/v1/admin/api-keys'),
+  adminCreateAPIKey: (body: { name: string; scopes: string[]; expires_in_days?: number }) =>
+    request<{ api_key: ScopedAPIKey; key: string }>('/api/v1/admin/api-keys', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminRevokeAPIKey: (id: string) =>
+    request<void>(`/api/v1/admin/api-keys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  adminClearInactiveAPIKeys: () =>
+    request<{ removed: number }>('/api/v1/admin/api-keys/clear-inactive', {
+      method: 'POST',
     }),
 };
 

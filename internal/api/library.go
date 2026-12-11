@@ -162,6 +162,7 @@ type ScanLibraryInput struct {
 	ID    string `path:"id"`
 	Sync  bool   `query:"sync" default:"false" doc:"Run scan synchronously and wait for completion"`
 	Force bool   `query:"force" default:"false" doc:"Re-probe and re-enrich unchanged files"`
+	Path  string `query:"path" doc:"Optional file or subfolder path within the library root for a targeted scan"`
 }
 
 type ScanStatusResponse struct {
@@ -448,9 +449,9 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			err error
 		)
 		if in.Sync {
-			st, err = libSvc.ScanSync(ctx, in.ID, in.Force)
+			st, err = libSvc.ScanPathSync(ctx, in.ID, in.Path, in.Force)
 		} else {
-			st, err = libSvc.StartScanAsync(ctx, in.ID, in.Force)
+			st, err = libSvc.StartPathScanAsync(ctx, in.ID, in.Path, in.Force)
 			if errors.Is(err, library.ErrScanRunning) {
 				// Idempotent: a second request while a scan runs just reports the live status.
 				st, err = libSvc.GetScanStatus(in.ID), nil

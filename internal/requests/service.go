@@ -101,6 +101,31 @@ type Service struct {
 	ratingsWarm   RatingsWarmer
 	ratingsBudget time.Duration // overrides DiscoverRatingsBudget in tests
 	imdbIDs       imdbIDCache
+
+	eventHookMu sync.RWMutex
+	onEvent     func(eventType string, req store.MediaRequestWithUser, actor store.User, autoApproved bool)
+}
+
+// SetEventHook registers a callback invoked when requests are submitted, approved, or declined.
+func (s *Service) SetEventHook(fn func(eventType string, req store.MediaRequestWithUser, actor store.User, autoApproved bool)) {
+	if s == nil {
+		return
+	}
+	s.eventHookMu.Lock()
+	s.onEvent = fn
+	s.eventHookMu.Unlock()
+}
+
+func (s *Service) emitEvent(eventType string, req store.MediaRequestWithUser, actor store.User, autoApproved bool) {
+	if s == nil {
+		return
+	}
+	s.eventHookMu.RLock()
+	fn := s.onEvent
+	s.eventHookMu.RUnlock()
+	if fn != nil {
+		fn(eventType, req, actor, autoApproved)
+	}
 }
 
 // NewService constructs a Media Requests service.
@@ -438,7 +463,16 @@ func (s *Service) CreateRequest(ctx context.Context, user store.User, mediaType 
 		Detail:    fmt.Sprintf("requested %s %q (tmdb:%d)", mt, details.Title, tmdbID),
 	})
 
-	return s.store.GetMediaRequest(ctx, req.ID)
+	saved, err := s.store.GetMediaRequest(ctx, req.ID)
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
+	}
+	if autoApprove {
+		s.emitEvent("request.approved", saved, user, true)
+	} else {
+		s.emitEvent("request.submitted", saved, user, false)
+	}
+	return saved, nil
 }
 
 // ListRequests lists requests for the current user (or all users for admins unless scope=="mine")
@@ -512,7 +546,12 @@ func (s *Service) ApproveRequest(ctx context.Context, admin store.User, id strin
 		Detail:    fmt.Sprintf("approved request %s (%s %q)", id, req.MediaType, req.Title),
 	})
 
-	return s.store.GetMediaRequest(ctx, id)
+	saved, err := s.store.GetMediaRequest(ctx, id)
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
+	}
+	s.emitEvent("request.approved", saved, admin, false)
+	return saved, nil
 }
 
 // DeclineRequest marks a request as declined with an optional note.
@@ -545,7 +584,12 @@ func (s *Service) DeclineRequest(ctx context.Context, admin store.User, id, note
 		Detail:    fmt.Sprintf("declined request %s (%s %q)", id, existing.MediaType, existing.Title),
 	})
 
-	return s.store.GetMediaRequest(ctx, id)
+	saved, err := s.store.GetMediaRequest(ctx, id)
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
+	}
+	s.emitEvent("request.declined", saved, admin, false)
+	return saved, nil
 }
 
 // DeleteRequest removes a request. Admins may delete any request; members may cancel only their own pending requests.

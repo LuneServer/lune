@@ -1,0 +1,1056 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  Check,
+  CheckCircle2,
+  Edit3,
+  Loader2,
+  Mail,
+  MessageSquare,
+  Plus,
+  Send,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  Webhook,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type NotificationChannel,
+  type NotificationChannelConfig,
+  type NotificationEventDefinition,
+  type NotificationProvider,
+  type NotificationTestResult,
+} from '../../lib/api';
+
+const PROVIDER_META: Record<
+  NotificationProvider,
+  { label: string; description: string; icon: typeof Bell }
+> = {
+  discord: {
+    label: 'Discord',
+    description: 'Rich embeds via Discord Incoming Webhooks.',
+    icon: MessageSquare,
+  },
+  ntfy: {
+    label: 'ntfy',
+    description: 'Instant push notifications via ntfy.sh or self-hosted ntfy.',
+    icon: Bell,
+  },
+  pushover: {
+    label: 'Pushover',
+    description: 'Mobile and desktop push alerts through the Pushover API.',
+    icon: Smartphone,
+  },
+  smtp: {
+    label: 'SMTP / Email',
+    description: 'Send email alerts via STARTTLS, implicit TLS, or LAN mail relay.',
+    icon: Mail,
+  },
+  webhook: {
+    label: 'Signed Webhook',
+    description: 'Generic HTTP JSON webhook with optional HMAC-SHA256 signatures.',
+    icon: Webhook,
+  },
+};
+
+const PROVIDERS: NotificationProvider[] = ['discord', 'ntfy', 'pushover', 'smtp', 'webhook'];
+
+interface HeaderRow {
+  key: string;
+  value: string;
+}
+
+interface EditorState {
+  id: string | null;
+  name: string;
+  provider: NotificationProvider;
+  enabled: boolean;
+  events: string[];
+  config: NotificationChannelConfig;
+  headerRows: HeaderRow[];
+}
+
+function defaultEditorState(availableEvents: NotificationEventDefinition[]): EditorState {
+  const defaultEvents = availableEvents.map((e) => e.type);
+  return {
+    id: null,
+    name: '',
+    provider: 'discord',
+    enabled: true,
+    events: defaultEvents.length > 0 ? defaultEvents : ['request.submitted', 'request.approved', 'request.available', 'media.added'],
+    config: {
+      server_url: 'https://ntfy.sh',
+      port: 587,
+      tls_mode: 'starttls',
+    },
+    headerRows: [],
+  };
+}
+
+function editorFromChannel(ch: NotificationChannel): EditorState {
+  const headers = ch.config.headers ?? {};
+  const headerRows = Object.entries(headers).map(([key, value]) => ({ key, value }));
+  return {
+    id: ch.id,
+    name: ch.name,
+    provider: ch.provider,
+    enabled: ch.enabled,
+    events: [...ch.events],
+    config: { ...ch.config },
+    headerRows,
+  };
+}
+
+function generateWebhookSecret(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `whsec_${hex}`;
+}
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Never';
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return d.toLocaleDateString();
+}
+
+export function ConsoleNotifications() {
+  const [channels, setChannels] = useState<NotificationChannel[]>([]);
+  const [availableEvents, setAvailableEvents] = useState<NotificationEventDefinition[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formErr, setFormErr] = useState('');
+
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, NotificationTestResult>>({});
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  async function loadChannels() {
+    setErr('');
+    try {
+      const res = await api.adminListNotificationChannels();
+      setChannels(res.channels ?? []);
+      setAvailableEvents(res.available_events ?? []);
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : 'Failed to load notification channels');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadChannels();
+  }, []);
+
+  function openNewChannel() {
+    setFormErr('');
+    setEditor(defaultEditorState(availableEvents));
+  }
+
+  function openEditChannel(ch: NotificationChannel) {
+    setFormErr('');
+    setEditor(editorFromChannel(ch));
+  }
+
+  function updateEditorConfig(patch: Partial<NotificationChannelConfig>) {
+    setEditor((prev) => (prev ? { ...prev, config: { ...prev.config, ...patch } } : prev));
+  }
+
+  function toggleEvent(evType: string) {
+    setEditor((prev) => {
+      if (!prev) return prev;
+      const exists = prev.events.includes(evType);
+      return {
+        ...prev,
+        events: exists ? prev.events.filter((e) => e !== evType) : [...prev.events, evType],
+      };
+    });
+  }
+
+  async function handleSave(e: FormEvent) {
+    e.preventDefault();
+    if (!editor || saving) return;
+    setFormErr('');
+
+    const cfg: NotificationChannelConfig = { ...editor.config };
+    if (editor.provider === 'webhook') {
+      const headers: Record<string, string> = {};
+      for (const row of editor.headerRows) {
+        const k = row.key.trim();
+        const v = row.value.trim();
+        if (k) headers[k] = v;
+      }
+      cfg.headers = Object.keys(headers).length > 0 ? headers : undefined;
+    }
+
+    setSaving(true);
+    try {
+      if (editor.id) {
+        await api.adminUpdateNotificationChannel(editor.id, {
+          name: editor.name.trim(),
+          enabled: editor.enabled,
+          events: editor.events,
+          config: cfg,
+        });
+      } else {
+        await api.adminCreateNotificationChannel({
+          name: editor.name.trim(),
+          provider: editor.provider,
+          enabled: editor.enabled,
+          events: editor.events,
+          config: cfg,
+        });
+      }
+      setEditor(null);
+      await loadChannels();
+    } catch (error) {
+      setFormErr(error instanceof ApiError ? error.message : 'Failed to save notification channel');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggleEnabled(ch: NotificationChannel) {
+    if (togglingId) return;
+    setTogglingId(ch.id);
+    setErr('');
+    try {
+      const updated = await api.adminUpdateNotificationChannel(ch.id, { enabled: !ch.enabled });
+      setChannels((prev) => prev.map((c) => (c.id === ch.id ? updated : c)));
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : 'Failed to update channel');
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function handleTest(ch: NotificationChannel) {
+    if (testingId) return;
+    setTestingId(ch.id);
+    setErr('');
+    try {
+      const res = await api.adminTestNotificationChannel(ch.id);
+      setTestResults((prev) => ({ ...prev, [ch.id]: res }));
+      await loadChannels();
+    } catch (error) {
+      setTestResults((prev) => ({
+        ...prev,
+        [ch.id]: {
+          ok: false,
+          latency_ms: 0,
+          error: error instanceof ApiError ? error.message : 'Test request failed',
+        },
+      }));
+    } finally {
+      setTestingId(null);
+    }
+  }
+
+  async function handleDelete(ch: NotificationChannel) {
+    if (deletingId) return;
+    setDeletingId(ch.id);
+    setErr('');
+    try {
+      await api.adminDeleteNotificationChannel(ch.id);
+      if (editor?.id === ch.id) setEditor(null);
+      await loadChannels();
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : 'Failed to delete channel');
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  const eventLabelMap = new Map(availableEvents.map((e) => [e.type, e.label]));
+  const groupedEvents: { category: string; title: string; items: NotificationEventDefinition[] }[] = [
+    {
+      category: 'requests',
+      title: 'Media Requests',
+      items: availableEvents.filter((e) => e.category === 'requests'),
+    },
+    {
+      category: 'library',
+      title: 'Library & Scans',
+      items: availableEvents.filter((e) => e.category === 'library'),
+    },
+    {
+      category: 'security',
+      title: 'Security',
+      items: availableEvents.filter((e) => e.category === 'security'),
+    },
+  ].filter((g) => g.items.length > 0);
+
+  return (
+    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-ink">Outbound Notification Channels</h2>
+          <p className="text-sm text-ink-secondary mt-0.5">
+            Deliver alerts for media requests, newly added media, scan errors, and EdgeGuard IP bans.
+          </p>
+        </div>
+
+        {!editor && (
+          <button
+            type="button"
+            onClick={openNewChannel}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-9 px-3.5 transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Add Channel
+          </button>
+        )}
+      </div>
+
+      {err && (
+        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{err}</span>
+        </div>
+      )}
+
+      {editor && (
+        <form
+          onSubmit={handleSave}
+          className="rounded-xl bg-canvas/70 border border-tone/[0.12] p-4 sm:p-5 space-y-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-ink">
+              {editor.id ? 'Edit Notification Channel' : 'New Notification Channel'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setEditor(null)}
+              className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
+              aria-label="Cancel"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Provider selector (locked when editing an existing channel) */}
+          {!editor.id && (
+            <div className="space-y-2">
+              <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">Provider</div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {PROVIDERS.map((p) => {
+                  const meta = PROVIDER_META[p];
+                  const Icon = meta.icon;
+                  const active = editor.provider === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() =>
+                        setEditor((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                provider: p,
+                                config:
+                                  p === 'ntfy'
+                                    ? { server_url: 'https://ntfy.sh' }
+                                    : p === 'smtp'
+                                      ? { port: 587, tls_mode: 'starttls' }
+                                      : {},
+                                headerRows: [],
+                              }
+                            : prev,
+                        )
+                      }
+                      className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 text-left text-sm font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-elevated border-tone/40 text-ink'
+                          : 'bg-surface/60 border-tone/[0.08] text-ink-secondary hover:text-ink hover:border-tone/20'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{meta.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-ink-muted">{PROVIDER_META[editor.provider].description}</p>
+            </div>
+          )}
+
+          {/* Common fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <label className="sm:col-span-8 space-y-1">
+              <span className="text-xs font-medium text-ink-secondary">Channel Name</span>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                placeholder={`e.g. ${PROVIDER_META[editor.provider].label} Alerts`}
+                value={editor.name}
+                onChange={(e) => setEditor((prev) => (prev ? { ...prev, name: e.target.value } : prev))}
+                className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              />
+            </label>
+            <div className="sm:col-span-4 flex items-end">
+              <label className="w-full flex items-center justify-between gap-2 rounded-lg bg-surface border border-hairline h-10 px-3 text-sm text-ink cursor-pointer">
+                <span>Enabled</span>
+                <input
+                  type="checkbox"
+                  checked={editor.enabled}
+                  onChange={(e) => setEditor((prev) => (prev ? { ...prev, enabled: e.target.checked } : prev))}
+                  className="accent-accent"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Provider-specific fields */}
+          {editor.provider === 'discord' && (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <label className="sm:col-span-12 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">
+                  Discord Webhook URL {editor.config.has_webhook_url && '(saved — leave blank to keep)'}
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required={!editor.config.has_webhook_url}
+                  placeholder={
+                    editor.config.webhook_url_hint
+                      ? `Saved: ${editor.config.webhook_url_hint}`
+                      : 'https://discord.com/api/webhooks/...'
+                  }
+                  value={editor.config.webhook_url ?? ''}
+                  onChange={(e) => updateEditorConfig({ webhook_url: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Bot Username (optional)</span>
+                <input
+                  type="text"
+                  placeholder="Lune"
+                  value={editor.config.username ?? ''}
+                  onChange={(e) => updateEditorConfig({ username: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Avatar URL (optional)</span>
+                <input
+                  type="url"
+                  placeholder="https://..."
+                  value={editor.config.avatar_url ?? ''}
+                  onChange={(e) => updateEditorConfig({ avatar_url: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+            </div>
+          )}
+
+          {editor.provider === 'ntfy' && (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <label className="sm:col-span-7 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Server URL</span>
+                <input
+                  type="url"
+                  required
+                  placeholder="https://ntfy.sh"
+                  value={editor.config.server_url ?? 'https://ntfy.sh'}
+                  onChange={(e) => updateEditorConfig({ server_url: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-5 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Topic</span>
+                <input
+                  type="text"
+                  required
+                  placeholder="lune-media-alerts"
+                  value={editor.config.topic ?? ''}
+                  onChange={(e) => updateEditorConfig({ topic: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">
+                  Access Token (optional{editor.config.has_token ? ' — saved' : ''})
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={editor.config.has_token ? '•••••••• (unchanged)' : 'tk_...'}
+                  value={editor.config.token ?? ''}
+                  onChange={(e) => updateEditorConfig({ token: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-3 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Priority (1–5)</span>
+                <select
+                  value={editor.config.priority ?? ''}
+                  onChange={(e) =>
+                    updateEditorConfig({
+                      priority: e.target.value ? Number(e.target.value) : undefined,
+                    })
+                  }
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                >
+                  <option value="">Auto (3 / 4 alerts)</option>
+                  <option value="1">1 — Min</option>
+                  <option value="2">2 — Low</option>
+                  <option value="3">3 — Default</option>
+                  <option value="4">4 — High</option>
+                  <option value="5">5 — Urgent</option>
+                </select>
+              </label>
+              <label className="sm:col-span-3 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Tags (optional)</span>
+                <input
+                  type="text"
+                  placeholder="clapper,bell"
+                  value={editor.config.tags ?? ''}
+                  onChange={(e) => updateEditorConfig({ tags: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Basic Auth Username (optional)</span>
+                <input
+                  type="text"
+                  value={editor.config.username ?? ''}
+                  onChange={(e) => updateEditorConfig({ username: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">
+                  Basic Auth Password (optional{editor.config.has_password ? ' — saved' : ''})
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={editor.config.has_password ? '•••••••• (unchanged)' : ''}
+                  value={editor.config.password ?? ''}
+                  onChange={(e) => updateEditorConfig({ password: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+            </div>
+          )}
+
+          {editor.provider === 'pushover' && (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">
+                  Application API Token{editor.config.has_api_token ? ' (saved)' : ''}
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required={!editor.config.has_api_token}
+                  placeholder={editor.config.has_api_token ? '•••••••• (unchanged)' : 'Pushover App Token'}
+                  value={editor.config.api_token ?? ''}
+                  onChange={(e) => updateEditorConfig({ api_token: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">
+                  User / Group Key{editor.config.has_user_key ? ' (saved)' : ''}
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required={!editor.config.has_user_key}
+                  placeholder={editor.config.has_user_key ? '•••••••• (unchanged)' : 'Pushover User Key'}
+                  value={editor.config.user_key ?? ''}
+                  onChange={(e) => updateEditorConfig({ user_key: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-4 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Device (optional)</span>
+                <input
+                  type="text"
+                  placeholder="All devices"
+                  value={editor.config.device ?? ''}
+                  onChange={(e) => updateEditorConfig({ device: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-4 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Priority</span>
+                <select
+                  value={editor.config.priority ?? 0}
+                  onChange={(e) => updateEditorConfig({ priority: Number(e.target.value) })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                >
+                  <option value={-2}>-2 — Lowest</option>
+                  <option value={-1}>-1 — Low (Quiet)</option>
+                  <option value={0}>0 — Normal</option>
+                  <option value={1}>1 — High</option>
+                </select>
+              </label>
+              <label className="sm:col-span-4 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Sound (optional)</span>
+                <input
+                  type="text"
+                  placeholder="pushover"
+                  value={editor.config.sound ?? ''}
+                  onChange={(e) => updateEditorConfig({ sound: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+            </div>
+          )}
+
+          {editor.provider === 'smtp' && (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">SMTP Host</span>
+                <input
+                  type="text"
+                  required
+                  placeholder="smtp.example.com"
+                  value={editor.config.host ?? ''}
+                  onChange={(e) => updateEditorConfig({ host: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-3 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Port</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  required
+                  value={editor.config.port ?? 587}
+                  onChange={(e) => updateEditorConfig({ port: Number(e.target.value) || 587 })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-3 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Encryption</span>
+                <select
+                  value={editor.config.tls_mode ?? 'starttls'}
+                  onChange={(e) =>
+                    updateEditorConfig({ tls_mode: e.target.value as 'starttls' | 'tls' | 'none' })
+                  }
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                >
+                  <option value="starttls">STARTTLS (587)</option>
+                  <option value="tls">Implicit TLS (465)</option>
+                  <option value="none">None (LAN Relay)</option>
+                </select>
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">Username (optional)</span>
+                <input
+                  type="text"
+                  value={editor.config.username ?? ''}
+                  onChange={(e) => updateEditorConfig({ username: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">
+                  Password (optional{editor.config.has_password ? ' — saved' : ''})
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={editor.config.has_password ? '•••••••• (unchanged)' : ''}
+                  value={editor.config.password ?? ''}
+                  onChange={(e) => updateEditorConfig({ password: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">From Email</span>
+                <input
+                  type="email"
+                  required
+                  placeholder="lune@example.com"
+                  value={editor.config.from ?? ''}
+                  onChange={(e) => updateEditorConfig({ from: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <label className="sm:col-span-6 space-y-1">
+                <span className="text-xs font-medium text-ink-secondary">To Recipients (comma-separated)</span>
+                <input
+                  type="text"
+                  required
+                  placeholder="admin@example.com, family@example.com"
+                  value={editor.config.to ?? ''}
+                  onChange={(e) => updateEditorConfig({ to: e.target.value })}
+                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+              </label>
+              <div className="sm:col-span-12">
+                <label className="inline-flex items-center gap-2 text-sm text-ink-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editor.config.skip_tls_verify)}
+                    onChange={(e) => updateEditorConfig({ skip_tls_verify: e.target.checked })}
+                    className="accent-accent"
+                  />
+                  Allow self-signed TLS certificates (for internal LAN mail servers)
+                </label>
+              </div>
+            </div>
+          )}
+
+          {editor.provider === 'webhook' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <label className="sm:col-span-12 space-y-1">
+                  <span className="text-xs font-medium text-ink-secondary">Target URL</span>
+                  <input
+                    type="url"
+                    required
+                    placeholder="https://example.com/webhooks/lune"
+                    value={editor.config.url ?? ''}
+                    onChange={(e) => updateEditorConfig({ url: e.target.value })}
+                    className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  />
+                </label>
+                <div className="sm:col-span-12 space-y-1">
+                  <span className="text-xs font-medium text-ink-secondary">
+                    HMAC-SHA256 Signing Secret (optional{editor.config.has_secret ? ' — saved' : ''})
+                  </span>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      placeholder={
+                        editor.config.has_secret
+                          ? '•••••••• (leave blank to keep existing secret)'
+                          : 'Signs X-Lune-Signature-256 = sha256=HMAC(secret, timestamp + "." + body)'
+                      }
+                      value={editor.config.secret ?? ''}
+                      onChange={(e) => updateEditorConfig({ secret: e.target.value })}
+                      className="flex-1 rounded-lg bg-surface border border-hairline h-10 px-3 font-mono text-xs text-ink placeholder:text-ink-muted placeholder:font-sans focus:outline-none focus:border-tone/50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateEditorConfig({ secret: generateWebhookSecret() })}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline px-3 h-10 text-xs font-medium text-ink transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Generate
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-ink-secondary">Custom Headers (optional)</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditor((prev) =>
+                        prev ? { ...prev, headerRows: [...prev.headerRows, { key: '', value: '' }] } : prev,
+                      )
+                    }
+                    className="text-xs font-medium text-accent hover:underline cursor-pointer"
+                  >
+                    + Add header
+                  </button>
+                </div>
+                {editor.headerRows.map((row, idx) => (
+                  <div key={idx} className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Header-Name"
+                      value={row.key}
+                      onChange={(e) =>
+                        setEditor((prev) => {
+                          if (!prev) return prev;
+                          const next = [...prev.headerRows];
+                          next[idx] = { ...next[idx], key: e.target.value };
+                          return { ...prev, headerRows: next };
+                        })
+                      }
+                      className="w-1/3 rounded-lg bg-surface border border-hairline h-9 px-2.5 text-sm text-ink focus:outline-none focus:border-tone/50"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Value"
+                      value={row.value}
+                      onChange={(e) =>
+                        setEditor((prev) => {
+                          if (!prev) return prev;
+                          const next = [...prev.headerRows];
+                          next[idx] = { ...next[idx], value: e.target.value };
+                          return { ...prev, headerRows: next };
+                        })
+                      }
+                      className="flex-1 rounded-lg bg-surface border border-hairline h-9 px-2.5 text-sm text-ink focus:outline-none focus:border-tone/50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditor((prev) =>
+                          prev
+                            ? { ...prev, headerRows: prev.headerRows.filter((_, i) => i !== idx) }
+                            : prev,
+                        )
+                      }
+                      className="p-2 rounded-lg text-ink-muted hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                      aria-label="Remove header"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Event Triggers */}
+          <div className="space-y-3">
+            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+              Subscribed Events
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {groupedEvents.map((group) => (
+                <div
+                  key={group.category}
+                  className="rounded-lg bg-surface/80 border border-tone/[0.08] p-3 space-y-2.5"
+                >
+                  <div className="text-xs font-semibold text-ink">{group.title}</div>
+                  {group.items.map((ev) => (
+                    <label
+                      key={ev.type}
+                      className="flex items-start gap-2.5 text-sm text-ink cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={editor.events.includes(ev.type)}
+                        onChange={() => toggleEvent(ev.type)}
+                        className="mt-1 accent-accent"
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-medium text-ink leading-tight">{ev.label}</span>
+                        <span className="block text-xs text-ink-muted mt-0.5">{ev.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {formErr && (
+            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+              {formErr}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setEditor(null)}
+              className="rounded-lg bg-surface hover:bg-elevated border border-hairline h-9 px-3.5 text-sm font-medium text-ink transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-9 px-4 transition-colors cursor-pointer"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              {editor.id ? 'Save Changes' : 'Create Channel'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Channel List */}
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-ink-secondary py-6">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          Loading notification channels…
+        </div>
+      ) : channels.length === 0 ? (
+        <div className="rounded-xl bg-canvas/50 border border-dashed border-tone/[0.14] px-5 py-8 text-center space-y-2">
+          <Bell className="w-6 h-6 text-ink-muted mx-auto" />
+          <div className="text-sm font-medium text-ink">No notification channels configured</div>
+          <p className="text-xs text-ink-muted max-w-md mx-auto">
+            Connect Discord, ntfy, Pushover, SMTP email, or a signed webhook to get notified when
+            members request titles, new media lands, scans fail, or EdgeGuard bans an IP.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {channels.map((ch) => {
+            const meta = PROVIDER_META[ch.provider] ?? PROVIDER_META.webhook;
+            const Icon = meta.icon;
+            const testRes = testResults[ch.id];
+            const isTesting = testingId === ch.id;
+            return (
+              <div
+                key={ch.id}
+                className="rounded-xl bg-canvas/60 border border-tone/[0.08] p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-elevated border border-tone/[0.08] flex items-center justify-center shrink-0">
+                      <Icon className="w-4 h-4 text-ink" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-ink truncate">{ch.name}</span>
+                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-elevated text-ink-secondary">
+                          {meta.label}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                            ch.enabled
+                              ? 'bg-success/15 text-success'
+                              : 'bg-tone/10 text-ink-muted'
+                          }`}
+                        >
+                          {ch.enabled ? 'Enabled' : 'Paused'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-ink-muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        {ch.provider === 'discord' && ch.config.webhook_url_hint && (
+                          <span className="font-mono">{ch.config.webhook_url_hint}</span>
+                        )}
+                        {ch.provider === 'ntfy' && ch.config.topic && (
+                          <span className="font-mono">
+                            {(ch.config.server_url || 'https://ntfy.sh')}/{ch.config.topic}
+                          </span>
+                        )}
+                        {ch.provider === 'smtp' && ch.config.host && (
+                          <span className="font-mono">
+                            {ch.config.host}:{ch.config.port || 587} → {ch.config.to}
+                          </span>
+                        )}
+                        {ch.provider === 'webhook' && ch.config.url && (
+                          <span className="font-mono truncate max-w-sm">
+                            {ch.config.url}
+                            {ch.config.has_secret ? ' (HMAC-SHA256)' : ''}
+                          </span>
+                        )}
+                        <span>
+                          Last delivery: {formatRelativeTime(ch.last_sent_at)}
+                          {ch.last_event ? ` (${ch.last_event})` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isTesting}
+                      onClick={() => void handleTest(ch)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline h-8 px-2.5 text-xs font-medium text-ink transition-colors cursor-pointer"
+                    >
+                      {isTesting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      Test
+                    </button>
+                    <button
+                      type="button"
+                      disabled={togglingId === ch.id}
+                      onClick={() => void handleToggleEnabled(ch)}
+                      className="inline-flex items-center rounded-lg bg-surface hover:bg-elevated border border-hairline h-8 px-2.5 text-xs font-medium text-ink transition-colors cursor-pointer"
+                    >
+                      {ch.enabled ? 'Pause' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditChannel(ch)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-surface hover:bg-elevated border border-hairline h-8 px-2.5 text-xs font-medium text-ink transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === ch.id}
+                      onClick={() => void handleDelete(ch)}
+                      className="inline-flex items-center rounded-lg bg-surface hover:bg-danger/15 border border-hairline hover:border-danger/30 h-8 px-2 text-ink-muted hover:text-danger transition-colors cursor-pointer"
+                      aria-label={`Delete ${ch.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Subscribed event pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {ch.events.length === 0 ? (
+                    <span className="text-xs text-ink-muted">No events subscribed</span>
+                  ) : (
+                    ch.events.map((ev) => (
+                      <span
+                        key={ev}
+                        className="px-2 py-0.5 rounded-md bg-surface border border-tone/[0.08] text-xs text-ink-secondary"
+                      >
+                        {eventLabelMap.get(ev) ?? ev}
+                      </span>
+                    ))
+                  )}
+                </div>
+
+                {/* Inline test result or persisted last error */}
+                {testRes && (
+                  <div
+                    className={`rounded-lg px-3 py-2 text-xs flex items-center gap-2 ${
+                      testRes.ok
+                        ? 'bg-success/10 border border-success/30 text-success'
+                        : 'bg-danger/10 border border-danger/30 text-danger'
+                    }`}
+                  >
+                    {testRes.ok ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Test delivered successfully in {testRes.latency_ms}ms
+                          {testRes.status_code ? ` (HTTP ${testRes.status_code})` : ''}.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{testRes.error || 'Test delivery failed'}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {!testRes && ch.last_error && (
+                  <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Last error: {ch.last_error}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -22,6 +22,7 @@ const (
 	ctxKeyIsHTTPS   contextKey = "is_https"
 	ctxKeyUser      contextKey = "auth_user"
 	ctxKeySession   contextKey = "auth_session"
+	ctxKeyAPIKey    contextKey = "auth_api_key"
 )
 
 // requestMetaMiddleware resolves authentic client IP, TLS/proxy scheme, and User-Agent into request context.
@@ -40,7 +41,8 @@ func requestMetaMiddleware(resolver *security.ClientIPResolver) func(http.Handle
 	}
 }
 
-// optionalAuthMiddleware resolves either Bearer token or HttpOnly session cookie when present.
+// optionalAuthMiddleware resolves either an admin-issued scoped API key (X-Api-Key or
+// Authorization: Bearer lune_k_...), a Bearer session token, or an HttpOnly session cookie.
 //
 // When the admin console is restricted to the local network, an administrator connecting from
 // anywhere else is treated as a member for that request. Every admin-only operation is then
@@ -48,6 +50,30 @@ func requestMetaMiddleware(resolver *security.ClientIPResolver) func(http.Handle
 func optionalAuthMiddleware(authSvc *auth.Service, runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if apiKeyRaw, explicit := extractAPIKey(r); explicit {
+				if apiKeyRaw != "" {
+					user, key, err := authSvc.AuthenticateAPIKey(r.Context(), apiKeyRaw, clientIPFromContext(r.Context()))
+					if err == nil {
+						if user.Role == "admin" && !adminAllowedFrom(runtimeNet, resolver, guard, r) {
+							user.Role = "member"
+						}
+						sess := store.Session{
+							ID:         "apikey:" + key.ID,
+							UserID:     user.ID,
+							ClientName: key.Name,
+							ClientKind: "api_key",
+							IPAddress:  clientIPFromContext(r.Context()),
+						}
+						ctx := context.WithValue(r.Context(), ctxKeyUser, user)
+						ctx = context.WithValue(ctx, ctxKeySession, sess)
+						ctx = context.WithValue(ctx, ctxKeyAPIKey, key)
+						r = r.WithContext(ctx)
+					}
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			rawToken := extractToken(r)
 			if rawToken != "" {
 				user, sess, err := authSvc.Authenticate(r.Context(), rawToken, clientIPFromContext(r.Context()))
@@ -65,11 +91,161 @@ func optionalAuthMiddleware(authSvc *auth.Service, runtimeNet *runtimeNetwork, r
 	}
 }
 
+// apiKeyScopeMiddleware enforces least-privilege route scopes whenever a request authenticated
+// using an admin-issued scoped API key. User session requests pass through untouched.
+func apiKeyScopeMiddleware() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key, ok := currentAPIKey(r.Context())
+			if !ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !apiKeyAllowsRequest(key, r.Method, r.URL.Path) {
+				writeJSONError(w, http.StatusForbidden, "API key lacks required scope for this endpoint")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func apiKeyAllowsRequest(key store.APIKey, method, reqPath string) bool {
+	// Reject non-canonical paths so middleware allowlists can never diverge from router dispatch.
+	if strings.Contains(reqPath, "..") || strings.Contains(reqPath, "//") {
+		return false
+	}
+
+	// Always allow public health & discovery endpoints for any valid API key.
+	if method == http.MethodGet && (reqPath == "/healthz" || reqPath == "/api/v1/system/info") {
+		return true
+	}
+
+	segs := splitPathSegments(reqPath)
+
+	// library:scan -> POST /api/v1/libraries/{id}/scan, GET /api/v1/libraries, GET /api/v1/libraries/{id}/scan
+	if key.HasScope(auth.ScopeLibraryScan) {
+		if method == http.MethodPost && matchSegments(segs, "api", "v1", "libraries", "*", "scan") {
+			return true
+		}
+		if method == http.MethodGet && (matchSegments(segs, "api", "v1", "libraries") || matchSegments(segs, "api", "v1", "libraries", "*", "scan")) {
+			return true
+		}
+	}
+
+	// library:read -> read-only catalog & libraries endpoints
+	if key.HasScope(auth.ScopeLibraryRead) && method == http.MethodGet {
+		if matchSegments(segs, "api", "v1", "libraries") ||
+			matchSegments(segs, "api", "v1", "libraries", "*", "scan") ||
+			matchSegments(segs, "api", "v1", "libraries", "*", "facets") ||
+			matchSegments(segs, "api", "v1", "libraries", "*", "recent") ||
+			matchSegments(segs, "api", "v1", "items") ||
+			matchSegments(segs, "api", "v1", "items", "*") ||
+			matchSegments(segs, "api", "v1", "series") ||
+			matchSegments(segs, "api", "v1", "series", "*") ||
+			matchSegments(segs, "api", "v1", "collections") ||
+			matchSegments(segs, "api", "v1", "collections", "*") {
+			return true
+		}
+	}
+
+	// status:read -> dashboard telemetry (health, active streams, libraries, requests summary)
+	if key.HasScope(auth.ScopeStatusRead) && method == http.MethodGet {
+		if matchSegments(segs, "api", "v1", "admin", "streams") ||
+			matchSegments(segs, "api", "v1", "libraries") ||
+			matchSegments(segs, "api", "v1", "libraries", "*", "scan") ||
+			matchSegments(segs, "api", "v1", "requests") {
+			return true
+		}
+	}
+
+	// requests:read -> list & discover requests
+	if key.HasScope(auth.ScopeRequestsRead) && method == http.MethodGet {
+		if matchSegments(segs, "api", "v1", "requests") ||
+			matchSegments(segs, "api", "v1", "requests", "discover") {
+			return true
+		}
+	}
+
+	// requests:write -> read + create/approve/decline/delete requests
+	if key.HasScope(auth.ScopeRequestsWrite) {
+		if method == http.MethodGet && (matchSegments(segs, "api", "v1", "requests") || matchSegments(segs, "api", "v1", "requests", "discover")) {
+			return true
+		}
+		if method == http.MethodPost && (matchSegments(segs, "api", "v1", "requests") ||
+			matchSegments(segs, "api", "v1", "admin", "requests", "*", "approve") ||
+			matchSegments(segs, "api", "v1", "admin", "requests", "*", "decline")) {
+			return true
+		}
+		if method == http.MethodDelete && matchSegments(segs, "api", "v1", "requests", "*") {
+			return true
+		}
+	}
+
+	// admin:read -> explicit allowlist of safe read-only admin telemetry endpoints.
+	// Explicitly excludes database backup downloads, API key/notification configs,
+	// host filesystem browsing (media-folders), and user session listings.
+	if key.HasScope(auth.ScopeAdminRead) && method == http.MethodGet {
+		if matchSegments(segs, "api", "v1", "admin", "streams") ||
+			matchSegments(segs, "api", "v1", "admin", "audit") ||
+			matchSegments(segs, "api", "v1", "admin", "alerts", "dismissed") ||
+			matchSegments(segs, "api", "v1", "admin", "users") ||
+			matchSegments(segs, "api", "v1", "admin", "users", "*") ||
+			matchSegments(segs, "api", "v1", "admin", "invites") ||
+			matchSegments(segs, "api", "v1", "admin", "maintenance") ||
+			matchSegments(segs, "api", "v1", "admin", "maintenance", "backups") ||
+			matchSegments(segs, "api", "v1", "admin", "ratings") ||
+			matchSegments(segs, "api", "v1", "admin", "network", "config") ||
+			matchSegments(segs, "api", "v1", "admin", "security", "bans") ||
+			matchSegments(segs, "api", "v1", "admin", "together") ||
+			matchSegments(segs, "api", "v1", "admin", "collections", "config") ||
+			matchSegments(segs, "api", "v1", "admin", "streaming", "config") ||
+			matchSegments(segs, "api", "v1", "admin", "requests", "config") ||
+			matchSegments(segs, "api", "v1", "libraries") ||
+			matchSegments(segs, "api", "v1", "libraries", "*", "scan") ||
+			matchSegments(segs, "api", "v1", "requests") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func splitPathSegments(p string) []string {
+	trimmed := strings.Trim(p, "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
+func matchSegments(segs []string, pattern ...string) bool {
+	if len(segs) != len(pattern) {
+		return false
+	}
+	for i, pat := range pattern {
+		if pat == "*" {
+			if segs[i] == "" || segs[i] == "." || segs[i] == ".." {
+				return false
+			}
+			continue
+		}
+		if segs[i] != pat {
+			return false
+		}
+	}
+	return true
+}
+
 // totpEnrollmentGateMiddleware blocks API/stream access with 403 for authenticated users
 // whose account has totp_required=true until they finish enrolling TOTP 2FA.
 func totpEnrollmentGateMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, isAPIKey := currentAPIKey(r.Context()); isAPIKey {
+				next.ServeHTTP(w, r)
+				return
+			}
 			if user, _, ok := currentPrincipal(r.Context()); ok && user.TOTPRequired && !user.TOTPEnabled {
 				p := r.URL.Path
 				allowed := p == "/healthz" ||
@@ -125,8 +301,12 @@ func csrfMiddleware(runtimeNet *runtimeNetwork) func(http.Handler) http.Handler 
 				return
 			}
 
-			// Bearer-authenticated API requests are not vulnerable to cookie CSRF.
+			// Bearer-token or X-Api-Key authenticated API requests are not vulnerable to cookie CSRF.
 			if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") && strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")) != "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if strings.TrimSpace(r.Header.Get("X-Api-Key")) != "" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -165,6 +345,18 @@ func csrfMiddleware(runtimeNet *runtimeNetwork) func(http.Handler) http.Handler 
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func extractAPIKey(r *http.Request) (string, bool) {
+	if raw := strings.TrimSpace(r.Header.Get("X-Api-Key")); raw != "" {
+		return raw, true
+	}
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		if tok := strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")); strings.HasPrefix(tok, auth.APIKeyPrefix) {
+			return tok, true
+		}
+	}
+	return "", false
 }
 
 func extractToken(r *http.Request) string {
@@ -206,4 +398,9 @@ func currentPrincipal(ctx context.Context) (store.User, store.Session, bool) {
 	u, okU := ctx.Value(ctxKeyUser).(store.User)
 	s, okS := ctx.Value(ctxKeySession).(store.Session)
 	return u, s, okU && okS
+}
+
+func currentAPIKey(ctx context.Context) (store.APIKey, bool) {
+	k, ok := ctx.Value(ctxKeyAPIKey).(store.APIKey)
+	return k, ok
 }
