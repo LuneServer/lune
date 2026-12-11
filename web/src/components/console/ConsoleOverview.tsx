@@ -88,7 +88,7 @@ export function ConsoleOverview({
               <span className="text-lg font-semibold text-ink">
                 {health ? (health.status === 'ok' ? 'Healthy' : 'Degraded') : '…'}
               </span>
-              {health && (
+              {health && health.uptime_seconds !== undefined && (
                 <span className="text-[13px] font-medium tabular-nums text-healthy">
                   up {formatUptime(health.uptime_seconds)}
                 </span>
@@ -97,8 +97,12 @@ export function ConsoleOverview({
             <div className="text-sm tabular-nums text-telemetry mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
               {health ? (
                 <>
-                  <span>edge: {health.edge_mode}</span>
-                  <span className="text-ink-muted">·</span>
+                  {health.edge_mode && (
+                    <>
+                      <span>edge: {health.edge_mode}</span>
+                      <span className="text-ink-muted">·</span>
+                    </>
+                  )}
                   <span
                     className={`inline-flex items-center gap-1 ${
                       health.database_ok ? '' : 'text-danger'
@@ -107,8 +111,12 @@ export function ConsoleOverview({
                     <Database className="w-3 h-3 shrink-0" />
                     {health.database_ok ? 'SQLite WAL' : 'Database offline'}
                   </span>
-                  <span className="text-ink-muted">·</span>
-                  <span className="text-ink">{health.version}</span>
+                  {health.version && (
+                    <>
+                      <span className="text-ink-muted">·</span>
+                      <span className="text-ink">{health.version}</span>
+                    </>
+                  )}
                 </>
               ) : (
                 <span>Checking node…</span>

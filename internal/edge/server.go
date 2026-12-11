@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,19 +20,34 @@ import (
 	"github.com/LuneServer/lune/internal/config"
 )
 
+// PeerHooks supplies optional live peer checks for the edge listener.
+type PeerHooks struct {
+	// IsTrustedPeer exempts configured reverse-proxy peers from the per-IP TCP connection cap.
+	IsTrustedPeer func(netip.Addr) bool
+	// IsPreTLSBlocked drops connections from blocklisted / CrowdSec-banned IPs before TLS handshake in ACME mode.
+	IsPreTLSBlocked func(netip.Addr) bool
+}
+
 // Server manages Lune's embedded HTTP/HTTPS edge listener.
 type Server struct {
 	cfg     config.Config
 	handler http.Handler
 	logger  *slog.Logger
+	peers   PeerHooks
 }
 
 // New creates a new embedded edge server.
 func New(cfg config.Config, handler http.Handler, logger *slog.Logger) *Server {
+	return NewWithPeers(cfg, handler, logger, PeerHooks{})
+}
+
+// NewWithPeers creates an embedded edge server with live peer-trust and pre-TLS block hooks.
+func NewWithPeers(cfg config.Config, handler http.Handler, logger *slog.Logger, peers PeerHooks) *Server {
 	return &Server{
 		cfg:     cfg,
 		handler: handler,
 		logger:  logger,
+		peers:   peers,
 	}
 }
 
@@ -51,7 +68,11 @@ func (s *Server) runHTTP(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ln := newConnLimitListener(rawLn, defaultMaxConnsGlobal, defaultMaxConnsPerIP)
+	ln := newConnLimitListenerWithOptions(rawLn, connLimitOptions{
+		maxGlobal:     defaultMaxConnsGlobal,
+		maxPerIP:      defaultMaxConnsPerIP,
+		isTrustedPeer: s.peers.IsTrustedPeer,
+	})
 
 	srv := &http.Server{
 		Addr:              s.cfg.ListenAddr,
@@ -99,31 +120,64 @@ func hostEnforcementMiddleware(domain string, next http.Handler) http.Handler {
 	})
 }
 
+// newACMEConfig builds an isolated CertMagic configuration and bound ACMEIssuer so
+// HTTP-01 challenge handling never relies on the unconfigured global certmagic.DefaultACME template.
+func newACMEConfig(cfg config.Config, logger *slog.Logger) (*certmagic.Config, *certmagic.ACMEIssuer, *certmagic.Cache) {
+	storage := &certmagic.FileStorage{Path: cfg.CertDir()}
+	var magic *certmagic.Config
+	cache := certmagic.NewCache(certmagic.CacheOptions{
+		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) {
+			return magic, nil
+		},
+	})
+	magic = certmagic.New(cache, certmagic.Config{
+		Storage: storage,
+	})
+
+	acmeTemplate := certmagic.ACMEIssuer{
+		CA:     certmagic.LetsEncryptProductionCA,
+		Email:  cfg.ACMEEmail,
+		Agreed: true,
+	}
+	if cfg.ACMEStaging {
+		acmeTemplate.CA = certmagic.LetsEncryptStagingCA
+	}
+	if cfg.ACMEDNSProvider == "cloudflare" {
+		acmeTemplate.DNS01Solver = &certmagic.DNS01Solver{
+			DNSManager: certmagic.DNSManager{
+				DNSProvider: &cloudflare.Provider{APIToken: cfg.CloudflareAPIToken},
+			},
+		}
+		acmeTemplate.DisableHTTPChallenge = true
+		acmeTemplate.DisableTLSALPNChallenge = true
+		if logger != nil {
+			logger.Info("configured ACME DNS-01 solver", "provider", "cloudflare")
+		}
+	}
+
+	issuer := certmagic.NewACMEIssuer(magic, acmeTemplate)
+	magic.Issuers = []certmagic.Issuer{issuer}
+	return magic, issuer, cache
+}
+
+func (s *Server) newACMERedirectHandler(issuer *certmagic.ACMEIssuer) http.Handler {
+	redirectHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := "https://" + s.cfg.Domain + r.URL.RequestURI()
+		http.Redirect(w, r, target, http.StatusPermanentRedirect)
+	})
+	if s.cfg.ACMEDNSProvider == "" && issuer != nil {
+		return issuer.HTTPChallengeHandler(redirectHandler)
+	}
+	return redirectHandler
+}
+
 func (s *Server) runACME(ctx context.Context) error {
 	if err := os.MkdirAll(s.cfg.CertDir(), 0o700); err != nil {
 		return fmt.Errorf("create cert directory: %w", err)
 	}
 
-	storage := &certmagic.FileStorage{Path: s.cfg.CertDir()}
-	certmagic.Default.Storage = storage
-	certmagic.DefaultACME.Agreed = true
-	certmagic.DefaultACME.Email = s.cfg.ACMEEmail
-	if s.cfg.ACMEStaging {
-		certmagic.DefaultACME.CA = certmagic.LetsEncryptStagingCA
-	} else {
-		certmagic.DefaultACME.CA = certmagic.LetsEncryptProductionCA
-	}
-
-	if s.cfg.ACMEDNSProvider == "cloudflare" {
-		certmagic.DefaultACME.DNS01Solver = &certmagic.DNS01Solver{
-			DNSManager: certmagic.DNSManager{
-				DNSProvider: &cloudflare.Provider{APIToken: s.cfg.CloudflareAPIToken},
-			},
-		}
-		s.logger.Info("configured ACME DNS-01 solver", "provider", "cloudflare")
-	}
-
-	magic := certmagic.NewDefault()
+	magic, issuer, cache := newACMEConfig(s.cfg, s.logger)
+	defer cache.Stop()
 	if err := magic.ManageSync(ctx, []string{s.cfg.Domain}); err != nil {
 		return fmt.Errorf("manage ACME certificate for %s: %w", s.cfg.Domain, err)
 	}
@@ -139,13 +193,22 @@ func (s *Server) runACME(ctx context.Context) error {
 		tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
 		tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 	}
-	tlsCfg.NextProtos = append([]string{"h2", "http/1.1"}, tlsCfg.NextProtos...)
+	for _, proto := range []string{"http/1.1", "h2"} {
+		if !slices.Contains(tlsCfg.NextProtos, proto) {
+			tlsCfg.NextProtos = append([]string{proto}, tlsCfg.NextProtos...)
+		}
+	}
 
 	rawHTTPSLn, err := net.Listen("tcp", s.cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen HTTPS %s: %w", s.cfg.ListenAddr, err)
 	}
-	httpsLn := tls.NewListener(newConnLimitListener(rawHTTPSLn, defaultMaxConnsGlobal, defaultMaxConnsPerIP), tlsCfg)
+	httpsConnLn := newConnLimitListenerWithOptions(rawHTTPSLn, connLimitOptions{
+		maxGlobal:     defaultMaxConnsGlobal,
+		maxPerIP:      defaultMaxConnsPerIP,
+		isBlockedPeer: s.peers.IsPreTLSBlocked,
+	})
+	httpsLn := tls.NewListener(httpsConnLn, tlsCfg)
 
 	httpsSrv := &http.Server{
 		Addr:              s.cfg.ListenAddr,
@@ -168,13 +231,14 @@ func (s *Server) runACME(ctx context.Context) error {
 		}
 		s.logger.Warn("HTTP redirect port unavailable under DNS-01; serving HTTPS only", "addr", s.cfg.HTTPAddr, "error", err)
 	} else {
-		httpLn = newConnLimitListener(rawHTTPLn, defaultMaxConnsGlobal, defaultMaxConnsPerIP)
+		httpLn = newConnLimitListenerWithOptions(rawHTTPLn, connLimitOptions{
+			maxGlobal:     defaultMaxConnsGlobal,
+			maxPerIP:      defaultMaxConnsPerIP,
+			isBlockedPeer: s.peers.IsPreTLSBlocked,
+		})
 		httpSrv = &http.Server{
-			Addr: s.cfg.HTTPAddr,
-			Handler: certmagic.DefaultACME.HTTPChallengeHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				target := "https://" + s.cfg.Domain + r.URL.RequestURI()
-				http.Redirect(w, r, target, http.StatusPermanentRedirect)
-			})),
+			Addr:              s.cfg.HTTPAddr,
+			Handler:           s.newACMERedirectHandler(issuer),
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       15 * time.Second,
 			WriteTimeout:      15 * time.Second,

@@ -28,7 +28,7 @@ func TestSystemEndpointsAndOpenAPI(t *testing.T) {
 		StartedAt: time.Now().Add(-5 * time.Second),
 	})
 
-	// 1. /healthz
+	// 1. /healthz from unauthenticated public IP (192.0.2.1 default in httptest) omits version/edge_mode/uptime.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
@@ -43,6 +43,27 @@ func TestSystemEndpointsAndOpenAPI(t *testing.T) {
 	}
 	if health["status"] != "ok" || health["database_ok"] != true {
 		t.Fatalf("unexpected /healthz body: %v", health)
+	}
+	for _, hidden := range []string{"version", "edge_mode", "uptime_seconds"} {
+		if _, present := health[hidden]; present {
+			t.Fatalf("expected public /healthz to omit %q, got %v", hidden, health)
+		}
+	}
+
+	// /healthz from loopback includes full operational metadata.
+	localReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	localReq.RemoteAddr = "127.0.0.1:54321"
+	localRec := httptest.NewRecorder()
+	h.ServeHTTP(localRec, localReq)
+	if localRec.Code != http.StatusOK {
+		t.Fatalf("local /healthz status = %d, want 200", localRec.Code)
+	}
+	var localHealth map[string]any
+	if err := json.Unmarshal(localRec.Body.Bytes(), &localHealth); err != nil {
+		t.Fatalf("decode local /healthz: %v", err)
+	}
+	if localHealth["edge_mode"] == nil || localHealth["version"] == nil || localHealth["uptime_seconds"] == nil {
+		t.Fatalf("expected local /healthz to include version/edge_mode/uptime_seconds, got %v", localHealth)
 	}
 
 	// 2. /api/v1/system/info

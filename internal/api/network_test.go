@@ -12,6 +12,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -252,5 +253,161 @@ func TestAdminNetworkConfigLifecycle(t *testing.T) {
 	}
 	if !foundAudit {
 		t.Fatalf("expected admin.network_config_updated audit event, got %+v", events)
+	}
+}
+
+func TestAdminCrowdSecConfigTestAndEnforcement(t *testing.T) {
+	lapi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "cs-live-key" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodHead && r.URL.Path == "/v1/decisions/stream" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/decisions/stream" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"new":[{"id":1,"type":"ban","scope":"Ip","value":"203.0.113.200","duration":"1h"},{"id":2,"type":"ban","scope":"Ip","value":"198.51.100.5","duration":"1h"}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer lapi.Close()
+
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+
+	cs := security.NewCrowdSecBouncer(ctx, "test", nil)
+	defer cs.Close()
+
+	h := NewHandler(Dependencies{
+		Config:    config.Config{EdgeMode: config.EdgeModeLocal},
+		Store:     db,
+		Auth:      auth.NewService(db, nil),
+		CrowdSec:  cs,
+		StartedAt: time.Now(),
+	})
+
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/setup", map[string]any{
+		"username": "admin",
+		"password": "admin-password-123",
+	}, nil, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	adminCookie := rec.Result().Cookies()[0]
+
+	// Validation: enabling CrowdSec without API key returns 422.
+	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/network/config", map[string]any{
+		"edge_mode":        "proxy",
+		"crowdsec_enabled": true,
+		"crowdsec_url":     lapi.URL,
+	}, adminCookie, "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("crowdsec without key status = %d, want 422", rec.Code)
+	}
+
+	// Test Connection endpoint succeeds with valid key and fails with wrong key.
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/network/crowdsec/test", map[string]any{
+		"url":     lapi.URL,
+		"api_key": "cs-live-key",
+	}, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("crowdsec test status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var testRes struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &testRes)
+	if !testRes.OK {
+		t.Fatalf("expected crowdsec test ok=true, got %+v", testRes)
+	}
+
+	// Save CrowdSec enabled with an allowlisted IP and verify hot-reload enforcement.
+	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/network/config", map[string]any{
+		"edge_mode":        "local",
+		"ip_allowlist":     "198.51.100.5",
+		"crowdsec_enabled": true,
+		"crowdsec_url":     lapi.URL,
+		"crowdsec_api_key": "cs-live-key",
+	}, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save crowdsec config status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var savedCfg config.NetworkConfig
+	_ = json.Unmarshal(rec.Body.Bytes(), &savedCfg)
+	if !savedCfg.CrowdSecEnabled || !savedCfg.HasCrowdSecAPIKey || savedCfg.CrowdSecAPIKey != "" || savedCfg.RestartRequired {
+		t.Fatalf("unexpected saved crowdsec config: %+v", savedCfg)
+	}
+
+	// Wait for initial LAPI stream sync.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cs.Status().Connected && cs.Status().BlockedTotal == 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Status endpoint reflects connected bouncer with 2 blocked IPs.
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/network/crowdsec/status", nil, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("crowdsec status HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	var status security.CrowdSecStatus
+	_ = json.Unmarshal(rec.Body.Bytes(), &status)
+	if !status.Enabled || !status.Connected || status.BlockedTotal != 2 {
+		t.Fatalf("unexpected crowdsec status: %+v", status)
+	}
+
+	// CrowdSec-banned IP 203.0.113.200 is rejected with 403 at EdgeBanMiddleware.
+	reqBlocked := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	reqBlocked.RemoteAddr = "203.0.113.200:44444"
+	recBlocked := httptest.NewRecorder()
+	h.ServeHTTP(recBlocked, reqBlocked)
+	if recBlocked.Code != http.StatusForbidden {
+		t.Fatalf("CrowdSec-banned IP status = %d, want 403", recBlocked.Code)
+	}
+
+	// Allowlisted IP 198.51.100.5 overrides CrowdSec and still receives 200.
+	reqAllowed := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	reqAllowed.RemoteAddr = "198.51.100.5:44444"
+	recAllowed := httptest.NewRecorder()
+	h.ServeHTTP(recAllowed, reqAllowed)
+	if recAllowed.Code != http.StatusOK {
+		t.Fatalf("allowlisted IP status = %d, want 200", recAllowed.Code)
+	}
+
+	// Test Connection with blank api_key uses the saved key.
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/network/crowdsec/test", map[string]any{
+		"url": lapi.URL,
+	}, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("crowdsec test saved key status = %d", rec.Code)
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &testRes)
+	if !testRes.OK {
+		t.Fatalf("expected crowdsec test with saved key ok=true, got %+v", testRes)
+	}
+
+	// Authenticated admin from a public IP still gets full /healthz details.
+	reqAdminHealth := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	reqAdminHealth.RemoteAddr = "198.51.100.5:55555"
+	reqAdminHealth.AddCookie(adminCookie)
+	recAdminHealth := httptest.NewRecorder()
+	h.ServeHTTP(recAdminHealth, reqAdminHealth)
+	if recAdminHealth.Code != http.StatusOK {
+		t.Fatalf("admin /healthz status = %d", recAdminHealth.Code)
+	}
+	var adminHealth map[string]any
+	_ = json.Unmarshal(recAdminHealth.Body.Bytes(), &adminHealth)
+	if adminHealth["version"] == nil || adminHealth["edge_mode"] == nil || adminHealth["uptime_seconds"] == nil {
+		t.Fatalf("expected admin /healthz to include operational details, got %v", adminHealth)
 	}
 }

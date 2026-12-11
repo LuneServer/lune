@@ -215,6 +215,10 @@ func main() {
 	notifSvc := notifications.NewService(ctx, db, notifications.Options{Logger: logger})
 	eventHub := events.NewHub(ctx)
 	togetherMgr := api.NewTogetherManager(ctx, db, eventHub)
+	ipResolver := security.NewClientIPResolver(cfg.TrustedProxies)
+	edgeGuard := security.NewEdgeGuard()
+	crowdsecBouncer := security.NewCrowdSecBouncer(ctx, version.Version, logger)
+	defer crowdsecBouncer.Close()
 
 	handler := api.NewHandler(api.Dependencies{
 		Config:        cfg,
@@ -229,11 +233,17 @@ func main() {
 		Notifications: notifSvc,
 		Events:        eventHub,
 		Together:      togetherMgr,
+		IPResolver:    ipResolver,
+		EdgeGuard:     edgeGuard,
+		CrowdSec:      crowdsecBouncer,
 		Logger:        logger,
 		StartedAt:     time.Now(),
 	})
 
-	srv := edge.New(cfg, handler, logger)
+	srv := edge.NewWithPeers(cfg, handler, logger, edge.PeerHooks{
+		IsTrustedPeer:   ipResolver.IsTrustedPeer,
+		IsPreTLSBlocked: edgeGuard.IsPreTLSBlocked,
+	})
 	if err := srv.Run(ctx); err != nil {
 		logger.Error("edge server exited with error", "error", err)
 		os.Exit(1)

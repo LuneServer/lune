@@ -119,6 +119,26 @@ export interface NetworkConfig {
   admin_lan_only?: boolean;
   ip_allowlist?: string;
   ip_blocklist?: string;
+  crowdsec_enabled?: boolean;
+  crowdsec_url?: string;
+  crowdsec_api_key?: string;
+  has_crowdsec_api_key?: boolean;
+}
+
+export interface CrowdSecStatus {
+  enabled: boolean;
+  connected: boolean;
+  blocked_ips: number;
+  blocked_ranges: number;
+  blocked_total: number;
+  blocked_hits: number;
+  last_sync_at?: string;
+  last_error?: string;
+}
+
+export interface CrowdSecTestResult {
+  ok: boolean;
+  message: string;
 }
 
 export interface IPBan {
@@ -307,10 +327,10 @@ export interface MaintenanceStatus {
 
 export interface HealthStatus {
   status: string;
-  version: string;
-  edge_mode: string;
+  version?: string;
+  edge_mode?: string;
   database_ok: boolean;
-  uptime_seconds: number;
+  uptime_seconds?: number;
 }
 
 export type PosterBadge = 'resolution' | 'hdr' | 'dual_audio' | 'seasons' | 'rating';
@@ -2280,6 +2300,12 @@ export const api = {
     request<NetworkConfig>('/api/v1/admin/network/config', {
       method: 'PUT',
       body: JSON.stringify(cfg),
+    }),
+  adminGetCrowdSecStatus: () => request<CrowdSecStatus>('/api/v1/admin/network/crowdsec/status'),
+  adminTestCrowdSec: (body: { url: string; api_key?: string }) =>
+    request<CrowdSecTestResult>('/api/v1/admin/network/crowdsec/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   adminListIPBans: () => request<{ bans: IPBan[] }>('/api/v1/admin/security/bans'),
   adminBanIP: (body: { ip: string; reason?: string; duration_minutes?: number }) =>

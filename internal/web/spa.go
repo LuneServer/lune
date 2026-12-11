@@ -52,6 +52,12 @@ func NewSPAHandler(distDir string) http.Handler {
 			return
 		}
 
+		// Never fall back to index.html for missing hashed static assets.
+		if cleaned == "/assets" || strings.HasPrefix(cleaned, "/assets/") {
+			http.NotFound(w, r)
+			return
+		}
+
 		serveIndex(w, r, indexPath)
 	})
 }

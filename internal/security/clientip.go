@@ -106,6 +106,19 @@ func (r *ClientIPResolver) isTrustedLocked(addr netip.Addr) bool {
 	return false
 }
 
+// IsTrustedPeer reports whether addr belongs to the configured trusted proxy CIDRs.
+func (r *ClientIPResolver) IsTrustedPeer(addr netip.Addr) bool {
+	if r == nil || !addr.IsValid() {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if len(r.trusted) == 0 {
+		return false
+	}
+	return r.isTrustedLocked(addr)
+}
+
 func parseRemoteAddr(remote string) netip.Addr {
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {

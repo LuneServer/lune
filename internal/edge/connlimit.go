@@ -11,13 +11,25 @@ const (
 	defaultMaxConnsPerIP  = 64
 )
 
+type connLimitOptions struct {
+	maxGlobal     int
+	maxPerIP      int
+	isTrustedPeer func(netip.Addr) bool
+	isBlockedPeer func(netip.Addr) bool
+}
+
 // connLimitListener wraps a net.Listener to cap both total concurrent connections
 // and concurrent connections per remote IP, defending against connection-exhaustion DoS
 // while leaving ample headroom for HTTP/2, poster grids, and household NATs.
+//
+// Trusted reverse-proxy peers may be exempted from the per-IP cap (while remaining
+// subject to maxGlobal), and pre-TLS blocked peers may be dropped immediately on Accept.
 type connLimitListener struct {
 	net.Listener
-	maxGlobal int
-	maxPerIP  int
+	maxGlobal     int
+	maxPerIP      int
+	isTrustedPeer func(netip.Addr) bool
+	isBlockedPeer func(netip.Addr) bool
 
 	mu    sync.Mutex
 	total int
@@ -25,17 +37,28 @@ type connLimitListener struct {
 }
 
 func newConnLimitListener(inner net.Listener, maxGlobal, maxPerIP int) *connLimitListener {
+	return newConnLimitListenerWithOptions(inner, connLimitOptions{
+		maxGlobal: maxGlobal,
+		maxPerIP:  maxPerIP,
+	})
+}
+
+func newConnLimitListenerWithOptions(inner net.Listener, opts connLimitOptions) *connLimitListener {
+	maxGlobal := opts.maxGlobal
 	if maxGlobal <= 0 {
 		maxGlobal = defaultMaxConnsGlobal
 	}
+	maxPerIP := opts.maxPerIP
 	if maxPerIP <= 0 {
 		maxPerIP = defaultMaxConnsPerIP
 	}
 	return &connLimitListener{
-		Listener:  inner,
-		maxGlobal: maxGlobal,
-		maxPerIP:  maxPerIP,
-		perIP:     make(map[string]int),
+		Listener:      inner,
+		maxGlobal:     maxGlobal,
+		maxPerIP:      maxPerIP,
+		isTrustedPeer: opts.isTrustedPeer,
+		isBlockedPeer: opts.isBlockedPeer,
+		perIP:         make(map[string]int),
 	}
 }
 
@@ -45,15 +68,24 @@ func (l *connLimitListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		ip := extractRemoteIP(c.RemoteAddr())
-		if !l.acquire(ip) {
+		addr, ip := extractRemoteAddr(c.RemoteAddr())
+		if l.isBlockedPeer != nil && addr.IsValid() && l.isBlockedPeer(addr) {
+			_ = c.Close()
+			continue
+		}
+		exemptPerIP := l.isTrustedPeer != nil && addr.IsValid() && l.isTrustedPeer(addr)
+		trackIP := ip
+		if exemptPerIP {
+			trackIP = ""
+		}
+		if !l.acquire(trackIP) {
 			_ = c.Close()
 			continue
 		}
 		return &trackedConn{
 			Conn:     c,
 			listener: l,
-			ip:       ip,
+			ip:       trackIP,
 		}, nil
 	}
 }
@@ -104,16 +136,17 @@ func (c *trackedConn) Close() error {
 	return err
 }
 
-func extractRemoteIP(addr net.Addr) string {
+func extractRemoteAddr(addr net.Addr) (netip.Addr, string) {
 	if addr == nil {
-		return ""
+		return netip.Addr{}, ""
 	}
 	host, _, err := net.SplitHostPort(addr.String())
 	if err != nil {
 		host = addr.String()
 	}
 	if parsed, err := netip.ParseAddr(host); err == nil {
-		return parsed.Unmap().String()
+		unmapped := parsed.Unmap()
+		return unmapped, unmapped.String()
 	}
-	return host
+	return netip.Addr{}, host
 }

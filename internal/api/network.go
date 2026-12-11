@@ -16,6 +16,7 @@ import (
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/version"
 )
 
 const maskedCFTokenValue = "••••••••"
@@ -39,6 +40,7 @@ type runtimeNetwork struct {
 	acmeSettings  acmeSnapshot
 	ipResolver    *security.ClientIPResolver
 	edgeGuard     *security.EdgeGuard
+	crowdsec      *security.CrowdSecBouncer
 }
 
 func effectivePublicURLForMode(mode config.EdgeMode, publicURL, domain string) string {
@@ -58,7 +60,7 @@ func effectivePublicURLForMode(mode config.EdgeMode, publicURL, domain string) s
 	}
 }
 
-func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, guard *security.EdgeGuard) *runtimeNetwork {
+func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, guard *security.EdgeGuard, crowdsec *security.CrowdSecBouncer) *runtimeNetwork {
 	mode := config.NormalizeEdgeMode(cfg.EdgeMode)
 	return &runtimeNetwork{
 		activeMode:    mode,
@@ -74,6 +76,7 @@ func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, g
 		},
 		ipResolver: resolver,
 		edgeGuard:  guard,
+		crowdsec:   crowdsec,
 	}
 }
 
@@ -149,10 +152,18 @@ func (r *runtimeNetwork) ApplyLive(saved config.NetworkConfig, trusted, allowlis
 	r.publicURL = effectivePublicURLForMode(r.effectiveMode, saved.PublicURL, saved.Domain)
 	resolver := r.ipResolver
 	guard := r.edgeGuard
+	cs := r.crowdsec
 	r.mu.Unlock()
 
 	if guard != nil {
 		guard.UpdateLists(allowlist, blocklist)
+	}
+	if cs != nil {
+		cs.Configure(security.CrowdSecConfig{
+			Enabled: saved.CrowdSecEnabled,
+			URL:     saved.CrowdSecURL,
+			APIKey:  saved.CrowdSecAPIKey,
+		})
 	}
 	if !restartRequired && resolver != nil {
 		resolver.UpdateTrusted(trusted)
@@ -176,6 +187,27 @@ type UpdateNetworkConfigInput struct {
 		AdminLANOnly    bool   `json:"admin_lan_only,omitempty"`
 		IPAllowlist     string `json:"ip_allowlist,omitempty"`
 		IPBlocklist     string `json:"ip_blocklist,omitempty"`
+		CrowdSecEnabled bool   `json:"crowdsec_enabled,omitempty"`
+		CrowdSecURL     string `json:"crowdsec_url,omitempty"`
+		CrowdSecAPIKey  string `json:"crowdsec_api_key,omitempty"`
+	}
+}
+
+type CrowdSecStatusResponse struct {
+	Body security.CrowdSecStatus
+}
+
+type CrowdSecTestInput struct {
+	Body struct {
+		URL    string `json:"url"`
+		APIKey string `json:"api_key,omitempty"`
+	}
+}
+
+type CrowdSecTestResponse struct {
+	Body struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
 	}
 }
 
@@ -216,6 +248,7 @@ func loadCurrentNetworkConfig(ctx context.Context, st *store.Store, baseCfg conf
 			}
 			stored.EdgeMode = config.NormalizeEdgeMode(stored.EdgeMode)
 			stored.HasCFAPIToken = strings.TrimSpace(stored.CFAPIToken) != ""
+			stored.HasCrowdSecAPIKey = strings.TrimSpace(stored.CrowdSecAPIKey) != ""
 			return stored, nil
 		}
 	}
@@ -227,6 +260,8 @@ func maskNetworkConfig(cfg config.NetworkConfig, runtimeNet *runtimeNetwork, res
 	out.EdgeMode = config.NormalizeEdgeMode(out.EdgeMode)
 	out.HasCFAPIToken = strings.TrimSpace(cfg.CFAPIToken) != ""
 	out.CFAPIToken = ""
+	out.HasCrowdSecAPIKey = strings.TrimSpace(cfg.CrowdSecAPIKey) != ""
+	out.CrowdSecAPIKey = ""
 	out.ActiveEdgeMode = runtimeNet.ActiveMode()
 	out.RestartRequired = restartRequired
 	return out
@@ -356,19 +391,45 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			return nil, huma.Error422UnprocessableEntity("cf_api_token is required when acme_dns_provider is cloudflare")
 		}
 
+		crowdsecURL := strings.TrimRight(strings.TrimSpace(in.Body.CrowdSecURL), "/")
+		crowdsecAPIKey := strings.TrimSpace(in.Body.CrowdSecAPIKey)
+		if crowdsecAPIKey == "" || crowdsecAPIKey == maskedCFTokenValue {
+			crowdsecAPIKey = strings.TrimSpace(existing.CrowdSecAPIKey)
+		}
+		if in.Body.CrowdSecEnabled {
+			validURL, err := security.ValidateCrowdSecURL(crowdsecURL)
+			if err != nil {
+				return nil, huma.Error422UnprocessableEntity(err.Error())
+			}
+			crowdsecURL = validURL
+			if crowdsecAPIKey == "" {
+				return nil, huma.Error422UnprocessableEntity("crowdsec_api_key is required when CrowdSec is enabled")
+			}
+		} else if crowdsecURL != "" {
+			validURL, err := security.ValidateCrowdSecURL(crowdsecURL)
+			if err != nil {
+				return nil, huma.Error422UnprocessableEntity(err.Error())
+			}
+			crowdsecURL = validURL
+		}
+
 		toStore := config.NetworkConfig{
-			EdgeMode:        mode,
-			PublicURL:       publicURL,
-			TrustedProxies:  trustedRaw,
-			Domain:          domain,
-			ACMEEmail:       acmeEmail,
-			ACMEStaging:     in.Body.ACMEStaging,
-			ACMEDNSProvider: dnsProvider,
-			CFAPIToken:      cfToken,
-			HasCFAPIToken:   cfToken != "",
-			AdminLANOnly:    in.Body.AdminLANOnly,
-			IPAllowlist:     allowlistRaw,
-			IPBlocklist:     blocklistRaw,
+			EdgeMode:          mode,
+			PublicURL:         publicURL,
+			TrustedProxies:    trustedRaw,
+			Domain:            domain,
+			ACMEEmail:         acmeEmail,
+			ACMEStaging:       in.Body.ACMEStaging,
+			ACMEDNSProvider:   dnsProvider,
+			CFAPIToken:        cfToken,
+			HasCFAPIToken:     cfToken != "",
+			AdminLANOnly:      in.Body.AdminLANOnly,
+			IPAllowlist:       allowlistRaw,
+			IPBlocklist:       blocklistRaw,
+			CrowdSecEnabled:   in.Body.CrowdSecEnabled,
+			CrowdSecURL:       crowdsecURL,
+			CrowdSecAPIKey:    crowdsecAPIKey,
+			HasCrowdSecAPIKey: crowdsecAPIKey != "",
 		}
 
 		raw, err := json.Marshal(toStore)
@@ -386,12 +447,66 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			EventType: "admin.network_config_updated",
 			ActorID:   actor.ID,
 			ClientIP:  clientIPFromContext(ctx),
-			Detail:    fmt.Sprintf("edge_mode=%s admin_lan_only=%t restart_required=%t", toStore.EdgeMode, toStore.AdminLANOnly, restartRequired),
+			Detail:    fmt.Sprintf("edge_mode=%s admin_lan_only=%t crowdsec=%t restart_required=%t", toStore.EdgeMode, toStore.AdminLANOnly, toStore.CrowdSecEnabled, restartRequired),
 		})
 
 		return &NetworkConfigResponse{
 			Body: maskNetworkConfig(toStore, runtimeNet, restartRequired),
 		}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-get-crowdsec-status",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/admin/network/crowdsec/status",
+		Summary:     "Get live CrowdSec LAPI bouncer status (admin only)",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*CrowdSecStatusResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		out := &CrowdSecStatusResponse{}
+		if runtimeNet != nil && runtimeNet.crowdsec != nil {
+			out.Body = runtimeNet.crowdsec.Status()
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-test-crowdsec",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/admin/network/crowdsec/test",
+		Summary:     "Test connectivity and API key against a CrowdSec LAPI instance (admin only)",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, in *CrowdSecTestInput) (*CrowdSecTestResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		existing, err := loadCurrentNetworkConfig(ctx, st, baseCfg)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to load network configuration", err)
+		}
+		testURL := strings.TrimSpace(in.Body.URL)
+		if testURL == "" {
+			testURL = strings.TrimSpace(existing.CrowdSecURL)
+		}
+		testKey := strings.TrimSpace(in.Body.APIKey)
+		if testKey == "" || testKey == maskedCFTokenValue {
+			testKey = strings.TrimSpace(existing.CrowdSecAPIKey)
+		}
+		okConn, msg := security.TestCrowdSecConnection(ctx, testURL, testKey, version.Version)
+		out := &CrowdSecTestResponse{}
+		out.Body.OK = okConn
+		out.Body.Message = msg
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

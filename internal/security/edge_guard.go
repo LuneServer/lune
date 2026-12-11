@@ -54,6 +54,12 @@ type guardShard struct {
 	entries map[string]*ipEntry
 }
 
+// ExternalIPBlocker checks whether an IP address is blocked by an external
+// threat-intelligence source such as CrowdSec LAPI.
+type ExternalIPBlocker interface {
+	IsBlocked(addr netip.Addr) bool
+}
+
 // EdgeGuard provides low-overhead sharded per-IP rate limiting, automatic temporary
 // IP banning for abusive scanners/forged tokens, and manual CIDR allowlist/blocklist enforcement.
 type EdgeGuard struct {
@@ -63,6 +69,9 @@ type EdgeGuard struct {
 	listMu    sync.RWMutex
 	allowlist []netip.Prefix
 	blocklist []netip.Prefix
+
+	extMu      sync.RWMutex
+	extBlocker ExternalIPBlocker
 
 	onBanMu sync.RWMutex
 	onBan   func(ip, reason string, dur time.Duration, permanent bool)
@@ -176,7 +185,40 @@ func (g *EdgeGuard) IsBlocklisted(addr netip.Addr) bool {
 	return false
 }
 
-// CheckRequest evaluates allowlist, blocklist, active bans, and token-bucket rate limits.
+// SetExternalBlocker registers (or clears, when nil) an external IP blocker such as CrowdSec.
+func (g *EdgeGuard) SetExternalBlocker(b ExternalIPBlocker) {
+	g.extMu.Lock()
+	g.extBlocker = b
+	g.extMu.Unlock()
+}
+
+func (g *EdgeGuard) isExternallyBlocked(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.IsLoopback() {
+		return false
+	}
+	g.extMu.RLock()
+	b := g.extBlocker
+	g.extMu.RUnlock()
+	if b == nil {
+		return false
+	}
+	return b.IsBlocked(addr)
+}
+
+// IsPreTLSBlocked reports whether a raw TCP peer should be dropped before TLS handshake
+// (manually blocklisted or externally blocked by CrowdSec, excluding loopback and allowlisted IPs).
+func (g *EdgeGuard) IsPreTLSBlocked(addr netip.Addr) bool {
+	if g == nil || !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() || g.IsAllowlisted(addr) {
+		return false
+	}
+	return g.IsBlocklisted(addr) || g.isExternallyBlocked(addr)
+}
+
+// CheckRequest evaluates allowlist, blocklist, external blocker, active bans, and token-bucket rate limits.
 // Returns (allowed, statusCode, retryAfter).
 func (g *EdgeGuard) CheckRequest(addr netip.Addr, authenticated, bypassRateLimit bool) (bool, int, time.Duration) {
 	if !addr.IsValid() {
@@ -186,7 +228,7 @@ func (g *EdgeGuard) CheckRequest(addr netip.Addr, authenticated, bypassRateLimit
 	if g.IsAllowlisted(addr) {
 		return true, 0, 0
 	}
-	if g.IsBlocklisted(addr) {
+	if g.IsBlocklisted(addr) || g.isExternallyBlocked(addr) {
 		return false, http.StatusForbidden, 0
 	}
 
@@ -462,6 +504,26 @@ func evictOldestEntryLocked(entries map[string]*ipEntry, now time.Time) {
 	}
 	if !first {
 		delete(entries, oldestKey)
+		return
+	}
+	// Fallback when every slot in the shard holds an active ban: evict the soonest-expiring
+	// temporary ban so shard memory stays bounded under distributed botnet probing while
+	// still preserving permanent manual bans.
+	var soonestKey string
+	var soonestExp time.Time
+	foundTemp := false
+	for k, e := range entries {
+		if e.permanent {
+			continue
+		}
+		if !foundTemp || e.bannedTill.Before(soonestExp) {
+			soonestKey = k
+			soonestExp = e.bannedTill
+			foundTemp = true
+		}
+	}
+	if foundTemp {
+		delete(entries, soonestKey)
 	}
 }
 
@@ -511,7 +573,7 @@ func (g *EdgeGuard) IsBlocked(addr netip.Addr) (bool, int, time.Duration) {
 	if g.IsAllowlisted(addr) {
 		return false, 0, 0
 	}
-	if g.IsBlocklisted(addr) {
+	if g.IsBlocklisted(addr) || g.isExternallyBlocked(addr) {
 		return true, http.StatusForbidden, 0
 	}
 	ip := addr.String()
@@ -580,10 +642,10 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 			addr := resolver.Resolve(r)
 			path := r.URL.Path
 			isStream := strings.HasPrefix(path, "/stream/")
-			isHashedAsset := strings.HasPrefix(path, "/assets/")
+			isAsset := strings.HasPrefix(path, "/assets/")
 			hasCreds := authenticated != nil && authenticated(r)
 
-			allowed, status, retryAfter := guard.CheckRequest(addr, hasCreds, isStream || isHashedAsset)
+			allowed, status, retryAfter := guard.CheckRequest(addr, hasCreds, isStream)
 			if !allowed {
 				writeGuardRejection(w, status, retryAfter)
 				return
@@ -597,7 +659,7 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 				code = http.StatusOK
 			}
 
-			// Accrue abuse strikes for forged stream tokens or unauthenticated API scanning.
+			// Accrue abuse strikes for forged stream tokens or unauthenticated API/asset scanning.
 			if addr.IsValid() {
 				ipStr := addr.Unmap().String()
 				if isStream && (code == http.StatusUnauthorized || code == http.StatusForbidden) {
@@ -610,6 +672,10 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 						if guard.RecordAbuse(ipStr, "unauthenticated api probing", 1) && logger != nil {
 							logger.Warn("security.ip_banned", "ip", ipStr, "reason", "unauthenticated api probing")
 						}
+					}
+				} else if !hasCreds && isAsset && code == http.StatusNotFound {
+					if guard.RecordAbuse(ipStr, "unauthenticated asset probing", 1) && logger != nil {
+						logger.Warn("security.ip_banned", "ip", ipStr, "reason", "unauthenticated asset probing")
 					}
 				}
 			}
