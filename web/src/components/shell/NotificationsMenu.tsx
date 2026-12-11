@@ -137,25 +137,21 @@ export function NotificationsMenu({ variant, notifications }: Props) {
           aria-label={totalBadge > 0 ? `Notifications (${totalBadge} unread)` : 'Notifications'}
           title="Notifications"
           onClick={() => setOpen((v) => !v)}
-          className={`w-full flex items-center justify-center lg:justify-start gap-3 h-10 px-0 lg:px-3 rounded-[10px] text-sm transition-colors cursor-pointer ${
-            open ? 'bg-tone/[0.09] text-ink font-semibold' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
+          className={`w-full lg:w-10 h-10 grid place-items-center rounded-[10px] transition-colors cursor-pointer ${
+            open ? 'bg-tone/[0.09] text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
           }`}
         >
-          <span className="relative shrink-0">
+          <span className="relative inline-flex items-center justify-center">
             <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
             {totalBadge > 0 && (
               <span
-                className="lg:hidden absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-telemetry"
+                className="absolute -top-1.5 -right-2 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-telemetry text-on-accent text-[10px] font-bold leading-none tabular-nums"
                 aria-hidden="true"
-              />
+              >
+                {totalBadge > 99 ? '99+' : totalBadge}
+              </span>
             )}
           </span>
-          <span className="sr-only lg:not-sr-only lg:truncate">Notifications</span>
-          {totalBadge > 0 && (
-            <span className="hidden lg:inline-flex ml-auto shrink-0 items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-telemetry/18 text-telemetry text-[11px] font-semibold tabular-nums">
-              {totalBadge > 99 ? '99+' : totalBadge}
-            </span>
-          )}
         </button>
       ) : (
         <button
