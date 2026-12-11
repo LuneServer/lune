@@ -8,6 +8,7 @@ export type ShellTarget =
   | { kind: 'mylist'; tab: 'watchlist' | 'favorites' }
   | { kind: 'collections' }
   | { kind: 'requests' }
+  | { kind: 'history' }
   | { kind: 'library'; libraryId: string }
   | { kind: 'together' }
   | { kind: 'pair' }

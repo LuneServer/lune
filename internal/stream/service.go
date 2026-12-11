@@ -113,39 +113,41 @@ type PlaybackPlan struct {
 
 // ActiveStream represents a currently active playback session visible to admins.
 type ActiveStream struct {
-	SessionID             string            `json:"session_id"`
-	UserID                string            `json:"user_id"`
-	Username              string            `json:"username"`
-	ItemID                string            `json:"item_id"`
-	ItemTitle             string            `json:"item_title"`
-	Mode                  string            `json:"mode"`
-	HWAccel               string            `json:"hw_accel,omitempty"`
-	ClientName            string            `json:"client_name"`
-	ClientIP              string            `json:"client_ip"`
-	StartedAt             time.Time         `json:"started_at"`
+	SessionID  string    `json:"session_id"`
+	UserID     string    `json:"user_id"`
+	Username   string    `json:"username"`
+	ItemID     string    `json:"item_id"`
+	ItemTitle  string    `json:"item_title"`
+	Mode       string    `json:"mode"`
+	HWAccel    string    `json:"hw_accel,omitempty"`
+	ClientName string    `json:"client_name"`
+	ClientIP   string    `json:"client_ip"`
+	StartedAt  time.Time `json:"started_at"`
+	// PositionMS is the latest playback position the client reported (0 until the first report).
+	PositionMS            int64             `json:"position_ms"`
 	LastSeenAt            time.Time         `json:"last_seen_at"`
-	MaxBitrate            int64             `json:"-"`
-	MaxHeight             int               `json:"-"`
-	VideoWidth            int               `json:"-"`
-	SourceHeight          int               `json:"-"`
-	Bitrate               int64             `json:"-"`
-	DurationMS            int64             `json:"-"`
-	VideoCodec            string            `json:"-"`
+	MaxBitrate            int64             `json:"max_bitrate,omitempty"`
+	MaxHeight             int               `json:"max_height,omitempty"`
+	VideoWidth            int               `json:"video_width,omitempty"`
+	SourceHeight          int               `json:"video_height,omitempty"`
+	Bitrate               int64             `json:"bitrate,omitempty"`
+	DurationMS            int64             `json:"duration_ms,omitempty"`
+	VideoCodec            string            `json:"video_codec,omitempty"`
 	VideoProfile          string            `json:"-"`
 	VideoPixFmt           string            `json:"-"`
-	VideoHDR              string            `json:"-"`
-	DVProfile             int               `json:"-"`
+	VideoHDR              string            `json:"video_hdr,omitempty"`
+	DVProfile             int               `json:"dv_profile,omitempty"`
 	DVCompatID            int               `json:"-"`
-	AudioCopy             bool              `json:"-"`
-	AudioCodec            string            `json:"-"`
+	AudioCopy             bool              `json:"audio_copy,omitempty"`
+	AudioCodec            string            `json:"audio_codec,omitempty"`
 	AudioProfile          string            `json:"-"`
 	AudioTitle            string            `json:"-"`
-	AudioLanguage         string            `json:"-"`
-	AudioChannels         int               `json:"-"`
+	AudioLanguage         string            `json:"audio_language,omitempty"`
+	AudioChannels         int               `json:"audio_channels,omitempty"`
 	MaxAudioChannels      int               `json:"-"`
 	AudioStreamIndex      *int              `json:"-"`
 	BurnSubtitleStreamIdx *int              `json:"-"`
-	StartPositionMS       int64             `json:"-"`
+	StartPositionMS       int64             `json:"start_position_ms,omitempty"`
 	RemuxPlan             *RemuxSegmentPlan `json:"-"`
 }
 
@@ -1140,7 +1142,9 @@ func (s *Service) ListActiveStreams() []ActiveStream {
 	return out
 }
 
-func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID string, positionMS int64, completed *bool) (store.PlaybackProgress, error) {
+// UpdateProgress stores the user's resume position and appends to the playback history of the
+// session sessionID (empty falls back to the user's active session for the item, if any).
+func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID string, positionMS int64, completed *bool, sessionID string) (store.PlaybackProgress, error) {
 	item, err := s.store.GetMediaItem(ctx, itemID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -1159,7 +1163,51 @@ func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID st
 		return store.PlaybackProgress{}, ErrForbidden
 	}
 	s.touchActiveByUserItem(user.ID, itemID)
-	return s.store.UpsertPlaybackProgress(ctx, user.ID, itemID, positionMS, item.DurationMS, completed)
+	prog, err := s.store.UpsertPlaybackProgress(ctx, user.ID, itemID, positionMS, item.DurationMS, completed)
+	if err != nil {
+		return prog, err
+	}
+	s.recordHistory(ctx, user, item, sessionID, prog)
+	return prog, nil
+}
+
+// recordHistory appends a heartbeat to the playback history. Failures are logged, never surfaced:
+// history is observability and must not break resume tracking.
+func (s *Service) recordHistory(ctx context.Context, user store.User, item store.MediaItem, sessionID string, prog store.PlaybackProgress) {
+	var mode, client string
+	s.mu.Lock()
+	act, ok := s.active[sessionID]
+	if !ok || sessionID == "" || act.UserID != user.ID || act.ItemID != item.ID {
+		act, ok = nil, false
+		for id, a := range s.active {
+			if a.UserID == user.ID && a.ItemID == item.ID {
+				act, ok, sessionID = a, true, id
+				break
+			}
+		}
+	}
+	if ok {
+		mode, client = act.Mode, act.ClientName
+		act.PositionMS = prog.PositionMS
+		act.LastSeenAt = s.now().UTC()
+	}
+	s.mu.Unlock()
+	if sessionID == "" {
+		return
+	}
+	if err := s.store.RecordHistoryHeartbeat(ctx, store.HistoryHeartbeat{
+		SessionID:  sessionID,
+		UserID:     user.ID,
+		Item:       item,
+		Mode:       mode,
+		ClientName: client,
+		PositionMS: prog.PositionMS,
+		DurationMS: prog.DurationMS,
+		Completed:  prog.Completed,
+		At:         s.now(),
+	}); err != nil {
+		s.logger.Warn("record playback history", "error", err, "session_id", sessionID)
+	}
 }
 
 func (s *Service) GetProgress(ctx context.Context, user store.User, itemID string) (store.PlaybackProgress, error) {

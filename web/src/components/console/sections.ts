@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Bell,
   FolderOpen,
   Globe,
@@ -19,6 +20,7 @@ export type ConsoleSection =
   | 'users'
   | 'invites'
   | 'playback'
+  | 'insights'
   | 'network'
   | 'notifications'
   | 'maintenance'
@@ -40,6 +42,7 @@ export const CONSOLE_SECTIONS: ConsoleSectionInfo[] = [
   { id: 'users', label: 'Users', icon: Users, keywords: 'accounts members permissions sessions' },
   { id: 'invites', label: 'Invites', icon: Link2, keywords: 'invite link' },
   { id: 'playback', label: 'Playback', icon: SlidersHorizontal, keywords: 'transcoding hardware ffmpeg introdb theintrodb skip intro watch together party' },
+  { id: 'insights', label: 'Insights', icon: BarChart3, keywords: 'stats history watch time most watched direct play transcode tautulli' },
   { id: 'network', label: 'Network', icon: Globe, keywords: 'acme https proxy tailscale ip ban' },
   {
     id: 'notifications',

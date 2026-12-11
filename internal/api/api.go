@@ -471,6 +471,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerImportServerRoutes(api, deps.Store)
 	if deps.Stream != nil {
 		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events)
+		registerPlaybackHistoryRoutes(api, deps.Store)
 	}
 	registerTogetherRoutes(r, api, deps.Store, deps.Together, edgeGuard)
 	if deps.Config.WebDir != "" {

@@ -22,6 +22,7 @@ import { ConsoleWatchTogether } from './console/ConsoleWatchTogether';
 import { ConsoleNetwork } from './console/ConsoleNetwork';
 import { ConsoleNotifications } from './console/ConsoleNotifications';
 import { ConsoleAPIKeys } from './console/ConsoleAPIKeys';
+import { WatchInsights } from './WatchInsights';
 import { ConsoleMaintenance } from './console/ConsoleMaintenance';
 import { buildConsoleAlerts } from './console/auditUtils';
 import { AppLink, consolePath } from './AppLink';
@@ -90,6 +91,10 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   playback: {
     title: 'Playback',
     subtitle: 'Configure concurrent transcoding limits and idle session cleanup.',
+  },
+  insights: {
+    title: 'Insights',
+    subtitle: 'Watch history and statistics: most-watched titles, active users, and Direct Play vs. transcode.',
   },
   network: {
     title: 'Network',
@@ -367,6 +372,8 @@ export function AdminConsole({
               <ConsoleWatchTogether />
             </div>
           )}
+
+          {section === 'insights' && <WatchInsights scope="admin" />}
 
           {section === 'network' && (
             <ConsoleNetwork
