@@ -250,8 +250,20 @@ export function ConsolePlayback() {
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3 py-2.5">
               <div className="text-xs uppercase tracking-wider text-ink-muted">Dolby Vision</div>
               <div className="text-ink font-medium mt-0.5">
-                {transcoder.libplacebo ? 'libplacebo' : transcoder.tonemap_vaapi || transcoder.hdr_tonemap ? 'HDR Fallback' : 'Unavailable'}
+                {transcoder.libplacebo && transcoder.tonemap_vaapi ? (
+                  <>
+                    <div>HDR10 base layer: GPU (VA-API)</div>
+                    <div>Profile 5: libplacebo</div>
+                  </>
+                ) : transcoder.libplacebo ? (
+                  'libplacebo (GPU, Vulkan)'
+                ) : transcoder.tonemap_vaapi || transcoder.hdr_tonemap ? (
+                  'HDR10 base layer only (Profile 5 unsupported)'
+                ) : (
+                  'Unavailable'
+                )}
               </div>
+              <div className="text-xs text-ink-muted mt-1">Per-file path is chosen at playback time.</div>
             </div>
           </div>
 

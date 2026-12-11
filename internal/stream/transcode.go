@@ -1476,6 +1476,26 @@ func (t *Transcoder) usesLibplacebo(opts TranscodeOptions) bool {
 	return hdr == "dovi"
 }
 
+// ToneMapMethod reports how an HDR source is tone-mapped for this transcode: "gpu" (tonemap_vaapi),
+// "libplacebo", "cpu" (zscale/tonemap), or "basic" (matrix conversion only). It returns "" when the
+// source is not HDR or the session is not a transcode. It mirrors the filter selection in buildArgs
+// for the initial attempt; runtime fallbacks (Disable* flags) can still change the path later.
+func (t *Transcoder) ToneMapMethod(opts TranscodeOptions) string {
+	if opts.Mode != "transcode" || !isHDRSource(opts.VideoHDR) {
+		return ""
+	}
+	if t.usesLibplacebo(opts) {
+		return "libplacebo"
+	}
+	if t.usesVAAPIHWDecode(opts) && t.hasTonemapVAAPI && !opts.DisableTonemapVAAPI {
+		return "gpu"
+	}
+	if t.hasZscaleTonemap {
+		return "cpu"
+	}
+	return "basic"
+}
+
 func isHDRSource(hdr string) bool {
 	switch strings.ToLower(strings.TrimSpace(hdr)) {
 	case "hdr10", "hdr10plus", "hlg", "hdr", "dovi", "dovi_hdr10":

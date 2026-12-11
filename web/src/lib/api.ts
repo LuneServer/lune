@@ -1043,6 +1043,8 @@ export interface PlaybackPlan {
   video_copy?: boolean;
   audio_copy?: boolean;
   hw_accel?: string;
+  /** How an HDR source is tone-mapped in a transcode; absent for SDR or non-transcode playback. */
+  hdr_tonemap?: 'gpu' | 'libplacebo' | 'cpu' | 'basic';
   stream_url: string;
   mime_type: string;
   audio_tracks: AudioTrack[];
