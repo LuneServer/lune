@@ -252,3 +252,48 @@ func TestEdgeGuardPreTLSBlockAndExternalBlocker(t *testing.T) {
 		t.Fatal("allowlisted IP must not be rejected by IsBlocked")
 	}
 }
+
+func TestEdgeGuardStaleStreamSessionDoesNotAccrueStrikes(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	guard := NewEdgeGuardWithClock(func() time.Time { return now })
+	resolver := NewClientIPResolver(nil)
+
+	mw := EdgeGuardMiddleware(guard, resolver, nil, nil)
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stream/stale/master.m3u8":
+			// Validly signed token whose session was replaced by another tab.
+			MarkStaleStreamSession(r)
+			http.Error(w, "stream session is no longer active", http.StatusUnauthorized)
+		default:
+			http.Error(w, "invalid or expired stream token", http.StatusUnauthorized)
+		}
+	}))
+
+	// A stale player retrying many times must never get the IP banned.
+	for i := 0; i < 50; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/stream/stale/master.m3u8", nil)
+		req.RemoteAddr = "203.0.113.90:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("request %d: got %d, want 401 (stale session must not trigger a ban)", i, rec.Code)
+		}
+	}
+
+	// Forged tokens (not marked stale) still accrue strikes and trigger an auto-ban.
+	banned := false
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/stream/forged/master.m3u8", nil)
+		req.RemoteAddr = "203.0.113.91:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			banned = true
+			break
+		}
+	}
+	if !banned {
+		t.Fatal("expected forged stream tokens to still trigger auto-ban")
+	}
+}

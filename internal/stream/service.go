@@ -20,6 +20,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/metadata"
+	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/segments"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/version"
@@ -968,6 +969,7 @@ func (s *Service) ServeDirect(w http.ResponseWriter, r *http.Request, token stri
 		return
 	}
 	if s.IsSessionRevoked(claims.SessionID) {
+		security.MarkStaleStreamSession(r)
 		http.Error(w, "stream session was stopped", http.StatusUnauthorized)
 		return
 	}
@@ -1055,6 +1057,7 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 	}
 	s.mu.Unlock()
 	if !ok {
+		security.MarkStaleStreamSession(r)
 		http.Error(w, "stream session is no longer active", http.StatusUnauthorized)
 		return
 	}
