@@ -456,7 +456,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4 overscroll-contain"
       onClick={() => {
         if (!busy) onClose();
       }}
@@ -501,7 +501,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
           </button>
         </header>
 
-        <div className="p-6 max-h-[calc(100dvh-7rem)] overflow-y-auto">
+        <div className="p-6 max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain">
           {view.kind === 'pin' ? (
             <form onSubmit={handlePinSubmit} className="space-y-5">
               <div className="flex flex-col items-center text-center gap-3">

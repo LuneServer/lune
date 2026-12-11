@@ -660,7 +660,7 @@ export function PreferencesModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center sm:p-6"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center sm:p-6 overscroll-contain"
       onClick={onClose}
     >
       <form
@@ -669,7 +669,7 @@ export function PreferencesModal({
         aria-labelledby="prefs-title"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-dvh sm:h-[min(720px,88dvh)] sm:max-w-4xl flex flex-col sm:flex-row overflow-hidden sm:rounded-2xl bg-surface/90 backdrop-blur-xl backdrop-saturate-150 sm:border border-tone/12 shadow-2xl"
+        className="w-full h-dvh sm:h-[min(900px,88dvh)] sm:max-w-4xl flex flex-col sm:flex-row overflow-hidden sm:rounded-2xl bg-surface/90 backdrop-blur-xl backdrop-saturate-150 sm:border border-tone/12 shadow-2xl"
       >
         {/* Section rail (sm+) / tab strip (mobile) */}
         <aside className="shrink-0 sm:w-60 border-b sm:border-b-0 sm:border-r border-tone/[0.08] bg-canvas/30 flex flex-col">
@@ -691,7 +691,7 @@ export function PreferencesModal({
           </div>
           <nav
             aria-label="Preference sections"
-            className="flex sm:flex-col gap-1 overflow-x-auto no-scrollbar px-3 pb-3 sm:pb-4"
+            className="flex sm:flex-col gap-1 overflow-x-auto overscroll-contain no-scrollbar px-3 pb-3 sm:pb-4"
           >
             {SECTIONS.map((s) => {
               const Icon = s.icon;
@@ -733,7 +733,7 @@ export function PreferencesModal({
 
           <div
             ref={contentRef}
-            className="flex-1 min-h-0 overflow-y-auto px-4 py-4 sm:px-8 sm:pt-2 sm:pb-6 space-y-6"
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-8 sm:pt-2 sm:pb-6 space-y-6"
           >
             {section === 'playback' && (
               <>
