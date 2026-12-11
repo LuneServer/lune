@@ -1306,40 +1306,121 @@ export interface InviteInspect {
   expires_at: string;
 }
 
+export type HistoryStatus = 'watched' | 'engaged' | 'abandoned';
+
 export interface PlaybackHistoryEntry {
   id: string;
   user_id: string;
   username?: string;
+  display_name?: string;
+  avatar_url?: string;
+  avatar_icon?: string;
   item_id: string;
   kind: string;
   title: string;
   series_title?: string;
+  year?: number;
+  season_number?: number;
+  episode_number?: number;
   /** direct, remux or transcode. */
   mode?: string;
   client_name?: string;
+  client_ip?: string;
+  network?: 'local' | 'remote';
+  hw_accel?: string;
+  video_codec?: string;
+  video_height?: number;
+  video_hdr?: string;
+  audio_codec?: string;
+  audio_channels?: number;
+  bitrate?: number;
   started_at: string;
   ended_at: string;
   watched_ms: number;
   position_ms: number;
   duration_ms: number;
   completed: boolean;
+  status: HistoryStatus;
+}
+
+/** Filters shared by the history list and the statistics (stats always reflect the same filters). */
+export interface HistoryFilters {
+  /** Rolling window in days; 0 = all time. Ignored when from/to are set. */
+  days?: number;
+  /** Inclusive YYYY-MM-DD dates in the viewer's time zone. */
+  from?: string;
+  to?: string;
+  q?: string;
+  mode?: string;
+  kind?: string;
+  client?: string;
+  status?: string;
+  /** Admin only. */
+  user_id?: string;
+}
+
+export type HistorySortField = 'date' | 'content' | 'user' | 'duration' | 'progress';
+
+export interface HistoryPage {
+  entries: PlaybackHistoryEntry[];
+  total: number;
 }
 
 export interface PlaybackStats {
-  days: number;
   plays: number;
   watched_ms: number;
   unique_items: number;
-  by_mode: { mode: string; plays: number; watched_ms: number }[] | null;
-  top_titles: { title: string; kind: string; item_id: string; plays: number; watched_ms: number }[] | null;
-  daily: { day: string; plays: number; watched_ms: number }[] | null;
-  by_user?: { user_id: string; username: string; display_name?: string; plays: number; watched_ms: number }[] | null;
+  unique_users: number;
+  avg_session_ms: number;
+  completed_plays: number;
+  hdr_plays: number;
+  peak_concurrent: number;
+  local_plays: number;
+  remote_plays: number;
+  by_mode: { mode: string; plays: number; watched_ms: number }[];
+  top_titles: { title: string; kind: string; item_id: string; plays: number; watched_ms: number }[];
+  daily: { day: string; plays: number; watched_ms: number }[];
+  by_user?:
+    | { user_id: string; username: string; display_name?: string; avatar_url?: string; avatar_icon?: string; plays: number; watched_ms: number }[]
+    | null;
+  by_client: { client: string; plays: number; watched_ms: number }[];
+  quality: { label: string; plays: number }[];
+  /** 7 rows (Sunday first) of 24 hourly play counts in the viewer's time zone. */
+  heatmap: number[][];
+}
+
+export interface HistoryOptions {
+  clients: string[];
+  users?: { user_id: string; username: string; display_name?: string }[];
+}
+
+function historyQuery(f: HistoryFilters, extra: Record<string, string | number | undefined> = {}): string {
+  const p = new URLSearchParams();
+  const set = (k: string, v: string | number | undefined) => {
+    if (v !== undefined && v !== '' && v !== 0) p.set(k, String(v));
+  };
+  set('days', f.from || f.to ? 0 : f.days);
+  set('from', f.from);
+  set('to', f.to);
+  set('q', f.q?.trim());
+  set('mode', f.mode);
+  set('kind', f.kind);
+  set('client', f.client);
+  set('status', f.status);
+  set('user_id', f.user_id);
+  // Day and hour buckets follow the viewer's clock (getTimezoneOffset is minutes behind UTC).
+  p.set('tz_offset', String(-new Date().getTimezoneOffset()));
+  for (const [k, v] of Object.entries(extra)) set(k, v);
+  return p.toString();
 }
 
 export interface ActiveStream {
   session_id: string;
   user_id: string;
   username: string;
+  display_name?: string;
+  avatar_url?: string;
+  avatar_icon?: string;
   item_id: string;
   item_title: string;
   mode: string;
@@ -1352,6 +1433,8 @@ export interface ActiveStream {
   last_seen_at: string;
   /** Latest position the client reported; 0 until its first report (see start_position_ms). */
   position_ms: number;
+  /** The player's last reported state; position_ms is frozen while paused. */
+  paused: boolean;
   start_position_ms?: number;
   duration_ms?: number;
   video_codec?: string;
@@ -2182,13 +2265,14 @@ export const api = {
       body: JSON.stringify({ ...caps, ...opts, client_name: 'Lune Web' }),
     });
   },
-  updateProgress: (id: string, position_ms: number, completed?: boolean, session_id?: string) =>
+  updateProgress: (id: string, position_ms: number, completed?: boolean, session_id?: string, paused?: boolean) =>
     request<PlaybackProgress>(`/api/v1/items/${id}/progress`, {
       method: 'PUT',
       body: JSON.stringify({
         position_ms,
         ...(completed !== undefined ? { completed } : {}),
         ...(session_id ? { session_id } : {}),
+        ...(paused ? { paused } : {}),
       }),
     }),
   clearProgress: (id: string) =>
@@ -2293,16 +2377,24 @@ export const api = {
       keepalive: true,
     }),
 
-  listPlaybackHistory: (opts: { days?: number; limit?: number; offset?: number } = {}) =>
-    request<{ entries: PlaybackHistoryEntry[]; total: number }>(
-      `/api/v1/playback/history?days=${opts.days ?? 0}&limit=${opts.limit ?? 50}&offset=${opts.offset ?? 0}`,
+  listPlaybackHistory: (
+    f: HistoryFilters,
+    page: { limit?: number; offset?: number; sort?: HistorySortField; order?: 'asc' | 'desc' } = {},
+  ) =>
+    request<HistoryPage>(
+      `/api/v1/playback/history?${historyQuery(f, { limit: page.limit ?? 50, offset: page.offset, sort: page.sort, order: page.order })}`,
     ),
-  getPlaybackStats: (days = 30) => request<PlaybackStats>(`/api/v1/playback/stats?days=${days}`),
-  adminListPlaybackHistory: (opts: { days?: number; limit?: number; offset?: number } = {}) =>
-    request<{ entries: PlaybackHistoryEntry[]; total: number }>(
-      `/api/v1/admin/playback/history?days=${opts.days ?? 0}&limit=${opts.limit ?? 50}&offset=${opts.offset ?? 0}`,
+  getPlaybackStats: (f: HistoryFilters) => request<PlaybackStats>(`/api/v1/playback/stats?${historyQuery(f)}`),
+  getPlaybackHistoryOptions: () => request<HistoryOptions>('/api/v1/playback/history/options'),
+  adminListPlaybackHistory: (
+    f: HistoryFilters,
+    page: { limit?: number; offset?: number; sort?: HistorySortField; order?: 'asc' | 'desc' } = {},
+  ) =>
+    request<HistoryPage>(
+      `/api/v1/admin/playback/history?${historyQuery(f, { limit: page.limit ?? 50, offset: page.offset, sort: page.sort, order: page.order })}`,
     ),
-  adminGetPlaybackStats: (days = 30) => request<PlaybackStats>(`/api/v1/admin/playback/stats?days=${days}`),
+  adminGetPlaybackStats: (f: HistoryFilters) => request<PlaybackStats>(`/api/v1/admin/playback/stats?${historyQuery(f)}`),
+  adminGetPlaybackHistoryOptions: () => request<HistoryOptions>('/api/v1/admin/playback/history/options'),
   listActiveStreams: () => request<{ streams: ActiveStream[] }>('/api/v1/admin/streams'),
   listAuditEvents: (limit = 100) => request<{ events: AuditEvent[] }>(`/api/v1/admin/audit?limit=${limit}`),
   getDismissedAlerts: () => request<{ dismissed_ids: string[] }>('/api/v1/admin/alerts/dismissed'),

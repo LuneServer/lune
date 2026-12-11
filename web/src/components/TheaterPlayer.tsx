@@ -784,6 +784,12 @@ export function TheaterPlayer({
       const abs = getAbsoluteTime();
       currentTimeRef.current = abs;
       setCurrentTime(abs);
+      // A seek moves the position immediately; report it so live views don't wait for the timer.
+      if (abs > 0) {
+        api
+          .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, video.paused)
+          .catch(() => {});
+      }
       if (pendingResumeSeek) {
         pendingResumeSeek = false;
         if (shouldAutoPlayRef.current && !activeTogetherRef.current) {
@@ -867,6 +873,11 @@ export function TheaterPlayer({
       shouldAutoPlayRef.current = true;
       setPlaying(true);
       setBuffering(false);
+      // Tell the server right away that playback resumed (admins watch this live).
+      if (!isStaleSession()) {
+        const abs = getAbsoluteTime();
+        if (abs > 0) api.updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id).catch(() => {});
+      }
     };
     const onCanPlay = () => {
       if (directStartupTimer !== null) {
@@ -898,7 +909,7 @@ export function TheaterPlayer({
       const abs = getAbsoluteTime();
       if (abs > 0 && !video.ended) {
         api
-          .updateProgress(itemId, Math.floor(abs * 1000))
+          .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, true)
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }

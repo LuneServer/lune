@@ -188,13 +188,29 @@ export function AdminConsole({
     refreshTelemetry();
   }, [refreshTelemetry]);
 
-  // Keep live stats, active playbacks, and alerts fresh on Overview.
+  // Overview keeps full telemetry fresh every 15s, and polls just the (in-memory, cheap) streams list
+  // every 3s so Now Playing tracks pauses and seeks, which players report immediately. Both skip hidden tabs.
   useEffect(() => {
     if (section !== 'overview') return;
-    const timer = window.setInterval(() => {
-      refreshTelemetry();
+    const full = window.setInterval(() => {
+      if (!document.hidden) refreshTelemetry();
     }, 15_000);
-    return () => window.clearInterval(timer);
+    const live = window.setInterval(() => {
+      if (document.hidden) return;
+      api
+        .listActiveStreams()
+        .then((r) => setStreams(r.streams))
+        .catch(() => {});
+    }, 3_000);
+    const onVisible = () => {
+      if (!document.hidden) refreshTelemetry();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(full);
+      window.clearInterval(live);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [section, refreshTelemetry]);
 
   async function handleStopStream(sessionId: string) {
