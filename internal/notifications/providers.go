@@ -213,8 +213,8 @@ func defaultNtfyTags(eventType string) string {
 	}
 }
 
-func deliverPushover(ctx context.Context, client *http.Client, cfg ChannelConfig, ev Event) (int, error) {
-	endpoint := strings.TrimSpace(cfg.Endpoint)
+func deliverPushover(ctx context.Context, client *http.Client, endpoint string, cfg ChannelConfig, ev Event) (int, error) {
+	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
 		endpoint = defaultPushoverEndpoint
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 )
 
@@ -13,17 +14,33 @@ const (
 	maxResponseBytes   = 64 * 1024
 )
 
+var (
+	awsIPv6IMDS = netip.MustParseAddr("fd00:ec2::254")
+	ipv4ThisNet = netip.MustParsePrefix("0.0.0.0/8")
+)
+
 // CheckAddress rejects outbound IP addresses that notification deliveries must never target
-// (cloud metadata / link-local, unspecified, or multicast). Private LAN and loopback addresses
-// remain permitted for admin-configured self-hosted ntfy, webhook receivers, or local SMTP relays.
+// (cloud metadata / link-local, "this network" 0.0.0.0/8, unspecified, multicast, or AWS IPv6 IMDS).
+// Private LAN and loopback addresses remain permitted for admin-configured self-hosted ntfy,
+// webhook receivers, or local SMTP relays.
 func CheckAddress(ip net.IP) error {
+	if ip == nil {
+		return ErrAddressNotAllowed
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return ErrAddressNotAllowed
+	}
+	addr = addr.Unmap()
 	switch {
-	case ip == nil,
-		ip.IsUnspecified(),
-		ip.IsLinkLocalUnicast(),
-		ip.IsLinkLocalMulticast(),
-		ip.IsInterfaceLocalMulticast(),
-		ip.IsMulticast():
+	case !addr.IsValid(),
+		addr.IsUnspecified(),
+		addr.IsLinkLocalUnicast(),
+		addr.IsLinkLocalMulticast(),
+		addr.IsInterfaceLocalMulticast(),
+		addr.IsMulticast(),
+		ipv4ThisNet.Contains(addr),
+		addr == awsIPv6IMDS:
 		return ErrAddressNotAllowed
 	}
 	return nil

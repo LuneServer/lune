@@ -111,6 +111,11 @@ func apiKeyScopeMiddleware() func(http.Handler) http.Handler {
 }
 
 func apiKeyAllowsRequest(key store.APIKey, method, reqPath string) bool {
+	// Reject non-canonical paths so middleware allowlists can never diverge from router dispatch.
+	if strings.Contains(reqPath, "..") || strings.Contains(reqPath, "//") {
+		return false
+	}
+
 	// Always allow public health & discovery endpoints for any valid API key.
 	if method == http.MethodGet && (reqPath == "/healthz" || reqPath == "/api/v1/system/info") {
 		return true
@@ -168,8 +173,8 @@ func apiKeyAllowsRequest(key store.APIKey, method, reqPath string) bool {
 			return true
 		}
 		if method == http.MethodPost && (matchSegments(segs, "api", "v1", "requests") ||
-			matchSegments(segs, "api", "v1", "requests", "*", "approve") ||
-			matchSegments(segs, "api", "v1", "requests", "*", "decline")) {
+			matchSegments(segs, "api", "v1", "admin", "requests", "*", "approve") ||
+			matchSegments(segs, "api", "v1", "admin", "requests", "*", "decline")) {
 			return true
 		}
 		if method == http.MethodDelete && matchSegments(segs, "api", "v1", "requests", "*") {
@@ -177,13 +182,28 @@ func apiKeyAllowsRequest(key store.APIKey, method, reqPath string) bool {
 		}
 	}
 
-	// admin:read -> read-only GET access to admin console endpoints
+	// admin:read -> explicit allowlist of safe read-only admin telemetry endpoints.
+	// Explicitly excludes database backup downloads, API key/notification configs,
+	// host filesystem browsing (media-folders), and user session listings.
 	if key.HasScope(auth.ScopeAdminRead) && method == http.MethodGet {
-		if strings.HasPrefix(reqPath, "/api/v1/admin/") ||
+		if matchSegments(segs, "api", "v1", "admin", "streams") ||
+			matchSegments(segs, "api", "v1", "admin", "audit") ||
+			matchSegments(segs, "api", "v1", "admin", "alerts", "dismissed") ||
+			matchSegments(segs, "api", "v1", "admin", "users") ||
+			matchSegments(segs, "api", "v1", "admin", "users", "*") ||
+			matchSegments(segs, "api", "v1", "admin", "invites") ||
+			matchSegments(segs, "api", "v1", "admin", "maintenance") ||
+			matchSegments(segs, "api", "v1", "admin", "maintenance", "backups") ||
+			matchSegments(segs, "api", "v1", "admin", "ratings") ||
+			matchSegments(segs, "api", "v1", "admin", "network", "config") ||
+			matchSegments(segs, "api", "v1", "admin", "security", "bans") ||
+			matchSegments(segs, "api", "v1", "admin", "together") ||
+			matchSegments(segs, "api", "v1", "admin", "collections", "config") ||
+			matchSegments(segs, "api", "v1", "admin", "streaming", "config") ||
+			matchSegments(segs, "api", "v1", "admin", "requests", "config") ||
 			matchSegments(segs, "api", "v1", "libraries") ||
 			matchSegments(segs, "api", "v1", "libraries", "*", "scan") ||
-			matchSegments(segs, "api", "v1", "requests") ||
-			matchSegments(segs, "api", "v1", "invites") {
+			matchSegments(segs, "api", "v1", "requests") {
 			return true
 		}
 	}

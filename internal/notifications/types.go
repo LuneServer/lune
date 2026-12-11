@@ -158,7 +158,6 @@ type ChannelConfig struct {
 	HasUserKey  bool   `json:"has_user_key,omitempty"`
 	Device      string `json:"device,omitempty"`
 	Sound       string `json:"sound,omitempty"`
-	Endpoint    string `json:"endpoint,omitempty"` // optional override (mainly for testing)
 
 	// SMTP / Email
 	Host          string `json:"host,omitempty"`
@@ -224,8 +223,28 @@ func (c ChannelConfig) Masked(provider string) ChannelConfig {
 	case ProviderWebhook:
 		out.HasSecret = strings.TrimSpace(c.Secret) != ""
 		out.Secret = ""
+		if len(c.Headers) > 0 {
+			maskedHeaders := make(map[string]string, len(c.Headers))
+			for k, v := range c.Headers {
+				if isSensitiveHeaderName(k) && strings.TrimSpace(v) != "" {
+					maskedHeaders[k] = maskedSecretSentinel
+				} else {
+					maskedHeaders[k] = v
+				}
+			}
+			out.Headers = maskedHeaders
+		}
 	}
 	return out
+}
+
+func isSensitiveHeaderName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "authorization", "proxy-authorization", "x-api-key", "api-key", "x-auth-token", "cookie", "x-webhook-secret":
+		return true
+	default:
+		return false
+	}
 }
 
 func maskWebhookURLHint(raw string) string {
@@ -366,13 +385,6 @@ func normalizeAndValidateConfig(provider string, incoming ChannelConfig, existin
 	case ProviderPushover:
 		out.Device = strings.TrimSpace(incoming.Device)
 		out.Sound = strings.TrimSpace(incoming.Sound)
-		if ep := strings.TrimSpace(incoming.Endpoint); ep != "" {
-			validated, err := validateHTTPURL(ep, "endpoint")
-			if err != nil {
-				return ChannelConfig{}, err
-			}
-			out.Endpoint = validated
-		}
 		if incoming.Priority != nil {
 			p := *incoming.Priority
 			if p < -2 || p > 1 {
@@ -479,6 +491,14 @@ func normalizeAndValidateConfig(provider string, incoming ChannelConfig, existin
 				lower := strings.ToLower(kk)
 				if lower == "host" || lower == "content-length" || strings.HasPrefix(lower, "x-lune-") {
 					return ChannelConfig{}, fmt.Errorf("%w: header %q is reserved", ErrValidation, kk)
+				}
+				if isSensitiveHeaderName(kk) && isSecretUnchanged(vv) {
+					if sameTarget && existing != nil {
+						if prevVal, ok := existing.Headers[kk]; ok && strings.TrimSpace(prevVal) != "" {
+							out.Headers[kk] = prevVal
+						}
+					}
+					continue
 				}
 				out.Headers[kk] = vv
 			}

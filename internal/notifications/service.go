@@ -35,10 +35,11 @@ type Service struct {
 	store  *store.Store
 	logger *slog.Logger
 
-	mu           sync.RWMutex
-	httpClient   *http.Client
-	smtpDial     smtpDialFunc
-	retryBackoff time.Duration
+	mu               sync.RWMutex
+	httpClient       *http.Client
+	smtpDial         smtpDialFunc
+	pushoverEndpoint string
+	retryBackoff     time.Duration
 
 	queue chan Event
 	ctx   context.Context
@@ -86,6 +87,16 @@ func (s *Service) SetSMTPDialFunc(fn smtpDialFunc) {
 	}
 	s.mu.Lock()
 	s.smtpDial = fn
+	s.mu.Unlock()
+}
+
+// SetPushoverEndpoint overrides the Pushover API URL (strictly for tests).
+func (s *Service) SetPushoverEndpoint(endpoint string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.pushoverEndpoint = strings.TrimSpace(endpoint)
 	s.mu.Unlock()
 }
 
@@ -408,6 +419,7 @@ func (s *Service) deliverOnce(ctx context.Context, provider string, cfg ChannelC
 	s.mu.RLock()
 	client := s.httpClient
 	smtpDial := s.smtpDial
+	pushoverEP := s.pushoverEndpoint
 	s.mu.RUnlock()
 
 	switch provider {
@@ -416,7 +428,7 @@ func (s *Service) deliverOnce(ctx context.Context, provider string, cfg ChannelC
 	case ProviderNtfy:
 		return deliverNtfy(ctx, client, cfg, ev)
 	case ProviderPushover:
-		return deliverPushover(ctx, client, cfg, ev)
+		return deliverPushover(ctx, client, pushoverEP, cfg, ev)
 	case ProviderSMTP:
 		return 0, deliverSMTP(ctx, smtpDial, cfg, ev)
 	case ProviderWebhook:

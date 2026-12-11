@@ -311,3 +311,60 @@ func TestStatusReadAPIKeyScope(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminReadAPIKeyBlocksSensitiveEndpoints(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+
+	h := NewHandler(Dependencies{
+		Config:    config.Config{EdgeMode: config.EdgeModeDev},
+		Store:     db,
+		Auth:      auth.NewService(db, nil),
+		StartedAt: time.Now(),
+	})
+
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/setup", map[string]any{
+		"username": "admin",
+		"password": "admin-password-123",
+	}, nil, "")
+	adminCookie := rec.Result().Cookies()[0]
+
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/api-keys", map[string]any{
+		"name":   "Read-Only Ops",
+		"scopes": []string{auth.ScopeAdminRead},
+	}, adminCookie, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create admin:read key = %d: %s", rec.Code, rec.Body.String())
+	}
+	var keyResp struct {
+		Key string `json:"key"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &keyResp)
+
+	// Allowed read-only telemetry endpoints
+	for _, p := range []string{"/api/v1/admin/audit", "/api/v1/admin/users", "/api/v1/admin/streams", "/api/v1/admin/maintenance"} {
+		rec = doAPIKeyRequest(t, h, http.MethodGet, p, "X-Api-Key", keyResp.Key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s with admin:read key = %d, want 200", p, rec.Code)
+		}
+	}
+
+	// Sensitive admin GET endpoints MUST remain forbidden to admin:read keys
+	for _, p := range []string{
+		"/api/v1/admin/maintenance/backups/lune-backup.db/download",
+		"/api/v1/admin/api-keys",
+		"/api/v1/admin/notifications",
+		"/api/v1/admin/media-folders",
+		"/api/v1/admin/users/some-id/sessions",
+		"/api/v1/admin/../admin/api-keys",
+	} {
+		rec = doAPIKeyRequest(t, h, http.MethodGet, p, "X-Api-Key", keyResp.Key, nil, nil)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("GET %s with admin:read key = %d, want 403", p, rec.Code)
+		}
+	}
+}

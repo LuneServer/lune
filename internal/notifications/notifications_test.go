@@ -137,11 +137,12 @@ func TestPushoverDelivery(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	svc.SetPushoverEndpoint(srv.URL)
+
 	ch, err := svc.CreateChannel(ctx, testAdmin(), "Phone Pushover", ProviderPushover, true, []string{EventMediaAdded}, ChannelConfig{
 		APIToken: "app_tok_123",
 		UserKey:  "usr_key_456",
 		Device:   "iphone",
-		Endpoint: srv.URL,
 	}, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
@@ -329,27 +330,42 @@ func TestSecretPreservationAndOriginReset(t *testing.T) {
 	ch, err := svc.CreateChannel(ctx, testAdmin(), "Hook", ProviderWebhook, true, []string{EventMediaAdded}, ChannelConfig{
 		URL:    "https://hooks.example.com/v1",
 		Secret: "initial-secret",
+		Headers: map[string]string{
+			"Authorization": "Bearer super-secret-token",
+			"X-Env":         "prod",
+		},
 	}, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
 	}
+	if ch.Config.Headers["Authorization"] != maskedSecretSentinel || ch.Config.Headers["X-Env"] != "prod" {
+		t.Fatalf("expected sensitive header masked and non-sensitive preserved: %+v", ch.Config.Headers)
+	}
 
-	// Updating same origin without sending secret preserves existing secret.
+	// Updating same origin without sending secret or sensitive header preserves both.
 	updated, err := svc.UpdateChannel(ctx, testAdmin(), ch.ID, nil, nil, nil, &ChannelConfig{
 		URL:    "https://hooks.example.com/v2",
 		Secret: maskedSecretSentinel,
+		Headers: map[string]string{
+			"Authorization": maskedSecretSentinel,
+			"X-Env":         "prod",
+		},
 	}, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("UpdateChannel same origin: %v", err)
 	}
-	if !updated.Config.HasSecret {
-		t.Fatalf("expected secret preserved on same origin")
+	if !updated.Config.HasSecret || updated.Config.Headers["Authorization"] != maskedSecretSentinel {
+		t.Fatalf("expected secret and sensitive header preserved on same origin: %+v", updated.Config)
 	}
 
-	// Changing origin without sending a new secret clears the old secret.
+	// Changing origin without sending a new secret clears both secret and sensitive header.
 	updated2, err := svc.UpdateChannel(ctx, testAdmin(), ch.ID, nil, nil, nil, &ChannelConfig{
 		URL:    "https://other.example.org/hook",
 		Secret: "",
+		Headers: map[string]string{
+			"Authorization": maskedSecretSentinel,
+			"X-Env":         "prod",
+		},
 	}, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("UpdateChannel new origin: %v", err)
@@ -357,10 +373,21 @@ func TestSecretPreservationAndOriginReset(t *testing.T) {
 	if updated2.Config.HasSecret {
 		t.Fatalf("expected secret cleared when webhook origin changed")
 	}
+	if _, stillSet := updated2.Config.Headers["Authorization"]; stillSet {
+		t.Fatalf("expected sensitive Authorization header cleared when webhook origin changed")
+	}
 }
 
 func TestSSRFNetguardBlocksMetadata(t *testing.T) {
-	blocked := []string{"169.254.169.254", "0.0.0.0", "224.0.0.1", "fe80::1"}
+	blocked := []string{
+		"169.254.169.254",
+		"::ffff:169.254.169.254",
+		"fd00:ec2::254",
+		"0.0.0.0",
+		"0.1.2.3",
+		"224.0.0.1",
+		"fe80::1",
+	}
 	for _, s := range blocked {
 		ip := net.ParseIP(s)
 		if err := CheckAddress(ip); err == nil {
