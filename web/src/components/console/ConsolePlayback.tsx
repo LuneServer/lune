@@ -26,6 +26,8 @@ const DEFAULT_CONFIG: StreamingConfig = {
   max_user_transcodes: 3,
   idle_timeout_minutes: 10,
   introdb_enabled: true,
+  allow_hevc_encode: true,
+  allow_av1_encode: false,
 };
 
 function normalizeStreamingConfig(raw?: Partial<StreamingConfig> | null): StreamingConfig {
@@ -47,6 +49,8 @@ function normalizeStreamingConfig(raw?: Partial<StreamingConfig> | null): Stream
     max_user_transcodes: maxUser,
     idle_timeout_minutes: idleMinutes,
     introdb_enabled: raw?.introdb_enabled ?? DEFAULT_CONFIG.introdb_enabled,
+    allow_hevc_encode: raw?.allow_hevc_encode ?? DEFAULT_CONFIG.allow_hevc_encode,
+    allow_av1_encode: raw?.allow_av1_encode ?? DEFAULT_CONFIG.allow_av1_encode,
   };
 }
 
@@ -59,6 +63,8 @@ export function ConsolePlayback() {
 
   const [idleTimeoutInput, setIdleTimeoutInput] = useState('10');
   const [introDBEnabled, setIntroDBEnabled] = useState(true);
+  const [allowHEVCEncode, setAllowHEVCEncode] = useState(true);
+  const [allowAV1Encode, setAllowAV1Encode] = useState(false);
   const [transcoder, setTranscoder] = useState<TranscoderStatus | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -83,6 +89,8 @@ export function ConsolePlayback() {
 
     setIdleTimeoutInput(String(cfg.idle_timeout_minutes));
     setIntroDBEnabled(cfg.introdb_enabled ?? true);
+    setAllowHEVCEncode(cfg.allow_hevc_encode ?? true);
+    setAllowAV1Encode(cfg.allow_av1_encode ?? false);
   }
 
   useEffect(() => {
@@ -153,6 +161,8 @@ export function ConsolePlayback() {
         max_user_transcodes: maxUser,
         idle_timeout_minutes: idleMinutes,
         introdb_enabled: introDBEnabled,
+        allow_hevc_encode: allowHEVCEncode,
+        allow_av1_encode: allowAV1Encode,
       };
       const savedRes = await api.adminSaveStreamingConfig(payload);
       const saved = normalizeStreamingConfig(savedRes);
@@ -221,7 +231,7 @@ export function ConsolePlayback() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-sm">
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3 py-2.5">
               <div className="text-xs uppercase tracking-wider text-ink-muted">Backend</div>
               <div className="text-ink font-medium mt-0.5">
@@ -233,6 +243,29 @@ export function ConsolePlayback() {
               <div className="text-xs uppercase tracking-wider text-ink-muted">Render Device</div>
               <div className="text-ink font-mono text-[13px] mt-0.5 truncate">
                 {transcoder.vaapi_device || '—'}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3 py-2.5">
+              <div className="text-xs uppercase tracking-wider text-ink-muted">Hardware Encoders</div>
+              <div className="text-ink font-medium mt-0.5">
+                {!hwActive
+                  ? 'H.264 (CPU)'
+                  : [
+                      'H.264',
+                      transcoder.hevc_10bit_encode
+                        ? 'HEVC (10-bit HDR)'
+                        : transcoder.hevc_encode
+                          ? 'HEVC (8-bit)'
+                          : null,
+                      transcoder.av1_10bit_encode
+                        ? 'AV1 (10-bit)'
+                        : transcoder.av1_encode
+                          ? 'AV1 (8-bit)'
+                          : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
               </div>
             </div>
 
@@ -477,6 +510,47 @@ export function ConsolePlayback() {
               />
               <span className="text-sm text-ink-muted tabular-nums">min</span>
             </div>
+          </div>
+
+          {/* Hardware HEVC & 10-bit HDR Encoding */}
+          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-1 max-w-lg">
+              <div className="text-sm font-medium text-ink">Hardware HEVC &amp; 10-bit HDR Transcoding</div>
+              <p className="text-[13px] leading-relaxed text-ink-muted">
+                Encode transcoded streams with hardware HEVC when both the server GPU and client
+                support it, and preserve 10-bit HDR without tone-mapping when transcoding is
+                triggered only by bitrate limits or subtitle burn-in.
+              </p>
+            </div>
+            <Switch
+              checked={allowHEVCEncode}
+              loading={loading}
+              onChange={(v) => {
+                setAllowHEVCEncode(v);
+                clearFeedback();
+              }}
+              label="Hardware HEVC and 10-bit HDR transcoding"
+            />
+          </div>
+
+          {/* Hardware AV1 Encoding */}
+          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-1 max-w-lg">
+              <div className="text-sm font-medium text-ink">Hardware AV1 Transcoding</div>
+              <p className="text-[13px] leading-relaxed text-ink-muted">
+                Prefer hardware AV1 encoding for AV1-capable clients when supported by the server
+                GPU. Falls back to HEVC or H.264 automatically if unsupported.
+              </p>
+            </div>
+            <Switch
+              checked={allowAV1Encode}
+              loading={loading}
+              onChange={(v) => {
+                setAllowAV1Encode(v);
+                clearFeedback();
+              }}
+              label="Hardware AV1 transcoding"
+            />
           </div>
 
           {/* Community skip segments (TheIntroDB + IntroDB) */}

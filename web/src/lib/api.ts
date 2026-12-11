@@ -169,6 +169,10 @@ export interface TranscoderStatus {
   hdr_tonemap: boolean;    // CPU zscale+tonemap
   tonemap_vaapi: boolean;  // GPU VA-API tone-mapping
   libplacebo: boolean;     // libplacebo Dolby Vision tone-mapping
+  hevc_encode?: boolean;      // hardware HEVC encoder verified
+  hevc_10bit_encode?: boolean; // hardware 10-bit HEVC (Main 10 / HDR) encoder verified
+  av1_encode?: boolean;       // hardware AV1 encoder verified
+  av1_10bit_encode?: boolean; // hardware 10-bit AV1 encoder verified
   probe_notes?: string[];  // startup probe diagnostics (e.g. EACCES or driver errors)
 }
 
@@ -178,6 +182,10 @@ export interface StreamingConfig {
   idle_timeout_minutes: number;  // 1..120
   /** Look up community intro/recap/credits timestamps on theintrodb.org and introdb.app (default true; the name predates TheIntroDB). */
   introdb_enabled?: boolean;
+  /** Enable hardware HEVC (and 10-bit HDR passthrough) transcoding when server GPU and client support it (default true). */
+  allow_hevc_encode?: boolean;
+  /** Enable hardware AV1 transcoding when server GPU and client support it (default false). */
+  allow_av1_encode?: boolean;
   transcoder?: TranscoderStatus;
 }
 
@@ -1169,7 +1177,11 @@ export interface PlaybackPlan {
   video_copy?: boolean;
   audio_copy?: boolean;
   hw_accel?: string;
-  /** How an HDR source is tone-mapped in a transcode; absent for SDR or non-transcode playback. */
+  /** Output video codec chosen for a transcode ("h264" | "hevc" | "av1"). */
+  target_video_codec?: 'h264' | 'hevc' | 'av1' | string;
+  /** True when an HDR source is re-encoded in 10-bit HDR without SDR tone-mapping. */
+  hdr_preserved?: boolean;
+  /** How an HDR source is tone-mapped in a transcode; absent for SDR, HDR passthrough, or non-transcode playback. */
   hdr_tonemap?: 'gpu' | 'libplacebo' | 'cpu' | 'basic';
   stream_url: string;
   mime_type: string;
@@ -1296,6 +1308,8 @@ export interface ActiveStream {
   item_title: string;
   mode: string;
   hw_accel?: string;
+  target_video_codec?: string;
+  hdr_preserved?: boolean;
   client_name: string;
   client_ip: string;
   started_at: string;

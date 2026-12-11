@@ -511,29 +511,33 @@ func TestAdminStreamingConfigEndpoints(t *testing.T) {
 		t.Fatalf("reloaded streaming config = %+v, want %+v", loaded, updated)
 	}
 
-	// introdb_enabled survived a PUT that omitted it; turning it off persists across restarts.
-	if !updated.IntroDBEnabled {
-		t.Fatalf("PUT without introdb_enabled turned IntroDB off: %+v", updated)
+	// introdb_enabled and allow_hevc_encode survived a PUT that omitted them; toggling them persists across restarts.
+	if !updated.IntroDBEnabled || !updated.AllowHEVCEncode || updated.AllowAV1Encode {
+		t.Fatalf("unexpected codec/introdb defaults after PUT omitting them: %+v", updated)
 	}
 	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/streaming/config", map[string]any{
 		"max_global_transcodes": 6,
 		"max_user_transcodes":   2,
 		"idle_timeout_minutes":  15,
 		"introdb_enabled":       false,
+		"allow_hevc_encode":     false,
+		"allow_av1_encode":      true,
 	}, adminCookie, "")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("admin PUT introdb_enabled=false status = %d, body = %s", rec.Code, rec.Body.String())
+		t.Fatalf("admin PUT codec toggles status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if streamSvc.GetStreamingConfig().IntroDBEnabled {
-		t.Fatal("live IntroDBEnabled still true after disabling")
+	live2 := streamSvc.GetStreamingConfig()
+	if live2.IntroDBEnabled || live2.AllowHEVCEncode || !live2.AllowAV1Encode {
+		t.Fatalf("unexpected live config after toggling flags: %+v", live2)
 	}
 	restarted2, err := stream.NewService(ctx, db, dataDir, nil)
 	if err != nil {
 		t.Fatalf("restarted stream.NewService: %v", err)
 	}
 	defer restarted2.Shutdown()
-	if restarted2.GetStreamingConfig().IntroDBEnabled {
-		t.Fatal("reloaded IntroDBEnabled = true after disabling")
+	reloaded2 := restarted2.GetStreamingConfig()
+	if reloaded2.IntroDBEnabled || reloaded2.AllowHEVCEncode || !reloaded2.AllowAV1Encode {
+		t.Fatalf("unexpected reloaded config after toggling flags: %+v", reloaded2)
 	}
 
 	// Audit event recorded.

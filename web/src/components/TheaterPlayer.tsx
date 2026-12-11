@@ -2463,7 +2463,11 @@ export function TheaterPlayer({
                   'Original file, unprocessed'
                 ) : (
                   <>
-                    Video {plan.video_copy ? 'Original (remuxed)' : 'Transcoded'} · Audio{' '}
+                    Video{' '}
+                    {plan.video_copy
+                      ? 'Original (remuxed)'
+                      : `Transcoded (${(plan.target_video_codec || 'h264').toUpperCase()}${plan.hdr_preserved ? ' 10-bit HDR' : ''})`}
+                    {' · Audio '}
                     {plan.audio_copy ? 'Original' : 'Transcoded (AAC)'}
                   </>
                 )}
@@ -2475,11 +2479,18 @@ export function TheaterPlayer({
                 <span className="text-ink">{formatHWAccelLabel(plan.hw_accel)}</span>
               </div>
             )}
-            {plan.mode === 'transcode' && plan.hdr_tonemap && (
+            {plan.mode === 'transcode' && plan.hdr_preserved ? (
               <div>
-                HDR → SDR:{' '}
-                <span className="text-ink">{formatToneMapLabel(plan.hdr_tonemap)}</span>
+                HDR: <span className="text-ink">Preserved (10-bit passthrough)</span>
               </div>
+            ) : (
+              plan.mode === 'transcode' &&
+              plan.hdr_tonemap && (
+                <div>
+                  HDR → SDR:{' '}
+                  <span className="text-ink">{formatToneMapLabel(plan.hdr_tonemap)}</span>
+                </div>
+              )
             )}
             <div>
               Reason: <span className="text-ink">{plan.reason}</span>
