@@ -694,7 +694,6 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
                   hint="Plays that needed no remux or transcode"
                 />
                 <Chip label="Transcoded" value={pct(modeCount('transcode'), modePlays)} hint="Plays that needed the server to re-encode video" />
-                <Chip label="HDR" value={pct(stats.hdr_plays, stats.plays)} hint="Plays of HDR or Dolby Vision video" />
                 <Chip
                   label={admin ? 'Peak concurrent' : 'Remote plays'}
                   value={admin ? String(stats.peak_concurrent) : pct(stats.remote_plays, stats.local_plays + stats.remote_plays)}
