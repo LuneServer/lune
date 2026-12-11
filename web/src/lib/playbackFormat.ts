@@ -54,6 +54,10 @@ interface VideoFields {
   dv_profile?: number;
   hw_accel?: string;
   max_height?: number;
+  /** Codec a transcode encodes to (h264, hevc, av1). */
+  target_video_codec?: string;
+  /** True when a transcode keeps HDR instead of tone-mapping to SDR. */
+  hdr_preserved?: boolean;
 }
 
 /** "4K HEVC HDR10", or for a transcode "4K HEVC HDR10 → 1080p H.264 (VAAPI)". */
@@ -64,7 +68,9 @@ export function videoSummary(v: VideoFields): string {
   if (v.mode !== 'transcode') return source;
   const target = v.max_height && v.video_height && v.max_height < v.video_height ? resolutionLabel(v.max_height) : '';
   const hw = v.hw_accel ? ` (${v.hw_accel.toUpperCase()})` : ' (software)';
-  return `${source} → ${target ? `${target} ` : ''}H.264${hw}`;
+  const codec = (v.target_video_codec || 'h264').replace(/^h264$/i, 'H.264').toUpperCase();
+  const range = v.hdr_preserved ? ` ${hdrLabel(v.video_hdr, v.dv_profile) || 'HDR'}` : '';
+  return `${source} → ${target ? `${target} ` : ''}${codec}${range}${hw}`;
 }
 
 export function audioSummary(a: {

@@ -93,6 +93,9 @@ type Service struct {
 	onScanCompleted func(libraryID string, status ScanStatus)
 	// artworkDir is <DataDir>/artwork; uploaded images go to its custom/ folder.
 	artworkDir string
+	// subtitlesDir is <DataDir>/subtitles; fallback storage for uploaded subtitles
+	// when a media directory is mounted read-only.
+	subtitlesDir string
 	// now overrides the clock for TMDB title re-checks in tests; nil is time.Now.
 	now func() time.Time
 	// collectionBackfillRunning keeps BackfillTMDBCollections to one run at a time.
@@ -1361,7 +1364,7 @@ func (s *Service) buildScannedItem(ctx context.Context, lib store.Library, job d
 	}
 	audioLanguages := strings.Join(metadata.ExtractAudioLanguages(probeRes.Streams), ",")
 	subtitlesJSON := "[]"
-	if subs := DiscoverSubtitles(job.path); len(subs) > 0 {
+	if subs := s.discoverSubtitlesForItem(job.id, job.path); len(subs) > 0 {
 		if b, err := json.Marshal(subs); err == nil {
 			subtitlesJSON = string(b)
 		}
@@ -1700,7 +1703,7 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 	itemRoot := matchingRoot(lib, item.FilePath)
 	item.SidecarSig = sidecarSignature(itemRoot, item.FilePath, diskSidecars{})
 
-	if subs := DiscoverSubtitles(item.FilePath); len(subs) > 0 {
+	if subs := s.discoverSubtitlesForItem(item.ID, item.FilePath); len(subs) > 0 {
 		if b, err := json.Marshal(subs); err == nil {
 			item.SubtitlesJSON = string(b)
 		}

@@ -91,6 +91,8 @@ type PlaybackPlan struct {
 	VideoCopy             bool                   `json:"video_copy"`
 	AudioCopy             bool                   `json:"audio_copy"`
 	HWAccel               string                 `json:"hw_accel,omitempty"`
+	TargetVideoCodec      string                 `json:"target_video_codec,omitempty"`
+	HDRPreserved          bool                   `json:"hdr_preserved,omitempty"`
 	StreamURL             string                 `json:"stream_url"`
 	MimeType              string                 `json:"mime_type"`
 	AudioTracks           []AudioTrackDTO        `json:"audio_tracks"`
@@ -113,19 +115,21 @@ type PlaybackPlan struct {
 
 // ActiveStream represents a currently active playback session visible to admins.
 type ActiveStream struct {
-	SessionID   string    `json:"session_id"`
-	UserID      string    `json:"user_id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name,omitempty"`
-	AvatarURL   string    `json:"avatar_url,omitempty"`
-	AvatarIcon  string    `json:"avatar_icon,omitempty"`
-	ItemID      string    `json:"item_id"`
-	ItemTitle   string    `json:"item_title"`
-	Mode        string    `json:"mode"`
-	HWAccel     string    `json:"hw_accel,omitempty"`
-	ClientName  string    `json:"client_name"`
-	ClientIP    string    `json:"client_ip"`
-	StartedAt   time.Time `json:"started_at"`
+	SessionID        string    `json:"session_id"`
+	UserID           string    `json:"user_id"`
+	Username         string    `json:"username"`
+	DisplayName      string    `json:"display_name,omitempty"`
+	AvatarURL        string    `json:"avatar_url,omitempty"`
+	AvatarIcon       string    `json:"avatar_icon,omitempty"`
+	ItemID           string    `json:"item_id"`
+	ItemTitle        string    `json:"item_title"`
+	Mode             string    `json:"mode"`
+	HWAccel          string    `json:"hw_accel,omitempty"`
+	TargetVideoCodec string    `json:"target_video_codec,omitempty"`
+	PreserveHDR      bool      `json:"hdr_preserved,omitempty"`
+	ClientName       string    `json:"client_name"`
+	ClientIP         string    `json:"client_ip"`
+	StartedAt        time.Time `json:"started_at"`
 	// PositionMS is the latest playback position the client reported (0 until the first report).
 	PositionMS int64 `json:"position_ms"`
 	// Paused is the player's last reported state. PositionUpdatedAt (when PositionMS was reported)
@@ -206,8 +210,11 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 		segments.IntroDBProvider(segments.NewIntroDBClient(userAgent)),
 	)
 	if raw, err := s.GetSetting(ctx, StreamingConfigSettingKey); err == nil && strings.TrimSpace(raw) != "" {
-		// Configs saved before introdb_enabled existed keep the default (on).
-		cfg := StreamingConfig{IntroDBEnabled: true}
+		// Configs saved before newer fields existed keep their defaults.
+		cfg := StreamingConfig{
+			IntroDBEnabled:  true,
+			AllowHEVCEncode: true,
+		}
 		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			logger.Warn("ignoring invalid persisted streaming_config", "error", err)
 		} else {
@@ -317,11 +324,13 @@ func (s *Service) UpdateStreamingConfig(ctx context.Context, actor store.User, c
 		ActorID:   actor.ID,
 		ClientIP:  clientIP,
 		Detail: fmt.Sprintf(
-			"max_global_transcodes=%d max_user_transcodes=%d idle_timeout_minutes=%d introdb_enabled=%t",
+			"max_global_transcodes=%d max_user_transcodes=%d idle_timeout_minutes=%d introdb_enabled=%t allow_hevc_encode=%t allow_av1_encode=%t",
 			cfg.MaxGlobalTranscodes,
 			cfg.MaxUserTranscodes,
 			cfg.IdleTimeoutMinutes,
 			cfg.IntroDBEnabled,
+			cfg.AllowHEVCEncode,
+			cfg.AllowAV1Encode,
 		),
 	})
 
@@ -418,13 +427,21 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		_ = json.Unmarshal([]byte(item.SubtitlesJSON), &sidecarTracks)
 	}
 
+	// Load optional per-series remembered audio/subtitle preference for episodes.
+	var seriesPref *store.SeriesTrackPreference
+	if item.Kind == "episode" && strings.TrimSpace(item.SeriesTitle) != "" {
+		if sp, err := s.store.GetSeriesTrackPreference(ctx, user.ID, item.LibraryID, item.SeriesTitle); err == nil {
+			seriesPref = &sp
+		}
+	}
+
 	// Subbed anime only picks Japanese audio when there are subtitles to read, so it needs the
 	// candidate subtitles (without URLs yet) before the audio decision.
 	var subMeta []SubtitleStreamDTO
 	if isAnime {
 		subMeta = buildSubtitleCatalog(sidecarTracks, streams, s.transcoder.Available(), "")
 	}
-	selectedAudioIdx, selectedAudioLang := selectPreferredAudio(audioTracks, caps.AudioStreamIndex, prefs, isAnime, subMeta)
+	selectedAudioIdx, selectedAudioLang := selectPreferredAudioWithSeries(audioTracks, caps.AudioStreamIndex, prefs, seriesPref, isAnime, subMeta)
 
 	var selectedAudioTrack *AudioTrackDTO
 	if selectedAudioIdx != nil {
@@ -577,17 +594,6 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		clientName = "Lune Client"
 	}
 
-	var replaced []string
-	s.mu.Lock()
-	for id, existing := range s.active {
-		if existing.UserID == user.ID &&
-			existing.ItemID == item.ID &&
-			existing.ClientName == clientName &&
-			existing.ClientIP == clientIP {
-			delete(s.active, id)
-			replaced = append(replaced, id)
-		}
-	}
 	var videoProfile, videoPixFmt string
 	var dvProfile, dvCompatID int
 	for _, st := range streams {
@@ -597,6 +603,24 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 			dvProfile = st.DVProfile
 			dvCompatID = st.DVCompatID
 			break
+		}
+	}
+
+	targetVideoCodec := ""
+	preserveHDR := false
+	if mode == "transcode" {
+		targetVideoCodec, preserveHDR = selectTranscodeOutput(item, dvProfile, dvCompatID, caps, s.transcoder)
+	}
+
+	var replaced []string
+	s.mu.Lock()
+	for id, existing := range s.active {
+		if existing.UserID == user.ID &&
+			existing.ItemID == item.ID &&
+			existing.ClientName == clientName &&
+			existing.ClientIP == clientIP {
+			delete(s.active, id)
+			replaced = append(replaced, id)
 		}
 	}
 
@@ -611,6 +635,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		ItemTitle:             item.Title,
 		Mode:                  mode,
 		HWAccel:               hwAccel,
+		TargetVideoCodec:      targetVideoCodec,
+		PreserveHDR:           preserveHDR,
 		ClientName:            clientName,
 		ClientIP:              clientIP,
 		StartedAt:             now,
@@ -648,6 +674,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		"user", user.Username,
 		"item", item.Title,
 		"mode", mode,
+		"target_video_codec", targetVideoCodec,
+		"hdr_preserved", preserveHDR,
 		"replaced", len(replaced),
 	)
 
@@ -662,7 +690,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 			}
 		}
 	} else {
-		selectedSubIdx = selectPreferredSubtitle(subDTOs, selectedAudioLang, prefs, isAnime)
+		selectedSubIdx = selectPreferredSubtitleWithSeries(subDTOs, selectedAudioLang, prefs, seriesPref, isAnime)
 	}
 
 	hdrToneMap := ""
@@ -670,6 +698,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		hdrToneMap = s.transcoder.ToneMapMethod(TranscodeOptions{
 			Mode:                  mode,
 			VideoCodec:            item.VideoCodec,
+			TargetVideoCodec:      targetVideoCodec,
+			PreserveHDR:           preserveHDR,
 			VideoProfile:          videoProfile,
 			VideoPixFmt:           videoPixFmt,
 			VideoHDR:              item.VideoHDR,
@@ -686,6 +716,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		VideoCopy:             decision.videoCopy,
 		AudioCopy:             decision.audioCopy,
 		HWAccel:               hwAccel,
+		TargetVideoCodec:      targetVideoCodec,
+		HDRPreserved:          preserveHDR,
 		StreamURL:             streamURL,
 		MimeType:              mimeType,
 		AudioTracks:           audioTracks,
@@ -756,11 +788,18 @@ func (s *Service) InspectItemTracks(ctx context.Context, user store.User, item s
 		isAnime = true
 	}
 
+	var seriesPref *store.SeriesTrackPreference
+	if item.Kind == "episode" && strings.TrimSpace(item.SeriesTitle) != "" {
+		if sp, err := s.store.GetSeriesTrackPreference(ctx, user.ID, item.LibraryID, item.SeriesTitle); err == nil {
+			seriesPref = &sp
+		}
+	}
+
 	ffmpegAvail := s.transcoder != nil && s.transcoder.Available()
 	subDTOs := buildSubtitleCatalog(sidecarTracks, streams, ffmpegAvail, "")
 	prefs := user.Preferences()
-	selectedAudioIdx, selectedAudioLang := selectPreferredAudio(audioTracks, nil, prefs, isAnime, subDTOs)
-	selectedSubIdx := selectPreferredSubtitle(subDTOs, selectedAudioLang, prefs, isAnime)
+	selectedAudioIdx, selectedAudioLang := selectPreferredAudioWithSeries(audioTracks, nil, prefs, seriesPref, isAnime, subDTOs)
+	selectedSubIdx := selectPreferredSubtitleWithSeries(subDTOs, selectedAudioLang, prefs, seriesPref, isAnime)
 
 	return ItemTrackSelection{
 		AudioTracks:           audioTracks,
@@ -768,6 +807,108 @@ func (s *Service) InspectItemTracks(ctx context.Context, user store.User, item s
 		SelectedAudioIndex:    selectedAudioIdx,
 		SelectedSubtitleIndex: selectedSubIdx,
 	}
+}
+
+// SeriesTrackPreferenceUpdate carries partial updates to a user's remembered audio/subtitle
+// preferences for a series. Nil pointer fields leave the stored value untouched.
+type SeriesTrackPreferenceUpdate struct {
+	AudioLanguage    *string
+	AudioTitle       *string
+	SubtitleMode     *string // "" (inherit), "off", "track"
+	SubtitleLanguage *string
+	SubtitleTitle    *string
+	SubtitleForced   *bool
+}
+
+// GetSeriesTrackPreference returns the user's remembered track preference for a series.
+func (s *Service) GetSeriesTrackPreference(ctx context.Context, user store.User, libraryID, seriesTitle string) (store.SeriesTrackPreference, bool, error) {
+	allowed, err := s.store.CanUserAccessLibrary(ctx, user, libraryID)
+	if err != nil {
+		return store.SeriesTrackPreference{}, false, err
+	}
+	if !allowed {
+		return store.SeriesTrackPreference{}, false, ErrForbidden
+	}
+	pref, err := s.store.GetSeriesTrackPreference(ctx, user.ID, libraryID, seriesTitle)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.SeriesTrackPreference{
+				UserID:      user.ID,
+				LibraryID:   libraryID,
+				SeriesTitle: strings.TrimSpace(seriesTitle),
+			}, false, nil
+		}
+		return store.SeriesTrackPreference{}, false, err
+	}
+	return pref, true, nil
+}
+
+// SetSeriesTrackPreference merges partial updates into a user's remembered series track preference.
+func (s *Service) SetSeriesTrackPreference(ctx context.Context, user store.User, libraryID, seriesTitle string, upd SeriesTrackPreferenceUpdate) (store.SeriesTrackPreference, error) {
+	allowed, err := s.store.CanUserAccessLibrary(ctx, user, libraryID)
+	if err != nil {
+		return store.SeriesTrackPreference{}, err
+	}
+	if !allowed {
+		return store.SeriesTrackPreference{}, ErrForbidden
+	}
+	pref, err := s.store.GetSeriesTrackPreference(ctx, user.ID, libraryID, seriesTitle)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			return store.SeriesTrackPreference{}, err
+		}
+		pref = store.SeriesTrackPreference{
+			UserID:      user.ID,
+			LibraryID:   libraryID,
+			SeriesTitle: strings.TrimSpace(seriesTitle),
+		}
+	}
+	if upd.AudioLanguage != nil {
+		pref.AudioLanguage = metadata.NormalizeLanguage(*upd.AudioLanguage)
+	}
+	if upd.AudioTitle != nil {
+		pref.AudioTitle = strings.TrimSpace(*upd.AudioTitle)
+	}
+	if upd.SubtitleMode != nil {
+		switch strings.ToLower(strings.TrimSpace(*upd.SubtitleMode)) {
+		case "off":
+			pref.SubtitleMode = "off"
+			pref.SubtitleLanguage = ""
+			pref.SubtitleTitle = ""
+			pref.SubtitleForced = false
+		case "track":
+			pref.SubtitleMode = "track"
+		default:
+			pref.SubtitleMode = ""
+			pref.SubtitleLanguage = ""
+			pref.SubtitleTitle = ""
+			pref.SubtitleForced = false
+		}
+	}
+	if pref.SubtitleMode == "track" {
+		if upd.SubtitleLanguage != nil {
+			pref.SubtitleLanguage = metadata.NormalizeLanguage(*upd.SubtitleLanguage)
+		}
+		if upd.SubtitleTitle != nil {
+			pref.SubtitleTitle = strings.TrimSpace(*upd.SubtitleTitle)
+		}
+		if upd.SubtitleForced != nil {
+			pref.SubtitleForced = *upd.SubtitleForced
+		}
+	}
+	return s.store.UpsertSeriesTrackPreference(ctx, pref)
+}
+
+// ClearSeriesTrackPreference removes a user's remembered track preference for a series.
+func (s *Service) ClearSeriesTrackPreference(ctx context.Context, user store.User, libraryID, seriesTitle string) error {
+	allowed, err := s.store.CanUserAccessLibrary(ctx, user, libraryID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbidden
+	}
+	return s.store.DeleteSeriesTrackPreference(ctx, user.ID, libraryID, seriesTitle)
 }
 
 // CreateDirectLink generates short-lived HMAC-signed direct stream and attachment download URLs.
@@ -892,6 +1033,8 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		opts.Bitrate = act.Bitrate
 		opts.DurationMS = act.DurationMS
 		opts.VideoCodec = act.VideoCodec
+		opts.TargetVideoCodec = act.TargetVideoCodec
+		opts.PreserveHDR = act.PreserveHDR
 		opts.VideoProfile = act.VideoProfile
 		opts.VideoPixFmt = act.VideoPixFmt
 		opts.VideoHDR = act.VideoHDR
@@ -946,12 +1089,16 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		http.Error(w, "stream unavailable", http.StatusBadGateway)
 		return
 	}
-	// Reflect actual runtime HWAccel on ActiveStream in case EnsureSession fell back to software.
+	// Reflect actual runtime HWAccel, target codec, and HDR state on ActiveStream in case EnsureSession fell back.
 	if claims.Mode == "transcode" {
-		if actualHW := s.transcoder.SessionHWAccel(claims.SessionID); actualHW != "" {
+		if actualHW, actualCodec, actualHDR := s.transcoder.SessionCodecInfo(claims.SessionID); actualHW != "" {
 			s.mu.Lock()
 			if a, exists := s.active[claims.SessionID]; exists {
 				a.HWAccel = string(actualHW)
+				if actualCodec != "" {
+					a.TargetVideoCodec = actualCodec
+				}
+				a.PreserveHDR = actualHDR
 			}
 			s.mu.Unlock()
 		}
@@ -1392,6 +1539,44 @@ type playbackDecision struct {
 	audioCopy bool
 }
 
+// selectTranscodeOutput chooses the output video codec ("h264", "hevc", or "av1") and
+// whether 10-bit HDR should be preserved without tone-mapping, based on source HDR format,
+// client decode capabilities, and verified server hardware encoders.
+func selectTranscodeOutput(item store.MediaItem, dvProfile, dvCompatID int, caps ClientCapabilities, tr *Transcoder) (string, bool) {
+	if tr == nil {
+		return "h264", false
+	}
+
+	clientSupportsHEVC := containsFold(caps.VideoCodecs, "hevc") || containsFold(caps.VideoCodecs, "h265")
+	clientSupports10BitHEVC := clientSupportsHEVC && caps.Supports10BitHEVC != nil && *caps.Supports10BitHEVC
+	clientSupportsAV1 := containsFold(caps.VideoCodecs, "av1")
+	clientSupportsHDR := caps.SupportsHDR != nil && *caps.SupportsHDR
+
+	isDoVi := strings.EqualFold(item.VideoHDR, "dovi") || strings.EqualFold(item.VideoHDR, "dovi_hdr10")
+	hasHDR10BaseLayer := strings.EqualFold(item.VideoHDR, "dovi_hdr10") ||
+		dvProfile == 7 || (dvProfile == 8 && (dvCompatID == 1 || dvCompatID == 6))
+	// Pure Dolby Vision Profile 5 (IPTPQc2 without an HDR10 base layer) cannot be re-encoded
+	// as standard HDR10/PQ and must be tone-mapped to SDR.
+	sourceCanPreserveHDR := isHDRSource(item.VideoHDR) && !(isDoVi && !hasHDR10BaseLayer)
+
+	if sourceCanPreserveHDR && clientSupportsHDR {
+		if tr.CanEncodeAV110Bit() && clientSupportsAV1 {
+			return "av1", true
+		}
+		if tr.CanEncodeHEVC10Bit() && clientSupports10BitHEVC {
+			return "hevc", true
+		}
+	}
+
+	if tr.CanEncodeAV1() && clientSupportsAV1 {
+		return "av1", false
+	}
+	if tr.CanEncodeHEVC() && clientSupportsHEVC {
+		return "hevc", false
+	}
+	return "h264", false
+}
+
 func choosePlaybackMode(item store.MediaItem, caps ClientCapabilities, ffmpegAvailable bool) (string, string) {
 	d := evaluatePlayback(item, nil, nil, caps, ffmpegAvailable)
 	return d.mode, d.reason
@@ -1738,6 +1923,10 @@ func buildSubtitleCatalog(sidecars []library.SubtitleTrack, streams []metadata.S
 }
 
 func selectPreferredAudio(tracks []AudioTrackDTO, explicitIdx *int, prefs store.UserPreferences, isAnime bool, subs []SubtitleStreamDTO) (*int, string) {
+	return selectPreferredAudioWithSeries(tracks, explicitIdx, prefs, nil, isAnime, subs)
+}
+
+func selectPreferredAudioWithSeries(tracks []AudioTrackDTO, explicitIdx *int, prefs store.UserPreferences, seriesPref *store.SeriesTrackPreference, isAnime bool, subs []SubtitleStreamDTO) (*int, string) {
 	if len(tracks) == 0 {
 		return explicitIdx, ""
 	}
@@ -1748,6 +1937,35 @@ func selectPreferredAudio(tracks []AudioTrackDTO, explicitIdx *int, prefs store.
 			}
 		}
 		return explicitIdx, ""
+	}
+
+	// Per-series audio memory overrides global audio_language and anime_audio defaults.
+	if seriesPref != nil && (seriesPref.AudioLanguage != "" || seriesPref.AudioTitle != "") {
+		wantLang := metadata.NormalizeLanguage(seriesPref.AudioLanguage)
+		wantTitle := strings.TrimSpace(seriesPref.AudioTitle)
+		if wantTitle != "" {
+			for _, tr := range tracks {
+				trLang := metadata.NormalizeLanguage(tr.Language)
+				if (wantLang == "" || trLang == wantLang) && strings.EqualFold(strings.TrimSpace(tr.Title), wantTitle) {
+					idx := tr.Index
+					return &idx, trLang
+				}
+			}
+		}
+		if wantLang != "" {
+			for _, tr := range tracks {
+				if metadata.NormalizeLanguage(tr.Language) == wantLang && !isCommentaryTitle(tr.Title) {
+					idx := tr.Index
+					return &idx, wantLang
+				}
+			}
+			for _, tr := range tracks {
+				if metadata.NormalizeLanguage(tr.Language) == wantLang {
+					idx := tr.Index
+					return &idx, wantLang
+				}
+			}
+		}
 	}
 
 	desiredLang := metadata.NormalizeLanguage(prefs.AudioLanguage)
@@ -1824,10 +2042,65 @@ func mainLanguage(prefs store.UserPreferences) string {
 	return "en"
 }
 
+func isCommentaryTitle(title string) bool {
+	lower := strings.ToLower(strings.TrimSpace(title))
+	return strings.Contains(lower, "commentary") || strings.Contains(lower, "director")
+}
+
 func selectPreferredSubtitle(subs []SubtitleStreamDTO, audioLang string, prefs store.UserPreferences, isAnime bool) *int {
+	return selectPreferredSubtitleWithSeries(subs, audioLang, prefs, nil, isAnime)
+}
+
+func selectPreferredSubtitleWithSeries(subs []SubtitleStreamDTO, audioLang string, prefs store.UserPreferences, seriesPref *store.SeriesTrackPreference, isAnime bool) *int {
 	if len(subs) == 0 {
 		return nil
 	}
+
+	// Per-series subtitle memory overrides global subtitles_enabled / subtitle_language / anime_audio defaults.
+	if seriesPref != nil {
+		switch seriesPref.SubtitleMode {
+		case "off":
+			return nil
+		case "track":
+			wantLang := metadata.NormalizeLanguage(seriesPref.SubtitleLanguage)
+			wantTitle := strings.TrimSpace(seriesPref.SubtitleTitle)
+			wantForced := seriesPref.SubtitleForced
+			if wantTitle != "" {
+				for _, s := range subs {
+					if !s.RequiresBurnIn && s.Forced == wantForced &&
+						(wantLang == "" || s.Language == wantLang) &&
+						strings.EqualFold(strings.TrimSpace(s.Label), wantTitle) {
+						idx := s.Index
+						return &idx
+					}
+				}
+			}
+			if wantLang != "" {
+				for _, s := range subs {
+					if !s.RequiresBurnIn && s.Forced == wantForced && s.Language == wantLang {
+						idx := s.Index
+						return &idx
+					}
+				}
+				if !wantForced {
+					for _, s := range subs {
+						if !s.RequiresBurnIn && !s.Forced && s.Language == wantLang {
+							idx := s.Index
+							return &idx
+						}
+					}
+				}
+			} else if wantTitle != "" {
+				for _, s := range subs {
+					if !s.RequiresBurnIn && strings.EqualFold(strings.TrimSpace(s.Label), wantTitle) {
+						idx := s.Index
+						return &idx
+					}
+				}
+			}
+		}
+	}
+
 	prefSubLang := metadata.NormalizeLanguage(prefs.SubtitleLanguage)
 	if prefSubLang == "" {
 		prefSubLang = "en"

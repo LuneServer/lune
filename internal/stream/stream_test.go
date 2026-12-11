@@ -767,6 +767,12 @@ func TestToneMapMethod(t *testing.T) {
 	}{
 		{"sdr is not tone-mapped", gpu, with("sdr"), ""},
 		{"remux is not tone-mapped", gpu, func() TranscodeOptions { o := with("hdr10"); o.Mode = "remux"; return o }(), ""},
+		{"hdr10 preserved in 10-bit hevc is not tone-mapped", gpu, func() TranscodeOptions {
+			o := with("hdr10")
+			o.TargetVideoCodec = "hevc"
+			o.PreserveHDR = true
+			return o
+		}(), ""},
 		{"hdr10 uses tonemap_vaapi", gpu, with("hdr10"), "gpu"},
 		{"dovi with hdr10 base layer prefers tonemap_vaapi", gpu, with("dovi_hdr10"), "gpu"},
 		{"dovi profile 5 uses libplacebo", gpu, with("dovi"), "libplacebo"},
@@ -776,6 +782,298 @@ func TestToneMapMethod(t *testing.T) {
 	for _, c := range cases {
 		if got := c.tr.ToneMapMethod(c.opts); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSelectTranscodeOutput_HEVC_HDR_And_AV1(t *testing.T) {
+	hdr10Item := store.MediaItem{VideoCodec: "hevc", VideoHDR: "hdr10"}
+	doviP5Item := store.MediaItem{VideoCodec: "hevc", VideoHDR: "dovi"}
+	doviP8Item := store.MediaItem{VideoCodec: "hevc", VideoHDR: "dovi_hdr10"}
+	sdrItem := store.MediaItem{VideoCodec: "h264", VideoHDR: "sdr"}
+
+	hdrClient := ClientCapabilities{
+		VideoCodecs:       []string{"h264", "hevc", "av1"},
+		Supports10BitHEVC: boolPtr(true),
+		SupportsHDR:       boolPtr(true),
+	}
+	sdrHEVCClient := ClientCapabilities{
+		VideoCodecs:       []string{"h264", "hevc"},
+		Supports10BitHEVC: boolPtr(true),
+		SupportsHDR:       boolPtr(false),
+	}
+	h264Client := ClientCapabilities{
+		VideoCodecs: []string{"h264"},
+		SupportsHDR: boolPtr(false),
+	}
+
+	vaapiHEVC10 := &Transcoder{
+		hwAccel:            HWAccelVAAPI,
+		hasHEVCEncode:      true,
+		hasHEVC10BitEncode: true,
+		allowHEVCEncode:    true,
+	}
+	// 1. HDR10 source + HDR/10-bit HEVC client + VA-API HEVC 10-bit -> HEVC + PreserveHDR.
+	if codec, hdr := selectTranscodeOutput(hdr10Item, 0, 0, hdrClient, vaapiHEVC10); codec != "hevc" || !hdr {
+		t.Fatalf("HDR10 + HEVC10 GPU: got (%q, %v), want (hevc, true)", codec, hdr)
+	}
+	// 2. Dolby Vision Profile 8 (HDR10 base layer) -> HEVC + PreserveHDR.
+	if codec, hdr := selectTranscodeOutput(doviP8Item, 8, 1, hdrClient, vaapiHEVC10); codec != "hevc" || !hdr {
+		t.Fatalf("DoVi P8 + HEVC10 GPU: got (%q, %v), want (hevc, true)", codec, hdr)
+	}
+	// 3. Dolby Vision Profile 5 (no HDR10 base layer) -> HEVC SDR tone-map (PreserveHDR=false).
+	if codec, hdr := selectTranscodeOutput(doviP5Item, 5, 0, hdrClient, vaapiHEVC10); codec != "hevc" || hdr {
+		t.Fatalf("DoVi P5 + HEVC10 GPU: got (%q, %v), want (hevc, false)", codec, hdr)
+	}
+	// 4. HDR10 source on SDR-only client with HEVC support -> HEVC 8-bit SDR (PreserveHDR=false).
+	if codec, hdr := selectTranscodeOutput(hdr10Item, 0, 0, sdrHEVCClient, vaapiHEVC10); codec != "hevc" || hdr {
+		t.Fatalf("HDR10 + SDR HEVC client: got (%q, %v), want (hevc, false)", codec, hdr)
+	}
+	// 5. H.264-only client -> H.264 SDR.
+	if codec, hdr := selectTranscodeOutput(hdr10Item, 0, 0, h264Client, vaapiHEVC10); codec != "h264" || hdr {
+		t.Fatalf("HDR10 + H264 client: got (%q, %v), want (h264, false)", codec, hdr)
+	}
+	// 6. HEVC disabled in config -> falls back to H.264 SDR.
+	vaapiHEVCDisabled := &Transcoder{
+		hwAccel:            HWAccelVAAPI,
+		hasHEVCEncode:      true,
+		hasHEVC10BitEncode: true,
+		allowHEVCEncode:    false,
+	}
+	if codec, hdr := selectTranscodeOutput(hdr10Item, 0, 0, hdrClient, vaapiHEVCDisabled); codec != "h264" || hdr {
+		t.Fatalf("HEVC disabled: got (%q, %v), want (h264, false)", codec, hdr)
+	}
+	// 7. Only 8-bit HEVC verified on GPU -> cannot preserve 10-bit HDR, encodes 8-bit HEVC SDR.
+	vaapiHEVC8Only := &Transcoder{
+		hwAccel:         HWAccelVAAPI,
+		hasHEVCEncode:   true,
+		allowHEVCEncode: true,
+	}
+	if codec, hdr := selectTranscodeOutput(hdr10Item, 0, 0, hdrClient, vaapiHEVC8Only); codec != "hevc" || hdr {
+		t.Fatalf("8-bit HEVC GPU only: got (%q, %v), want (hevc, false)", codec, hdr)
+	}
+	// 8. AV1 enabled + 10-bit verified -> picks AV1 10-bit HDR for HDR10, AV1 8-bit for SDR.
+	nvencAV1 := &Transcoder{
+		hwAccel:            HWAccelNVENC,
+		hasHEVCEncode:      true,
+		hasHEVC10BitEncode: true,
+		hasAV1Encode:       true,
+		hasAV110BitEncode:  true,
+		allowHEVCEncode:    true,
+		allowAV1Encode:     true,
+	}
+	if codec, hdr := selectTranscodeOutput(hdr10Item, 0, 0, hdrClient, nvencAV1); codec != "av1" || !hdr {
+		t.Fatalf("AV1 10-bit HDR: got (%q, %v), want (av1, true)", codec, hdr)
+	}
+	if codec, hdr := selectTranscodeOutput(sdrItem, 0, 0, hdrClient, nvencAV1); codec != "av1" || hdr {
+		t.Fatalf("AV1 8-bit SDR: got (%q, %v), want (av1, false)", codec, hdr)
+	}
+	// 9. Software transcoder never picks HEVC/AV1 or PreserveHDR.
+	swOnly := &Transcoder{
+		hwAccel:            HWAccelNone,
+		hasHEVCEncode:      true,
+		hasHEVC10BitEncode: true,
+		allowHEVCEncode:    true,
+	}
+	if codec, hdr := selectTranscodeOutput(hdr10Item, 0, 0, hdrClient, swOnly); codec != "h264" || hdr {
+		t.Fatalf("software transcoder: got (%q, %v), want (h264, false)", codec, hdr)
+	}
+}
+
+func TestBuildFFmpegArgs_HEVC_10BitHDR_And_AV1(t *testing.T) {
+	// 1. VA-API 10-bit HDR HEVC transcode (bitrate/resolution cap) -> full GPU p010 pipeline, no tonemap.
+	trVAAPI := &Transcoder{
+		ffmpegBin:          "/usr/bin/ffmpeg",
+		hwAccel:            HWAccelVAAPI,
+		vaapiDevice:        "/dev/dri/renderD128",
+		hasTonemapVAAPI:    true,
+		hasScaleVAAPI:      true,
+		hasZscaleTonemap:   true,
+		hasHEVCEncode:      true,
+		hasHEVC10BitEncode: true,
+		hasAV1Encode:       true,
+		hasAV110BitEncode:  true,
+	}
+	vaapiHDR := strings.Join(trVAAPI.buildFFmpegArgs("/media/4k.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "hevc",
+		PreserveHDR:      true,
+		VideoHDR:         "hdr10",
+		SourceHeight:     2160,
+		MaxHeight:        1080,
+		MaxBitrate:       12_000_000,
+	}), " ")
+	for _, want := range []string{
+		"-hwaccel vaapi",
+		"scale_vaapi=w=-2:h=1080:format=p010",
+		"-c:v hevc_vaapi",
+		"-profile:v main10",
+		"-tag:v hvc1",
+		"-b:v 12000k",
+		"-color_primaries bt2020",
+		"-color_trc smpte2084",
+		"-colorspace bt2020nc",
+		"-color_range tv",
+	} {
+		if !strings.Contains(vaapiHDR, want) {
+			t.Fatalf("expected VAAPI HEVC HDR args to contain %q, got: %s", want, vaapiHDR)
+		}
+	}
+	if strings.Contains(vaapiHDR, "tonemap") || strings.Contains(vaapiHDR, "bt709") {
+		t.Fatalf("expected VAAPI HEVC HDR passthrough to skip tone-mapping, got: %s", vaapiHDR)
+	}
+
+	// 2. VA-API 10-bit HDR HEVC with PGS bitmap subtitle burn-in -> 10-bit overlay + p010 hwupload, no tone-map.
+	vaapiBurnHDR := strings.Join(trVAAPI.buildFFmpegArgs("/media/4k.mkv", "/tmp/out", TranscodeOptions{
+		Mode:                  "transcode",
+		VideoCodec:            "hevc",
+		TargetVideoCodec:      "hevc",
+		PreserveHDR:           true,
+		VideoHDR:              "hdr10",
+		BurnSubtitleStreamIdx: intPtr(3),
+	}), " ")
+	for _, want := range []string{
+		"overlay=eof_action=pass:format=yuv420p10,format=p010,hwupload",
+		"-c:v hevc_vaapi",
+		"-profile:v main10",
+		"-tag:v hvc1",
+		"-color_trc smpte2084",
+	} {
+		if !strings.Contains(vaapiBurnHDR, want) {
+			t.Fatalf("expected VAAPI HDR burn-in args to contain %q, got: %s", want, vaapiBurnHDR)
+		}
+	}
+	if strings.Contains(vaapiBurnHDR, "tonemap") {
+		t.Fatalf("expected HDR burn-in passthrough to omit tonemap, got: %s", vaapiBurnHDR)
+	}
+
+	// 3. HLG 10-bit HDR uses arib-std-b67 transfer characteristic.
+	trNVENC := &Transcoder{ffmpegBin: "/usr/bin/ffmpeg", hwAccel: HWAccelNVENC}
+	nvencHLG := strings.Join(trNVENC.buildFFmpegArgs("/media/hlg.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "hevc",
+		PreserveHDR:      true,
+		VideoHDR:         "hlg",
+	}), " ")
+	for _, want := range []string{
+		"format=p010le",
+		"-c:v hevc_nvenc",
+		"-profile:v main10",
+		"-tag:v hvc1",
+		"-color_primaries bt2020",
+		"-color_trc arib-std-b67",
+		"-colorspace bt2020nc",
+	} {
+		if !strings.Contains(nvencHLG, want) {
+			t.Fatalf("expected NVENC HLG HEVC args to contain %q, got: %s", want, nvencHLG)
+		}
+	}
+
+	// 4. QSV and VideoToolbox HEVC 10-bit HDR encoders.
+	trQSV := &Transcoder{ffmpegBin: "/usr/bin/ffmpeg", hwAccel: HWAccelQSV, vaapiDevice: "/dev/dri/renderD128"}
+	qsvHDR := strings.Join(trQSV.buildFFmpegArgs("/media/4k.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "hevc",
+		PreserveHDR:      true,
+		VideoHDR:         "hdr10",
+	}), " ")
+	for _, want := range []string{"-qsv_device /dev/dri/renderD128", "format=p010le", "-c:v hevc_qsv", "-profile:v main10", "-tag:v hvc1"} {
+		if !strings.Contains(qsvHDR, want) {
+			t.Fatalf("expected QSV HEVC HDR args to contain %q, got: %s", want, qsvHDR)
+		}
+	}
+
+	trVT := &Transcoder{ffmpegBin: "/usr/bin/ffmpeg", hwAccel: HWAccelVideoToolbox}
+	vtHDR := strings.Join(trVT.buildFFmpegArgs("/media/4k.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "hevc",
+		PreserveHDR:      true,
+		VideoHDR:         "hdr10",
+	}), " ")
+	for _, want := range []string{"format=p010le", "-c:v hevc_videotoolbox", "-profile:v main10", "-allow_sw 1", "-tag:v hvc1"} {
+		if !strings.Contains(vtHDR, want) {
+			t.Fatalf("expected VideoToolbox HEVC HDR args to contain %q, got: %s", want, vtHDR)
+		}
+	}
+
+	// 5. Hardware AV1 encoders (VA-API, NVENC, QSV).
+	vaapiAV1 := strings.Join(trVAAPI.buildFFmpegArgs("/media/movie.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "av1",
+	}), " ")
+	if !strings.Contains(vaapiAV1, "-c:v av1_vaapi") || !strings.Contains(vaapiAV1, "-color_primaries bt709") {
+		t.Fatalf("expected VAAPI AV1 SDR args, got: %s", vaapiAV1)
+	}
+	nvencAV1 := strings.Join(trNVENC.buildFFmpegArgs("/media/movie.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "av1",
+		PreserveHDR:      true,
+		VideoHDR:         "hdr10",
+	}), " ")
+	if !strings.Contains(nvencAV1, "-c:v av1_nvenc") || !strings.Contains(nvencAV1, "format=p010le") || !strings.Contains(nvencAV1, "-color_trc smpte2084") {
+		t.Fatalf("expected NVENC AV1 10-bit HDR args, got: %s", nvencAV1)
+	}
+	qsvAV1 := strings.Join(trQSV.buildFFmpegArgs("/media/movie.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "av1",
+	}), " ")
+	if !strings.Contains(qsvAV1, "-c:v av1_qsv") {
+		t.Fatalf("expected QSV AV1 args, got: %s", qsvAV1)
+	}
+
+	// 6. ForceSoftware overrides TargetVideoCodec & PreserveHDR back to libx264 SDR with tone-mapping.
+	swFallback := strings.Join(trVAAPI.buildFFmpegArgs("/media/4k.mkv", "/tmp/out", TranscodeOptions{
+		Mode:             "transcode",
+		VideoCodec:       "hevc",
+		TargetVideoCodec: "hevc",
+		PreserveHDR:      true,
+		VideoHDR:         "hdr10",
+		ForceSoftware:    true,
+	}), " ")
+	for _, want := range []string{"-c:v libx264", "tonemap=tonemap=hable", "-color_primaries bt709"} {
+		if !strings.Contains(swFallback, want) {
+			t.Fatalf("expected ForceSoftware fallback to contain %q, got: %s", want, swFallback)
+		}
+	}
+
+	// 7. Multivariant master playlist advertises hvc1 Main10 + VIDEO-RANGE=PQ and av01 10-bit + VIDEO-RANGE=HLG.
+	hevcMaster := buildMasterPlaylist(TranscodeOptions{
+		Mode:             "transcode",
+		TargetVideoCodec: "hevc",
+		PreserveHDR:      true,
+		VideoHDR:         "hdr10",
+		VideoWidth:       3840,
+		SourceHeight:     2160,
+		MaxBitrate:       20_000_000,
+		AudioCopy:        true,
+		AudioCodec:       "eac3",
+		AudioProfile:     "Dolby Digital Plus + Dolby Atmos",
+	})
+	for _, want := range []string{`VIDEO-RANGE=PQ`, `CODECS="hvc1.2.4.L153.B0,ec-3"`, `CHANNELS="16/JOC"`} {
+		if !strings.Contains(hevcMaster, want) {
+			t.Fatalf("expected HEVC HDR master playlist to contain %q, got:\n%s", want, hevcMaster)
+		}
+	}
+
+	av1Master := buildMasterPlaylist(TranscodeOptions{
+		Mode:             "transcode",
+		TargetVideoCodec: "av1",
+		PreserveHDR:      true,
+		VideoHDR:         "hlg",
+		VideoWidth:       1920,
+		SourceHeight:     1080,
+		MaxBitrate:       10_000_000,
+	})
+	for _, want := range []string{`VIDEO-RANGE=HLG`, `CODECS="av01.0.08M.10,mp4a.40.2"`} {
+		if !strings.Contains(av1Master, want) {
+			t.Fatalf("expected AV1 HLG master playlist to contain %q, got:\n%s", want, av1Master)
 		}
 	}
 }

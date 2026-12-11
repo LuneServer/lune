@@ -124,6 +124,7 @@ func main() {
 	}()
 	libSvc := library.NewService(db, metadata.NewFFProbe(), logger)
 	libSvc.SetArtworkDir(filepath.Join(cfg.DataDir, "artwork"))
+	libSvc.SetSubtitlesDir(filepath.Join(cfg.DataDir, "subtitles"))
 	var tmdbDiscoverer requests.TMDBDiscoverer
 	if tmdb := metadata.NewTMDBClient(cfg.TMDBAPIKey, cfg.TMDBBaseURL, cfg.DataDir); tmdb != nil {
 		libSvc.SetEnricher(tmdb)

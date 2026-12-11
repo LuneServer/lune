@@ -55,10 +55,14 @@ type TranscoderStatus struct {
 	HDRTonemap      bool     `json:"hdr_tonemap"`
 	TonemapVAAPI    bool     `json:"tonemap_vaapi"`
 	Libplacebo      bool     `json:"libplacebo"`
+	HEVCEncode      bool     `json:"hevc_encode"`
+	HEVC10BitEncode bool     `json:"hevc_10bit_encode"`
+	AV1Encode       bool     `json:"av1_encode"`
+	AV110BitEncode  bool     `json:"av1_10bit_encode"`
 	ProbeNotes      []string `json:"probe_notes,omitempty"`
 }
 
-// StreamingConfig controls live transcoder concurrency caps and idle cleanup.
+// StreamingConfig controls live transcoder concurrency caps, codec preferences, and idle cleanup.
 type StreamingConfig struct {
 	MaxGlobalTranscodes int `json:"max_global_transcodes"` // 0 = unlimited
 	MaxUserTranscodes   int `json:"max_user_transcodes"`   // 0 = unlimited
@@ -66,7 +70,13 @@ type StreamingConfig struct {
 	// IntroDBEnabled looks up community intro/recap/credits timestamps on theintrodb.org and
 	// introdb.app (default true; the field name predates TheIntroDB). It sends the title's TMDB
 	// or IMDb ID, season/episode numbers and runtime; nothing about the user.
-	IntroDBEnabled bool              `json:"introdb_enabled"`
+	IntroDBEnabled bool `json:"introdb_enabled"`
+	// AllowHEVCEncode enables hardware HEVC (and 10-bit HDR passthrough) transcoding
+	// when both the server GPU and client support HEVC (default true).
+	AllowHEVCEncode bool `json:"allow_hevc_encode"`
+	// AllowAV1Encode enables hardware AV1 transcoding when both the server GPU and
+	// client support AV1 (default false).
+	AllowAV1Encode bool              `json:"allow_av1_encode"`
 	Transcoder     *TranscoderStatus `json:"transcoder,omitempty"` // read-only runtime diagnostics
 }
 
@@ -108,23 +118,25 @@ func (b *limitedBuffer) String() string {
 }
 
 type transcodeSession struct {
-	id             string
-	userID         string
-	dir            string
-	inputPath      string
-	hwAccel        HWAccel
-	baseOpts       TranscodeOptions
-	opMu           sync.Mutex // serializes FFmpeg seek-restarts for this session
-	cancel         context.CancelFunc
-	cmd            *exec.Cmd
-	stderr         *limitedBuffer
-	done           chan struct{}
-	startSeg       int
-	lastReqSeg     int
-	paused         bool
-	lastAccess     time.Time
-	remuxOriginSec float64
-	remuxOriginSet bool
+	id               string
+	userID           string
+	dir              string
+	inputPath        string
+	hwAccel          HWAccel
+	targetVideoCodec string
+	preserveHDR      bool
+	baseOpts         TranscodeOptions
+	opMu             sync.Mutex // serializes FFmpeg seek-restarts for this session
+	cancel           context.CancelFunc
+	cmd              *exec.Cmd
+	stderr           *limitedBuffer
+	done             chan struct{}
+	startSeg         int
+	lastReqSeg       int
+	paused           bool
+	lastAccess       time.Time
+	remuxOriginSec   float64
+	remuxOriginSet   bool
 }
 
 type subFlight struct {
@@ -151,28 +163,34 @@ func (t *Transcoder) ActiveDirs() map[string]struct{} {
 
 // Transcoder orchestrates on-demand FFmpeg HLS remux/transcode sessions.
 type Transcoder struct {
-	ffmpegBin        string
-	ffprobeBin       string
-	baseDir          string
-	hwAccel          HWAccel
-	vaapiDevice      string
-	hasZscaleTonemap bool
-	hasTonemapVAAPI  bool
-	hasScaleVAAPI    bool
-	hasLibplacebo    bool
-	probeNotes       []string
-	logger           *slog.Logger
-	reaperInterval   time.Duration
+	ffmpegBin          string
+	ffprobeBin         string
+	baseDir            string
+	hwAccel            HWAccel
+	vaapiDevice        string
+	hasZscaleTonemap   bool
+	hasTonemapVAAPI    bool
+	hasScaleVAAPI      bool
+	hasLibplacebo      bool
+	hasHEVCEncode      bool
+	hasHEVC10BitEncode bool
+	hasAV1Encode       bool
+	hasAV110BitEncode  bool
+	probeNotes         []string
+	logger             *slog.Logger
+	reaperInterval     time.Duration
 
 	closeOnce  sync.Once
 	reaperStop chan struct{}
 	reaperDone chan struct{}
 
-	mu        sync.Mutex
-	maxGlobal int
-	maxUser   int
-	idleTTL   time.Duration
-	sessions  map[string]*transcodeSession
+	mu              sync.Mutex
+	maxGlobal       int
+	maxUser         int
+	idleTTL         time.Duration
+	allowHEVCEncode bool
+	allowAV1Encode  bool
+	sessions        map[string]*transcodeSession
 
 	subMu      sync.Mutex
 	subFlights map[string]*subFlight
@@ -206,6 +224,10 @@ func NewTranscoder(dataDir string, logger *slog.Logger) *Transcoder {
 			"hdr_tonemap", caps.hasZscaleTonemap,
 			"tonemap_vaapi", caps.hasTonemapVAAPI,
 			"libplacebo", caps.hasLibplacebo,
+			"hevc_encode", caps.hasHEVCEncode,
+			"hevc_10bit_encode", caps.hasHEVC10BitEncode,
+			"av1_encode", caps.hasAV1Encode,
+			"av1_10bit_encode", caps.hasAV110BitEncode,
 			"probe_notes", caps.probeNotes,
 		)
 		if caps.hwAccel == HWAccelNone && len(discoverDRIRenderNodes()) > 0 {
@@ -216,26 +238,32 @@ func NewTranscoder(dataDir string, logger *slog.Logger) *Transcoder {
 	}
 
 	t := &Transcoder{
-		ffmpegBin:        bin,
-		ffprobeBin:       probeBin,
-		baseDir:          baseDir,
-		hwAccel:          caps.hwAccel,
-		vaapiDevice:      caps.vaapiDevice,
-		hasZscaleTonemap: caps.hasZscaleTonemap,
-		hasTonemapVAAPI:  caps.hasTonemapVAAPI,
-		hasScaleVAAPI:    caps.hasScaleVAAPI,
-		hasLibplacebo:    caps.hasLibplacebo,
-		probeNotes:       caps.probeNotes,
-		logger:           logger,
-		maxGlobal:        defaultMaxGlobalTranscodes,
-		maxUser:          defaultMaxUserTranscodes,
-		idleTTL:          defaultIdleTTL,
-		reaperInterval:   defaultReaperInterval,
-		reaperStop:       make(chan struct{}),
-		reaperDone:       make(chan struct{}),
-		sessions:         make(map[string]*transcodeSession),
-		subFlights:       make(map[string]*subFlight),
-		kfCache:          newKeyframeCache(),
+		ffmpegBin:          bin,
+		ffprobeBin:         probeBin,
+		baseDir:            baseDir,
+		hwAccel:            caps.hwAccel,
+		vaapiDevice:        caps.vaapiDevice,
+		hasZscaleTonemap:   caps.hasZscaleTonemap,
+		hasTonemapVAAPI:    caps.hasTonemapVAAPI,
+		hasScaleVAAPI:      caps.hasScaleVAAPI,
+		hasLibplacebo:      caps.hasLibplacebo,
+		hasHEVCEncode:      caps.hasHEVCEncode,
+		hasHEVC10BitEncode: caps.hasHEVC10BitEncode,
+		hasAV1Encode:       caps.hasAV1Encode,
+		hasAV110BitEncode:  caps.hasAV110BitEncode,
+		probeNotes:         caps.probeNotes,
+		logger:             logger,
+		maxGlobal:          defaultMaxGlobalTranscodes,
+		maxUser:            defaultMaxUserTranscodes,
+		idleTTL:            defaultIdleTTL,
+		allowHEVCEncode:    true,
+		allowAV1Encode:     false,
+		reaperInterval:     defaultReaperInterval,
+		reaperStop:         make(chan struct{}),
+		reaperDone:         make(chan struct{}),
+		sessions:           make(map[string]*transcodeSession),
+		subFlights:         make(map[string]*subFlight),
+		kfCache:            newKeyframeCache(),
 	}
 	go t.reaperLoop()
 	return t
@@ -255,6 +283,10 @@ func (t *Transcoder) Status() TranscoderStatus {
 		HDRTonemap:      t.hasZscaleTonemap,
 		TonemapVAAPI:    t.hasTonemapVAAPI,
 		Libplacebo:      t.hasLibplacebo,
+		HEVCEncode:      t.hasHEVCEncode,
+		HEVC10BitEncode: t.hasHEVC10BitEncode,
+		AV1Encode:       t.hasAV1Encode,
+		AV110BitEncode:  t.hasAV110BitEncode,
 		ProbeNotes:      notes,
 	}
 }
@@ -272,7 +304,64 @@ func (t *Transcoder) SessionHWAccel(sessionID string) HWAccel {
 	return ""
 }
 
-// GetConfig returns the current live transcoder limits and idle timeout.
+// SessionCodecInfo returns the active runtime video codec and HDR preservation flag for a running session.
+func (t *Transcoder) SessionCodecInfo(sessionID string) (HWAccel, string, bool) {
+	if t == nil {
+		return "", "", false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if sess, ok := t.sessions[sessionID]; ok {
+		return sess.hwAccel, sess.targetVideoCodec, sess.preserveHDR
+	}
+	return "", "", false
+}
+
+// CanEncodeHEVC reports whether hardware HEVC encoding is verified and enabled by config.
+func (t *Transcoder) CanEncodeHEVC() bool {
+	if t == nil || t.hwAccel == HWAccelNone || !t.hasHEVCEncode {
+		return false
+	}
+	t.mu.Lock()
+	allowed := t.allowHEVCEncode
+	t.mu.Unlock()
+	return allowed
+}
+
+// CanEncodeHEVC10Bit reports whether 10-bit hardware HEVC encoding is verified and enabled by config.
+func (t *Transcoder) CanEncodeHEVC10Bit() bool {
+	if t == nil || t.hwAccel == HWAccelNone || !t.hasHEVC10BitEncode {
+		return false
+	}
+	t.mu.Lock()
+	allowed := t.allowHEVCEncode
+	t.mu.Unlock()
+	return allowed
+}
+
+// CanEncodeAV1 reports whether hardware AV1 encoding is verified and enabled by config.
+func (t *Transcoder) CanEncodeAV1() bool {
+	if t == nil || t.hwAccel == HWAccelNone || !t.hasAV1Encode {
+		return false
+	}
+	t.mu.Lock()
+	allowed := t.allowAV1Encode
+	t.mu.Unlock()
+	return allowed
+}
+
+// CanEncodeAV110Bit reports whether 10-bit hardware AV1 encoding is verified and enabled by config.
+func (t *Transcoder) CanEncodeAV110Bit() bool {
+	if t == nil || t.hwAccel == HWAccelNone || !t.hasAV110BitEncode {
+		return false
+	}
+	t.mu.Lock()
+	allowed := t.allowAV1Encode
+	t.mu.Unlock()
+	return allowed
+}
+
+// GetConfig returns the current live transcoder limits, codec flags, and idle timeout.
 func (t *Transcoder) GetConfig() StreamingConfig {
 	defaultIdleMin := int(defaultIdleTTL / time.Minute)
 	if t == nil {
@@ -280,6 +369,7 @@ func (t *Transcoder) GetConfig() StreamingConfig {
 			MaxGlobalTranscodes: defaultMaxGlobalTranscodes,
 			MaxUserTranscodes:   defaultMaxUserTranscodes,
 			IdleTimeoutMinutes:  defaultIdleMin,
+			AllowHEVCEncode:     true,
 		}
 	}
 	t.mu.Lock()
@@ -291,6 +381,8 @@ func (t *Transcoder) GetConfig() StreamingConfig {
 		MaxGlobalTranscodes: t.maxGlobal,
 		MaxUserTranscodes:   t.maxUser,
 		IdleTimeoutMinutes:  idleMin,
+		AllowHEVCEncode:     t.allowHEVCEncode,
+		AllowAV1Encode:      t.allowAV1Encode,
 	}
 	t.mu.Unlock()
 	status := t.Status()
@@ -298,7 +390,7 @@ func (t *Transcoder) GetConfig() StreamingConfig {
 	return cfg
 }
 
-// UpdateConfig hot-reloads transcoder concurrency limits and idle timeout live.
+// UpdateConfig hot-reloads transcoder concurrency limits, codec flags, and idle timeout live.
 func (t *Transcoder) UpdateConfig(cfg StreamingConfig) {
 	if t == nil {
 		return
@@ -317,6 +409,8 @@ func (t *Transcoder) UpdateConfig(cfg StreamingConfig) {
 	t.maxGlobal = cfg.MaxGlobalTranscodes
 	t.maxUser = cfg.MaxUserTranscodes
 	t.idleTTL = idleTTL
+	t.allowHEVCEncode = cfg.AllowHEVCEncode
+	t.allowAV1Encode = cfg.AllowAV1Encode
 	t.mu.Unlock()
 }
 
@@ -392,6 +486,8 @@ func (t *Transcoder) HWAccel() HWAccel {
 type TranscodeOptions struct {
 	Mode                  string
 	VideoCodec            string
+	TargetVideoCodec      string // output codec when Mode == "transcode": "" / "h264" | "hevc" | "av1"
+	PreserveHDR           bool   // keep 10-bit HDR (BT.2020 PQ/HLG) without tone-mapping to SDR
 	VideoProfile          string
 	VideoPixFmt           string
 	VideoHDR              string
@@ -512,14 +608,20 @@ func isDolbyAtmosAudio(codec, profile, title string) bool {
 
 // buildMasterPlaylist generates an RFC 8216 multivariant HLS master playlist referencing
 // index.m3u8 with CODECS and CHANNELS metadata (e.g. ec-3 + CHANNELS="16/JOC" for E-AC-3 Atmos)
-// so Apple TV / AVPlayer can negotiate Dolby Atmos (Dolby MAT 2.0) cleanly.
+// so Apple TV / AVPlayer can negotiate Dolby Atmos (Dolby MAT 2.0) and HDR video cleanly.
 func buildMasterPlaylist(opts TranscodeOptions) string {
 	videoCodec := "avc1.640028"
+	videoRange := ""
+	outW, outH := opts.VideoWidth, opts.SourceHeight
+	if opts.Mode == "transcode" && opts.MaxHeight > 0 && outH > opts.MaxHeight && outW > 0 {
+		outW = int(math.Round(float64(outW)*float64(opts.MaxHeight)/float64(outH))) &^ 1
+		outH = opts.MaxHeight
+	}
 	if opts.Mode == "remux" {
 		switch strings.ToLower(strings.TrimSpace(opts.VideoCodec)) {
 		case "hevc", "h265":
 			if is10BitVideo(opts.VideoProfile, opts.VideoPixFmt) || isHDRSource(opts.VideoHDR) {
-				if opts.VideoWidth > 1920 || opts.SourceHeight > 1080 {
+				if outW > 1920 || outH > 1080 {
 					videoCodec = "hvc1.2.4.L153.B0"
 				} else {
 					videoCodec = "hvc1.2.4.L150.B0"
@@ -528,7 +630,44 @@ func buildMasterPlaylist(opts TranscodeOptions) string {
 				videoCodec = "hvc1.1.6.L120.B0"
 			}
 		case "av1":
-			videoCodec = "av01.0.08M.08"
+			if is10BitVideo(opts.VideoProfile, opts.VideoPixFmt) || isHDRSource(opts.VideoHDR) {
+				videoCodec = "av01.0.08M.10"
+			} else {
+				videoCodec = "av01.0.08M.08"
+			}
+		}
+		if isHDRSource(opts.VideoHDR) {
+			if strings.EqualFold(strings.TrimSpace(opts.VideoHDR), "hlg") {
+				videoRange = "HLG"
+			} else {
+				videoRange = "PQ"
+			}
+		}
+	} else if opts.Mode == "transcode" {
+		switch normalizeTargetVideoCodec(opts.TargetVideoCodec) {
+		case "hevc":
+			if opts.PreserveHDR {
+				if outW > 1920 || outH > 1080 {
+					videoCodec = "hvc1.2.4.L153.B0"
+				} else {
+					videoCodec = "hvc1.2.4.L150.B0"
+				}
+			} else {
+				videoCodec = "hvc1.1.6.L120.B0"
+			}
+		case "av1":
+			if opts.PreserveHDR {
+				videoCodec = "av01.0.08M.10"
+			} else {
+				videoCodec = "av01.0.08M.08"
+			}
+		}
+		if opts.PreserveHDR {
+			if strings.EqualFold(strings.TrimSpace(opts.VideoHDR), "hlg") {
+				videoRange = "HLG"
+			} else {
+				videoRange = "PQ"
+			}
 		}
 	}
 
@@ -577,13 +716,11 @@ func buildMasterPlaylist(opts TranscodeOptions) string {
 	fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"%s\",LANGUAGE=\"%s\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"%s\"\n",
 		name, lang, channelsAttr)
 	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d", bandwidth)
-	if opts.VideoWidth > 0 && opts.SourceHeight > 0 {
-		w, h := opts.VideoWidth, opts.SourceHeight
-		if opts.Mode == "transcode" && opts.MaxHeight > 0 && h > opts.MaxHeight {
-			w = int(math.Round(float64(w)*float64(opts.MaxHeight)/float64(h))) &^ 1
-			h = opts.MaxHeight
-		}
-		fmt.Fprintf(&b, ",RESOLUTION=%dx%d", w, h)
+	if outW > 0 && outH > 0 {
+		fmt.Fprintf(&b, ",RESOLUTION=%dx%d", outW, outH)
+	}
+	if videoRange != "" {
+		fmt.Fprintf(&b, ",VIDEO-RANGE=%s", videoRange)
 	}
 	fmt.Fprintf(&b, ",CODECS=\"%s,%s\",AUDIO=\"audio\"\n", videoCodec, audioCodec)
 	b.WriteString("index.m3u8\n")
@@ -620,10 +757,25 @@ func (t *Transcoder) EnsureSession(ctx context.Context, sessionID, userID, input
 			opts.DisableTonemapVAAPI = true
 			target, hwFailed, err = t.ensureSessionOnce(ctx, sessionID, userID, inputPath, opts, fileName)
 		}
+		if err != nil && (normalizeTargetVideoCodec(opts.TargetVideoCodec) != "h264" || opts.PreserveHDR) && !opts.ForceSoftware && t.hwAccel != HWAccelNone {
+			t.logger.Warn("hardware HEVC/AV1/HDR transcode failed at startup; retrying with hardware H.264 SDR",
+				"session_id", sessionID,
+				"hw_accel", t.hwAccel,
+				"target_codec", opts.TargetVideoCodec,
+				"preserve_hdr", opts.PreserveHDR,
+				"error", err,
+			)
+			t.Stop(sessionID)
+			opts.TargetVideoCodec = "h264"
+			opts.PreserveHDR = false
+			target, hwFailed, err = t.ensureSessionOnce(ctx, sessionID, userID, inputPath, opts, fileName)
+		}
 		if err != nil && hwFailed && !opts.ForceSoftware && t.hwAccel != HWAccelNone {
 			t.logger.Warn("hardware transcode failed at startup; retrying with software libx264", "session_id", sessionID, "hw_accel", t.hwAccel, "error", err)
 			t.Stop(sessionID)
 			opts.ForceSoftware = true
+			opts.TargetVideoCodec = "h264"
+			opts.PreserveHDR = false
 			target, _, err = t.ensureSessionOnce(ctx, sessionID, userID, inputPath, opts, fileName)
 		}
 	}
@@ -656,6 +808,8 @@ func (t *Transcoder) launchFFmpegLocked(sess *transcodeSession, opts TranscodeOp
 
 	doneCh := make(chan struct{})
 	sess.hwAccel = effectiveHW
+	sess.targetVideoCodec = t.effectiveTargetCodec(opts)
+	sess.preserveHDR = t.effectivePreserveHDR(opts)
 	sess.cancel = cancel
 	sess.cmd = cmd
 	sess.stderr = stderrBuf
@@ -1450,6 +1604,17 @@ func subtitleCacheName(flightKey string, assSource bool) string {
 	return flightKey + ".vtt"
 }
 
+func normalizeTargetVideoCodec(codec string) string {
+	switch strings.ToLower(strings.TrimSpace(codec)) {
+	case "hevc", "h265":
+		return "hevc"
+	case "av1":
+		return "av1"
+	default:
+		return "h264"
+	}
+}
+
 func (t *Transcoder) effectiveHWAccel(opts TranscodeOptions) HWAccel {
 	if opts.Mode != "transcode" || opts.ForceSoftware {
 		return HWAccelNone
@@ -1457,8 +1622,29 @@ func (t *Transcoder) effectiveHWAccel(opts TranscodeOptions) HWAccel {
 	return t.hwAccel
 }
 
+func (t *Transcoder) effectiveTargetCodec(opts TranscodeOptions) string {
+	if opts.Mode != "transcode" {
+		return ""
+	}
+	if t.effectiveHWAccel(opts) == HWAccelNone {
+		return "h264"
+	}
+	return normalizeTargetVideoCodec(opts.TargetVideoCodec)
+}
+
+func (t *Transcoder) effectivePreserveHDR(opts TranscodeOptions) bool {
+	if opts.Mode != "transcode" || !opts.PreserveHDR || !isHDRSource(opts.VideoHDR) {
+		return false
+	}
+	if t.effectiveHWAccel(opts) == HWAccelNone {
+		return false
+	}
+	target := t.effectiveTargetCodec(opts)
+	return target == "hevc" || target == "av1"
+}
+
 func (t *Transcoder) usesLibplacebo(opts TranscodeOptions) bool {
-	if opts.Mode != "transcode" || !t.hasLibplacebo || opts.DisableLibplacebo {
+	if opts.Mode != "transcode" || !t.hasLibplacebo || opts.DisableLibplacebo || t.effectivePreserveHDR(opts) {
 		return false
 	}
 	hdr := strings.ToLower(strings.TrimSpace(opts.VideoHDR))
@@ -1478,10 +1664,11 @@ func (t *Transcoder) usesLibplacebo(opts TranscodeOptions) bool {
 
 // ToneMapMethod reports how an HDR source is tone-mapped for this transcode: "gpu" (tonemap_vaapi),
 // "libplacebo", "cpu" (zscale/tonemap), or "basic" (matrix conversion only). It returns "" when the
-// source is not HDR or the session is not a transcode. It mirrors the filter selection in buildArgs
-// for the initial attempt; runtime fallbacks (Disable* flags) can still change the path later.
+// source is not HDR, HDR is preserved in 10-bit passthrough, or the session is not a transcode.
+// It mirrors the filter selection in buildArgs for the initial attempt; runtime fallbacks
+// (Disable* flags) can still change the path later.
 func (t *Transcoder) ToneMapMethod(opts TranscodeOptions) string {
-	if opts.Mode != "transcode" || !isHDRSource(opts.VideoHDR) {
+	if opts.Mode != "transcode" || !isHDRSource(opts.VideoHDR) || t.effectivePreserveHDR(opts) {
 		return ""
 	}
 	if t.usesLibplacebo(opts) {
@@ -1614,11 +1801,20 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 	} else {
 		hasBurnIn := opts.BurnSubtitleStreamIdx != nil && *opts.BurnSubtitleStreamIdx >= 0
 		downscale := needsDownscale(opts)
+		targetCodec := t.effectiveTargetCodec(opts)
+		preserveHDR := t.effectivePreserveHDR(opts)
 
 		if useVAAPIHWDec {
 			// GPU decode -> GPU filter/tone-map/scale -> VA-API encode pipeline.
 			var gpuFilters []string
-			if isHDRSource(opts.VideoHDR) {
+			if preserveHDR {
+				// 10-bit HDR passthrough/re-encode on VA-API without tone-mapping.
+				if downscale {
+					gpuFilters = append(gpuFilters, fmt.Sprintf("scale_vaapi=w=-2:h=%d:format=p010", opts.MaxHeight))
+				} else {
+					gpuFilters = append(gpuFilters, "scale_vaapi=format=p010")
+				}
+			} else if isHDRSource(opts.VideoHDR) {
 				if t.hasTonemapVAAPI && !opts.DisableTonemapVAAPI {
 					gpuFilters = append(gpuFilters, "tonemap_vaapi=format=nv12:matrix=bt709:primaries=bt709:transfer=bt709")
 					if downscale {
@@ -1657,33 +1853,35 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 			args = append(args, "-map", "0:v:0?", "-map", audioMap, "-sn", "-dn", "-vf", strings.Join(gpuFilters, ","))
 		} else {
 			// CPU decode / filter pipeline (supports libplacebo DV, CPU zscale+tonemap, bitmap subtitle burn-in,
-			// 10-bit H.264, and SW-decode + HW-encode fallback).
+			// 10-bit H.264, 10-bit HDR re-encode, and SW-decode + HW-encode fallback).
 			var preFilters []string
 			scaledBeforeTonemap := false
-			if downscale && !hasBurnIn && isHDRSource(opts.VideoHDR) && !t.usesLibplacebo(opts) {
+			if downscale && !hasBurnIn && isHDRSource(opts.VideoHDR) && !preserveHDR && !t.usesLibplacebo(opts) {
 				// Downscale before CPU HDR tone-mapping so zscale/tonemap processes 4x-9x fewer pixels.
 				preFilters = append(preFilters, fmt.Sprintf("scale=trunc(oh*dar/2)*2:min(ih\\,%d),setsar=1", opts.MaxHeight))
 				scaledBeforeTonemap = true
 			}
-			if t.usesLibplacebo(opts) {
-				preFilters = append(preFilters,
-					"libplacebo=tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:apply_dolbyvision=true",
-				)
-			} else if isHDRSource(opts.VideoHDR) && t.hasZscaleTonemap {
-				preFilters = append(preFilters,
-					"zscale=t=linear:npl=100",
-					"format=gbrpf32le",
-					"zscale=p=bt709",
-					"tonemap=tonemap=hable:desat=0",
-					"zscale=t=bt709:m=bt709:r=tv",
-				)
-			} else if isHDRSource(opts.VideoHDR) {
-				// Fallback when zscale/tonemap/libplacebo are unavailable: convert BT.2020 matrix to BT.709 SDR
-				// and overwrite frame-level color metadata so encoders (e.g. VideoToolbox) emit valid BT.709 SDR VUI.
-				preFilters = append(preFilters,
-					"scale=in_color_matrix=bt2020:out_color_matrix=bt709",
-					"setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
-				)
+			if !preserveHDR {
+				if t.usesLibplacebo(opts) {
+					preFilters = append(preFilters,
+						"libplacebo=tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:apply_dolbyvision=true",
+					)
+				} else if isHDRSource(opts.VideoHDR) && t.hasZscaleTonemap {
+					preFilters = append(preFilters,
+						"zscale=t=linear:npl=100",
+						"format=gbrpf32le",
+						"zscale=p=bt709",
+						"tonemap=tonemap=hable:desat=0",
+						"zscale=t=bt709:m=bt709:r=tv",
+					)
+				} else if isHDRSource(opts.VideoHDR) {
+					// Fallback when zscale/tonemap/libplacebo are unavailable: convert BT.2020 matrix to BT.709 SDR
+					// and overwrite frame-level color metadata so encoders (e.g. VideoToolbox) emit valid BT.709 SDR VUI.
+					preFilters = append(preFilters,
+						"scale=in_color_matrix=bt2020:out_color_matrix=bt709",
+						"setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
+					)
+				}
 			}
 			if downscale && !hasBurnIn && !scaledBeforeTonemap && effectiveHW != HWAccelVAAPI {
 				preFilters = append(preFilters, fmt.Sprintf("scale=trunc(oh*dar/2)*2:min(ih\\,%d),setsar=1", opts.MaxHeight))
@@ -1698,14 +1896,32 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 				if downscale && !hasBurnIn && !scaledBeforeTonemap && len(preFilters) > 0 {
 					postFilters = append(postFilters, fmt.Sprintf("scale=trunc(oh*dar/2)*2:min(ih\\,%d),setsar=1", opts.MaxHeight))
 				}
-				postFilters = append(postFilters, "format=nv12", "hwupload")
+				if preserveHDR {
+					postFilters = append(postFilters, "format=p010", "hwupload")
+				} else {
+					postFilters = append(postFilters, "format=nv12", "hwupload")
+				}
 				if downscale && !hasBurnIn && !scaledBeforeTonemap && len(preFilters) == 0 {
 					postFilters = append(postFilters, fmt.Sprintf("scale_vaapi=w=-2:h=%d", opts.MaxHeight))
 				}
 			case HWAccelQSV:
-				postFilters = append(postFilters, "format=nv12")
+				if preserveHDR {
+					postFilters = append(postFilters, "format=p010le")
+				} else {
+					postFilters = append(postFilters, "format=nv12")
+				}
+			case HWAccelNVENC, HWAccelVideoToolbox:
+				if preserveHDR {
+					postFilters = append(postFilters, "format=p010le")
+				} else {
+					postFilters = append(postFilters, "format=yuv420p")
+				}
 			default:
-				postFilters = append(postFilters, "format=yuv420p")
+				if preserveHDR {
+					postFilters = append(postFilters, "format=yuv420p10le")
+				} else {
+					postFilters = append(postFilters, "format=yuv420p")
+				}
 			}
 
 			if hasBurnIn {
@@ -1722,7 +1938,11 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 				}
 				fc.WriteString(subRef)
 				fc.WriteString(vLabel)
-				fc.WriteString("scale2ref[sub_scaled][vbase];[vbase][sub_scaled]overlay=eof_action=pass")
+				if preserveHDR {
+					fc.WriteString("scale2ref[sub_scaled][vbase];[vbase][sub_scaled]overlay=eof_action=pass:format=yuv420p10")
+				} else {
+					fc.WriteString("scale2ref[sub_scaled][vbase];[vbase][sub_scaled]overlay=eof_action=pass")
+				}
 				if len(postFilters) > 0 {
 					fc.WriteString(",")
 					fc.WriteString(strings.Join(postFilters, ","))
@@ -1738,50 +1958,28 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 			}
 		}
 
-		switch effectiveHW {
-		case HWAccelVAAPI:
-			args = append(args, "-c:v", "h264_vaapi")
-			if opts.MaxBitrate > 0 {
-				kbps := strconv.FormatInt(opts.MaxBitrate/1000, 10) + "k"
-				args = append(args, "-b:v", kbps, "-maxrate", kbps, "-bufsize", strconv.FormatInt((opts.MaxBitrate*2)/1000, 10)+"k")
-			} else {
-				args = append(args, "-qp", "21")
-			}
-		case HWAccelVideoToolbox:
-			args = append(args, "-c:v", "h264_videotoolbox", "-profile:v", "high", "-allow_sw", "1")
-			if opts.MaxBitrate > 0 {
-				kbps := strconv.FormatInt(opts.MaxBitrate/1000, 10) + "k"
-				args = append(args, "-b:v", kbps, "-maxrate", kbps, "-bufsize", strconv.FormatInt((opts.MaxBitrate*2)/1000, 10)+"k")
-			} else {
-				args = append(args, "-q:v", "65")
-			}
-		case HWAccelNVENC:
-			args = append(args, "-c:v", "h264_nvenc", "-preset", "p4", "-profile:v", "high", "-rc", "vbr", "-cq", "21")
-			if opts.MaxBitrate > 0 {
-				kbps := strconv.FormatInt(opts.MaxBitrate/1000, 10) + "k"
-				args = append(args, "-maxrate", kbps, "-bufsize", strconv.FormatInt((opts.MaxBitrate*2)/1000, 10)+"k")
-			}
-		case HWAccelQSV:
-			args = append(args, "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22")
-			if opts.MaxBitrate > 0 {
-				kbps := strconv.FormatInt(opts.MaxBitrate/1000, 10) + "k"
-				args = append(args, "-maxrate", kbps, "-bufsize", strconv.FormatInt((opts.MaxBitrate*2)/1000, 10)+"k")
-			}
-		default:
-			args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20", "-sc_threshold", "0")
-			if opts.MaxBitrate > 0 {
-				kbps := strconv.FormatInt(opts.MaxBitrate/1000, 10) + "k"
-				args = append(args, "-maxrate", kbps, "-bufsize", strconv.FormatInt((opts.MaxBitrate*2)/1000, 10)+"k")
-			}
-		}
+		args = appendVideoEncoderArgs(args, effectiveHW, targetCodec, preserveHDR, opts.MaxBitrate)
 
-		// Explicitly tag SDR BT.709 color metadata so HDR/DoVi sources never leak PQ/BT.2020 tags into 8-bit SDR H.264.
-		args = append(args,
-			"-color_primaries", "bt709",
-			"-color_trc", "bt709",
-			"-colorspace", "bt709",
-			"-color_range", "tv",
-		)
+		if preserveHDR {
+			colorTRC := "smpte2084"
+			if strings.EqualFold(strings.TrimSpace(opts.VideoHDR), "hlg") {
+				colorTRC = "arib-std-b67"
+			}
+			args = append(args,
+				"-color_primaries", "bt2020",
+				"-color_trc", colorTRC,
+				"-colorspace", "bt2020nc",
+				"-color_range", "tv",
+			)
+		} else {
+			// Explicitly tag SDR BT.709 color metadata so HDR/DoVi sources never leak PQ/BT.2020 tags into 8-bit SDR output.
+			args = append(args,
+				"-color_primaries", "bt709",
+				"-color_trc", "bt709",
+				"-colorspace", "bt709",
+				"-color_range", "tv",
+			)
+		}
 
 		// Preserve source frame timestamps (avoid CFR frame drops/dups on 23.976fps MKV/VFR sources)
 		// and align keyframes cleanly with HLS segment boundaries for fast startup and crisp seeking.
@@ -1863,13 +2061,123 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 }
 
 type ffmpegCapabilities struct {
-	hwAccel          HWAccel
-	vaapiDevice      string
-	hasZscaleTonemap bool
-	hasTonemapVAAPI  bool
-	hasScaleVAAPI    bool
-	hasLibplacebo    bool
-	probeNotes       []string
+	hwAccel            HWAccel
+	vaapiDevice        string
+	hasZscaleTonemap   bool
+	hasTonemapVAAPI    bool
+	hasScaleVAAPI      bool
+	hasLibplacebo      bool
+	hasHEVCEncode      bool
+	hasHEVC10BitEncode bool
+	hasAV1Encode       bool
+	hasAV110BitEncode  bool
+	probeNotes         []string
+}
+
+func appendVideoEncoderArgs(args []string, hw HWAccel, targetCodec string, preserveHDR bool, maxBitrate int64) []string {
+	kbps := ""
+	bufKbps := ""
+	if maxBitrate > 0 {
+		kbps = strconv.FormatInt(maxBitrate/1000, 10) + "k"
+		bufKbps = strconv.FormatInt((maxBitrate*2)/1000, 10) + "k"
+	}
+
+	switch targetCodec {
+	case "hevc":
+		profile := "main"
+		if preserveHDR {
+			profile = "main10"
+		}
+		switch hw {
+		case HWAccelVAAPI:
+			args = append(args, "-c:v", "hevc_vaapi", "-profile:v", profile, "-tag:v", "hvc1")
+			if maxBitrate > 0 {
+				args = append(args, "-b:v", kbps, "-maxrate", kbps, "-bufsize", bufKbps)
+			} else {
+				args = append(args, "-qp", "22")
+			}
+		case HWAccelVideoToolbox:
+			args = append(args, "-c:v", "hevc_videotoolbox", "-profile:v", profile, "-allow_sw", "1", "-tag:v", "hvc1")
+			if maxBitrate > 0 {
+				args = append(args, "-b:v", kbps, "-maxrate", kbps, "-bufsize", bufKbps)
+			} else {
+				args = append(args, "-q:v", "65")
+			}
+		case HWAccelNVENC:
+			args = append(args, "-c:v", "hevc_nvenc", "-preset", "p4", "-profile:v", profile, "-rc", "vbr", "-cq", "23", "-tag:v", "hvc1")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		case HWAccelQSV:
+			args = append(args, "-c:v", "hevc_qsv", "-preset", "veryfast", "-profile:v", profile, "-global_quality", "23", "-tag:v", "hvc1")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		default:
+			args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20", "-sc_threshold", "0")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		}
+	case "av1":
+		switch hw {
+		case HWAccelVAAPI:
+			args = append(args, "-c:v", "av1_vaapi")
+			if maxBitrate > 0 {
+				args = append(args, "-b:v", kbps, "-maxrate", kbps, "-bufsize", bufKbps)
+			} else {
+				args = append(args, "-qp", "28")
+			}
+		case HWAccelNVENC:
+			args = append(args, "-c:v", "av1_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "28")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		case HWAccelQSV:
+			args = append(args, "-c:v", "av1_qsv", "-preset", "veryfast", "-global_quality", "28")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		default:
+			args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20", "-sc_threshold", "0")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		}
+	default:
+		switch hw {
+		case HWAccelVAAPI:
+			args = append(args, "-c:v", "h264_vaapi")
+			if maxBitrate > 0 {
+				args = append(args, "-b:v", kbps, "-maxrate", kbps, "-bufsize", bufKbps)
+			} else {
+				args = append(args, "-qp", "21")
+			}
+		case HWAccelVideoToolbox:
+			args = append(args, "-c:v", "h264_videotoolbox", "-profile:v", "high", "-allow_sw", "1")
+			if maxBitrate > 0 {
+				args = append(args, "-b:v", kbps, "-maxrate", kbps, "-bufsize", bufKbps)
+			} else {
+				args = append(args, "-q:v", "65")
+			}
+		case HWAccelNVENC:
+			args = append(args, "-c:v", "h264_nvenc", "-preset", "p4", "-profile:v", "high", "-rc", "vbr", "-cq", "21")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		case HWAccelQSV:
+			args = append(args, "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		default:
+			args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20", "-sc_threshold", "0")
+			if maxBitrate > 0 {
+				args = append(args, "-maxrate", kbps, "-bufsize", bufKbps)
+			}
+		}
+	}
+	return args
 }
 
 func discoverDRIRenderNodes() []string {
@@ -2081,7 +2389,140 @@ func probeLibplacebo(ffmpegBin string) (bool, string) {
 	return false, fmt.Sprintf("libplacebo: disabled (%s)", detail)
 }
 
-func finalizeFilterProbes(ffmpegBin string, caps *ffmpegCapabilities) {
+func probeHardwareCodec(ffmpegBin, encoders string, hw HWAccel, dev, codec string, tenBit bool) (bool, string) {
+	var encName string
+	var args []string
+	switch hw {
+	case HWAccelVAAPI:
+		if dev == "" {
+			return false, ""
+		}
+		encName = codec + "_vaapi"
+		if !strings.Contains(encoders, encName) {
+			return false, ""
+		}
+		vf := "format=nv12,hwupload"
+		if tenBit {
+			vf = "format=p010,hwupload"
+		}
+		args = []string{
+			"-hide_banner", "-loglevel", "error",
+			"-vaapi_device", dev,
+			"-f", "lavfi", "-i", "color=c=black:s=256x144:r=24:d=0.1",
+			"-frames:v", "2",
+			"-vf", vf,
+			"-c:v", encName,
+		}
+		if codec == "hevc" && tenBit {
+			args = append(args, "-profile:v", "main10")
+		}
+		args = append(args, "-f", "null", "-")
+	case HWAccelQSV:
+		if dev == "" {
+			return false, ""
+		}
+		encName = codec + "_qsv"
+		if !strings.Contains(encoders, encName) {
+			return false, ""
+		}
+		vf := "format=nv12"
+		if tenBit {
+			vf = "format=p010le"
+		}
+		args = []string{
+			"-hide_banner", "-loglevel", "error",
+			"-qsv_device", dev,
+			"-f", "lavfi", "-i", "color=c=black:s=256x144:r=24:d=0.1",
+			"-frames:v", "2",
+			"-vf", vf,
+			"-c:v", encName,
+		}
+		if codec == "hevc" && tenBit {
+			args = append(args, "-profile:v", "main10")
+		}
+		args = append(args, "-f", "null", "-")
+	case HWAccelNVENC:
+		encName = codec + "_nvenc"
+		if !strings.Contains(encoders, encName) {
+			return false, ""
+		}
+		vf := "format=yuv420p"
+		if tenBit {
+			vf = "format=p010le"
+		}
+		args = []string{
+			"-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=black:s=256x144:r=24:d=0.1",
+			"-frames:v", "2",
+			"-vf", vf,
+			"-c:v", encName,
+		}
+		if codec == "hevc" && tenBit {
+			args = append(args, "-profile:v", "main10")
+		}
+		args = append(args, "-f", "null", "-")
+	case HWAccelVideoToolbox:
+		if codec != "hevc" {
+			return false, ""
+		}
+		encName = "hevc_videotoolbox"
+		if !strings.Contains(encoders, encName) {
+			return false, ""
+		}
+		vf := "format=yuv420p"
+		if tenBit {
+			vf = "format=p010le"
+		}
+		args = []string{
+			"-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=black:s=256x144:r=24:d=0.1",
+			"-frames:v", "2",
+			"-vf", vf,
+			"-c:v", encName,
+			"-allow_sw", "1",
+		}
+		if tenBit {
+			args = append(args, "-profile:v", "main10")
+		}
+		args = append(args, "-f", "null", "-")
+	default:
+		return false, ""
+	}
+
+	label := encName
+	if tenBit {
+		label += " (10-bit)"
+	}
+	ok, detail := testFFmpegEncode(ffmpegBin, args...)
+	if ok {
+		return true, fmt.Sprintf("%s: verified %s", hw, label)
+	}
+	return false, fmt.Sprintf("%s: %s unavailable (%s)", hw, label, detail)
+}
+
+func finalizeFilterProbes(ffmpegBin, encoders string, caps *ffmpegCapabilities) {
+	if caps.hwAccel != HWAccelNone {
+		if ok, note := probeHardwareCodec(ffmpegBin, encoders, caps.hwAccel, caps.vaapiDevice, "hevc", false); note != "" {
+			caps.hasHEVCEncode = ok
+			caps.probeNotes = append(caps.probeNotes, note)
+		}
+		if caps.hasHEVCEncode {
+			if ok, note := probeHardwareCodec(ffmpegBin, encoders, caps.hwAccel, caps.vaapiDevice, "hevc", true); note != "" {
+				caps.hasHEVC10BitEncode = ok
+				caps.probeNotes = append(caps.probeNotes, note)
+			}
+		}
+		if ok, note := probeHardwareCodec(ffmpegBin, encoders, caps.hwAccel, caps.vaapiDevice, "av1", false); note != "" {
+			caps.hasAV1Encode = ok
+			caps.probeNotes = append(caps.probeNotes, note)
+		}
+		if caps.hasAV1Encode {
+			if ok, note := probeHardwareCodec(ffmpegBin, encoders, caps.hwAccel, caps.vaapiDevice, "av1", true); note != "" {
+				caps.hasAV110BitEncode = ok
+				caps.probeNotes = append(caps.probeNotes, note)
+			}
+		}
+	}
 	if caps.hwAccel == HWAccelVAAPI && caps.hasTonemapVAAPI && caps.vaapiDevice != "" {
 		ok, note := probeTonemapVAAPI(ffmpegBin, caps.vaapiDevice)
 		caps.hasTonemapVAAPI = ok
@@ -2117,7 +2558,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 	switch pref {
 	case "software", "none", "off", "false":
 		caps.probeNotes = []string{"hardware acceleration disabled via LUNE_HW_ACCEL"}
-		finalizeFilterProbes(ffmpegBin, &caps)
+		finalizeFilterProbes(ffmpegBin, encoders, &caps)
 		return caps
 	}
 
@@ -2130,7 +2571,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 		if ok {
 			caps.hwAccel = HWAccelVideoToolbox
 		}
-		finalizeFilterProbes(ffmpegBin, &caps)
+		finalizeFilterProbes(ffmpegBin, encoders, &caps)
 		return caps
 	case "nvenc":
 		ok, note := probeNVENC(ffmpegBin, encoders)
@@ -2138,7 +2579,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 		if ok {
 			caps.hwAccel = HWAccelNVENC
 		}
-		finalizeFilterProbes(ffmpegBin, &caps)
+		finalizeFilterProbes(ffmpegBin, encoders, &caps)
 		return caps
 	case "vaapi":
 		dev, notes := probeVAAPI(ffmpegBin, encoders, nodes)
@@ -2147,7 +2588,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 			caps.hwAccel = HWAccelVAAPI
 			caps.vaapiDevice = dev
 		}
-		finalizeFilterProbes(ffmpegBin, &caps)
+		finalizeFilterProbes(ffmpegBin, encoders, &caps)
 		return caps
 	case "qsv":
 		dev, notes := probeQSV(ffmpegBin, encoders, nodes)
@@ -2156,7 +2597,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 			caps.hwAccel = HWAccelQSV
 			caps.vaapiDevice = dev
 		}
-		finalizeFilterProbes(ffmpegBin, &caps)
+		finalizeFilterProbes(ffmpegBin, encoders, &caps)
 		return caps
 	}
 
@@ -2168,7 +2609,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 		} else {
 			caps.probeNotes = append(caps.probeNotes, note)
 		}
-		finalizeFilterProbes(ffmpegBin, &caps)
+		finalizeFilterProbes(ffmpegBin, encoders, &caps)
 		return caps
 	}
 
@@ -2177,7 +2618,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 		caps.probeNotes = append(caps.probeNotes, note)
 		if ok {
 			caps.hwAccel = HWAccelNVENC
-			finalizeFilterProbes(ffmpegBin, &caps)
+			finalizeFilterProbes(ffmpegBin, encoders, &caps)
 			return caps
 		}
 	}
@@ -2187,7 +2628,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 			caps.hwAccel = HWAccelVAAPI
 			caps.vaapiDevice = dev
 			caps.probeNotes = append(caps.probeNotes, notes...)
-			finalizeFilterProbes(ffmpegBin, &caps)
+			finalizeFilterProbes(ffmpegBin, encoders, &caps)
 			return caps
 		} else {
 			caps.probeNotes = append(caps.probeNotes, notes...)
@@ -2197,7 +2638,7 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 			caps.hwAccel = HWAccelQSV
 			caps.vaapiDevice = dev
 			caps.probeNotes = append(caps.probeNotes, notes...)
-			finalizeFilterProbes(ffmpegBin, &caps)
+			finalizeFilterProbes(ffmpegBin, encoders, &caps)
 			return caps
 		} else {
 			caps.probeNotes = append(caps.probeNotes, notes...)
@@ -2206,6 +2647,6 @@ func probeFFmpegCapabilities(ffmpegBin string) ffmpegCapabilities {
 		caps.probeNotes = append(caps.probeNotes, "no GPU devices detected (/dev/dri, /dev/nvidiactl); using software libx264")
 	}
 
-	finalizeFilterProbes(ffmpegBin, &caps)
+	finalizeFilterProbes(ffmpegBin, encoders, &caps)
 	return caps
 }

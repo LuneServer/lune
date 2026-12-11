@@ -39,47 +39,66 @@ func isSubtitleSidecarFor(stemLower, name string) bool {
 
 // DiscoverSubtitles finds sidecar .srt, .vtt, .ass, and .ssa files in the same directory matching mediaPath's stem.
 func DiscoverSubtitles(mediaPath string) []SubtitleTrack {
-	dir := filepath.Dir(mediaPath)
+	return DiscoverSubtitlesInDirs(mediaPath)
+}
+
+// DiscoverSubtitlesInDirs finds sidecar .srt, .vtt, .ass, and .ssa files in mediaPath's directory
+// plus any extra managed subtitle directories (e.g. fallback storage for read-only media mounts).
+func DiscoverSubtitlesInDirs(mediaPath string, extraDirs ...string) []SubtitleTrack {
+	mediaDir := filepath.Dir(mediaPath)
 	stem := strings.TrimSuffix(filepath.Base(mediaPath), filepath.Ext(mediaPath))
 	stemLower := strings.ToLower(stem)
 
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
+	dirs := make([]string, 0, 1+len(extraDirs))
+	dirs = append(dirs, mediaDir)
+	for _, d := range extraDirs {
+		d = strings.TrimSpace(d)
+		if d != "" && filepath.Clean(d) != filepath.Clean(mediaDir) {
+			dirs = append(dirs, d)
+		}
 	}
 
 	var tracks []SubtitleTrack
-	for _, entry := range entries {
-		if entry.IsDir() {
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
 			continue
 		}
-		name := entry.Name()
-		if !isSubtitleSidecarFor(stemLower, name) {
-			continue
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if !isSubtitleSidecarFor(stemLower, name) {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(name))
+			base := strings.TrimSuffix(name, filepath.Ext(name))
+
+			suffix := strings.TrimPrefix(base[len(stem):], ".")
+			suffix = strings.TrimPrefix(suffix, "_")
+			lang, forced, sdh, signs := parseSubtitleSuffix(suffix)
+			label := formatSubtitleLabel(lang, forced, sdh, signs)
+
+			tracks = append(tracks, SubtitleTrack{
+				Language: lang,
+				Label:    label,
+				Format:   strings.TrimPrefix(ext, "."),
+				Forced:   forced || signs,
+				SDH:      sdh,
+				Path:     filepath.Join(dir, name),
+			})
 		}
-		ext := strings.ToLower(filepath.Ext(name))
-		base := strings.TrimSuffix(name, filepath.Ext(name))
-
-		suffix := strings.TrimPrefix(base[len(stem):], ".")
-		suffix = strings.TrimPrefix(suffix, "_")
-		lang, forced, sdh, signs := parseSubtitleSuffix(suffix)
-		label := formatSubtitleLabel(lang, forced, sdh, signs)
-
-		tracks = append(tracks, SubtitleTrack{
-			Language: lang,
-			Label:    label,
-			Format:   strings.TrimPrefix(ext, "."),
-			Forced:   forced || signs,
-			SDH:      sdh,
-			Path:     filepath.Join(dir, name),
-		})
 	}
 
 	sort.Slice(tracks, func(i, j int) bool {
 		if tracks[i].Language != tracks[j].Language {
 			return tracks[i].Language < tracks[j].Language
 		}
-		return tracks[i].Label < tracks[j].Label
+		if tracks[i].Label != tracks[j].Label {
+			return tracks[i].Label < tracks[j].Label
+		}
+		return tracks[i].Path < tracks[j].Path
 	})
 	for i := range tracks {
 		tracks[i].Index = i
