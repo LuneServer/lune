@@ -52,7 +52,18 @@ type UserPreferences struct {
 	// metacritic. Omitting it (nil) on PATCH preserves the stored value; an explicit empty
 	// slice [] hides all ratings.
 	RatingSources []string `json:"rating_sources" required:"false"`
+	// NotificationsEnabled controls whether the user receives in-app inbox notifications and
+	// sees the notifications bell in the navigation chrome (default true). Omitting it (nil)
+	// on PATCH preserves the stored value so older clients don't erase it.
+	NotificationsEnabled *bool `json:"notifications_enabled,omitempty" required:"false"`
 }
+
+// IsNotificationsEnabled reports whether in-app notifications are enabled (default true).
+func (p UserPreferences) IsNotificationsEnabled() bool {
+	return p.NotificationsEnabled == nil || *p.NotificationsEnabled
+}
+
+func boolPtr(v bool) *bool { return &v }
 
 // ValidRatingSources lists all supported rating display sources in canonical display order.
 var ValidRatingSources = []string{
@@ -130,14 +141,15 @@ func (p *UserPreferences) normalizeAutoSkip() {
 // DefaultUserPreferences returns sensible defaults for newly created accounts.
 func DefaultUserPreferences() UserPreferences {
 	return UserPreferences{
-		AutoplayNext:       true,
-		CombineNextUp:      true,
-		ShowChapterMarkers: true,
-		AutoSkipIntro:      AutoSkipCountdown,
-		AutoSkipRecap:      AutoSkipCountdown,
-		AutoSkipCredits:    AutoSkipOff,
-		AnimeAudio:         AnimeAudioSubbed,
-		RatingSources:      DefaultRatingSources(),
+		AutoplayNext:         true,
+		CombineNextUp:        true,
+		ShowChapterMarkers:   true,
+		AutoSkipIntro:        AutoSkipCountdown,
+		AutoSkipRecap:        AutoSkipCountdown,
+		AutoSkipCredits:      AutoSkipOff,
+		AnimeAudio:           AnimeAudioSubbed,
+		RatingSources:        DefaultRatingSources(),
+		NotificationsEnabled: boolPtr(true),
 	}
 }
 
@@ -152,6 +164,9 @@ func ParseUserPreferences(raw string) UserPreferences {
 		prefs.AnimeAudio = mode
 	} else {
 		prefs.AnimeAudio = AnimeAudioSubbed
+	}
+	if prefs.NotificationsEnabled == nil {
+		prefs.NotificationsEnabled = boolPtr(true)
 	}
 	return prefs
 }

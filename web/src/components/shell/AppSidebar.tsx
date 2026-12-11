@@ -156,7 +156,7 @@ export function AppSidebar(props: ShellNavProps) {
       )}
 
       <div className="shrink-0 flex flex-col gap-0.5 pt-3.5 border-t border-tone/[0.08]">
-        <NotificationsMenu variant="rail" notifications={props.notifications} />
+        {props.notifications && <NotificationsMenu variant="rail" notifications={props.notifications} />}
         {user.role === 'admin' &&
           !consoleNav &&
           link(

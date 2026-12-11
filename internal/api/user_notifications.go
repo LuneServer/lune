@@ -67,6 +67,11 @@ func pushUserNotification(ctx context.Context, st *store.Store, hub *events.Hub,
 	if st == nil || n.UserID == "" {
 		return
 	}
+	if u, err := st.GetUserByID(ctx, n.UserID); err == nil {
+		if !u.Preferences().IsNotificationsEnabled() {
+			return
+		}
+	}
 	if _, err := st.CreateUserNotification(ctx, n); err != nil {
 		return
 	}

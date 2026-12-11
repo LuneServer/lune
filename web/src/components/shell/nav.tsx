@@ -40,7 +40,8 @@ export interface ShellNavProps {
   collectionsEnabled: boolean;
   watchTogetherEnabled: boolean;
   watchTogetherInviteCount: number;
-  notifications: ShellNotificationsProps;
+  /** Omitted when the user has disabled in-app notifications in Settings. */
+  notifications?: ShellNotificationsProps;
   hrefFor: (target: ShellTarget) => string;
   onNavigate: (target: ShellTarget) => void;
   onOpenSearch: () => void;

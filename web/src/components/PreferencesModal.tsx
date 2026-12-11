@@ -264,6 +264,9 @@ export function PreferencesModal({
   const [animeAudio, setAnimeAudio] = useState<AnimeAudioMode>(initialPrefs?.anime_audio ?? 'subbed');
   const [autoplayNext, setAutoplayNext] = useState(initialPrefs?.autoplay_next ?? true);
   const [combineNextUp, setCombineNextUp] = useState(initialPrefs?.combine_next_up ?? true);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(
+    initialPrefs?.notifications_enabled ?? true,
+  );
   const [showChapterMarkers, setShowChapterMarkers] = useState(
     initialPrefs?.show_chapter_markers ?? true,
   );
@@ -399,6 +402,7 @@ export function PreferencesModal({
         setAnimeAudio(profile.preferences.anime_audio ?? 'subbed');
         setAutoplayNext(profile.preferences.autoplay_next ?? true);
         setCombineNextUp(profile.preferences.combine_next_up ?? true);
+        setNotificationsEnabled(profile.preferences.notifications_enabled ?? true);
         setShowChapterMarkers(profile.preferences.show_chapter_markers ?? true);
         setPosterBadges(profile.preferences.poster_badges ?? []);
         setRatingSources(profile.preferences.rating_sources ?? DEFAULT_RATING_SOURCES);
@@ -619,6 +623,7 @@ export function PreferencesModal({
         anime_audio: animeAudio,
         autoplay_next: autoplayNext,
         combine_next_up: combineNextUp,
+        notifications_enabled: notificationsEnabled,
         show_chapter_markers: showChapterMarkers,
         poster_badges: posterBadges,
         rating_sources: ratingSources,
@@ -917,6 +922,12 @@ export function PreferencesModal({
                     description="Merge upcoming episodes into the Continue Watching shelf, sorted by recent activity."
                     checked={combineNextUp}
                     onChange={setCombineNextUp}
+                  />
+                  <ToggleRow
+                    title="In-app notifications"
+                    description="Show the Notifications bell in the navigation bar for Watch Together invites, request updates, and alerts."
+                    checked={notificationsEnabled}
+                    onChange={setNotificationsEnabled}
                   />
                 </SettingsGroup>
 

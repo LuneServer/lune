@@ -1185,6 +1185,10 @@ export function App() {
   const liveEventsActive = Boolean(user && !(user.totp_required && !user.totp_enabled));
   const watchingRef = useRef(view.kind === 'watch');
   watchingRef.current = view.kind === 'watch';
+  const notificationsEnabled = user?.preferences?.notifications_enabled ?? true;
+  const notificationsEnabledRef = useRef(notificationsEnabled);
+  notificationsEnabledRef.current = notificationsEnabled;
+
   useEffect(() => {
     if (!liveEventsActive) {
       setTogetherInvites([]);
@@ -1193,7 +1197,12 @@ export function App() {
       return;
     }
     refreshTogetherInvitesRef.current();
-    refreshUserNotificationsRef.current();
+    if (notificationsEnabledRef.current) {
+      refreshUserNotificationsRef.current();
+    } else {
+      setUserNotifications([]);
+      setUnreadNotificationsCount(0);
+    }
     let debounceTimer: number | null = null;
 
     const triggerRefresh = () => {
@@ -1214,14 +1223,18 @@ export function App() {
           return;
         }
         if (ev.type === 'user.notifications') {
-          refreshUserNotificationsRef.current();
+          if (notificationsEnabledRef.current) {
+            refreshUserNotificationsRef.current();
+          }
           return;
         }
         triggerRefresh();
       },
       onVisibilityResume: () => {
         refreshTogetherInvitesRef.current();
-        refreshUserNotificationsRef.current();
+        if (notificationsEnabledRef.current) {
+          refreshUserNotificationsRef.current();
+        }
         if (!watchingRef.current) handleCatalogMutatedRef.current();
       },
     });
@@ -1230,7 +1243,7 @@ export function App() {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       unsubscribe();
     };
-  }, [liveEventsActive, userId]);
+  }, [liveEventsActive, userId, notificationsEnabled]);
 
   // Removes a Continue Watching / Next Up card. Clearing an episode's progress alone would
   // bring its series straight back as Next Up, so episodes also hide the series from Next Up
@@ -1546,18 +1559,20 @@ export function App() {
     collectionsEnabled,
     watchTogetherEnabled,
     watchTogetherInviteCount: pendingTogetherInvites.length,
-    notifications: {
-      items: userNotifications,
-      unreadCount: unreadNotificationsCount,
-      togetherInvites: pendingTogetherInvites,
-      onMarkRead: markNotificationRead,
-      onMarkAllRead: markAllNotificationsRead,
-      onDismiss: dismissNotification,
-      onClearAll: clearAllNotifications,
-      onNavigatePath: (path: string) => navigateTo(pathToView(path)),
-      onAcceptTogetherInvite: acceptTogetherInvite,
-      onDeclineTogetherInvite: declineTogetherInvite,
-    },
+    notifications: notificationsEnabled
+      ? {
+          items: userNotifications,
+          unreadCount: unreadNotificationsCount,
+          togetherInvites: pendingTogetherInvites,
+          onMarkRead: markNotificationRead,
+          onMarkAllRead: markAllNotificationsRead,
+          onDismiss: dismissNotification,
+          onClearAll: clearAllNotifications,
+          onNavigatePath: (path: string) => navigateTo(pathToView(path)),
+          onAcceptTogetherInvite: acceptTogetherInvite,
+          onDeclineTogetherInvite: declineTogetherInvite,
+        }
+      : undefined,
     hrefFor: (t: ShellTarget) => viewToPath(t),
     onNavigate: (t: ShellTarget) => navigateTo(t),
     onOpenSearch: () => setPaletteOpen(true),
