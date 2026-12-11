@@ -1998,20 +1998,53 @@ func probeVideoToolbox(ffmpegBin, encoders string) (bool, string) {
 	return false, fmt.Sprintf("videotoolbox: test encode failed (%s)", detail)
 }
 
+// hdr10TestClip encodes a tiny HDR10 (BT.2020/PQ) HEVC clip with mastering-display and
+// content-light-level metadata. tonemap_vaapi refuses frames without that metadata
+// ("No mastering display data from input"), so a plain generated frame cannot probe it.
+func hdr10TestClip(ffmpegBin string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffmpegBin,
+		"-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "color=c=black:s=256x144:r=24:d=0.2",
+		"-vf", "format=yuv420p10le,setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084",
+		"-c:v", "libx265",
+		"-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:"+
+			"master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):"+
+			"max-cll=1000,400:repeat-headers=1",
+		"-f", "hevc", "pipe:1",
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, errors.New(compactFFmpegErr(stderr.Bytes(), err))
+	}
+	return out, nil
+}
+
 func probeTonemapVAAPI(ffmpegBin, dev string) (bool, string) {
-	ok, detail := testFFmpegEncode(ffmpegBin,
+	clip, err := hdr10TestClip(ffmpegBin)
+	if err != nil {
+		return false, fmt.Sprintf("tonemap_vaapi (%s): unavailable, could not build HDR10 test clip (%s)", dev, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Software-decode the clip so the HDR metadata survives into hwupload, then tone-map on the GPU.
+	cmd := exec.CommandContext(ctx, ffmpegBin,
 		"-hide_banner", "-loglevel", "error",
 		"-vaapi_device", dev,
-		"-f", "lavfi", "-i", "color=c=black:s=256x144:r=24:d=0.1",
+		"-f", "hevc", "-i", "pipe:0",
 		"-frames:v", "2",
 		"-vf", "format=p010,hwupload,tonemap_vaapi=format=nv12:matrix=bt709:primaries=bt709:transfer=bt709",
 		"-c:v", "h264_vaapi",
 		"-f", "null", "-",
 	)
-	if ok {
-		return true, fmt.Sprintf("tonemap_vaapi (%s): verified", dev)
+	cmd.Stdin = bytes.NewReader(clip)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return false, fmt.Sprintf("tonemap_vaapi (%s): unavailable on this GPU (%s)", dev, compactFFmpegErr(out, err))
 	}
-	return false, fmt.Sprintf("tonemap_vaapi (%s): unavailable on this GPU (%s)", dev, detail)
+	return true, fmt.Sprintf("tonemap_vaapi (%s): verified", dev)
 }
 
 func probeLibplacebo(ffmpegBin string) (bool, string) {
