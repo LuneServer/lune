@@ -124,7 +124,11 @@ type ActiveStream struct {
 	ClientIP   string    `json:"client_ip"`
 	StartedAt  time.Time `json:"started_at"`
 	// PositionMS is the latest playback position the client reported (0 until the first report).
-	PositionMS            int64             `json:"position_ms"`
+	PositionMS int64 `json:"position_ms"`
+	// Paused is the player's last reported state. PositionUpdatedAt (when PositionMS was reported)
+	// lets ListActiveStreams extrapolate a live position between reports.
+	Paused                bool              `json:"paused"`
+	PositionUpdatedAt     time.Time         `json:"-"`
 	LastSeenAt            time.Time         `json:"last_seen_at"`
 	MaxBitrate            int64             `json:"max_bitrate,omitempty"`
 	MaxHeight             int               `json:"max_height,omitempty"`
@@ -1132,7 +1136,19 @@ func (s *Service) ListActiveStreams() []ActiveStream {
 			expired = append(expired, id)
 			continue
 		}
-		out = append(out, *st)
+		cp := *st
+		from := cp.PositionUpdatedAt
+		if from.IsZero() {
+			// No progress report yet: assume playback began at the negotiated start position.
+			cp.PositionMS, from = cp.StartPositionMS, cp.StartedAt
+		}
+		if !cp.Paused {
+			cp.PositionMS += s.now().UTC().Sub(from).Milliseconds()
+			if cp.DurationMS > 0 && cp.PositionMS > cp.DurationMS {
+				cp.PositionMS = cp.DurationMS
+			}
+		}
+		out = append(out, cp)
 	}
 	s.mu.Unlock()
 
@@ -1144,7 +1160,7 @@ func (s *Service) ListActiveStreams() []ActiveStream {
 
 // UpdateProgress stores the user's resume position and appends to the playback history of the
 // session sessionID (empty falls back to the user's active session for the item, if any).
-func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID string, positionMS int64, completed *bool, sessionID string) (store.PlaybackProgress, error) {
+func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID string, positionMS int64, completed *bool, sessionID string, paused *bool) (store.PlaybackProgress, error) {
 	item, err := s.store.GetMediaItem(ctx, itemID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -1167,14 +1183,14 @@ func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID st
 	if err != nil {
 		return prog, err
 	}
-	s.recordHistory(ctx, user, item, sessionID, prog)
+	s.recordHistory(ctx, user, item, sessionID, prog, paused)
 	return prog, nil
 }
 
 // recordHistory appends a heartbeat to the playback history. Failures are logged, never surfaced:
 // history is observability and must not break resume tracking.
-func (s *Service) recordHistory(ctx context.Context, user store.User, item store.MediaItem, sessionID string, prog store.PlaybackProgress) {
-	var mode, client string
+func (s *Service) recordHistory(ctx context.Context, user store.User, item store.MediaItem, sessionID string, prog store.PlaybackProgress, paused *bool) {
+	hb := store.HistoryHeartbeat{Item: item, UserID: user.ID}
 	s.mu.Lock()
 	act, ok := s.active[sessionID]
 	if !ok || sessionID == "" || act.UserID != user.ID || act.ItemID != item.ID {
@@ -1187,25 +1203,28 @@ func (s *Service) recordHistory(ctx context.Context, user store.User, item store
 		}
 	}
 	if ok {
-		mode, client = act.Mode, act.ClientName
+		hb.Mode, hb.ClientName, hb.ClientIP, hb.HWAccel = act.Mode, act.ClientName, act.ClientIP, act.HWAccel
+		hb.VideoCodec, hb.AudioCodec, hb.AudioChannels, hb.Bitrate = act.VideoCodec, act.AudioCodec, act.AudioChannels, act.Bitrate
+		hb.VideoHDR = act.VideoHDR
+		if act.DVProfile > 0 {
+			hb.VideoHDR = "Dolby Vision"
+		}
+		now := s.now().UTC()
 		act.PositionMS = prog.PositionMS
-		act.LastSeenAt = s.now().UTC()
+		act.PositionUpdatedAt = now
+		act.LastSeenAt = now
+		act.Paused = paused != nil && *paused
 	}
 	s.mu.Unlock()
 	if sessionID == "" {
 		return
 	}
-	if err := s.store.RecordHistoryHeartbeat(ctx, store.HistoryHeartbeat{
-		SessionID:  sessionID,
-		UserID:     user.ID,
-		Item:       item,
-		Mode:       mode,
-		ClientName: client,
-		PositionMS: prog.PositionMS,
-		DurationMS: prog.DurationMS,
-		Completed:  prog.Completed,
-		At:         s.now(),
-	}); err != nil {
+	hb.SessionID = sessionID
+	hb.PositionMS = prog.PositionMS
+	hb.DurationMS = prog.DurationMS
+	hb.Completed = prog.Completed
+	hb.At = s.now()
+	if err := s.store.RecordHistoryHeartbeat(ctx, hb); err != nil {
 		s.logger.Warn("record playback history", "error", err, "session_id", sessionID)
 	}
 }

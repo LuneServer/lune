@@ -1,0 +1,120 @@
+/** Shared formatting for live streams (Console › Overview) and playback history (Console › Insights). */
+
+export type PlaybackMode = 'direct' | 'remux' | 'transcode' | string;
+
+export const MODE_LABEL: Record<string, string> = {
+  direct: 'Direct Play',
+  remux: 'Direct Stream',
+  transcode: 'Transcode',
+  '': 'Unknown',
+};
+
+/** Badge classes per playback type: green = no work for the server, amber = transcoding. */
+export function modeBadgeClass(mode?: PlaybackMode): string {
+  if (mode === 'direct') return 'bg-healthy/15 text-healthy';
+  if (mode === 'remux') return 'bg-telemetry/15 text-telemetry';
+  if (mode === 'transcode') return 'bg-warning/15 text-warning';
+  return 'bg-tone/[0.08] text-ink-secondary';
+}
+
+export function resolutionLabel(height?: number): string {
+  if (!height) return '';
+  if (height >= 1800) return '4K';
+  if (height >= 1400) return '1440p';
+  if (height >= 1000) return '1080p';
+  if (height >= 700) return '720p';
+  return 'SD';
+}
+
+export function channelsLabel(n?: number): string {
+  if (!n) return '';
+  if (n === 1) return 'Mono';
+  if (n === 2) return 'Stereo';
+  if (n === 6) return '5.1';
+  if (n === 8) return '7.1';
+  return `${n}ch`;
+}
+
+export function mbps(bps?: number): string {
+  return bps && bps > 0 ? `${(bps / 1_000_000).toFixed(1)} Mbps` : '';
+}
+
+/** "Dolby Vision", "HDR10", or '' for SDR / unknown. */
+export function hdrLabel(hdr?: string, dvProfile?: number): string {
+  if (dvProfile) return 'Dolby Vision';
+  if (!hdr || hdr.toLowerCase() === 'sdr') return '';
+  return /dolby/i.test(hdr) ? 'Dolby Vision' : hdr.toUpperCase();
+}
+
+interface VideoFields {
+  mode?: string;
+  video_height?: number;
+  video_codec?: string;
+  video_hdr?: string;
+  dv_profile?: number;
+  hw_accel?: string;
+  max_height?: number;
+}
+
+/** "4K HEVC HDR10", or for a transcode "4K HEVC HDR10 → 1080p H.264 (VAAPI)". */
+export function videoSummary(v: VideoFields): string {
+  const source = [resolutionLabel(v.video_height), v.video_codec?.toUpperCase(), hdrLabel(v.video_hdr, v.dv_profile)]
+    .filter(Boolean)
+    .join(' ');
+  if (v.mode !== 'transcode') return source;
+  const target = v.max_height && v.video_height && v.max_height < v.video_height ? resolutionLabel(v.max_height) : '';
+  const hw = v.hw_accel ? ` (${v.hw_accel.toUpperCase()})` : ' (software)';
+  return `${source} → ${target ? `${target} ` : ''}H.264${hw}`;
+}
+
+export function audioSummary(a: {
+  mode?: string;
+  audio_codec?: string;
+  audio_channels?: number;
+  audio_language?: string;
+  audio_copy?: boolean;
+}): string {
+  const base = [a.audio_codec?.toUpperCase(), channelsLabel(a.audio_channels), a.audio_language?.toUpperCase()]
+    .filter(Boolean)
+    .join(' ');
+  if (!base) return '';
+  return a.mode === 'transcode' && a.audio_copy !== undefined ? `${base} ${a.audio_copy ? '(copied)' : '(re-encoded)'}` : base;
+}
+
+/** Playback clock: "4:07" or "1:59:04". */
+export function clock(ms: number): string {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = String(t % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+/** Watch time: "4d 16h", "12h 5m", "42m", "<1m". */
+export function formatWatched(ms: number): string {
+  if (ms <= 0) return '0m';
+  const totalMin = Math.round(ms / 60_000);
+  if (totalMin < 1) return '<1m';
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h >= 24) return `${Math.floor(h / 24)}d ${h % 24}h`;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+/** Exact session length: "57m 27s", "1h 40m", "8s". */
+export function formatSession(ms: number): string {
+  if (ms < 1000) return '–';
+  const t = Math.floor(ms / 1000);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+/** "S02 E06" for episodes; '' otherwise. */
+export function episodeLabel(season?: number, episode?: number): string {
+  if (!season && !episode) return '';
+  return `S${String(season ?? 0).padStart(2, '0')} E${String(episode ?? 0).padStart(2, '0')}`;
+}

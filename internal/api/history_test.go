@@ -90,17 +90,50 @@ func TestPlaybackHistoryEndpoints(t *testing.T) {
 		t.Fatalf("fallback history = %+v", hist.Body)
 	}
 
-	// The live session in the admin overview carries the latest reported position.
+	// The live session in the admin overview carries the latest reported position (extrapolated while playing).
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/streams", nil, cookie, "")
 	var live struct {
 		Streams []stream.ActiveStream `json:"streams"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &live)
-	if len(live.Streams) != 1 || live.Streams[0].PositionMS != 3000 || live.Streams[0].DurationMS == 0 && live.Streams[0].PositionMS == 0 {
+	if len(live.Streams) != 1 || live.Streams[0].PositionMS < 3000 || live.Streams[0].PositionMS > 8000 || live.Streams[0].Paused {
 		t.Fatalf("active streams = %+v", live.Streams)
 	}
 
-	for _, path := range []string{"/api/v1/playback/stats", "/api/v1/admin/playback/stats", "/api/v1/admin/playback/history"} {
+	// A paused report freezes the position instead of extrapolating it.
+	doJSON(t, h, http.MethodPut, "/api/v1/items/"+itemID+"/progress", map[string]any{"position_ms": 4000, "session_id": plan.SessionID, "paused": true}, cookie, "")
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/streams", nil, cookie, "")
+	live.Streams = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &live)
+	if len(live.Streams) != 1 || !live.Streams[0].Paused || live.Streams[0].PositionMS != 4000 {
+		t.Fatalf("paused stream = %+v", live.Streams)
+	}
+
+	// Filters, search and sorting go through the API; bad dates are rejected.
+	for path, want := range map[string]int{
+		"/api/v1/playback/history?q=arrival":               1,
+		"/api/v1/playback/history?q=nomatch":               0,
+		"/api/v1/playback/history?mode=direct":             1,
+		"/api/v1/playback/history?mode=transcode":          0,
+		"/api/v1/playback/history?sort=duration&order=asc": 1,
+		"/api/v1/admin/playback/history?q=dan":             1,
+	} {
+		rec = doJSON(t, h, http.MethodGet, path, nil, cookie, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var got PlaybackHistoryResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &got.Body)
+		if got.Body.Total != want {
+			t.Fatalf("%s total = %d, want %d", path, got.Body.Total, want)
+		}
+	}
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history?from=garbage", nil, cookie, "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad from status = %d, want 422", rec.Code)
+	}
+
+	for _, path := range []string{"/api/v1/playback/history/options", "/api/v1/admin/playback/history/options", "/api/v1/playback/stats", "/api/v1/admin/playback/stats", "/api/v1/admin/playback/history"} {
 		rec = doJSON(t, h, http.MethodGet, path, nil, cookie, "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d: %s", path, rec.Code, rec.Body.String())

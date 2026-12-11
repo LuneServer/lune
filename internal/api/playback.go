@@ -57,6 +57,9 @@ type UpdateProgressInput struct {
 		PositionMS int64  `json:"position_ms" minimum:"0"`
 		Completed  *bool  `json:"completed,omitempty"`
 		SessionID  string `json:"session_id,omitempty"`
+		// Paused is the player's state at this report; omitted means playing. Players send a report
+		// immediately on pause, resume and seek so the admin Now Playing view tracks them live.
+		Paused *bool `json:"paused,omitempty"`
 	}
 }
 
@@ -194,7 +197,7 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		prog, err := streamSvc.UpdateProgress(ctx, user, in.ID, in.Body.PositionMS, in.Body.Completed, in.Body.SessionID)
+		prog, err := streamSvc.UpdateProgress(ctx, user, in.ID, in.Body.PositionMS, in.Body.Completed, in.Body.SessionID, in.Body.Paused)
 		if err != nil {
 			return nil, mapStreamError(err)
 		}
