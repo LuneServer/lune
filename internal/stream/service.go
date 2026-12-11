@@ -113,16 +113,19 @@ type PlaybackPlan struct {
 
 // ActiveStream represents a currently active playback session visible to admins.
 type ActiveStream struct {
-	SessionID  string    `json:"session_id"`
-	UserID     string    `json:"user_id"`
-	Username   string    `json:"username"`
-	ItemID     string    `json:"item_id"`
-	ItemTitle  string    `json:"item_title"`
-	Mode       string    `json:"mode"`
-	HWAccel    string    `json:"hw_accel,omitempty"`
-	ClientName string    `json:"client_name"`
-	ClientIP   string    `json:"client_ip"`
-	StartedAt  time.Time `json:"started_at"`
+	SessionID   string    `json:"session_id"`
+	UserID      string    `json:"user_id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name,omitempty"`
+	AvatarURL   string    `json:"avatar_url,omitempty"`
+	AvatarIcon  string    `json:"avatar_icon,omitempty"`
+	ItemID      string    `json:"item_id"`
+	ItemTitle   string    `json:"item_title"`
+	Mode        string    `json:"mode"`
+	HWAccel     string    `json:"hw_accel,omitempty"`
+	ClientName  string    `json:"client_name"`
+	ClientIP    string    `json:"client_ip"`
+	StartedAt   time.Time `json:"started_at"`
 	// PositionMS is the latest playback position the client reported (0 until the first report).
 	PositionMS int64 `json:"position_ms"`
 	// Paused is the player's last reported state. PositionUpdatedAt (when PositionMS was reported)
@@ -601,6 +604,9 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		SessionID:             sessionID,
 		UserID:                user.ID,
 		Username:              user.Username,
+		DisplayName:           user.DisplayName,
+		AvatarURL:             avatarURL(user),
+		AvatarIcon:            user.AvatarIcon,
 		ItemID:                item.ID,
 		ItemTitle:             item.Title,
 		Mode:                  mode,
@@ -1351,25 +1357,29 @@ func (s *Service) touchOrRestoreDirect(ctx context.Context, claims TokenClaims, 
 	}
 	s.mu.Unlock()
 
-	username := ""
+	var owner store.User
 	if u, err := s.store.GetUserByID(ctx, claims.UserID); err == nil {
-		username = u.Username
+		owner = u
 	}
+	username := owner.Username
 	s.mu.Lock()
 	if act, ok := s.active[claims.SessionID]; ok {
 		act.LastSeenAt = now
 	} else {
 		s.active[claims.SessionID] = &ActiveStream{
-			SessionID:  claims.SessionID,
-			UserID:     claims.UserID,
-			Username:   username,
-			ItemID:     item.ID,
-			ItemTitle:  item.Title,
-			Mode:       "direct",
-			ClientName: "Lune Client",
-			ClientIP:   remoteAddr,
-			StartedAt:  now,
-			LastSeenAt: now,
+			SessionID:   claims.SessionID,
+			UserID:      claims.UserID,
+			Username:    username,
+			DisplayName: owner.DisplayName,
+			AvatarURL:   avatarURL(owner),
+			AvatarIcon:  owner.AvatarIcon,
+			ItemID:      item.ID,
+			ItemTitle:   item.Title,
+			Mode:        "direct",
+			ClientName:  "Lune Client",
+			ClientIP:    remoteAddr,
+			StartedAt:   now,
+			LastSeenAt:  now,
 		}
 	}
 	s.mu.Unlock()
@@ -1880,4 +1890,12 @@ func selectPreferredSubtitle(subs []SubtitleStreamDTO, audioLang string, prefs s
 		}
 	}
 	return nil
+}
+
+// avatarURL is the profile-picture route for u, or "" when they have only an illustrated icon.
+func avatarURL(u store.User) string {
+	if u.ID == "" || u.AvatarPath == "" {
+		return ""
+	}
+	return "/api/v1/users/" + u.ID + "/avatar"
 }

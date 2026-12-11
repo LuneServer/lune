@@ -15,6 +15,9 @@ type PlaybackHistoryEntryDTO struct {
 	ID            string    `json:"id"`
 	UserID        string    `json:"user_id"`
 	Username      string    `json:"username,omitempty"`
+	DisplayName   string    `json:"display_name,omitempty"`
+	AvatarURL     string    `json:"avatar_url,omitempty"`
+	AvatarIcon    string    `json:"avatar_icon,omitempty"`
 	ItemID        string    `json:"item_id"`
 	Kind          string    `json:"kind"`
 	Title         string    `json:"title"`
@@ -108,6 +111,8 @@ type UserStatDTO struct {
 	UserID      string `json:"user_id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	AvatarIcon  string `json:"avatar_icon,omitempty"`
 	Plays       int    `json:"plays"`
 	WatchedMS   int64  `json:"watched_ms"`
 }
@@ -208,7 +213,7 @@ func toPlaybackStatsDTO(st store.HistoryStats) PlaybackStatsDTO {
 		out.Daily = append(out.Daily, DayStatDTO(d))
 	}
 	for _, u := range st.ByUser {
-		out.ByUser = append(out.ByUser, UserStatDTO(u))
+		out.ByUser = append(out.ByUser, toUserStatDTO(u))
 	}
 	for _, c := range st.ByClient {
 		out.ByClient = append(out.ByClient, ClientStatDTO(c))
@@ -220,6 +225,13 @@ func toPlaybackStatsDTO(st store.HistoryStats) PlaybackStatsDTO {
 		out.Heatmap[i] = st.Heatmap[i][:]
 	}
 	return out
+}
+
+func toUserStatDTO(u store.HistoryUserStat) UserStatDTO {
+	return UserStatDTO{
+		UserID: u.UserID, Username: u.Username, DisplayName: u.DisplayName, Plays: u.Plays, WatchedMS: u.WatchedMS,
+		AvatarURL: avatarURLFor(store.User{ID: u.UserID, AvatarPath: u.AvatarPath}), AvatarIcon: u.AvatarIcon,
+	}
 }
 
 func historyNetwork(ip string) string {
@@ -238,7 +250,8 @@ func historyResponse(entries []store.PlaybackHistoryEntry, total int) *PlaybackH
 	out.Body.Entries = make([]PlaybackHistoryEntryDTO, 0, len(entries))
 	for _, e := range entries {
 		out.Body.Entries = append(out.Body.Entries, PlaybackHistoryEntryDTO{
-			ID: e.ID, UserID: e.UserID, Username: e.Username, ItemID: e.ItemID, Kind: e.Kind,
+			ID: e.ID, UserID: e.UserID, Username: e.Username, DisplayName: e.DisplayName,
+			AvatarURL: avatarURLFor(store.User{ID: e.UserID, AvatarPath: e.AvatarPath}), AvatarIcon: e.AvatarIcon, ItemID: e.ItemID, Kind: e.Kind,
 			Title: e.Title, SeriesTitle: e.SeriesTitle, Year: e.Year, SeasonNumber: e.SeasonNumber, EpisodeNumber: e.EpisodeNumber,
 			Mode: e.Mode, ClientName: e.ClientName, ClientIP: e.ClientIP, Network: historyNetwork(e.ClientIP), HWAccel: e.HWAccel,
 			VideoCodec: e.VideoCodec, VideoHeight: e.VideoHeight, VideoHDR: e.VideoHDR, AudioCodec: e.AudioCodec,
@@ -415,7 +428,7 @@ func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
 		out := &HistoryOptionsResponse{}
 		out.Body.Clients = append([]string{}, opts.Clients...)
 		for _, u := range opts.Users {
-			out.Body.Users = append(out.Body.Users, UserStatDTO(u))
+			out.Body.Users = append(out.Body.Users, toUserStatDTO(u))
 		}
 		return out, nil
 	})

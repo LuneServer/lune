@@ -51,6 +51,9 @@ type PlaybackHistoryEntry struct {
 	SessionID     string
 	UserID        string
 	Username      string
+	DisplayName   string
+	AvatarPath    string
+	AvatarIcon    string
 	ItemID        string
 	LibraryID     string
 	Kind          string
@@ -132,6 +135,8 @@ type HistoryUserStat struct {
 	UserID      string
 	Username    string
 	DisplayName string
+	AvatarPath  string
+	AvatarIcon  string
 	Plays       int
 	WatchedMS   int64
 }
@@ -372,7 +377,7 @@ func (s *Store) ListPlaybackHistory(ctx context.Context, f HistoryFilter, sortBy
 		return nil, 0, err
 	}
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT h.id, h.session_id, h.user_id, COALESCE(u.username, ''), h.item_id, h.library_id, h.kind, h.title,
+		SELECT h.id, h.session_id, h.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), COALESCE(u.avatar_path, ''), COALESCE(u.avatar_icon, ''), h.item_id, h.library_id, h.kind, h.title,
 		       h.series_title, h.year, h.season_number, h.episode_number, h.mode, h.client_name, h.client_ip, h.hw_accel,
 		       h.video_codec, h.video_height, h.video_hdr, h.audio_codec, h.audio_channels, h.bitrate,
 		       h.started_at, h.ended_at, h.watched_ms, h.position_ms, h.duration_ms, h.completed, `+historyStatusSQL+`
@@ -391,7 +396,7 @@ func (s *Store) ListPlaybackHistory(ctx context.Context, f HistoryFilter, sortBy
 		var e PlaybackHistoryEntry
 		var started, ended string
 		var completed int
-		if err := rows.Scan(&e.ID, &e.SessionID, &e.UserID, &e.Username, &e.ItemID, &e.LibraryID, &e.Kind, &e.Title,
+		if err := rows.Scan(&e.ID, &e.SessionID, &e.UserID, &e.Username, &e.DisplayName, &e.AvatarPath, &e.AvatarIcon, &e.ItemID, &e.LibraryID, &e.Kind, &e.Title,
 			&e.SeriesTitle, &e.Year, &e.SeasonNumber, &e.EpisodeNumber, &e.Mode, &e.ClientName, &e.ClientIP, &e.HWAccel,
 			&e.VideoCodec, &e.VideoHeight, &e.VideoHDR, &e.AudioCodec, &e.AudioChannels, &e.Bitrate,
 			&started, &ended, &e.WatchedMS, &e.PositionMS, &e.DurationMS, &completed, &e.Status); err != nil {
@@ -598,11 +603,11 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 
 	if includeUsers {
 		if err := scan(`
-			SELECT h.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), `+playN+`, SUM(h.watched_ms)
+			SELECT h.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), COALESCE(u.avatar_path, ''), COALESCE(u.avatar_icon, ''), `+playN+`, SUM(h.watched_ms)
 			FROM `+historyFrom+` WHERE `+where+` GROUP BY h.user_id
 			ORDER BY SUM(h.watched_ms) DESC, h.user_id LIMIT 20`, func(r *sql.Rows) error {
 			var u HistoryUserStat
-			if err := r.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Plays, &u.WatchedMS); err != nil {
+			if err := r.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.AvatarPath, &u.AvatarIcon, &u.Plays, &u.WatchedMS); err != nil {
 				return err
 			}
 			st.ByUser = append(st.ByUser, u)
@@ -641,7 +646,7 @@ func (s *Store) PlaybackHistoryOptions(ctx context.Context, f HistoryFilter, inc
 	if !includeUsers {
 		return out, nil
 	}
-	urows, err := s.reader.QueryContext(ctx, `SELECT DISTINCT h.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, '')
+	urows, err := s.reader.QueryContext(ctx, `SELECT DISTINCT h.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), COALESCE(u.avatar_path, ''), COALESCE(u.avatar_icon, '')
 		FROM `+historyFrom+` WHERE `+where+` ORDER BY 2 COLLATE NOCASE LIMIT 200`, args...)
 	if err != nil {
 		return out, err
@@ -649,7 +654,7 @@ func (s *Store) PlaybackHistoryOptions(ctx context.Context, f HistoryFilter, inc
 	defer urows.Close()
 	for urows.Next() {
 		var u HistoryUserStat
-		if err := urows.Scan(&u.UserID, &u.Username, &u.DisplayName); err != nil {
+		if err := urows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.AvatarPath, &u.AvatarIcon); err != nil {
 			return out, err
 		}
 		out.Users = append(out.Users, u)

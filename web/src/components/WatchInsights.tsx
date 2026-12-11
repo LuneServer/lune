@@ -35,7 +35,8 @@ import {
   modeBadgeClass,
   videoSummary,
 } from '../lib/playbackFormat';
-import { InitialAvatar, Poster } from './Poster';
+import { Poster } from './Poster';
+import { ProfileAvatar } from './ProfileAvatar';
 
 const PAGE = 25;
 
@@ -394,8 +395,14 @@ function HistoryRow({
       {admin && (
         <td className="py-3 px-3 align-middle">
           <div className="flex items-center gap-2">
-            <InitialAvatar name={e.username ?? '?'} className="w-7 h-7 text-xs" />
-            <span className="text-sm text-ink truncate max-w-[8rem]">{e.username || 'Deleted user'}</span>
+            <ProfileAvatar
+              displayName={e.display_name}
+              username={e.username}
+              avatarUrl={e.avatar_url}
+              avatarIcon={e.avatar_icon}
+              size="sm"
+            />
+            <span className="text-sm text-ink truncate max-w-[8rem]">{e.display_name || e.username || 'Deleted user'}</span>
           </div>
         </td>
       )}

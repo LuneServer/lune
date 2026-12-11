@@ -10,7 +10,8 @@ import {
   resolutionLabel,
   videoSummary,
 } from '../../lib/playbackFormat';
-import { InitialAvatar, Poster } from '../Poster';
+import { Poster } from '../Poster';
+import { ProfileAvatar } from '../ProfileAvatar';
 
 function isLocal(ip: string): boolean {
   return (
@@ -75,8 +76,14 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
               <div className="min-w-0 flex-1 flex flex-col">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0">
-                    <InitialAvatar name={st.username} className="w-7 h-7 text-xs" />
-                    <span className="text-sm font-medium text-ink truncate">{st.username}</span>
+                    <ProfileAvatar
+                      displayName={st.display_name}
+                      username={st.username}
+                      avatarUrl={st.avatar_url}
+                      avatarIcon={st.avatar_icon}
+                      size="sm"
+                    />
+                    <span className="text-sm font-medium text-ink truncate">{st.display_name || st.username}</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium uppercase tracking-wide ${modeBadgeClass(st.mode)}`}>

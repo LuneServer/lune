@@ -23,15 +23,3 @@ export function Poster({ itemId, className = '' }: { itemId: string; className?:
     </div>
   );
 }
-
-/** Round initial avatar (the history rows don't carry avatar images, only names). */
-export function InitialAvatar({ name, className = 'w-8 h-8 text-[13px]' }: { name: string; className?: string }) {
-  return (
-    <span
-      className={`inline-flex items-center justify-center rounded-full bg-tone/[0.1] text-ink font-medium shrink-0 ${className}`}
-      aria-hidden="true"
-    >
-      {(name.trim()[0] ?? '?').toUpperCase()}
-    </span>
-  );
-}

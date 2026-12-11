@@ -1264,6 +1264,9 @@ export interface PlaybackHistoryEntry {
   id: string;
   user_id: string;
   username?: string;
+  display_name?: string;
+  avatar_url?: string;
+  avatar_icon?: string;
   item_id: string;
   kind: string;
   title: string;
@@ -1329,7 +1332,9 @@ export interface PlaybackStats {
   by_mode: { mode: string; plays: number; watched_ms: number }[];
   top_titles: { title: string; kind: string; item_id: string; plays: number; watched_ms: number }[];
   daily: { day: string; plays: number; watched_ms: number }[];
-  by_user?: { user_id: string; username: string; display_name?: string; plays: number; watched_ms: number }[] | null;
+  by_user?:
+    | { user_id: string; username: string; display_name?: string; avatar_url?: string; avatar_icon?: string; plays: number; watched_ms: number }[]
+    | null;
   by_client: { client: string; plays: number; watched_ms: number }[];
   quality: { label: string; plays: number }[];
   /** 7 rows (Sunday first) of 24 hourly play counts in the viewer's time zone. */
@@ -1365,6 +1370,9 @@ export interface ActiveStream {
   session_id: string;
   user_id: string;
   username: string;
+  display_name?: string;
+  avatar_url?: string;
+  avatar_icon?: string;
   item_id: string;
   item_title: string;
   mode: string;
