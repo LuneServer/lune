@@ -6,8 +6,10 @@
     <img src="https://raw.githubusercontent.com/LuneServer/lune-brand/main/svg/lune-lockup-dark.svg" alt="Lune" width="216" />
   </picture>
 
-  <p><strong>Your universe. Your media.</strong></p>
-  <p>A fast, modern, self-hosted media server for your movies, TV shows, and anime — packaged as a single container with automatic HTTPS, hardware transcoding, and built-in media requests.</p>
+  <h3>Your universe. Your media.</h3>
+
+  <p>A fast, beautiful, self-hosted media server for your movies, TV shows and anime.<br />
+  One container. Automatic HTTPS. Hardware transcoding. Nothing else to set up.</p>
 
   <p>
     <a href="https://github.com/LuneServer/lune/releases"><img src="https://img.shields.io/github/v/release/LuneServer/lune?include_prereleases&style=flat-square&color=141417&labelColor=09090B" alt="Release" height="20" /></a>
@@ -18,65 +20,98 @@
   </p>
 
   <p>
-    <a href="web/"><strong>Web Client</strong></a> ·
-    <a href="https://github.com/LuneServer/lune-brand"><strong>Brand &amp; Tokens</strong></a> ·
-    <a href="https://github.com/LuneServer/unraid-templates"><strong>Unraid Template</strong></a> ·
+    <a href="#quick-start"><strong>Quick Start</strong></a> ·
+    <a href="#features"><strong>Features</strong></a> ·
+    <a href="#apps"><strong>Apps</strong></a> ·
+    <a href="#configuration"><strong>Configuration</strong></a> ·
+    <a href="https://github.com/LuneServer/unraid-templates"><strong>Unraid</strong></a> ·
     <a href="https://github.com/LuneServer/lune/issues"><strong>Issues</strong></a>
   </p>
+  <br />
 </div>
 
-> [!WARNING]
-> **Early development:** Lune is under active development and may be unstable. New versions are released frequently as the project evolves. If you're a developer who wants to help shape it, contributions and feedback are very welcome.
-
----
-
-## Screenshots
+<p align="center">
+  <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" alt="Lune web client: Home with the featured hero and Continue Watching" width="100%" /></a>
+</p>
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" alt="Lune Web — Home hero and Continue Watching" width="100%" /></a>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/screenshots/detail.png"><img src="docs/screenshots/detail.png" alt="Lune web client: movie detail page" width="100%" /></a>
       <br />
-      <sub><strong>Home</strong> — Featured hero, Continue Watching with time left, and library sidebar</sub>
+      <sub><strong>Detail pages</strong><br />Ratings, Resume or Start Over, and Watch Together</sub>
     </td>
-    <td width="50%" align="center">
-      <a href="docs/screenshots/detail.png"><img src="docs/screenshots/detail.png" alt="Lune Web — Movie Detail Page" width="100%" /></a>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" alt="Lune web client: theater player with subtitles and the Settings menu" width="100%" /></a>
       <br />
-      <sub><strong>Media Detail</strong> — Full-bleed backdrop, Resume / Start Over, watchlist and favourites</sub>
+      <sub><strong>Theater player</strong><br />Subtitles, tracks, quality and speed</sub>
     </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" alt="Lune Web — Theater Player" width="100%" /></a>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/screenshots/together.png"><img src="docs/screenshots/together.png" alt="Lune web client: Watch Together lobby with four people" width="100%" /></a>
       <br />
-      <sub><strong>Theater Player</strong> — Direct Play with synced subtitle styling, tracks, and quality</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="docs/screenshots/console.png"><img src="docs/screenshots/console.png" alt="Lune Web — Admin Console" width="100%" /></a>
-      <br />
-      <sub><strong>Admin Console</strong> — Server health, live streams, alerts, and recent activity</sub>
+      <sub><strong>Watch Together</strong><br />Everyone readies up, then playback starts in sync</sub>
     </td>
   </tr>
 </table>
 
----
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/console.png"><img src="docs/screenshots/console.png" alt="Lune web client: admin console overview with live streams" width="100%" /></a>
+      <br />
+      <sub><strong>Admin Console</strong><br />Server health, live streams and alerts</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/insights.png"><img src="docs/screenshots/insights.png" alt="Lune web client: Insights with watch history and statistics" width="100%" /></a>
+      <br />
+      <sub><strong>Insights</strong><br />Watch time, viewing habits and the most-watched titles</sub>
+    </td>
+  </tr>
+</table>
+
+> [!WARNING]
+> **Lune is in early development.** It moves quickly and may be unstable between releases. If you're a developer who wants to help shape it, contributions and feedback are very welcome.
+
+<br />
 
 ## Why Lune?
 
-- **One Container, Everything Included** — No separate database, cache, or reverse proxy to set up. Drop in one container, point it at your media folders, and start watching.
-- **Smooth Playback & Hardware Transcoding** — Direct Plays and Direct Streams whenever possible for zero quality loss, and accelerates transcoding on Intel QuickSync, AMD, NVIDIA, and Apple GPUs — including automatic HDR & Dolby Vision tone-mapping.
-- **Fast Subtitles Out of the Box** — Embedded and external subtitles load in seconds without waiting for huge 4K files to scan, with support for SRT, ASS/SSA, WebVTT, and PGS/VobSub burn-in.
-- **Built for Anime Too** — Mix anime series and films in one library, parse fansub and absolute-numbered episodes cleanly, skip openings/endings automatically, and switch between Subbed and Dubbed in one click.
-- **Built-In HTTPS & Security** — Automatic Let's Encrypt HTTPS (including Cloudflare DNS-01), or run effortlessly behind your own reverse proxy or Tailscale. Includes invite links, per-library permissions, two-factor authentication (2FA), and brute-force protection.
-- **Built-In Media Requests** — Let friends and family browse and request movies or shows directly inside Lune, with optional Radarr and Sonarr integration.
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>One container</h4>
+      No separate database, cache or reverse proxy. Point Lune at your media folders and start watching.
+    </td>
+    <td width="33%" valign="top">
+      <h4>Plays everything, beautifully</h4>
+      Direct Play whenever it can. When it can't, GPU transcoding to H.264, HEVC or AV1, with HDR and Dolby Vision tone-mapping.
+    </td>
+    <td width="33%" valign="top">
+      <h4>Anime, done properly</h4>
+      Anime series and films share one library, absolute episode numbers land in the right season, and Subbed or Dubbed is remembered for every show.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>Made for a household</h4>
+      Accounts for friends, profiles for the family, PINs and Kids profiles with age ratings enforced everywhere.
+    </td>
+    <td width="33%" valign="top">
+      <h4>Better together</h4>
+      Watch Together keeps everyone in sync. Built-in Requests let people ask for what they want to watch next.
+    </td>
+    <td width="33%" valign="top">
+      <h4>Secure by default</h4>
+      Automatic HTTPS, 2FA, signed stream URLs, rate limiting and a native CrowdSec bouncer, all built in.
+    </td>
+  </tr>
+</table>
 
----
+<br />
 
 ## Quick Start
 
 ### Docker Compose
-
-Use the included [deploy/docker-compose.yml](deploy/docker-compose.yml):
 
 ```yaml
 services:
@@ -86,71 +121,180 @@ services:
     restart: unless-stopped
     ports:
       - "5863:5863"
-      # For built-in automatic HTTPS (LUNE_EDGE_MODE=acme), expose 80 & 443 instead:
-      # - "80:80"
-      # - "443:443"
     environment:
-      PUID: 1000            # Use 99 on Unraid
-      PGID: 1000            # Use 100 on Unraid
-      UMASK: "002"
-      LUNE_EDGE_MODE: local # local | acme | proxy | tailscale
+      PUID: 1000              # 99 on Unraid
+      PGID: 1000              # 100 on Unraid
+      LUNE_EDGE_MODE: local   # local | acme | proxy | tailscale
     volumes:
       - ./data:/data
       - /path/to/media:/media:ro
-    # Optional: pass through your Intel/AMD iGPU for hardware transcoding
     devices:
-      - /dev/dri:/dev/dri
+      - /dev/dri:/dev/dri     # optional: Intel / AMD hardware transcoding
 ```
 
 ```bash
 docker compose up -d
 ```
 
-Open **`http://localhost:5863`** in your browser to create your admin account and add your libraries.
+Then open **http://localhost:5863**, create your admin account and add your libraries.
 
-From the same network in the default `local` mode, that's all. If you set up a server from elsewhere, or one running in `proxy`, `acme` or `tailscale` mode, Lune also asks for a one-time **setup code**. It's printed in the server log at startup (`docker compose logs lune | grep setup_code`), or you can choose your own with `LUNE_SETUP_TOKEN`. This stops anyone who finds a fresh server first from claiming it.
+> [!TIP]
+> If you set Lune up from outside your network, or in `acme`, `proxy` or `tailscale` mode, it asks for a one-time **setup code** so nobody else can claim a fresh server. Find it with `docker compose logs lune | grep setup_code`, or choose your own with `LUNE_SETUP_TOKEN`.
+
+A fuller example with HTTPS, CrowdSec and every optional setting is in [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
 
 ### Unraid
 
-Install directly from **Unraid Community Applications** via [LuneServer/unraid-templates](https://github.com/LuneServer/unraid-templates). Pass `/dev/dri` as a device for Intel/AMD iGPU transcoding — Lune handles GPU permissions automatically.
+Install **Lune** from **Community Applications** ([template](https://github.com/LuneServer/unraid-templates)). Pass `/dev/dri` through as a device for Intel or AMD transcoding; Lune sorts out the GPU permissions itself.
 
----
+### Release channels
 
-## Common Settings
+| Tag | What you get |
+|---|---|
+| `latest` | The most recent tagged release. Recommended. |
+| `vX.Y.Z` | A specific release, if you'd rather upgrade by hand. |
+| `edge` | Built from every push to `main`. Newest features, roughest edges. |
 
-Most settings (networking, transcoding limits, Radarr/Sonarr, maintenance) can be configured right in the **Admin Console**. A few environment variables are useful at container startup:
+<br />
+
+## Features
+
+### Playback
+
+Lune Direct Plays whenever it can, repackages the file on the fly when only the container is the problem, and transcodes on your GPU as a last resort, tone-mapping HDR and Dolby Vision as needed.
+
+| Hardware | Backend | H.264 | HEVC 10-bit HDR | AV1 |
+|---|---|:-:|:-:|:-:|
+| Intel QuickSync | `qsv` · `vaapi` | ✓ | ✓ | ✓ |
+| AMD Radeon | `vaapi` | ✓ | ✓ | ✓ |
+| NVIDIA | `nvenc` | ✓ | ✓ | ✓ |
+| Apple silicon | `videotoolbox` | ✓ | ✓ | |
+| Any CPU | `software` | ✓ | | |
+
+<sub>Lune test-encodes with each backend at startup and only uses what your GPU can actually do. AV1 needs a recent GPU.</sub>
+
+- **Skip Intro, Recap and Credits** from MKV chapters, [TheIntroDB](https://theintrodb.org) and [IntroDB](https://introdb.app), with optional auto-skip.
+- **Trickplay scrubbing previews** and chapter thumbnails, with black bars cropped out.
+- **Continue Watching and Next Up**, with new episodes brought to the front and an Up Next card over the closing credits.
+- **Multiple versions and editions** of a film (4K and HD, Director's Cut, IMAX) grouped under a single title.
+
+### Subtitles & audio
+
+- **Fast subtitles.** Embedded and external subtitles load in seconds, without scanning the whole 4K file first.
+- **Every common format.** SRT, ASS/SSA (with positioned signs), WebVTT, plus PGS, VobSub and DVB burned in on the server.
+- **Remembers your choices** of audio and subtitle track per series.
+- **Subtitle styling** (size, colour, background, timing) that follows you to every device.
+- **Upload missing subtitles** to any title from its detail page (admins).
+
+### Anime
+
+- Anime series and films can share one library.
+- Maps absolute episode numbers to the right season, and understands ordinal seasons (`2nd Season`), OVAs and specials.
+- **Subbed or Dubbed** is a per-user choice, separate from your normal subtitle settings.
+
+### Libraries & metadata
+
+- **Library watching.** Changes show up on their own, with a periodic scan as a fallback.
+- **Multiple folders per library**, so one library can span several disks.
+- **`.luneignore` files** and per-library ignore rules for anything you don't want indexed.
+- **Rich metadata** from TMDB, local `.nfo` files and sidecar artwork.
+- **Identify** any title by name, TMDB ID or IMDb ID.
+- **Metadata and image editors** with per-field locks, so your fixes survive rescans.
+- **Ratings** from IMDb with no setup, plus Rotten Tomatoes and Metacritic through an optional [MDBList](https://mdblist.com) key.
+- **Search everything** with the <kbd>⌘</kbd> <kbd>K</kbd> command palette.
+
+### People & sharing
+
+- **Accounts and invites.** Expiring invite links, plus per-user access to each library.
+- **Household profiles.** Up to 10 per account, with optional PINs, Kids profiles and age-rating limits (G to NC-17).
+- **Watch Together.** Synced playback rooms with a lobby, drift correction, and invites by username, link or QR code.
+- **Requests.** Browse what's popular on TMDB, request a film or show, and send approved requests to Radarr and Sonarr (including separate anime instances).
+- **Insights.** Live Now Playing, full watch history, Direct Play vs transcode breakdowns, and pages per user and per title. Everyone also gets their own history page.
+- **Notifications.** An in-app inbox, plus Discord, ntfy, Pushover, email and signed webhooks for requests, new media, scan errors and bans.
+- **Bring your history.** Import or export watch state from Plex, Jellyfin, Emby or JSON.
+
+### Security & operations
+
+- **Four ways in:** LAN, built-in Let's Encrypt HTTPS (including Cloudflare DNS-01), behind your own reverse proxy, or over Tailscale. Switching between LAN, proxy and Tailscale takes effect without a restart.
+- **Account security.** Two-factor authentication with recovery codes, session management and an audit log.
+- **Edge protection.** Rate limiting with automatic bans, IP allow and block lists, and an admin-on-LAN-only mode.
+- **[CrowdSec](deploy/crowdsec/README.md)** blocklists enforced directly at Lune's edge, no reverse proxy needed.
+- **Backups and maintenance.** Automatic online database backups with restore from the Console, and scheduled housekeeping that pauses while someone is watching.
+- **Automation.** Scoped API keys, plus targeted scans so Radarr, Sonarr and Bazarr can refresh a single title the moment it lands.
+- **Open API.** Set `LUNE_ENABLE_API_DOCS=true` to serve the OpenAPI 3.1 description at `/openapi.json`, with interactive docs at `/docs`.
+
+<br />
+
+## Apps
+
+| | Platform | Status |
+|---|---|---|
+| **Web** | Any modern browser, desktop or phone | Included with the server |
+| **[Lune for Apple](https://github.com/LuneServer/lune-apple)** | Apple TV, iPhone and iPad (tvOS / iOS 26+) | In development |
+
+TVs and phones sign in by **pairing**: the device shows a code, and you approve it from a signed-in browser.
+
+<br />
+
+## Configuration
+
+Almost everything (networking, transcoding, Radarr and Sonarr, notifications, backups, maintenance) is set up in the **Admin Console** and takes effect immediately. A few environment variables are useful when the container starts:
 
 | Variable | Default | Description |
 |---|---|---|
-| `LUNE_EDGE_MODE` | `local` | How you access Lune: `local` (LAN `:5863`), `acme` (built-in HTTPS), `proxy`, or `tailscale` |
-| `LUNE_PUBLIC_URL` | *(empty)* | Your external URL (e.g. `https://lune.example.com`) for invite links and secure cookies |
-| `LUNE_DOMAIN` | *(empty)* | Your domain name when using built-in HTTPS (`LUNE_EDGE_MODE=acme`) |
-| `LUNE_HW_ACCEL` | `auto` | Hardware transcoding backend (`auto`, `vaapi`, `qsv`, `nvenc`, `videotoolbox`, or `software`) |
-| `LUNE_VAAPI_DEVICE` | *(auto)* | Specific GPU render node (e.g. `/dev/dri/renderD128`) if you have multiple GPUs |
-| `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | File ownership inside `/data` (use `99` / `100` on Unraid) |
+| `LUNE_EDGE_MODE` | `local` | How you reach Lune: `local` (LAN on `:5863`), `acme` (built-in HTTPS on `:443`), `proxy` or `tailscale` |
+| `LUNE_PUBLIC_URL` | | Your external URL (e.g. `https://lune.example.com`), used for invite links and secure cookies |
+| `LUNE_DOMAIN` | | Your domain, for built-in HTTPS (`acme` mode) |
+| `LUNE_ACME_EMAIL` | | Contact email for Let's Encrypt |
+| `LUNE_HW_ACCEL` | `auto` | Force a transcoding backend: `vaapi`, `qsv`, `nvenc`, `videotoolbox` or `software` |
+| `LUNE_VAAPI_DEVICE` | auto | Choose a GPU render node (e.g. `/dev/dri/renderD129`) on multi-GPU systems |
+| `LUNE_TRUSTED_PROXIES` | | IPs or CIDRs allowed to set `X-Forwarded-For` in `proxy` mode |
+| `LUNE_ADMIN_LAN_ONLY` | `false` | Only allow admin actions from your local network or Tailscale |
+| `PUID` · `PGID` · `UMASK` | `1000` · `1000` · `002` | File ownership inside `/data` (use `99` · `100` on Unraid) |
 
----
+<details>
+<summary><strong>Every environment variable</strong></summary>
+<br />
 
-## Local Development
+The full list (TLS, DNS-01, TMDB, MDBList, Radarr and Sonarr overrides, CrowdSec, IP lists, scan interval and logging) is in [`docs/architecture/server.md`](docs/architecture/server.md#4-runtime-configuration-internalconfig).
 
-Requires **Go 1.26+**, **Node.js 22+** (for the web client in [`web/`](web/)), and `ffmpeg`/`ffprobe`:
+</details>
+
+<br />
+
+## Development
+
+You'll need **Go 1.26+**, **Node.js 22+** and `ffmpeg` / `ffprobe`.
 
 ```bash
-# Start the server on http://localhost:5863
+# Server on http://localhost:5863
 go run ./cmd/lune
 
-# Start the web client dev server on http://localhost:5173 (proxies /api and /stream to :5863)
+# Web client dev server on http://localhost:5173 (proxies /api and /stream to :5863)
 npm --prefix web install && npm --prefix web run dev
 
-# Or serve a production web build directly from Go
+# Or serve a production web build from Go
 npm --prefix web run build && LUNE_WEB_DIR=./web/dist go run ./cmd/lune
 
-# Run tests
-go vet ./... && go test -race -count=1 ./...
+# Checks run by CI
+gofmt -l $(git ls-files '*.go') && go vet ./... && go test -race -count=1 ./...
+npm --prefix web run build
 ```
 
----
+Start with [`AGENTS.md`](AGENTS.md) for the repository layout and core rules. Deeper references are in [`docs/architecture/server.md`](docs/architecture/server.md) and [`docs/architecture/web.md`](docs/architecture/web.md).
+
+<br />
 
 ## License
 
-Licensed under the [GNU Affero General Public License v3.0](LICENSE). Third-party notices and licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Lune is licensed under the [GNU Affero General Public License v3.0](LICENSE). Third-party notices are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+<br />
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="web/public/lune-mark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="web/public/lune-mark-light.svg" />
+    <img src="web/public/lune-mark-light.svg" alt="" width="28" />
+  </picture>
+</p>
