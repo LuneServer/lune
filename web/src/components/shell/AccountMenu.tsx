@@ -78,16 +78,15 @@ export function AccountMenu({
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={`${user.display_name}: settings and profile`}
-          title={user.display_name}
+          title={`${user.display_name} — Settings & profile`}
           onClick={() => setOpen((v) => !v)}
-          className={`w-full flex items-center justify-center lg:justify-start gap-3 h-12 px-0 lg:px-2.5 rounded-[10px] text-left transition-colors cursor-pointer ${
-            open ? 'bg-tone/[0.09]' : 'hover:bg-tone/[0.06]'
+          className={`w-full flex items-center justify-center lg:justify-start gap-2.5 h-10 px-0 lg:px-2.5 rounded-[10px] text-left transition-colors cursor-pointer ${
+            open ? 'bg-tone/[0.09] text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
           }`}
         >
           {avatar}
-          <span className="hidden lg:flex flex-col min-w-0 leading-tight">
-            <span className="text-sm font-medium text-ink truncate">{user.display_name}</span>
-            <span className="text-xs text-ink-muted truncate">Settings &amp; profile</span>
+          <span className="hidden lg:inline min-w-0 text-sm font-medium text-ink truncate">
+            {user.display_name}
           </span>
         </button>
       ) : (

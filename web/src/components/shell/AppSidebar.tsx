@@ -156,7 +156,6 @@ export function AppSidebar(props: ShellNavProps) {
       )}
 
       <div className="shrink-0 flex flex-col gap-0.5 pt-3.5 border-t border-tone/[0.08]">
-        {props.notifications && <NotificationsMenu variant="rail" notifications={props.notifications} />}
         {user.role === 'admin' &&
           !consoleNav &&
           link(
@@ -184,8 +183,15 @@ export function AppSidebar(props: ShellNavProps) {
             ) : undefined,
           )}
         {link({ kind: 'pair' }, 'pair', <Smartphone className="w-[18px] h-[18px]" aria-hidden="true" />, 'Pair a device')}
-        <div className="mt-1.5">
-          <AccountMenu variant="rail" {...props} />
+        <div className="mt-1.5 flex flex-col lg:flex-row lg:items-center gap-1">
+          <div className="min-w-0 lg:flex-1 order-2 lg:order-1">
+            <AccountMenu variant="rail" {...props} />
+          </div>
+          {props.notifications && (
+            <div className="shrink-0 order-1 lg:order-2">
+              <NotificationsMenu variant="rail" notifications={props.notifications} />
+            </div>
+          )}
         </div>
       </div>
     </aside>
