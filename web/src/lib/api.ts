@@ -1258,6 +1258,36 @@ export interface InviteInspect {
   expires_at: string;
 }
 
+export interface PlaybackHistoryEntry {
+  id: string;
+  user_id: string;
+  username?: string;
+  item_id: string;
+  kind: string;
+  title: string;
+  series_title?: string;
+  /** direct, remux or transcode. */
+  mode?: string;
+  client_name?: string;
+  started_at: string;
+  ended_at: string;
+  watched_ms: number;
+  position_ms: number;
+  duration_ms: number;
+  completed: boolean;
+}
+
+export interface PlaybackStats {
+  days: number;
+  plays: number;
+  watched_ms: number;
+  unique_items: number;
+  by_mode: { mode: string; plays: number; watched_ms: number }[] | null;
+  top_titles: { title: string; kind: string; item_id: string; plays: number; watched_ms: number }[] | null;
+  daily: { day: string; plays: number; watched_ms: number }[] | null;
+  by_user?: { user_id: string; username: string; display_name?: string; plays: number; watched_ms: number }[] | null;
+}
+
 export interface ActiveStream {
   session_id: string;
   user_id: string;
@@ -1270,6 +1300,24 @@ export interface ActiveStream {
   client_ip: string;
   started_at: string;
   last_seen_at: string;
+  /** Latest position the client reported; 0 until its first report (see start_position_ms). */
+  position_ms: number;
+  start_position_ms?: number;
+  duration_ms?: number;
+  video_codec?: string;
+  video_width?: number;
+  video_height?: number;
+  video_hdr?: string;
+  dv_profile?: number;
+  /** Source bitrate in bits per second. */
+  bitrate?: number;
+  max_bitrate?: number;
+  max_height?: number;
+  audio_codec?: string;
+  audio_channels?: number;
+  audio_language?: string;
+  /** True when the audio is passed through rather than re-encoded. */
+  audio_copy?: boolean;
 }
 
 export interface AuditEvent {
@@ -2157,6 +2205,16 @@ export const api = {
       keepalive: true,
     }),
 
+  listPlaybackHistory: (opts: { days?: number; limit?: number; offset?: number } = {}) =>
+    request<{ entries: PlaybackHistoryEntry[]; total: number }>(
+      `/api/v1/playback/history?days=${opts.days ?? 0}&limit=${opts.limit ?? 50}&offset=${opts.offset ?? 0}`,
+    ),
+  getPlaybackStats: (days = 30) => request<PlaybackStats>(`/api/v1/playback/stats?days=${days}`),
+  adminListPlaybackHistory: (opts: { days?: number; limit?: number; offset?: number } = {}) =>
+    request<{ entries: PlaybackHistoryEntry[]; total: number }>(
+      `/api/v1/admin/playback/history?days=${opts.days ?? 0}&limit=${opts.limit ?? 50}&offset=${opts.offset ?? 0}`,
+    ),
+  adminGetPlaybackStats: (days = 30) => request<PlaybackStats>(`/api/v1/admin/playback/stats?days=${days}`),
   listActiveStreams: () => request<{ streams: ActiveStream[] }>('/api/v1/admin/streams'),
   listAuditEvents: (limit = 100) => request<{ events: AuditEvent[] }>(`/api/v1/admin/audit?limit=${limit}`),
   getDismissedAlerts: () => request<{ dismissed_ids: string[] }>('/api/v1/admin/alerts/dismissed'),

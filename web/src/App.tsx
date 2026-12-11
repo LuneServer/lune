@@ -75,6 +75,7 @@ import { DevicePair } from './components/DevicePair';
 import { PreferencesModal } from './components/PreferencesModal';
 import { ProfileSwitcherModal } from './components/ProfileSwitcherModal';
 import { RequestsPage } from './components/RequestsPage';
+import { WatchInsights } from './components/WatchInsights';
 import { CollectionsPage } from './components/CollectionsPage';
 import { CollectionDetailPage } from './components/CollectionDetailPage';
 
@@ -84,6 +85,7 @@ type View =
   | { kind: 'collections' }
   | { kind: 'collection'; collectionId: string }
   | { kind: 'requests' }
+  | { kind: 'history' }
   | { kind: 'library'; libraryId: string }
   | { kind: 'recent'; libraryId: string }
   | { kind: 'discover'; filterKind: DiscoverFilterKind; value: string }
@@ -103,6 +105,7 @@ const VALID_CONSOLE_SECTIONS = new Set<ConsoleSection>([
   'users',
   'invites',
   'playback',
+  'insights',
   'network',
   'notifications',
   'maintenance',
@@ -138,6 +141,8 @@ function viewToPath(v: View): string {
       return `/collections/${encodeURIComponent(v.collectionId)}`;
     case 'requests':
       return '/requests';
+    case 'history':
+      return '/history';
     case 'library':
       return `/libraries/${encodeURIComponent(v.libraryId)}`;
     case 'recent':
@@ -168,6 +173,7 @@ function pathToView(pathname: string): View {
   }
   if (clean === '/collections') return { kind: 'collections' };
   if (clean === '/requests') return { kind: 'requests' };
+  if (clean === '/history') return { kind: 'history' };
   if (clean === '/pair') return { kind: 'pair' };
   if (clean === '/together') return { kind: 'together' };
   if (clean === '/console') return { kind: 'console', section: 'overview' };
@@ -1492,6 +1498,7 @@ export function App() {
     view.kind === 'mylist' ||
     view.kind === 'collections' ||
     view.kind === 'requests' ||
+    view.kind === 'history' ||
     view.kind === 'together' ||
     view.kind === 'pair' ||
     view.kind === 'console'
@@ -1851,6 +1858,18 @@ export function App() {
                 </p>
               </div>
             )
+          )}
+
+          {view.kind === 'history' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-2xl font-semibold text-ink">Watch history</h1>
+                <p className="text-sm text-ink-secondary mt-1">
+                  What you've watched on this profile, and how much.
+                </p>
+              </div>
+              <WatchInsights scope="me" onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })} />
+            </div>
           )}
 
           {view.kind === 'requests' && (

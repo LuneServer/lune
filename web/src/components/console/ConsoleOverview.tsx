@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -17,7 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  api,
   formatUptime,
+  type PlaybackStats,
   type ActiveStream,
   type AdminUser,
   type AuditEvent,
@@ -28,6 +31,129 @@ import {
 } from '../../lib/api';
 import type { ConsoleSection } from '../AdminConsole';
 import { getEventMeta, type ConsoleAlert } from './auditUtils';
+
+
+function resolutionLabel(h?: number): string {
+  if (!h) return '';
+  if (h >= 2000) return '4K';
+  if (h >= 1400) return '1440p';
+  if (h >= 1000) return '1080p';
+  if (h >= 700) return '720p';
+  return `${h}p`;
+}
+
+function channelsLabel(n?: number): string {
+  if (!n) return '';
+  if (n === 1) return 'Mono';
+  if (n === 2) return 'Stereo';
+  if (n === 6) return '5.1';
+  if (n === 8) return '7.1';
+  return `${n}ch`;
+}
+
+function mbps(bps?: number): string {
+  return bps && bps > 0 ? `${(bps / 1_000_000).toFixed(1)} Mbps` : '';
+}
+
+/** "4K HEVC HDR10 → 1080p" style summary of the video leg of a session. */
+function videoSummary(st: ActiveStream): string {
+  const src = resolutionLabel(st.video_height);
+  const hdr = st.dv_profile ? 'Dolby Vision' : st.video_hdr && st.video_hdr.toLowerCase() !== 'sdr' ? st.video_hdr.toUpperCase() : '';
+  const source = [src, st.video_codec?.toUpperCase(), hdr].filter(Boolean).join(' ');
+  if (st.mode !== 'transcode') return source;
+  const target = st.max_height && st.video_height && st.max_height < st.video_height ? resolutionLabel(st.max_height) : '';
+  const hw = st.hw_accel ? ` (${st.hw_accel.toUpperCase()})` : ' (software)';
+  return `${source} → ${target ? `${target} ` : ''}H.264${hw}`;
+}
+
+function audioSummary(st: ActiveStream): string {
+  const base = [st.audio_codec?.toUpperCase(), channelsLabel(st.audio_channels), st.audio_language?.toUpperCase()]
+    .filter(Boolean)
+    .join(' ');
+  if (!base) return '';
+  return st.mode === 'transcode' ? `${base} ${st.audio_copy ? '(copied)' : '(re-encoded)'}` : base;
+}
+
+function clock(ms: number): string {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = String(t % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+function formatWatchedShort(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return ms > 0 ? '<1m' : '0m';
+  const h = Math.floor(min / 60);
+  return h > 0 ? `${h}h ${min % 60}m` : `${min}m`;
+}
+
+/** Compact last-7-days digest under Active Playbacks; the full breakdown lives in Console › Insights. */
+function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => void }) {
+  const [stats, setStats] = useState<PlaybackStats | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .adminGetPlaybackStats(7)
+      .then((res) => {
+        if (!cancelled) setStats(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (!stats) return null;
+
+  const modePlays = (stats.by_mode ?? []).reduce((n, m) => n + m.plays, 0);
+  const direct = (stats.by_mode ?? []).filter((m) => m.mode === 'direct').reduce((n, m) => n + m.plays, 0);
+  const top = stats.top_titles?.[0];
+  const topUser = stats.by_user?.[0];
+  return (
+    <section className="rounded-xl bg-surface border border-tone/[0.08] p-5">
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-base font-semibold text-ink">Last 7 days</h2>
+        <button
+          type="button"
+          onClick={() => onNavigate('insights')}
+          className="inline-flex items-center gap-1 text-sm font-medium text-ink cursor-pointer"
+        >
+          Insights
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      {stats.plays === 0 ? (
+        <p className="text-sm text-ink-muted">Nothing has been watched yet this week.</p>
+      ) : (
+        <dl className="grid grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
+          <div>
+            <dt className="text-ink-muted">Watch time</dt>
+            <dd className="text-lg font-semibold text-ink tabular-nums">{formatWatchedShort(stats.watched_ms)}</dd>
+            <dd className="text-ink-secondary tabular-nums">{stats.plays} {stats.plays === 1 ? 'play' : 'plays'}</dd>
+          </div>
+          <div>
+            <dt className="text-ink-muted">Direct Play</dt>
+            <dd className="text-lg font-semibold text-ink tabular-nums">
+              {modePlays > 0 ? `${Math.round((direct / modePlays) * 100)}%` : '–'}
+            </dd>
+            <dd className="text-ink-secondary">of plays needed no transcode</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-ink-muted">Most watched</dt>
+            <dd className="text-lg font-semibold text-ink truncate">{top?.title ?? '–'}</dd>
+            {top && <dd className="text-ink-secondary tabular-nums">{formatWatchedShort(top.watched_ms)}</dd>}
+          </div>
+          <div className="min-w-0">
+            <dt className="text-ink-muted">Most active</dt>
+            <dd className="text-lg font-semibold text-ink truncate">{topUser ? topUser.display_name || topUser.username : '–'}</dd>
+            {topUser && <dd className="text-ink-secondary tabular-nums">{formatWatchedShort(topUser.watched_ms)}</dd>}
+          </div>
+        </dl>
+      )}
+    </section>
+  );
+}
 
 interface Props {
   health: HealthStatus | null;
@@ -368,6 +494,35 @@ export function ConsoleOverview({
                         started {new Date(st.started_at).toLocaleTimeString()}
                       </span>
                     </div>
+                    {(videoSummary(st) || audioSummary(st) || st.bitrate) && (
+                      <div className="text-[13px] tabular-nums text-telemetry mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                        {videoSummary(st) && <span>{videoSummary(st)}</span>}
+                        {audioSummary(st) && <span>{audioSummary(st)}</span>}
+                        {mbps(st.bitrate) && <span className="text-ink-muted">source {mbps(st.bitrate)}</span>}
+                      </div>
+                    )}
+                    {st.duration_ms ? (
+                      <div className="mt-2 flex items-center gap-2 max-w-md">
+                        <div
+                          className="h-1 flex-1 rounded-full bg-tone/[0.08] overflow-hidden"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={st.duration_ms}
+                          aria-valuenow={Math.min(st.duration_ms, st.position_ms || st.start_position_ms || 0)}
+                          aria-label="Playback position"
+                        >
+                          <div
+                            className="h-full rounded-full bg-telemetry"
+                            style={{
+                              width: `${Math.min(100, ((st.position_ms || st.start_position_ms || 0) / st.duration_ms) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="text-xs tabular-nums text-ink-muted">
+                          {clock(st.position_ms || st.start_position_ms || 0)} / {clock(st.duration_ms)}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
                   <button
                     type="button"
@@ -384,6 +539,8 @@ export function ConsoleOverview({
           </div>
         )}
       </section>
+
+      <WeekDigest onNavigate={onNavigate} />
 
       {/* Recent Activity Log */}
       <section className="rounded-xl bg-surface border border-tone/[0.08] p-5">

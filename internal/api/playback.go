@@ -194,7 +194,7 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		prog, err := streamSvc.UpdateProgress(ctx, user, in.ID, in.Body.PositionMS, in.Body.Completed)
+		prog, err := streamSvc.UpdateProgress(ctx, user, in.ID, in.Body.PositionMS, in.Body.Completed, in.Body.SessionID)
 		if err != nil {
 			return nil, mapStreamError(err)
 		}

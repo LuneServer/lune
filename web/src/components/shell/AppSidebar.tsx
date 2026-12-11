@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, Bookmark, FolderKanban, Home, Inbox, Search, Server, Smartphone, Users } from 'lucide-react';
+import { ArrowLeft, Bookmark, History, FolderKanban, Home, Inbox, Search, Server, Smartphone, Users } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
@@ -108,6 +108,7 @@ export function AppSidebar(props: ShellNavProps) {
               <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />,
               'My List',
             )}
+            {link({ kind: 'history' }, 'history', <History className="w-[18px] h-[18px]" aria-hidden="true" />, 'History')}
           </div>
 
           {(libraries.length > 0 || collectionsEnabled) && (
