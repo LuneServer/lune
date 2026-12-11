@@ -168,7 +168,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				Removed:   status.Removed,
 			})
 		}
-		if deps.Notifications != nil && (status.Errors > 0 || status.LastError != "") {
+		if status.Errors > 0 || status.LastError != "" {
 			lib, err := deps.Library.GetLibrary(context.Background(), libraryID)
 			if err != nil {
 				lib = store.Library{ID: libraryID, Name: libraryID}
@@ -177,7 +177,17 @@ func NewHandler(deps Dependencies) http.Handler {
 			for _, s := range status.ErrorSamples {
 				samples = append(samples, notifications.ScanErrorSample{Path: s.Path, Message: s.Message})
 			}
-			deps.Notifications.Notify(notifications.BuildScanErrorEvent(lib, status.Errors, status.LastError, samples, runtimeNet.PublicURL()))
+			ev := notifications.BuildScanErrorEvent(lib, status.Errors, status.LastError, samples, runtimeNet.PublicURL())
+			if deps.Notifications != nil {
+				deps.Notifications.Notify(ev)
+			}
+			pushAdminNotifications(context.Background(), deps.Store, deps.Events, "", store.UserNotification{
+				Kind:       notifications.EventScanError,
+				Title:      ev.Title,
+				Body:       ev.Message,
+				Severity:   ev.Severity,
+				ActionPath: "/console/libraries",
+			})
 		}
 	})
 	deps.Library.SetMediaAddedHook(func(lib store.Library, items []store.MediaItem, totalAdded int) {
@@ -186,14 +196,22 @@ func NewHandler(deps Dependencies) http.Handler {
 		}
 	})
 	deps.Library.SetRequestsAvailableHook(func(reqs []store.MediaRequestWithUser) {
-		if deps.Notifications == nil {
-			return
-		}
 		for _, req := range reqs {
-			deps.Notifications.Notify(notifications.BuildRequestAvailableEvent(req, runtimeNet.PublicURL()))
+			ev := notifications.BuildRequestAvailableEvent(req, runtimeNet.PublicURL())
+			if deps.Notifications != nil {
+				deps.Notifications.Notify(ev)
+			}
+			pushUserNotification(context.Background(), deps.Store, deps.Events, store.UserNotification{
+				UserID:     req.UserID,
+				Kind:       notifications.EventRequestAvailable,
+				Title:      ev.Title,
+				Body:       ev.Message,
+				Severity:   "success",
+				ActionPath: "/requests",
+			})
 		}
 	})
-	if deps.Requests != nil && deps.Notifications != nil {
+	if deps.Requests != nil {
 		deps.Requests.SetEventHook(func(eventType string, req store.MediaRequestWithUser, actor store.User, autoApproved bool) {
 			reviewer := actor.DisplayName
 			if reviewer == "" {
@@ -201,11 +219,56 @@ func NewHandler(deps Dependencies) http.Handler {
 			}
 			switch eventType {
 			case notifications.EventRequestSubmitted:
-				deps.Notifications.Notify(notifications.BuildRequestSubmittedEvent(req, runtimeNet.PublicURL()))
+				ev := notifications.BuildRequestSubmittedEvent(req, runtimeNet.PublicURL())
+				if deps.Notifications != nil {
+					deps.Notifications.Notify(ev)
+				}
+				pushAdminNotifications(context.Background(), deps.Store, deps.Events, req.UserID, store.UserNotification{
+					Kind:       notifications.EventRequestSubmitted,
+					Title:      ev.Title,
+					Body:       ev.Message,
+					Severity:   "info",
+					ActionPath: "/console/requests",
+				})
 			case notifications.EventRequestApproved:
-				deps.Notifications.Notify(notifications.BuildRequestApprovedEvent(req, reviewer, autoApproved, runtimeNet.PublicURL()))
+				ev := notifications.BuildRequestApprovedEvent(req, reviewer, autoApproved, runtimeNet.PublicURL())
+				if deps.Notifications != nil {
+					deps.Notifications.Notify(ev)
+				}
+				if req.UserID != actor.ID {
+					pushUserNotification(context.Background(), deps.Store, deps.Events, store.UserNotification{
+						UserID:     req.UserID,
+						Kind:       notifications.EventRequestApproved,
+						Title:      ev.Title,
+						Body:       ev.Message,
+						Severity:   ev.Severity,
+						ActionPath: "/requests",
+					})
+				}
+				if req.Status == store.RequestStatusFailed {
+					pushAdminNotifications(context.Background(), deps.Store, deps.Events, "", store.UserNotification{
+						Kind:       notifications.EventRequestApproved,
+						Title:      "Dispatch Failed: " + req.Title,
+						Body:       ev.Message,
+						Severity:   "warning",
+						ActionPath: "/console/requests",
+					})
+				}
 			case notifications.EventRequestDeclined:
-				deps.Notifications.Notify(notifications.BuildRequestDeclinedEvent(req, reviewer, runtimeNet.PublicURL()))
+				ev := notifications.BuildRequestDeclinedEvent(req, reviewer, runtimeNet.PublicURL())
+				if deps.Notifications != nil {
+					deps.Notifications.Notify(ev)
+				}
+				if req.UserID != actor.ID {
+					pushUserNotification(context.Background(), deps.Store, deps.Events, store.UserNotification{
+						UserID:     req.UserID,
+						Kind:       notifications.EventRequestDeclined,
+						Title:      ev.Title,
+						Body:       ev.Message,
+						Severity:   "warning",
+						ActionPath: "/requests",
+					})
+				}
 			}
 		})
 	}
@@ -254,9 +317,17 @@ func NewHandler(deps Dependencies) http.Handler {
 				Detail:    detail,
 			})
 		}
+		banEv := notifications.BuildSecurityIPBannedEvent(ip, reason, dur, permanent, runtimeNet.PublicURL())
 		if deps.Notifications != nil {
-			deps.Notifications.Notify(notifications.BuildSecurityIPBannedEvent(ip, reason, dur, permanent, runtimeNet.PublicURL()))
+			deps.Notifications.Notify(banEv)
 		}
+		pushAdminNotifications(context.Background(), deps.Store, deps.Events, "", store.UserNotification{
+			Kind:       notifications.EventSecurityIPBanned,
+			Title:      banEv.Title,
+			Body:       banEv.Message,
+			Severity:   "warning",
+			ActionPath: "/console/network",
+		})
 	})
 	edgeGuard.SetOnUnban(func(ip string) {
 		if deps.Store != nil {
@@ -357,6 +428,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerMaintenanceAdminRoutes(r, api, deps.Maintenance, deps.Store)
 	registerRatingsAdminRoutes(api, deps.Ratings, deps.Store)
 	registerNotificationAdminRoutes(api, deps.Notifications, runtimeNet)
+	registerUserNotificationRoutes(api, deps.Store, deps.Events)
 	registerAPIKeyAdminRoutes(api, deps.Auth)
 	registerLibraryRoutes(r, api, deps.Store, deps.Library, deps.Auth, deps.Stream, deps.Ratings, deps.Events, deps.Config.DataDir)
 	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
