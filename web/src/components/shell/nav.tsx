@@ -1,5 +1,5 @@
 import { Film, FolderOpen, Music, Sparkles, Tv } from 'lucide-react';
-import type { Library, User } from '../../lib/api';
+import type { Library, TogetherInvite, User, UserNotification } from '../../lib/api';
 import type { ConsoleBadges, ConsoleSection } from '../console/sections';
 
 /** Destinations the app shell (sidebar, phone tab bar, command palette) can open. A subset of App's `View`. */
@@ -19,6 +19,19 @@ export type ShellTarget =
  */
 export type ShellActiveKey = string;
 
+export interface ShellNotificationsProps {
+  items: UserNotification[];
+  unreadCount: number;
+  togetherInvites: TogetherInvite[];
+  onMarkRead: (id: string) => void;
+  onMarkAllRead: () => void;
+  onDismiss: (id: string) => void;
+  onClearAll: () => void;
+  onNavigatePath: (path: string) => void;
+  onAcceptTogetherInvite: (invite: TogetherInvite) => Promise<void>;
+  onDeclineTogetherInvite: (invite: TogetherInvite) => Promise<void>;
+}
+
 export interface ShellNavProps {
   user: User;
   libraries: Library[];
@@ -27,6 +40,7 @@ export interface ShellNavProps {
   collectionsEnabled: boolean;
   watchTogetherEnabled: boolean;
   watchTogetherInviteCount: number;
+  notifications: ShellNotificationsProps;
   hrefFor: (target: ShellTarget) => string;
   onNavigate: (target: ShellTarget) => void;
   onOpenSearch: () => void;

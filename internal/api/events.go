@@ -104,7 +104,7 @@ func filterEventForUser(ctx interface {
 			ev.LibraryID = ""
 		}
 		return ev, true
-	case events.TypeUserStateChanged, events.TypeTogetherInvites:
+	case events.TypeUserStateChanged, events.TypeTogetherInvites, events.TypeUserNotifications:
 		return ev, ev.UserID == userID
 	default:
 		return ev, true

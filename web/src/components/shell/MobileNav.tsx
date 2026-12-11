@@ -5,6 +5,7 @@ import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
+import { NotificationsMenu } from './NotificationsMenu';
 import { LibraryIcon, type ShellNavProps } from './nav';
 
 /** Height of the phone tab bar, without the home-indicator inset; content pads by this much. */
@@ -23,7 +24,10 @@ export function MobileTopBar(props: ShellNavProps) {
         <LuneMark alt="Lune" className="w-6 h-6" />
         <span className="text-[17px] font-semibold tracking-tight text-ink">Lune</span>
       </AppLink>
-      <AccountMenu variant="avatar" {...props} />
+      <div className="flex items-center gap-1">
+        <NotificationsMenu variant="topbar" notifications={props.notifications} />
+        <AccountMenu variant="avatar" {...props} />
+      </div>
     </header>
   );
 }

@@ -559,6 +559,18 @@ export interface ScopedAPIKey {
   created_at: string;
 }
 
+export interface UserNotification {
+  id: string;
+  kind: string;
+  title: string;
+  body?: string;
+  severity: 'info' | 'success' | 'warning' | 'error';
+  action_path?: string;
+  read: boolean;
+  read_at?: string;
+  created_at: string;
+}
+
 /** Whole-number scan progress (0-100), or null while the total is unknown. */
 export function scanPercent(scan?: ScanStatus | null): number | null {
   if (!scan?.running || !scan.total || scan.total <= 0) return null;
@@ -2509,6 +2521,28 @@ export const api = {
   adminClearInactiveAPIKeys: () =>
     request<{ removed: number }>('/api/v1/admin/api-keys/clear-inactive', {
       method: 'POST',
+    }),
+
+  // In-app user notifications inbox
+  listUserNotifications: (limit = 30) =>
+    request<{ notifications: UserNotification[]; unread_count: number }>(
+      `/api/v1/notifications?limit=${limit}`,
+    ),
+  markUserNotificationRead: (id: string) =>
+    request<{ unread_count: number }>(`/api/v1/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'POST',
+    }),
+  markAllUserNotificationsRead: () =>
+    request<{ unread_count: number }>('/api/v1/notifications/read-all', {
+      method: 'POST',
+    }),
+  deleteUserNotification: (id: string) =>
+    request<void>(`/api/v1/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  clearUserNotifications: (all = false) =>
+    request<void>(`/api/v1/notifications${all ? '?all=true' : ''}`, {
+      method: 'DELETE',
     }),
 };
 

@@ -4,6 +4,7 @@ import { scanPercent } from '../../lib/api';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
+import { NotificationsMenu } from './NotificationsMenu';
 import { CONSOLE_SECTIONS, type ConsoleBadge } from '../console/sections';
 import { isApplePlatform, LibraryIcon, type ShellNavProps, type ShellTarget } from './nav';
 
@@ -155,6 +156,7 @@ export function AppSidebar(props: ShellNavProps) {
       )}
 
       <div className="shrink-0 flex flex-col gap-0.5 pt-3.5 border-t border-tone/[0.08]">
+        <NotificationsMenu variant="rail" notifications={props.notifications} />
         {user.role === 'admin' &&
           !consoleNav &&
           link(

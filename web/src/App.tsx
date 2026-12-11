@@ -43,6 +43,7 @@ import {
   type TogetherInvite,
   type TogetherRoomResponse,
   type User,
+  type UserNotification,
 } from './lib/api';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
@@ -673,6 +674,65 @@ export function App() {
     setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
   }, []);
 
+  // Per-user in-app notifications inbox, kept live by `user.notifications` SSE events.
+  const [userNotifications, setUserNotifications] = useState<UserNotification[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const refreshUserNotifications = useCallback(() => {
+    api
+      .listUserNotifications(30)
+      .then((res) => {
+        setUserNotifications(res.notifications ?? []);
+        setUnreadNotificationsCount(res.unread_count ?? 0);
+      })
+      .catch(() => {});
+  }, []);
+  const refreshUserNotificationsRef = useRef(refreshUserNotifications);
+  refreshUserNotificationsRef.current = refreshUserNotifications;
+
+  const markNotificationRead = useCallback((id: string) => {
+    setUserNotifications((prev) => {
+      let decremented = false;
+      const next = prev.map((n) => {
+        if (n.id === id && !n.read) {
+          decremented = true;
+          return { ...n, read: true };
+        }
+        return n;
+      });
+      if (decremented) {
+        setUnreadNotificationsCount((c) => Math.max(0, c - 1));
+      }
+      return next;
+    });
+    api
+      .markUserNotificationRead(id)
+      .then((res) => setUnreadNotificationsCount(res.unread_count))
+      .catch(() => {});
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setUserNotifications((prev) => prev.map((n) => (n.read ? n : { ...n, read: true })));
+    setUnreadNotificationsCount(0);
+    api.markAllUserNotificationsRead().catch(() => {});
+  }, []);
+
+  const dismissNotification = useCallback((id: string) => {
+    setUserNotifications((prev) => {
+      const target = prev.find((n) => n.id === id);
+      if (target && !target.read) {
+        setUnreadNotificationsCount((c) => Math.max(0, c - 1));
+      }
+      return prev.filter((n) => n.id !== id);
+    });
+    api.deleteUserNotification(id).catch(() => {});
+  }, []);
+
+  const clearAllNotifications = useCallback(() => {
+    setUserNotifications([]);
+    setUnreadNotificationsCount(0);
+    api.clearUserNotifications(true).catch(() => {});
+  }, []);
+
   // Leaving the player leaves the room.
   useEffect(() => {
     if (together && view.kind !== 'watch' && view.kind !== 'together') void leaveTogether();
@@ -1128,9 +1188,12 @@ export function App() {
   useEffect(() => {
     if (!liveEventsActive) {
       setTogetherInvites([]);
+      setUserNotifications([]);
+      setUnreadNotificationsCount(0);
       return;
     }
     refreshTogetherInvitesRef.current();
+    refreshUserNotificationsRef.current();
     let debounceTimer: number | null = null;
 
     const triggerRefresh = () => {
@@ -1150,10 +1213,15 @@ export function App() {
           refreshTogetherInvitesRef.current();
           return;
         }
+        if (ev.type === 'user.notifications') {
+          refreshUserNotificationsRef.current();
+          return;
+        }
         triggerRefresh();
       },
       onVisibilityResume: () => {
         refreshTogetherInvitesRef.current();
+        refreshUserNotificationsRef.current();
         if (!watchingRef.current) handleCatalogMutatedRef.current();
       },
     });
@@ -1466,6 +1534,10 @@ export function App() {
   })();
   const showHomeHero = view.kind === 'home' && !isSearching && heroFeature !== null;
 
+  const pendingTogetherInvites = watchTogetherEnabled
+    ? togetherInvites.filter((i) => i.room_id !== togetherRoom?.id)
+    : [];
+
   const shellNav: ShellNavProps = {
     user,
     libraries,
@@ -1473,9 +1545,19 @@ export function App() {
     canAccessRequests,
     collectionsEnabled,
     watchTogetherEnabled,
-    watchTogetherInviteCount: watchTogetherEnabled
-      ? togetherInvites.filter((i) => i.room_id !== togetherRoom?.id).length
-      : 0,
+    watchTogetherInviteCount: pendingTogetherInvites.length,
+    notifications: {
+      items: userNotifications,
+      unreadCount: unreadNotificationsCount,
+      togetherInvites: pendingTogetherInvites,
+      onMarkRead: markNotificationRead,
+      onMarkAllRead: markAllNotificationsRead,
+      onDismiss: dismissNotification,
+      onClearAll: clearAllNotifications,
+      onNavigatePath: (path: string) => navigateTo(pathToView(path)),
+      onAcceptTogetherInvite: acceptTogetherInvite,
+      onDeclineTogetherInvite: declineTogetherInvite,
+    },
     hrefFor: (t: ShellTarget) => viewToPath(t),
     onNavigate: (t: ShellTarget) => navigateTo(t),
     onOpenSearch: () => setPaletteOpen(true),

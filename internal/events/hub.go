@@ -20,6 +20,9 @@ const (
 	// TypeTogetherInvites is emitted to a single user's connections when their pending Watch
 	// Together invites change (re-fetch GET /api/v1/together).
 	TypeTogetherInvites = "together.invites"
+	// TypeUserNotifications is emitted to a single user's connections when their in-app
+	// notifications inbox changes (re-fetch GET /api/v1/notifications).
+	TypeUserNotifications = "user.notifications"
 
 	// ReasonProgress indicates a watch progress, completion, or Next Up change.
 	ReasonProgress = "progress"
