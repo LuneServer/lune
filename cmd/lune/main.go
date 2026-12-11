@@ -23,6 +23,7 @@ import (
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
 	"github.com/LuneServer/lune/internal/metadata"
+	"github.com/LuneServer/lune/internal/notifications"
 	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/requests"
 	"github.com/LuneServer/lune/internal/security"
@@ -211,23 +212,25 @@ func main() {
 	}
 
 	importerSvc := importer.NewService(db, logger)
+	notifSvc := notifications.NewService(ctx, db, notifications.Options{Logger: logger})
 	eventHub := events.NewHub(ctx)
 	togetherMgr := api.NewTogetherManager(ctx, db, eventHub)
 
 	handler := api.NewHandler(api.Dependencies{
-		Config:      cfg,
-		Store:       db,
-		Auth:        authSvc,
-		Library:     libSvc,
-		Stream:      streamSvc,
-		Requests:    reqSvc,
-		Maintenance: maintSvc,
-		Importer:    importerSvc,
-		Ratings:     ratingsSvc,
-		Events:      eventHub,
-		Together:    togetherMgr,
-		Logger:      logger,
-		StartedAt:   time.Now(),
+		Config:        cfg,
+		Store:         db,
+		Auth:          authSvc,
+		Library:       libSvc,
+		Stream:        streamSvc,
+		Requests:      reqSvc,
+		Maintenance:   maintSvc,
+		Importer:      importerSvc,
+		Ratings:       ratingsSvc,
+		Notifications: notifSvc,
+		Events:        eventHub,
+		Together:      togetherMgr,
+		Logger:        logger,
+		StartedAt:     time.Now(),
 	})
 
 	srv := edge.New(cfg, handler, logger)

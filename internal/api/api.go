@@ -19,6 +19,7 @@ import (
 	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
+	"github.com/LuneServer/lune/internal/notifications"
 	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/requests"
 	"github.com/LuneServer/lune/internal/security"
@@ -31,19 +32,20 @@ import (
 
 // Dependencies wires runtime services into the HTTP API layer.
 type Dependencies struct {
-	Config      config.Config
-	Store       *store.Store
-	Auth        *auth.Service
-	Library     *library.Service
-	Stream      *stream.Service
-	Requests    *requests.Service
-	Maintenance *maintenance.Service
-	Importer    *importer.Service
-	Ratings     *ratings.Service
-	Events      *events.Hub
-	Together    *together.Manager
-	Logger      *slog.Logger
-	StartedAt   time.Time
+	Config        config.Config
+	Store         *store.Store
+	Auth          *auth.Service
+	Library       *library.Service
+	Stream        *stream.Service
+	Requests      *requests.Service
+	Maintenance   *maintenance.Service
+	Importer      *importer.Service
+	Ratings       *ratings.Service
+	Notifications *notifications.Service
+	Events        *events.Hub
+	Together      *together.Manager
+	Logger        *slog.Logger
+	StartedAt     time.Time
 }
 
 type HealthOutput struct {
@@ -141,12 +143,21 @@ func NewHandler(deps Dependencies) http.Handler {
 			Logger:        deps.Logger,
 		})
 	}
+	if deps.Notifications == nil && deps.Store != nil {
+		deps.Notifications = notifications.NewService(context.Background(), deps.Store, notifications.Options{
+			Logger: deps.Logger,
+		})
+	}
 	if deps.Events == nil {
 		deps.Events = events.NewHub(context.Background())
 	}
 	if deps.Together == nil {
 		deps.Together = NewTogetherManager(context.Background(), deps.Store, deps.Events)
 	}
+	ipResolver := security.NewClientIPResolver(deps.Config.TrustedProxies)
+	edgeGuard := security.NewEdgeGuard()
+	edgeGuard.UpdateLists(deps.Config.IPAllowlist, deps.Config.IPBlocklist)
+	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard)
 	deps.Library.SetScanCompletedHook(func(libraryID string, status library.ScanStatus) {
 		if status.Added > 0 || status.Updated > 0 || status.Removed > 0 {
 			deps.Events.Publish(events.Event{
@@ -157,10 +168,47 @@ func NewHandler(deps Dependencies) http.Handler {
 				Removed:   status.Removed,
 			})
 		}
+		if deps.Notifications != nil && (status.Errors > 0 || status.LastError != "") {
+			lib, err := deps.Library.GetLibrary(context.Background(), libraryID)
+			if err != nil {
+				lib = store.Library{ID: libraryID, Name: libraryID}
+			}
+			samples := make([]notifications.ScanErrorSample, 0, len(status.ErrorSamples))
+			for _, s := range status.ErrorSamples {
+				samples = append(samples, notifications.ScanErrorSample{Path: s.Path, Message: s.Message})
+			}
+			deps.Notifications.Notify(notifications.BuildScanErrorEvent(lib, status.Errors, status.LastError, samples, runtimeNet.PublicURL()))
+		}
 	})
-	ipResolver := security.NewClientIPResolver(deps.Config.TrustedProxies)
-	edgeGuard := security.NewEdgeGuard()
-	edgeGuard.UpdateLists(deps.Config.IPAllowlist, deps.Config.IPBlocklist)
+	deps.Library.SetMediaAddedHook(func(lib store.Library, items []store.MediaItem, totalAdded int) {
+		if deps.Notifications != nil && totalAdded > 0 {
+			deps.Notifications.Notify(notifications.BuildMediaAddedEvent(lib, items, totalAdded, runtimeNet.PublicURL()))
+		}
+	})
+	deps.Library.SetRequestsAvailableHook(func(reqs []store.MediaRequestWithUser) {
+		if deps.Notifications == nil {
+			return
+		}
+		for _, req := range reqs {
+			deps.Notifications.Notify(notifications.BuildRequestAvailableEvent(req, runtimeNet.PublicURL()))
+		}
+	})
+	if deps.Requests != nil && deps.Notifications != nil {
+		deps.Requests.SetEventHook(func(eventType string, req store.MediaRequestWithUser, actor store.User, autoApproved bool) {
+			reviewer := actor.DisplayName
+			if reviewer == "" {
+				reviewer = actor.Username
+			}
+			switch eventType {
+			case notifications.EventRequestSubmitted:
+				deps.Notifications.Notify(notifications.BuildRequestSubmittedEvent(req, runtimeNet.PublicURL()))
+			case notifications.EventRequestApproved:
+				deps.Notifications.Notify(notifications.BuildRequestApprovedEvent(req, reviewer, autoApproved, runtimeNet.PublicURL()))
+			case notifications.EventRequestDeclined:
+				deps.Notifications.Notify(notifications.BuildRequestDeclinedEvent(req, reviewer, runtimeNet.PublicURL()))
+			}
+		})
+	}
 	if deps.Store != nil {
 		if persisted, err := deps.Store.ListActiveIPBans(context.Background()); err == nil && len(persisted) > 0 {
 			loaded := make([]security.IPBan, 0, len(persisted))
@@ -206,6 +254,9 @@ func NewHandler(deps Dependencies) http.Handler {
 				Detail:    detail,
 			})
 		}
+		if deps.Notifications != nil {
+			deps.Notifications.Notify(notifications.BuildSecurityIPBannedEvent(ip, reason, dur, permanent, runtimeNet.PublicURL()))
+		}
 	})
 	edgeGuard.SetOnUnban(func(ip string) {
 		if deps.Store != nil {
@@ -215,7 +266,6 @@ func NewHandler(deps Dependencies) http.Handler {
 	deps.Auth.SetOnLockout(func(ip, reason string) {
 		edgeGuard.RecordAbuse(ip, reason, 5)
 	})
-	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard)
 	initSetupToken(deps)
 
 	r := chi.NewRouter()
@@ -234,6 +284,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	}))
 	r.Use(security.CompressMiddleware)
 	r.Use(adminLANOnlyMiddleware(runtimeNet, ipResolver, edgeGuard))
+	r.Use(apiKeyScopeMiddleware())
 	r.Use(csrfMiddleware(runtimeNet))
 	r.Use(totpEnrollmentGateMiddleware())
 
@@ -305,6 +356,8 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet)
 	registerMaintenanceAdminRoutes(r, api, deps.Maintenance, deps.Store)
 	registerRatingsAdminRoutes(api, deps.Ratings, deps.Store)
+	registerNotificationAdminRoutes(api, deps.Notifications, runtimeNet)
+	registerAPIKeyAdminRoutes(api, deps.Auth)
 	registerLibraryRoutes(r, api, deps.Store, deps.Library, deps.Auth, deps.Stream, deps.Ratings, deps.Events, deps.Config.DataDir)
 	registerMediaFolderRoutes(api, deps.Library, deps.Config.MediaDir)
 	registerSeriesRoutes(api, deps.Store, deps.Library, deps.Auth, deps.Ratings, deps.Events)

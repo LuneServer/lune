@@ -390,15 +390,69 @@ func (s *Store) CatalogIMDbIDsByTMDB(ctx context.Context, mediaType string, tmdb
 // MarkRequestsAvailableByTMDB transitions any active ('pending', 'approved', 'processing')
 // media requests matching tmdbID (and optional mediaType) to 'available'.
 func (s *Store) MarkRequestsAvailableByTMDB(ctx context.Context, tmdbID int, mediaType ...string) (int64, error) {
+	reqs, err := s.MarkRequestsAvailableByTMDBReturning(ctx, tmdbID, mediaType...)
+	return int64(len(reqs)), err
+}
+
+// MarkRequestsAvailableByTMDBReturning transitions any active ('pending', 'approved', 'processing')
+// media requests matching tmdbID (and optional mediaType) to 'available' and returns the
+// transitioned requests with their requesting user's identity.
+func (s *Store) MarkRequestsAvailableByTMDBReturning(ctx context.Context, tmdbID int, mediaType ...string) ([]MediaRequestWithUser, error) {
 	if tmdbID <= 0 {
-		return 0, nil
+		return nil, nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var (
-		res sql.Result
-		err error
+		rows *sql.Rows
 	)
 	if len(mediaType) > 0 && mediaType[0] != "" {
-		res, err = s.db.ExecContext(ctx, `
+		rows, err = tx.QueryContext(ctx, `
+			SELECT `+mediaRequestColumnsR+`, u.username, u.display_name
+			FROM media_requests r
+			JOIN users u ON u.id = r.user_id
+			WHERE r.tmdb_id = ?
+			  AND r.media_type = ?
+			  AND r.status IN ('pending','approved','processing')
+		`, tmdbID, mediaType[0])
+	} else {
+		rows, err = tx.QueryContext(ctx, `
+			SELECT `+mediaRequestColumnsR+`, u.username, u.display_name
+			FROM media_requests r
+			JOIN users u ON u.id = r.user_id
+			WHERE r.tmdb_id = ?
+			  AND r.status IN ('pending','approved','processing')
+		`, tmdbID)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var matched []MediaRequestWithUser
+	for rows.Next() {
+		r, err := scanMediaRequestWithUser(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		matched = append(matched, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	if len(matched) == 0 {
+		return nil, nil
+	}
+
+	if len(mediaType) > 0 && mediaType[0] != "" {
+		_, err = tx.ExecContext(ctx, `
 			UPDATE media_requests
 			SET status = 'available',
 			    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -407,7 +461,7 @@ func (s *Store) MarkRequestsAvailableByTMDB(ctx context.Context, tmdbID int, med
 			  AND status IN ('pending','approved','processing')
 		`, tmdbID, mediaType[0])
 	} else {
-		res, err = s.db.ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 			UPDATE media_requests
 			SET status = 'available',
 			    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -416,10 +470,18 @@ func (s *Store) MarkRequestsAvailableByTMDB(ctx context.Context, tmdbID int, med
 		`, tmdbID)
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	for i := range matched {
+		matched[i].Status = RequestStatusAvailable
+		matched[i].UpdatedAt = now
+	}
+	return matched, nil
 }
 
 func scanMediaRequest(row rowScanner) (MediaRequest, error) {

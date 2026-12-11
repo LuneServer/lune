@@ -20,6 +20,8 @@ import { ConsoleRequests } from './console/ConsoleRequests';
 import { ConsolePlayback } from './console/ConsolePlayback';
 import { ConsoleWatchTogether } from './console/ConsoleWatchTogether';
 import { ConsoleNetwork } from './console/ConsoleNetwork';
+import { ConsoleNotifications } from './console/ConsoleNotifications';
+import { ConsoleAPIKeys } from './console/ConsoleAPIKeys';
 import { ConsoleMaintenance } from './console/ConsoleMaintenance';
 import { buildConsoleAlerts } from './console/auditUtils';
 import { AppLink, consolePath } from './AppLink';
@@ -92,6 +94,10 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   network: {
     title: 'Network',
     subtitle: 'Configure access mode, built-in HTTPS, reverse proxy, or Tailscale.',
+  },
+  notifications: {
+    title: 'Notifications & API Keys',
+    subtitle: 'Send alerts to Discord, ntfy, Pushover, email, or signed webhooks, and issue scoped API keys for automation.',
   },
   maintenance: {
     title: 'Maintenance',
@@ -369,6 +375,13 @@ export function AdminConsole({
                 refreshTelemetry();
               }}
             />
+          )}
+
+          {section === 'notifications' && (
+            <div className="space-y-6">
+              <ConsoleNotifications />
+              <ConsoleAPIKeys libraries={libraries} publicUrl={publicUrl} />
+            </div>
           )}
 
           {section === 'maintenance' && (
