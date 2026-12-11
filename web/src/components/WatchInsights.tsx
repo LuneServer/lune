@@ -95,14 +95,25 @@ function Panel({ title, children, className = '' }: { title: string; children: R
   );
 }
 
-function Bars({ rows }: { rows: { label: string; value: number; detail: string }[] }) {
+function Bars({ rows }: { rows: { label: string; value: number; detail: string; onSelect?: () => void }[] }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
     <ul className="space-y-2.5">
       {rows.map((r) => (
         <li key={r.label}>
           <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span className="text-ink truncate">{r.label}</span>
+            {r.onSelect ? (
+              <button
+                type="button"
+                onClick={r.onSelect}
+                title={`Show history for ${r.label}`}
+                className="text-ink truncate text-left hover:underline cursor-pointer"
+              >
+                {r.label}
+              </button>
+            ) : (
+              <span className="text-ink truncate">{r.label}</span>
+            )}
             <span className="text-ink-secondary tabular-nums shrink-0">{r.detail}</span>
           </div>
           <div className="h-1.5 rounded-full bg-tone/[0.08] mt-1 overflow-hidden">
@@ -369,10 +380,12 @@ function HistoryRow({
   e,
   admin,
   onSelectItem,
+  onSelectUser,
 }: {
   e: PlaybackHistoryEntry;
   admin: boolean;
   onSelectItem?: (id: string) => void;
+  onSelectUser?: (userId: string) => void;
 }) {
   const when = formatDate(e.started_at);
   const isEpisode = e.kind === 'episode' && e.series_title;
@@ -394,16 +407,33 @@ function HistoryRow({
       </td>
       {admin && (
         <td className="py-3 px-3 align-middle">
-          <div className="flex items-center gap-2">
-            <ProfileAvatar
-              displayName={e.display_name}
-              username={e.username}
-              avatarUrl={e.avatar_url}
-              avatarIcon={e.avatar_icon}
-              size="sm"
-            />
-            <span className="text-sm text-ink truncate max-w-[8rem]">{e.display_name || e.username || 'Deleted user'}</span>
-          </div>
+          {(() => {
+            const userName = e.display_name || e.username || 'Deleted user';
+            const content = (
+              <>
+                <ProfileAvatar
+                  displayName={e.display_name}
+                  username={e.username}
+                  avatarUrl={e.avatar_url}
+                  avatarIcon={e.avatar_icon}
+                  size="sm"
+                />
+                <span className="text-sm text-ink truncate max-w-[8rem]">{userName}</span>
+              </>
+            );
+            return onSelectUser && e.user_id ? (
+              <button
+                type="button"
+                onClick={() => onSelectUser(e.user_id)}
+                title={`Show history for ${userName}`}
+                className="flex items-center gap-2 text-left rounded-md hover:bg-tone/[0.06] -mx-1 px-1 py-0.5 cursor-pointer"
+              >
+                {content}
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">{content}</div>
+            );
+          })()}
         </td>
       )}
       <td className="py-3 px-3 align-middle min-w-[16rem]">
@@ -587,6 +617,8 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
     );
   }
 
+  const selectUser = useCallback((userId: string) => setFilter((f) => ({ ...f, user_id: userId })), []);
+
   const hasFilters = Boolean(q.trim()) || Object.values(filter).some(Boolean);
   const modePlays = stats?.by_mode.reduce((n, m) => n + m.plays, 0) ?? 0;
   const modeCount = (m: string) => stats?.by_mode.find((x) => x.mode === m)?.plays ?? 0;
@@ -653,7 +685,7 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={admin ? 'Search titles, users, platforms, IPs…' : 'Search titles, platforms…'}
+            placeholder={admin ? 'Search titles, users, platforms, IPs' : 'Search titles, platforms'}
             aria-label="Search history"
             className="w-full h-10 rounded-lg bg-canvas border border-hairline pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
           />
@@ -729,6 +761,7 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
                     <Bars
                       rows={stats.by_user.slice(0, 8).map((u) => ({
                         label: u.display_name || u.username || 'Deleted user',
+                        onSelect: u.user_id ? () => selectUser(u.user_id) : undefined,
                         value: u.watched_ms,
                         detail: `${formatWatched(u.watched_ms)} · ${u.plays} ${u.plays === 1 ? 'play' : 'plays'}`,
                       }))}
@@ -794,7 +827,7 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
                 </thead>
                 <tbody>
                   {entries.map((e) => (
-                    <HistoryRow key={e.id} e={e} admin={admin} onSelectItem={onSelectItem} />
+                    <HistoryRow key={e.id} e={e} admin={admin} onSelectItem={onSelectItem} onSelectUser={selectUser} />
                   ))}
                 </tbody>
               </table>
