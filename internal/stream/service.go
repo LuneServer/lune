@@ -161,6 +161,23 @@ type ActiveStream struct {
 	BurnSubtitleStreamIdx *int              `json:"-"`
 	StartPositionMS       int64             `json:"start_position_ms,omitempty"`
 	RemuxPlan             *RemuxSegmentPlan `json:"-"`
+	// HistorySessionID keys this session's playback history row. A renegotiation of the same
+	// viewing (seek, quality or audio change) inherits it so the viewing stays one row.
+	HistorySessionID string `json:"-"`
+}
+
+// historyResumeWindow is how long after a session is stopped or replaced a new negotiation of
+// the same item, by the same user, client and address, still counts as the same viewing.
+const historyResumeWindow = 5 * time.Minute
+
+// recentHistory remembers the history row of a recently stopped session.
+type recentHistory struct {
+	sessionID string
+	at        time.Time
+}
+
+func historyKey(userID, itemID, clientName, clientIP string) string {
+	return userID + "\x00" + itemID + "\x00" + clientName + "\x00" + clientIP
 }
 
 // Service manages playback negotiation, signed Direct Play, HLS transcoding, and watch progress.
@@ -176,6 +193,9 @@ type Service struct {
 	mu      sync.Mutex
 	active  map[string]*ActiveStream
 	revoked map[string]time.Time
+	// recentHistory maps historyKey to the history row of a session stopped within
+	// historyResumeWindow, so a stop-then-renegotiate (Apple's seek) continues that row.
+	recentHistory map[string]recentHistory
 
 	authMu sync.Mutex
 	authOK map[string]time.Time
@@ -234,7 +254,9 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 		segments:   resolver,
 		active:     make(map[string]*ActiveStream),
 		revoked:    make(map[string]time.Time),
-		authOK:     make(map[string]time.Time),
+
+		recentHistory: make(map[string]recentHistory),
+		authOK:        make(map[string]time.Time),
 	}, nil
 }
 
@@ -614,6 +636,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	}
 
 	var replaced []string
+	historySessionID := ""
 	s.mu.Lock()
 	for id, existing := range s.active {
 		if existing.UserID == user.ID &&
@@ -622,7 +645,20 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 			existing.ClientIP == clientIP {
 			delete(s.active, id)
 			replaced = append(replaced, id)
+			if historySessionID == "" {
+				historySessionID = existing.HistorySessionID
+			}
 		}
+	}
+	hkey := historyKey(user.ID, item.ID, clientName, clientIP)
+	if historySessionID == "" {
+		if r, ok := s.recentHistory[hkey]; ok && now.Sub(r.at) <= historyResumeWindow {
+			historySessionID = r.sessionID
+		}
+	}
+	delete(s.recentHistory, hkey)
+	if historySessionID == "" {
+		historySessionID = sessionID
 	}
 
 	s.active[sessionID] = &ActiveStream{
@@ -665,6 +701,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		BurnSubtitleStreamIdx: validBurnSubIdx,
 		StartPositionMS:       seekPositionMS,
 		RemuxPlan:             remuxPlan,
+		HistorySessionID:      historySessionID,
 	}
 	s.mu.Unlock()
 	for _, oldID := range replaced {
@@ -1249,9 +1286,32 @@ func (s *Service) markRevokedLocked(sessionID string) {
 	}
 }
 
+// rememberHistoryLocked records a stopped session's history row so a renegotiation of the same
+// viewing shortly afterwards continues it. Callers hold s.mu.
+func (s *Service) rememberHistoryLocked(act *ActiveStream) {
+	if act == nil {
+		return
+	}
+	id := act.HistorySessionID
+	if id == "" {
+		id = act.SessionID
+	}
+	now := s.now().UTC()
+	if s.recentHistory == nil {
+		s.recentHistory = make(map[string]recentHistory)
+	}
+	s.recentHistory[historyKey(act.UserID, act.ItemID, act.ClientName, act.ClientIP)] = recentHistory{sessionID: id, at: now}
+	for k, r := range s.recentHistory {
+		if now.Sub(r.at) > historyResumeWindow {
+			delete(s.recentHistory, k)
+		}
+	}
+}
+
 // StopSession terminates an active playback/transcode session.
 func (s *Service) StopSession(sessionID string) {
 	s.mu.Lock()
+	s.rememberHistoryLocked(s.active[sessionID])
 	delete(s.active, sessionID)
 	s.markRevokedLocked(sessionID)
 	s.mu.Unlock()
@@ -1266,6 +1326,7 @@ func (s *Service) StopSessionForUser(sessionID string, user store.User) error {
 			s.mu.Unlock()
 			return ErrForbidden
 		}
+		s.rememberHistoryLocked(act)
 		delete(s.active, sessionID)
 		s.markRevokedLocked(sessionID)
 	} else if user.Role != "admin" {
@@ -1345,11 +1406,18 @@ func (s *Service) UpdateProgress(ctx context.Context, user store.User, itemID st
 
 // recordHistory appends a heartbeat to the playback history. Failures are logged, never surfaced:
 // history is observability and must not break resume tracking.
+//
+// sessionID is the client's; a live session of another user or item is never written to. An
+// unknown ID (e.g. after a server restart) is passed on: the store only advances a row that
+// belongs to this user and item.
 func (s *Service) recordHistory(ctx context.Context, user store.User, item store.MediaItem, sessionID string, prog store.PlaybackProgress, paused *bool) {
 	hb := store.HistoryHeartbeat{Item: item, UserID: user.ID}
 	s.mu.Lock()
 	act, ok := s.active[sessionID]
-	if !ok || sessionID == "" || act.UserID != user.ID || act.ItemID != item.ID {
+	if ok && (act.UserID != user.ID || act.ItemID != item.ID) {
+		sessionID = ""
+	}
+	if !ok || sessionID == "" {
 		act, ok = nil, false
 		for id, a := range s.active {
 			if a.UserID == user.ID && a.ItemID == item.ID {
@@ -1370,12 +1438,16 @@ func (s *Service) recordHistory(ctx context.Context, user store.User, item store
 		act.PositionUpdatedAt = now
 		act.LastSeenAt = now
 		act.Paused = paused != nil && *paused
+		if act.HistorySessionID != "" {
+			sessionID = act.HistorySessionID
+		}
 	}
 	s.mu.Unlock()
 	if sessionID == "" {
 		return
 	}
 	hb.SessionID = sessionID
+	hb.Paused = paused != nil && *paused
 	hb.PositionMS = prog.PositionMS
 	hb.DurationMS = prog.DurationMS
 	hb.Completed = prog.Completed
@@ -1530,6 +1602,8 @@ func (s *Service) touchOrRestoreDirect(ctx context.Context, claims TokenClaims, 
 			ClientIP:    remoteAddr,
 			StartedAt:   now,
 			LastSeenAt:  now,
+
+			HistorySessionID: claims.SessionID,
 		}
 	}
 	s.mu.Unlock()

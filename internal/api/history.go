@@ -19,6 +19,7 @@ type PlaybackHistoryEntryDTO struct {
 	AvatarURL     string    `json:"avatar_url,omitempty"`
 	AvatarIcon    string    `json:"avatar_icon,omitempty"`
 	ItemID        string    `json:"item_id"`
+	LibraryID     string    `json:"library_id"`
 	Kind          string    `json:"kind"`
 	Title         string    `json:"title"`
 	SeriesTitle   string    `json:"series_title,omitempty"`
@@ -47,23 +48,29 @@ type PlaybackHistoryEntryDTO struct {
 
 // HistoryQuery holds the filters shared by every history and statistics endpoint.
 type HistoryQuery struct {
-	Days        int    `query:"days" default:"0" minimum:"0" maximum:"3650" doc:"Only sessions started in the last N days; 0 = all time. Ignored when from/to are set"`
-	From        string `query:"from" doc:"Start date (YYYY-MM-DD, viewer's time zone), inclusive"`
-	To          string `query:"to" doc:"End date (YYYY-MM-DD, viewer's time zone), inclusive"`
-	Search      string `query:"q" maxLength:"100" doc:"Matches title, series, user, client and IP"`
-	Mode        string `query:"mode" enum:"direct,remux,transcode," doc:"Playback type"`
-	Kind        string `query:"kind" maxLength:"32"`
-	Client      string `query:"client" maxLength:"100"`
-	Status      string `query:"status" enum:"watched,engaged,abandoned,"`
-	TZOffsetMin int    `query:"tz_offset" default:"0" minimum:"-840" maximum:"840" doc:"Viewer's UTC offset in minutes, for day/hour bucketing"`
+	Days            int    `query:"days" default:"0" minimum:"0" maximum:"3650" doc:"Only sessions started in the last N days; 0 = all time. Ignored when from/to are set"`
+	From            string `query:"from" doc:"Start date (YYYY-MM-DD, viewer's time zone), inclusive"`
+	To              string `query:"to" doc:"End date (YYYY-MM-DD, viewer's time zone), inclusive"`
+	Search          string `query:"q" maxLength:"100" doc:"Matches title, series, user, client and IP"`
+	Mode            string `query:"mode" enum:"direct,remux,transcode," doc:"Playback type"`
+	Kind            string `query:"kind" maxLength:"32"`
+	Client          string `query:"client" maxLength:"100"`
+	Status          string `query:"status" enum:"watched,engaged,abandoned,"`
+	ItemID          string `query:"item_id" maxLength:"64" doc:"Only sessions of this item"`
+	SeriesLibraryID string `query:"series_library_id" maxLength:"64" doc:"With series_title: only episodes of this series"`
+	SeriesTitle     string `query:"series_title" maxLength:"500" doc:"With series_library_id: only episodes of this series"`
+	TZ              string `query:"tz" maxLength:"64" doc:"Viewer's IANA time zone (e.g. Europe/London) for dates and day/hour buckets; takes precedence over tz_offset"`
+	TZOffsetMin     int    `query:"tz_offset" default:"0" minimum:"-840" maximum:"840" doc:"Viewer's UTC offset in minutes, used when tz is absent or unknown"`
 }
 
 type PlaybackHistoryInput struct {
 	HistoryQuery
-	Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
-	Offset int    `query:"offset" default:"0" minimum:"0"`
-	Sort   string `query:"sort" default:"date" enum:"date,content,user,duration,progress"`
-	Order  string `query:"order" default:"desc" enum:"asc,desc"`
+	Limit     int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	Offset    int    `query:"offset" default:"0" minimum:"0"`
+	Sort      string `query:"sort" default:"date" enum:"date,content,user,duration,progress"`
+	Order     string `query:"order" default:"desc" enum:"asc,desc"`
+	PlaysOnly bool   `query:"plays_only" doc:"Hide sessions too short to count as a play (under 30s and unfinished)"`
+	AsOf      string `query:"as_of" doc:"RFC 3339 time from the first page's response: later pages ignore sessions started after it, so paging stays stable while new sessions arrive"`
 }
 
 type AdminPlaybackHistoryInput struct {
@@ -75,6 +82,7 @@ type PlaybackHistoryResponse struct {
 	Body struct {
 		Entries []PlaybackHistoryEntryDTO `json:"entries"`
 		Total   int                       `json:"total"`
+		AsOf    time.Time                 `json:"as_of" doc:"Pass as as_of when loading further pages"`
 	}
 }
 
@@ -94,11 +102,16 @@ type ModeStatDTO struct {
 }
 
 type TitleStatDTO struct {
-	Title     string `json:"title"`
-	Kind      string `json:"kind"`
-	ItemID    string `json:"item_id"`
-	Plays     int    `json:"plays"`
-	WatchedMS int64  `json:"watched_ms"`
+	Kind          string `json:"kind" doc:"series, episode, movie, ..."`
+	ItemID        string `json:"item_id" doc:"The item, or for a series its most recently played episode"`
+	LibraryID     string `json:"library_id"`
+	Title         string `json:"title" doc:"Item title, or the series title for a series"`
+	SeriesTitle   string `json:"series_title,omitempty"`
+	Year          int    `json:"year,omitempty"`
+	SeasonNumber  int    `json:"season_number,omitempty"`
+	EpisodeNumber int    `json:"episode_number,omitempty"`
+	Plays         int    `json:"plays"`
+	WatchedMS     int64  `json:"watched_ms"`
 }
 
 type DayStatDTO struct {
@@ -128,24 +141,33 @@ type QualityStatDTO struct {
 	Plays int    `json:"plays"`
 }
 
+// PlaybackSummaryDTO holds headline totals.
+type PlaybackSummaryDTO struct {
+	Plays          int        `json:"plays"`
+	WatchedMS      int64      `json:"watched_ms"`
+	UniqueItems    int        `json:"unique_items"`
+	UniqueUsers    int        `json:"unique_users"`
+	AvgSessionMS   int64      `json:"avg_session_ms"`
+	CompletedPlays int        `json:"completed_plays"`
+	HDRPlays       int        `json:"hdr_plays"`
+	FirstPlayedAt  *time.Time `json:"first_played_at,omitempty"`
+	LastPlayedAt   *time.Time `json:"last_played_at,omitempty"`
+}
+
 type PlaybackStatsDTO struct {
-	Plays          int              `json:"plays"`
-	WatchedMS      int64            `json:"watched_ms"`
-	UniqueItems    int              `json:"unique_items"`
-	UniqueUsers    int              `json:"unique_users"`
-	AvgSessionMS   int64            `json:"avg_session_ms"`
-	CompletedPlays int              `json:"completed_plays"`
-	HDRPlays       int              `json:"hdr_plays"`
-	PeakConcurrent int              `json:"peak_concurrent"`
-	LocalPlays     int              `json:"local_plays"`
-	RemotePlays    int              `json:"remote_plays"`
-	ByMode         []ModeStatDTO    `json:"by_mode"`
-	TopTitles      []TitleStatDTO   `json:"top_titles"`
-	Daily          []DayStatDTO     `json:"daily"`
-	ByUser         []UserStatDTO    `json:"by_user,omitempty" doc:"Admin endpoint only"`
-	ByClient       []ClientStatDTO  `json:"by_client"`
-	Quality        []QualityStatDTO `json:"quality"`
-	Heatmap        [][]int          `json:"heatmap" doc:"7 rows (Sunday first) of 24 hourly play counts, in the viewer's time zone"`
+	PlaybackSummaryDTO
+	// Previous covers the same filters over the equally long range just before this one.
+	Previous       *PlaybackSummaryDTO `json:"previous,omitempty" doc:"Totals for the preceding range of equal length; absent for all-time ranges"`
+	PeakConcurrent int                 `json:"peak_concurrent"`
+	LocalPlays     int                 `json:"local_plays"`
+	RemotePlays    int                 `json:"remote_plays"`
+	ByMode         []ModeStatDTO       `json:"by_mode"`
+	TopTitles      []TitleStatDTO      `json:"top_titles"`
+	Daily          []DayStatDTO        `json:"daily"`
+	ByUser         []UserStatDTO       `json:"by_user,omitempty" doc:"Admin endpoint only"`
+	ByClient       []ClientStatDTO     `json:"by_client"`
+	Quality        []QualityStatDTO    `json:"quality"`
+	Heatmap        [][]int             `json:"heatmap" doc:"7 rows (Sunday first) of 24 hourly play counts, in the viewer's time zone"`
 }
 
 type PlaybackStatsResponse struct {
@@ -159,13 +181,31 @@ type HistoryOptionsResponse struct {
 	}
 }
 
-// parseHistoryFilter turns query parameters into a store filter. Dates are interpreted in the
-// viewer's time zone (tz_offset) so "today" matches what they see on screen.
-func parseHistoryFilter(q HistoryQuery) (store.HistoryFilter, error) {
-	f := store.HistoryFilter{
-		Search: q.Search, Mode: q.Mode, Kind: q.Kind, Client: q.Client, Status: q.Status, TZOffsetMin: q.TZOffsetMin,
+// historyLocation resolves the viewer's time zone: the IANA name when known (correct across
+// daylight-saving changes), else the fixed UTC offset.
+func historyLocation(q HistoryQuery) *time.Location {
+	if q.TZ != "" {
+		if loc, err := time.LoadLocation(q.TZ); err == nil {
+			return loc
+		}
 	}
-	loc := time.FixedZone("viewer", q.TZOffsetMin*60)
+	return time.FixedZone("viewer", q.TZOffsetMin*60)
+}
+
+// parseHistoryFilter turns query parameters into a store filter. Dates are interpreted in the
+// viewer's time zone so "today" matches what they see on screen.
+func parseHistoryFilter(q HistoryQuery) (store.HistoryFilter, error) {
+	loc := historyLocation(q)
+	f := store.HistoryFilter{
+		Search: q.Search, Mode: q.Mode, Kind: q.Kind, Client: q.Client, Status: q.Status, Location: loc,
+		ItemID: q.ItemID,
+	}
+	if q.SeriesTitle != "" {
+		if q.SeriesLibraryID == "" {
+			return f, huma.Error422UnprocessableEntity("series_title needs series_library_id")
+		}
+		f.SeriesLibraryID, f.SeriesTitle = q.SeriesLibraryID, q.SeriesTitle
+	}
 	parse := func(name, v string) (time.Time, error) {
 		t, err := time.ParseInLocation("2006-01-02", v, loc)
 		if err != nil {
@@ -195,11 +235,46 @@ func parseHistoryFilter(q HistoryQuery) (store.HistoryFilter, error) {
 	return f, nil
 }
 
+// previousHistoryFilter is f shifted back to the equally long range just before it, or false for
+// an open-ended (all-time) range.
+func previousHistoryFilter(f store.HistoryFilter) (store.HistoryFilter, bool) {
+	if f.Since.IsZero() {
+		return f, false
+	}
+	until := f.Until
+	if until.IsZero() {
+		until = time.Now().UTC()
+	}
+	span := until.Sub(f.Since)
+	if span <= 0 {
+		return f, false
+	}
+	prev := f
+	prev.Until = f.Since
+	prev.Since = f.Since.Add(-span)
+	return prev, true
+}
+
+func toPlaybackSummaryDTO(s store.HistorySummary) PlaybackSummaryDTO {
+	out := PlaybackSummaryDTO{
+		Plays: s.Plays, WatchedMS: s.WatchedMS, UniqueItems: s.UniqueItems, UniqueUsers: s.UniqueUsers,
+		AvgSessionMS: s.AvgSessionMS, CompletedPlays: s.CompletedPlays, HDRPlays: s.HDRPlays,
+	}
+	if !s.FirstPlayedAt.IsZero() {
+		t := s.FirstPlayedAt
+		out.FirstPlayedAt = &t
+	}
+	if !s.LastPlayedAt.IsZero() {
+		t := s.LastPlayedAt
+		out.LastPlayedAt = &t
+	}
+	return out
+}
+
 func toPlaybackStatsDTO(st store.HistoryStats) PlaybackStatsDTO {
 	out := PlaybackStatsDTO{
-		Plays: st.Plays, WatchedMS: st.WatchedMS, UniqueItems: st.UniqueItems, UniqueUsers: st.UniqueUsers,
-		AvgSessionMS: st.AvgSessionMS, CompletedPlays: st.CompletedPlays, HDRPlays: st.HDRPlays,
-		PeakConcurrent: st.PeakConcurrent, LocalPlays: st.LocalPlays, RemotePlays: st.RemotePlays,
+		PlaybackSummaryDTO: toPlaybackSummaryDTO(st.HistorySummary),
+		PeakConcurrent:     st.PeakConcurrent, LocalPlays: st.LocalPlays, RemotePlays: st.RemotePlays,
 		ByMode: []ModeStatDTO{}, TopTitles: []TitleStatDTO{}, Daily: []DayStatDTO{},
 		ByClient: []ClientStatDTO{}, Quality: []QualityStatDTO{}, Heatmap: make([][]int, 7),
 	}
@@ -244,14 +319,15 @@ func historyNetwork(ip string) string {
 	return "remote"
 }
 
-func historyResponse(entries []store.PlaybackHistoryEntry, total int) *PlaybackHistoryResponse {
+func historyResponse(entries []store.PlaybackHistoryEntry, total int, asOf time.Time) *PlaybackHistoryResponse {
 	out := &PlaybackHistoryResponse{}
 	out.Body.Total = total
+	out.Body.AsOf = asOf
 	out.Body.Entries = make([]PlaybackHistoryEntryDTO, 0, len(entries))
 	for _, e := range entries {
 		out.Body.Entries = append(out.Body.Entries, PlaybackHistoryEntryDTO{
 			ID: e.ID, UserID: e.UserID, Username: e.Username, DisplayName: e.DisplayName,
-			AvatarURL: avatarURLFor(store.User{ID: e.UserID, AvatarPath: e.AvatarPath}), AvatarIcon: e.AvatarIcon, ItemID: e.ItemID, Kind: e.Kind,
+			AvatarURL: avatarURLFor(store.User{ID: e.UserID, AvatarPath: e.AvatarPath}), AvatarIcon: e.AvatarIcon, ItemID: e.ItemID, LibraryID: e.LibraryID, Kind: e.Kind,
 			Title: e.Title, SeriesTitle: e.SeriesTitle, Year: e.Year, SeasonNumber: e.SeasonNumber, EpisodeNumber: e.EpisodeNumber,
 			Mode: e.Mode, ClientName: e.ClientName, ClientIP: e.ClientIP, Network: historyNetwork(e.ClientIP), HWAccel: e.HWAccel,
 			VideoCodec: e.VideoCodec, VideoHeight: e.VideoHeight, VideoHDR: e.VideoHDR, AudioCodec: e.AudioCodec,
@@ -276,16 +352,6 @@ func userHistoryScope(ctx context.Context, st *store.Store, user store.User, f s
 }
 
 func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
-	requireAdmin := func(ctx context.Context) (store.User, error) {
-		user, _, ok := currentPrincipal(ctx)
-		if !ok {
-			return user, huma.Error401Unauthorized("authentication required")
-		}
-		if user.Role != "admin" {
-			return user, huma.Error403Forbidden("administrator privileges required")
-		}
-		return user, nil
-	}
 	requireUser := func(ctx context.Context) (store.User, error) {
 		user, _, ok := currentPrincipal(ctx)
 		if !ok {
@@ -294,11 +360,40 @@ func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
 		return user, nil
 	}
 	listHistory := func(ctx context.Context, f store.HistoryFilter, in PlaybackHistoryInput) (*PlaybackHistoryResponse, error) {
+		asOf := time.Now().UTC()
+		if in.AsOf != "" {
+			t, err := time.Parse(time.RFC3339Nano, in.AsOf)
+			if err != nil {
+				return nil, huma.Error422UnprocessableEntity("as_of must be an RFC 3339 time")
+			}
+			asOf = t.UTC()
+		}
+		// Sessions started after the first page loaded would shift later pages: leave them out.
+		if limit := asOf.Add(time.Millisecond); f.Until.IsZero() || limit.Before(f.Until) {
+			f.Until = limit
+		}
+		f.PlaysOnly = in.PlaysOnly
 		entries, total, err := st.ListPlaybackHistory(ctx, f, store.HistorySort{Field: in.Sort, Desc: in.Order != "asc"}, in.Limit, in.Offset)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to load playback history", err)
 		}
-		return historyResponse(entries, total), nil
+		return historyResponse(entries, total, asOf), nil
+	}
+	stats := func(ctx context.Context, f store.HistoryFilter, includeUsers bool) (*PlaybackStatsResponse, error) {
+		stats, err := st.PlaybackHistoryStats(ctx, f, includeUsers)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to load playback stats", err)
+		}
+		out := &PlaybackStatsResponse{Body: toPlaybackStatsDTO(stats)}
+		if prevFilter, ok := previousHistoryFilter(f); ok {
+			prev, err := st.PlaybackHistorySummary(ctx, prevFilter)
+			if err != nil {
+				return nil, huma.Error500InternalServerError("failed to load playback stats", err)
+			}
+			p := toPlaybackSummaryDTO(prev)
+			out.Body.Previous = &p
+		}
+		return out, nil
 	}
 
 	huma.Register(api, huma.Operation{
@@ -340,11 +435,7 @@ func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
 		if f, err = userHistoryScope(ctx, st, user, f); err != nil {
 			return nil, huma.Error500InternalServerError("failed to load playback stats", err)
 		}
-		stats, err := st.PlaybackHistoryStats(ctx, f, false)
-		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to load playback stats", err)
-		}
-		return &PlaybackStatsResponse{Body: toPlaybackStatsDTO(stats)}, nil
+		return stats(ctx, f, false)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -404,11 +495,7 @@ func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
 			return nil, err
 		}
 		f.UserID = in.UserID
-		stats, err := st.PlaybackHistoryStats(ctx, f, in.UserID == "")
-		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to load playback stats", err)
-		}
-		return &PlaybackStatsResponse{Body: toPlaybackStatsDTO(stats)}, nil
+		return stats(ctx, f, in.UserID == "")
 	})
 
 	huma.Register(api, huma.Operation{

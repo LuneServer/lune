@@ -4,28 +4,31 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/netip"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/LuneServer/lune/internal/security"
 )
 
 const (
 	// historyMaxGap caps how much wall-clock time one heartbeat can add to a session's watched
-	// time, so a paused or abandoned player never inflates it.
-	historyMaxGap = 60 * time.Second
+	// time. Players report every 5s (web) or 10s (Apple), so a longer gap means a stall, a
+	// suspended device or a lost report, and must not inflate watched time.
+	historyMaxGap = 30 * time.Second
 	// historyMinPlayMS is the watched time at which a session counts as a "play" in statistics.
 	historyMinPlayMS = 30_000
-	// historyPeakScanLimit bounds the sessions scanned for the peak-concurrency sweep.
-	historyPeakScanLimit = 200_000
+	// historyMaxDailyBuckets bounds the zero-filled per-day series.
+	historyMaxDailyBuckets = 3700
 )
 
 // HistoryHeartbeat is one progress report for a playback session.
 type HistoryHeartbeat struct {
+	// SessionID keys the history row. Renegotiations of one viewing (seek, quality or audio
+	// change) reuse the first session's ID so the viewing stays a single row.
 	SessionID  string
 	UserID     string
 	Item       MediaItem
@@ -42,7 +45,9 @@ type HistoryHeartbeat struct {
 	PositionMS    int64
 	DurationMS    int64
 	Completed     bool
-	At            time.Time
+	// Paused is the player's state at this report: the time until the next report is not watched.
+	Paused bool
+	At     time.Time
 }
 
 // PlaybackHistoryEntry is one row of the append-only playback history.
@@ -91,18 +96,24 @@ const historyStatusSQL = `CASE
 // HistoryFilter scopes history and statistics queries.
 type HistoryFilter struct {
 	UserID string // "" = every user (admin views)
-	Since  time.Time
-	Until  time.Time
-	Search string // matches title, series, user, client and IP
-	Mode   string // direct | remux | transcode
-	Kind   string // movie | episode | ...
-	Client string
-	Status string // watched | engaged | abandoned
+	// ItemID limits to one item; SeriesLibraryID + SeriesTitle to the episodes of one series.
+	ItemID          string
+	SeriesLibraryID string
+	SeriesTitle     string
+	Since           time.Time
+	Until           time.Time
+	Search          string // matches title, series, user, client and IP
+	Mode            string // direct | remux | transcode
+	Kind            string // movie | episode | ...
+	Client          string
+	Status          string // watched | engaged | abandoned
+	// PlaysOnly drops sessions too short to count as a play (see historyPlaySQL).
+	PlaysOnly bool
 	// RestrictLibraries limits results to LibraryIDs (an empty list matches nothing).
 	RestrictLibraries bool
 	LibraryIDs        []string
-	// TZOffsetMin shifts bucketed statistics (days, hours) into the viewer's local time.
-	TZOffsetMin int
+	// Location buckets statistics (days, hours) in the viewer's time zone; nil means UTC.
+	Location *time.Location
 }
 
 // HistorySort orders ListPlaybackHistory.
@@ -117,12 +128,20 @@ type HistoryModeStat struct {
 	WatchedMS int64
 }
 
+// HistoryTitleStat is one "most watched" entry: a movie (or other item), a whole series, or,
+// when the filter is a single series, one of its episodes.
 type HistoryTitleStat struct {
-	Title     string
-	Kind      string
-	ItemID    string
-	Plays     int
-	WatchedMS int64
+	Kind string // series | episode | movie | ...
+	// ItemID is the item itself, or for a series its most recently played episode (for artwork).
+	ItemID        string
+	LibraryID     string
+	Title         string // item title, or the series title for a series
+	SeriesTitle   string
+	Year          int
+	SeasonNumber  int
+	EpisodeNumber int
+	Plays         int
+	WatchedMS     int64
 }
 
 type HistoryDayStat struct {
@@ -152,7 +171,8 @@ type HistoryQualityStat struct {
 	Plays int
 }
 
-type HistoryStats struct {
+// HistorySummary holds the headline totals of a filter.
+type HistorySummary struct {
 	Plays          int
 	WatchedMS      int64
 	UniqueItems    int
@@ -160,15 +180,23 @@ type HistoryStats struct {
 	AvgSessionMS   int64 // mean watched time of plays
 	CompletedPlays int   // plays that reached "watched"
 	HDRPlays       int
+	// FirstPlayedAt and LastPlayedAt bound the plays in the filter (zero when there are none).
+	FirstPlayedAt time.Time
+	LastPlayedAt  time.Time
+}
+
+type HistoryStats struct {
+	HistorySummary
 	PeakConcurrent int
 	LocalPlays     int
 	RemotePlays    int
 	ByMode         []HistoryModeStat
 	TopTitles      []HistoryTitleStat
-	Daily          []HistoryDayStat
-	ByUser         []HistoryUserStat
-	ByClient       []HistoryClientStat
-	Quality        []HistoryQualityStat
+	// Daily has one entry per day of the filtered range, zero-filled.
+	Daily    []HistoryDayStat
+	ByUser   []HistoryUserStat
+	ByClient []HistoryClientStat
+	Quality  []HistoryQualityStat
 	// Heatmap[weekday][hour] counts plays by start time (weekday 0 = Sunday).
 	Heatmap [7][24]int
 }
@@ -179,21 +207,51 @@ type HistoryOptions struct {
 	Users   []HistoryUserStat
 }
 
+// historyPlaySQL is a "play": a session watched for at least historyMinPlayMS, or finished.
+var historyPlaySQL = `(h.watched_ms >= ` + strconv.Itoa(historyMinPlayMS) + ` OR h.completed = 1)`
+
 func historyTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
-// IsLocalIP reports whether ip is a loopback, private or link-local address.
+// IsLocalIP reports whether ip is on the local network (private, loopback, link-local or
+// Tailscale), using the same rule as the rest of the server.
 func IsLocalIP(ip string) bool {
 	a, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
 		return false
 	}
-	a = a.Unmap()
-	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()
+	return security.IsPrivateOrLocalIP(a)
 }
 
-// RecordHistoryHeartbeat creates or advances the history row for a playback session.
+// historyModeRank orders playback modes by the work they cost the server.
+func historyModeRank(mode string) int {
+	switch mode {
+	case "transcode":
+		return 3
+	case "remux":
+		return 2
+	case "direct":
+		return 1
+	}
+	return 0
+}
+
+// historyWatchedCredit is the watched time one heartbeat adds: the wall-clock time since the
+// previous report, but none if the player was paused then, never more than the position
+// advanced (stalls, slow buffering, backward seeks) and never more than historyMaxGap.
+func historyWatchedCredit(gap time.Duration, positionDeltaMS int64, prevPaused bool) int64 {
+	if prevPaused || gap <= 0 || positionDeltaMS <= 0 {
+		return 0
+	}
+	if gap > historyMaxGap {
+		gap = historyMaxGap
+	}
+	return min(gap.Milliseconds(), positionDeltaMS)
+}
+
+// RecordHistoryHeartbeat creates or advances the history row for a playback session. A
+// heartbeat whose session belongs to another user or item is ignored.
 func (s *Store) RecordHistoryHeartbeat(ctx context.Context, hb HistoryHeartbeat) error {
 	if hb.SessionID == "" || hb.UserID == "" || hb.Item.ID == "" {
 		return nil
@@ -208,26 +266,32 @@ func (s *Store) RecordHistoryHeartbeat(ctx context.Context, hb HistoryHeartbeat)
 	defer func() { _ = tx.Rollback() }()
 
 	var (
-		endedStr  string
-		prevPos   int64
-		prevWatch int64
-		prevDone  int
-		prevMode  string
-		rowID     string
-		exists    = true
+		rowID, rowUser, rowItem string
+		endedStr, prevMode      string
+		prevPos, prevWatch      int64
+		prevDone, prevPaused    int
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, ended_at, position_ms, watched_ms, completed, mode FROM playback_history WHERE session_id = ?
-	`, hb.SessionID).Scan(&rowID, &endedStr, &prevPos, &prevWatch, &prevDone, &prevMode)
+		SELECT id, user_id, item_id, ended_at, position_ms, watched_ms, completed, mode, paused
+		FROM playback_history WHERE session_id = ?
+	`, hb.SessionID).Scan(&rowID, &rowUser, &rowItem, &endedStr, &prevPos, &prevWatch, &prevDone, &prevMode, &prevPaused)
+	exists := true
 	if errors.Is(err, sql.ErrNoRows) {
 		exists = false
 	} else if err != nil {
 		return err
 	}
+	if exists && (rowUser != hb.UserID || rowItem != hb.Item.ID) {
+		return nil
+	}
 
 	completed := 0
 	if hb.Completed || prevDone == 1 {
 		completed = 1
+	}
+	paused := 0
+	if hb.Paused {
+		paused = 1
 	}
 	duration := hb.DurationMS
 	if duration <= 0 {
@@ -244,13 +308,13 @@ func (s *Store) RecordHistoryHeartbeat(ctx context.Context, hb HistoryHeartbeat)
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO playback_history
 				(id, session_id, user_id, item_id, library_id, kind, title, series_title, mode, client_name,
-				 started_at, ended_at, watched_ms, position_ms, duration_ms, completed,
+				 started_at, ended_at, watched_ms, position_ms, duration_ms, completed, paused,
 				 client_ip, hw_accel, video_codec, video_height, video_hdr, audio_codec, audio_channels, bitrate,
 				 season_number, episode_number, year)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, uuid.NewString(), hb.SessionID, hb.UserID, hb.Item.ID, hb.Item.LibraryID, hb.Item.Kind,
 			hb.Item.Title, hb.Item.SeriesTitle, hb.Mode, hb.ClientName,
-			historyTime(hb.At), historyTime(hb.At), hb.PositionMS, duration, completed,
+			historyTime(hb.At), historyTime(hb.At), hb.PositionMS, duration, completed, paused,
 			hb.ClientIP, hb.HWAccel, hb.VideoCodec, hb.Item.VideoHeight, hb.VideoHDR, hb.AudioCodec, hb.AudioChannels, hb.Bitrate,
 			deref(hb.Item.SeasonNumber), deref(hb.Item.EpisodeNumber), deref(hb.Item.Year))
 		if err != nil {
@@ -261,24 +325,30 @@ func (s *Store) RecordHistoryHeartbeat(ctx context.Context, hb HistoryHeartbeat)
 
 	watched := prevWatch
 	if last, perr := time.Parse(time.RFC3339Nano, endedStr); perr == nil {
-		gap := hb.At.Sub(last)
-		// Only time during which the position moved counts as watching (paused players don't).
-		if gap > 0 && hb.PositionMS != prevPos {
-			if gap > historyMaxGap {
-				gap = historyMaxGap
-			}
-			watched += gap.Milliseconds()
-		}
+		watched += historyWatchedCredit(hb.At.Sub(last), hb.PositionMS-prevPos, prevPaused == 1)
 	}
-	mode := prevMode
-	if mode == "" {
-		mode = hb.Mode
-	}
+	// A viewing that switched to a heavier mode (e.g. Direct Play, then a transcode at a lower
+	// quality) is recorded under the heaviest one, with that negotiation's acceleration.
+	promote := historyModeRank(hb.Mode) > historyModeRank(prevMode)
+	// The remaining details only fill in blanks, e.g. a row first written after a server restart
+	// before the session was known again.
 	_, err = tx.ExecContext(ctx, `
 		UPDATE playback_history
-		SET ended_at = ?, watched_ms = ?, position_ms = ?, duration_ms = ?, completed = ?, mode = ?
+		SET ended_at = ?, watched_ms = ?, position_ms = ?, duration_ms = ?, completed = ?, paused = ?,
+		    mode = CASE WHEN ? THEN ? ELSE mode END,
+		    hw_accel = CASE WHEN ? THEN ? ELSE hw_accel END,
+		    client_name = CASE WHEN client_name = '' THEN ? ELSE client_name END,
+		    client_ip = CASE WHEN client_ip = '' THEN ? ELSE client_ip END,
+		    video_codec = CASE WHEN video_codec = '' THEN ? ELSE video_codec END,
+		    video_hdr = CASE WHEN video_hdr = '' THEN ? ELSE video_hdr END,
+		    audio_codec = CASE WHEN audio_codec = '' THEN ? ELSE audio_codec END,
+		    audio_channels = CASE WHEN audio_channels = 0 THEN ? ELSE audio_channels END,
+		    bitrate = CASE WHEN bitrate = 0 THEN ? ELSE bitrate END
 		WHERE id = ?
-	`, historyTime(hb.At), watched, hb.PositionMS, duration, completed, mode, rowID)
+	`, historyTime(hb.At), watched, hb.PositionMS, duration, completed, paused,
+		promote, hb.Mode, promote, hb.HWAccel,
+		hb.ClientName, hb.ClientIP, hb.VideoCodec, hb.VideoHDR, hb.AudioCodec, hb.AudioChannels, hb.Bitrate,
+		rowID)
 	if err != nil {
 		return err
 	}
@@ -296,6 +366,14 @@ func (f HistoryFilter) where() (string, []any) {
 	if f.UserID != "" {
 		conds = append(conds, "h.user_id = ?")
 		args = append(args, f.UserID)
+	}
+	if f.ItemID != "" {
+		conds = append(conds, "h.item_id = ?")
+		args = append(args, f.ItemID)
+	}
+	if f.SeriesTitle != "" {
+		conds = append(conds, "h.kind = 'episode' AND h.library_id = ? AND h.series_title = ?")
+		args = append(args, f.SeriesLibraryID, f.SeriesTitle)
 	}
 	if !f.Since.IsZero() {
 		conds = append(conds, "h.started_at >= ?")
@@ -327,6 +405,9 @@ func (f HistoryFilter) where() (string, []any) {
 		conds = append(conds, "("+historyStatusSQL+") = ?")
 		args = append(args, f.Status)
 	}
+	if f.PlaysOnly {
+		conds = append(conds, historyPlaySQL)
+	}
 	if f.RestrictLibraries {
 		if len(f.LibraryIDs) == 0 {
 			conds = append(conds, "0=1")
@@ -341,6 +422,13 @@ func (f HistoryFilter) where() (string, []any) {
 	return strings.Join(conds, " AND "), args
 }
 
+func (f HistoryFilter) location() *time.Location {
+	if f.Location == nil {
+		return time.UTC
+	}
+	return f.Location
+}
+
 const historyFrom = `playback_history h LEFT JOIN users u ON u.id = h.user_id`
 
 func (o HistorySort) orderBy() string {
@@ -350,13 +438,13 @@ func (o HistorySort) orderBy() string {
 	}
 	switch o.Field {
 	case "content":
-		return "CASE WHEN h.kind = 'episode' AND h.series_title <> '' THEN h.series_title ELSE h.title END COLLATE NOCASE " + dir + ", h.started_at DESC"
+		return "CASE WHEN h.kind = 'episode' AND h.series_title <> '' THEN h.series_title ELSE h.title END COLLATE NOCASE " + dir + ", h.started_at DESC, h.id"
 	case "user":
-		return "u.username COLLATE NOCASE " + dir + ", h.started_at DESC"
+		return "u.username COLLATE NOCASE " + dir + ", h.started_at DESC, h.id"
 	case "duration":
-		return "h.watched_ms " + dir + ", h.started_at DESC"
+		return "h.watched_ms " + dir + ", h.started_at DESC, h.id"
 	case "progress":
-		return "(CASE WHEN h.duration_ms > 0 THEN h.position_ms * 1.0 / h.duration_ms ELSE 0 END) " + dir + ", h.started_at DESC"
+		return "(CASE WHEN h.duration_ms > 0 THEN h.position_ms * 1.0 / h.duration_ms ELSE 0 END) " + dir + ", h.started_at DESC, h.id"
 	default:
 		return "h.started_at " + dir + ", h.id"
 	}
@@ -410,28 +498,28 @@ func (s *Store) ListPlaybackHistory(ctx context.Context, f HistoryFilter, sortBy
 	return out, total, rows.Err()
 }
 
-func tzModifier(min int) string { return fmt.Sprintf("%+d minutes", min) }
-
-// PlaybackHistoryStats aggregates history. includeUsers adds the per-user breakdown (admin only).
-func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, includeUsers bool) (HistoryStats, error) {
+// PlaybackHistorySummary returns the headline totals of a filter, e.g. for comparing a range with
+// the one before it.
+func (s *Store) PlaybackHistorySummary(ctx context.Context, f HistoryFilter) (HistorySummary, error) {
 	where, args := f.where()
-	var st HistoryStats
-
-	// A "play" is a session that was watched for at least historyMinPlayMS or finished.
-	play := `(h.watched_ms >= ` + strconv.Itoa(historyMinPlayMS) + ` OR h.completed = 1)`
+	var st HistorySummary
+	play := historyPlaySQL
 	playN := `SUM(CASE WHEN ` + play + ` THEN 1 ELSE 0 END)`
 	hdr := `(h.video_hdr <> '' AND lower(h.video_hdr) <> 'sdr')`
-	tz := tzModifier(f.TZOffsetMin)
 
+	var first, last sql.NullString
 	if err := s.reader.QueryRowContext(ctx, `
 		SELECT COALESCE(`+playN+`, 0), COALESCE(SUM(h.watched_ms), 0),
 		       COUNT(DISTINCT CASE WHEN `+play+` THEN h.item_id END),
 		       COUNT(DISTINCT CASE WHEN `+play+` THEN h.user_id END),
 		       COALESCE(SUM(CASE WHEN `+play+` THEN h.watched_ms END), 0),
 		       COALESCE(SUM(CASE WHEN `+play+` AND (`+historyStatusSQL+`) = 'watched' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN `+play+` AND `+hdr+` THEN 1 ELSE 0 END), 0)
+		       COALESCE(SUM(CASE WHEN `+play+` AND `+hdr+` THEN 1 ELSE 0 END), 0),
+		       MIN(CASE WHEN `+play+` THEN h.started_at END),
+		       MAX(CASE WHEN `+play+` THEN h.ended_at END)
 		FROM `+historyFrom+` WHERE `+where, args...).Scan(
-		&st.Plays, &st.WatchedMS, &st.UniqueItems, &st.UniqueUsers, &st.AvgSessionMS, &st.CompletedPlays, &st.HDRPlays); err != nil {
+		&st.Plays, &st.WatchedMS, &st.UniqueItems, &st.UniqueUsers, &st.AvgSessionMS, &st.CompletedPlays, &st.HDRPlays,
+		&first, &last); err != nil {
 		return st, err
 	}
 	if st.Plays > 0 {
@@ -439,10 +527,31 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 	} else {
 		st.AvgSessionMS = 0
 	}
+	if first.Valid {
+		st.FirstPlayedAt, _ = time.Parse(time.RFC3339Nano, first.String)
+	}
+	if last.Valid {
+		st.LastPlayedAt, _ = time.Parse(time.RFC3339Nano, last.String)
+	}
+	return st, nil
+}
 
-	// scan runs a two-column-or-more aggregate query, handing each row to fn.
-	scan := func(q string, fn func(*sql.Rows) error) error {
-		rows, err := s.reader.QueryContext(ctx, q, args...)
+// PlaybackHistoryStats aggregates history. includeUsers adds the per-user breakdown (admin only).
+func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, includeUsers bool) (HistoryStats, error) {
+	where, args := f.where()
+	var st HistoryStats
+	play := historyPlaySQL
+	playN := `SUM(CASE WHEN ` + play + ` THEN 1 ELSE 0 END)`
+
+	summary, err := s.PlaybackHistorySummary(ctx, f)
+	if err != nil {
+		return st, err
+	}
+	st.HistorySummary = summary
+
+	// scan runs an aggregate query over the filter, handing each row to fn.
+	scan := func(q string, qargs []any, fn func(*sql.Rows) error) error {
+		rows, err := s.reader.QueryContext(ctx, q, qargs...)
 		if err != nil {
 			return err
 		}
@@ -456,7 +565,7 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 	}
 
 	if err := scan(`SELECT h.mode, `+playN+`, SUM(h.watched_ms) FROM `+historyFrom+` WHERE `+where+`
-		GROUP BY h.mode ORDER BY 2 DESC, h.mode`, func(r *sql.Rows) error {
+		GROUP BY h.mode ORDER BY 2 DESC, h.mode`, args, func(r *sql.Rows) error {
 		var m HistoryModeStat
 		if err := r.Scan(&m.Mode, &m.Plays, &m.WatchedMS); err != nil {
 			return err
@@ -467,17 +576,28 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 		return st, err
 	}
 
-	// Episodes roll up to their series so a binge counts for the show, not a single episode.
+	// Episodes roll up to their series (identified by library and title, as Next Up does) so a
+	// binge counts for the show; within a single series they are listed one by one. The bare
+	// columns come from each group's most recently started session (SQLite's MAX() rule).
+	group := `CASE WHEN h.kind = 'episode' AND h.series_title <> '' THEN 's:' || h.library_id || ':' || h.series_title ELSE 'i:' || h.item_id END`
+	kind := `CASE WHEN h.kind = 'episode' AND h.series_title <> '' THEN 'series' ELSE h.kind END`
+	if f.SeriesTitle != "" {
+		group, kind = `h.item_id`, `h.kind`
+	}
 	if err := scan(`
-		SELECT CASE WHEN h.kind = 'episode' AND h.series_title <> '' THEN h.series_title ELSE h.title END AS name,
-		       CASE WHEN h.kind = 'episode' AND h.series_title <> '' THEN 'series' ELSE h.kind END AS k,
-		       MAX(h.item_id), `+playN+`, SUM(h.watched_ms)
+		SELECT `+kind+`, h.item_id, h.library_id, h.title, h.series_title, h.year, h.season_number, h.episode_number,
+		       MAX(h.started_at), `+playN+`, SUM(h.watched_ms)
 		FROM `+historyFrom+` WHERE `+where+`
-		GROUP BY name, k HAVING `+playN+` > 0
-		ORDER BY SUM(h.watched_ms) DESC, name LIMIT 10`, func(r *sql.Rows) error {
+		GROUP BY `+group+` HAVING `+playN+` > 0
+		ORDER BY SUM(h.watched_ms) DESC, `+group+` LIMIT 10`, args, func(r *sql.Rows) error {
 		var t HistoryTitleStat
-		if err := r.Scan(&t.Title, &t.Kind, &t.ItemID, &t.Plays, &t.WatchedMS); err != nil {
+		var lastStarted string
+		if err := r.Scan(&t.Kind, &t.ItemID, &t.LibraryID, &t.Title, &t.SeriesTitle, &t.Year, &t.SeasonNumber, &t.EpisodeNumber,
+			&lastStarted, &t.Plays, &t.WatchedMS); err != nil {
 			return err
+		}
+		if t.Kind == "series" {
+			t.Title, t.Year, t.SeasonNumber, t.EpisodeNumber = t.SeriesTitle, 0, 0, 0
 		}
 		st.TopTitles = append(st.TopTitles, t)
 		return nil
@@ -485,50 +605,12 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 		return st, err
 	}
 
-	dayArgs := append([]any{tz}, args...)
-	dayRows, err := s.reader.QueryContext(ctx, `
-		SELECT substr(datetime(h.started_at, ?), 1, 10), `+playN+`, SUM(h.watched_ms)
-		FROM `+historyFrom+` WHERE `+where+` GROUP BY 1 ORDER BY 1`, dayArgs...)
-	if err != nil {
-		return st, err
-	}
-	for dayRows.Next() {
-		var d HistoryDayStat
-		if err := dayRows.Scan(&d.Day, &d.Plays, &d.WatchedMS); err != nil {
-			dayRows.Close()
-			return st, err
-		}
-		st.Daily = append(st.Daily, d)
-	}
-	dayRows.Close()
-	if err := dayRows.Err(); err != nil {
-		return st, err
-	}
-
-	heatRows, err := s.reader.QueryContext(ctx, `
-		SELECT CAST(strftime('%w', datetime(h.started_at, ?)) AS INTEGER),
-		       CAST(strftime('%H', datetime(h.started_at, ?)) AS INTEGER), COUNT(*)
-		FROM `+historyFrom+` WHERE `+where+` AND `+play+` GROUP BY 1, 2`, append([]any{tz, tz}, args...)...)
-	if err != nil {
-		return st, err
-	}
-	for heatRows.Next() {
-		var wd, hr, n int
-		if err := heatRows.Scan(&wd, &hr, &n); err != nil {
-			heatRows.Close()
-			return st, err
-		}
-		if wd >= 0 && wd < 7 && hr >= 0 && hr < 24 {
-			st.Heatmap[wd][hr] = n
-		}
-	}
-	heatRows.Close()
-	if err := heatRows.Err(); err != nil {
+	if err := s.bucketHistory(ctx, f, where, args, play, playN, &st); err != nil {
 		return st, err
 	}
 
 	if err := scan(`SELECT CASE WHEN h.client_name = '' THEN 'Unknown' ELSE h.client_name END, `+playN+`, SUM(h.watched_ms)
-		FROM `+historyFrom+` WHERE `+where+` GROUP BY 1 HAVING `+playN+` > 0 ORDER BY 2 DESC, 1 LIMIT 8`, func(r *sql.Rows) error {
+		FROM `+historyFrom+` WHERE `+where+` GROUP BY 1 HAVING `+playN+` > 0 ORDER BY 2 DESC, 1 LIMIT 8`, args, func(r *sql.Rows) error {
 		var c HistoryClientStat
 		if err := r.Scan(&c.Client, &c.Plays, &c.WatchedMS); err != nil {
 			return err
@@ -541,7 +623,7 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 
 	if err := scan(`SELECT CASE WHEN h.video_height >= 1800 THEN '4K' WHEN h.video_height >= 1000 THEN '1080p'
 			WHEN h.video_height >= 700 THEN '720p' WHEN h.video_height > 0 THEN 'SD' ELSE 'Unknown' END AS q, `+playN+`
-		FROM `+historyFrom+` WHERE `+where+` GROUP BY q HAVING `+playN+` > 0 ORDER BY 2 DESC`, func(r *sql.Rows) error {
+		FROM `+historyFrom+` WHERE `+where+` GROUP BY q HAVING `+playN+` > 0 ORDER BY 2 DESC`, args, func(r *sql.Rows) error {
 		var q HistoryQualityStat
 		if err := r.Scan(&q.Label, &q.Plays); err != nil {
 			return err
@@ -553,7 +635,7 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 	}
 
 	// Local vs remote needs the address, which SQL can't classify: group by IP and classify here.
-	if err := scan(`SELECT h.client_ip, `+playN+` FROM `+historyFrom+` WHERE `+where+` GROUP BY h.client_ip`, func(r *sql.Rows) error {
+	if err := scan(`SELECT h.client_ip, `+playN+` FROM `+historyFrom+` WHERE `+where+` GROUP BY h.client_ip`, args, func(r *sql.Rows) error {
 		var ip string
 		var n int
 		if err := r.Scan(&ip, &n); err != nil {
@@ -569,43 +651,25 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 		return st, err
 	}
 
-	// Peak concurrency: sweep session start/end events in time order.
-	type edge struct {
-		at    string
-		delta int
-	}
-	var edges []edge
-	if err := scan(`SELECT h.started_at, h.ended_at FROM `+historyFrom+` WHERE `+where+` AND `+play+`
-		ORDER BY h.started_at LIMIT `+strconv.Itoa(historyPeakScanLimit), func(r *sql.Rows) error {
-		var a, b string
-		if err := r.Scan(&a, &b); err != nil {
-			return err
-		}
-		edges = append(edges, edge{a, 1}, edge{b, -1})
-		return nil
-	}); err != nil {
+	// Peak concurrency: a running sum over session starts (+1) and ends (-1) in time order. Ends
+	// sort before starts at the same instant so back-to-back sessions don't overlap.
+	peakArgs := append(append([]any{}, args...), args...)
+	if err := s.reader.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(c), 0) FROM (
+			SELECT SUM(d) OVER (ORDER BY t, d ROWS UNBOUNDED PRECEDING) AS c FROM (
+				SELECT h.started_at AS t, 1 AS d FROM `+historyFrom+` WHERE `+where+` AND `+play+`
+				UNION ALL
+				SELECT h.ended_at, -1 FROM `+historyFrom+` WHERE `+where+` AND `+play+`
+			)
+		)`, peakArgs...).Scan(&st.PeakConcurrent); err != nil {
 		return st, err
-	}
-	// Ends sort before starts at the same instant so back-to-back sessions don't overlap.
-	sort.Slice(edges, func(i, j int) bool {
-		if edges[i].at != edges[j].at {
-			return edges[i].at < edges[j].at
-		}
-		return edges[i].delta < edges[j].delta
-	})
-	cur := 0
-	for _, e := range edges {
-		cur += e.delta
-		if cur > st.PeakConcurrent {
-			st.PeakConcurrent = cur
-		}
 	}
 
 	if includeUsers {
 		if err := scan(`
 			SELECT h.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), COALESCE(u.avatar_path, ''), COALESCE(u.avatar_icon, ''), `+playN+`, SUM(h.watched_ms)
 			FROM `+historyFrom+` WHERE `+where+` GROUP BY h.user_id
-			ORDER BY SUM(h.watched_ms) DESC, h.user_id LIMIT 20`, func(r *sql.Rows) error {
+			ORDER BY SUM(h.watched_ms) DESC, h.user_id LIMIT 20`, args, func(r *sql.Rows) error {
 			var u HistoryUserStat
 			if err := r.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.AvatarPath, &u.AvatarIcon, &u.Plays, &u.WatchedMS); err != nil {
 				return err
@@ -617,6 +681,88 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 		}
 	}
 	return st, nil
+}
+
+// bucketHistory fills the per-day series and the weekday × hour heatmap in the filter's time
+// zone. SQL groups by UTC hour; Go maps each hour into local time, which (unlike a fixed offset)
+// stays right across daylight-saving changes.
+func (s *Store) bucketHistory(ctx context.Context, f HistoryFilter, where string, args []any, play, playN string, st *HistoryStats) error {
+	loc := f.location()
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT substr(h.started_at, 1, 13), `+playN+`, SUM(h.watched_ms)
+		FROM `+historyFrom+` WHERE `+where+` GROUP BY 1 ORDER BY 1`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	byDay := map[string]*HistoryDayStat{}
+	var firstDay, lastDay time.Time
+	for rows.Next() {
+		var hour string
+		var plays int
+		var watched int64
+		if err := rows.Scan(&hour, &plays, &watched); err != nil {
+			return err
+		}
+		t, perr := time.ParseInLocation("2006-01-02T15", hour, time.UTC)
+		if perr != nil {
+			continue
+		}
+		local := t.In(loc)
+		key := local.Format("2006-01-02")
+		d := byDay[key]
+		if d == nil {
+			d = &HistoryDayStat{Day: key}
+			byDay[key] = d
+		}
+		d.Plays += plays
+		d.WatchedMS += watched
+		st.Heatmap[local.Weekday()][local.Hour()] += plays
+
+		day := localDay(local)
+		if firstDay.IsZero() || day.Before(firstDay) {
+			firstDay = day
+		}
+		if day.After(lastDay) {
+			lastDay = day
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	// Zero-fill the range: from the filter's start (or the first session) to its end (or today).
+	start, end := firstDay, localDay(time.Now().In(loc))
+	if !f.Since.IsZero() {
+		start = localDay(f.Since.In(loc))
+	}
+	if !f.Until.IsZero() {
+		end = localDay(f.Until.Add(-time.Millisecond).In(loc))
+	}
+	if lastDay.After(end) {
+		end = lastDay
+	}
+	if start.IsZero() || start.After(end) {
+		return nil
+	}
+	if earliest := end.AddDate(0, 0, -historyMaxDailyBuckets); start.Before(earliest) {
+		start = earliest
+	}
+	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
+		key := day.Format("2006-01-02")
+		if d := byDay[key]; d != nil {
+			st.Daily = append(st.Daily, *d)
+		} else {
+			st.Daily = append(st.Daily, HistoryDayStat{Day: key})
+		}
+	}
+	return nil
+}
+
+// localDay is midnight of t's calendar day, as a UTC date (so stepping by days ignores DST).
+func localDay(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 // PlaybackHistoryOptions returns the clients (and, unless f.UserID is set, users) present in

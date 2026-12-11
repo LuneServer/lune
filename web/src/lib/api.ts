@@ -1316,6 +1316,7 @@ export interface PlaybackHistoryEntry {
   avatar_url?: string;
   avatar_icon?: string;
   item_id: string;
+  library_id?: string;
   kind: string;
   title: string;
   series_title?: string;
@@ -1357,6 +1358,25 @@ export interface HistoryFilters {
   status?: string;
   /** Admin only. */
   user_id?: string;
+  /** One item (movie or episode). */
+  item_id?: string;
+  /** One series: both are needed. */
+  series_library_id?: string;
+  series_title?: string;
+}
+
+/** What a drill-down Insights page is about. */
+export type InsightSubject =
+  | { kind: 'user'; userId: string }
+  | { kind: 'item'; itemId: string }
+  | { kind: 'series'; libraryId: string; title: string };
+
+/** The history filters that pin a drill-down page to its subject. */
+export function subjectFilters(s?: InsightSubject): Pick<HistoryFilters, 'user_id' | 'item_id' | 'series_library_id' | 'series_title'> {
+  if (!s) return {};
+  if (s.kind === 'user') return { user_id: s.userId };
+  if (s.kind === 'item') return { item_id: s.itemId };
+  return { series_library_id: s.libraryId, series_title: s.title };
 }
 
 export type HistorySortField = 'date' | 'content' | 'user' | 'duration' | 'progress';
@@ -1364,9 +1384,21 @@ export type HistorySortField = 'date' | 'content' | 'user' | 'duration' | 'progr
 export interface HistoryPage {
   entries: PlaybackHistoryEntry[];
   total: number;
+  /** Pass back as `as_of` for later pages so new sessions don't shift them. */
+  as_of: string;
 }
 
-export interface PlaybackStats {
+export interface HistoryPageParams {
+  limit?: number;
+  offset?: number;
+  sort?: HistorySortField;
+  order?: 'asc' | 'desc';
+  /** Hide sessions under 30s that weren't finished. */
+  plays_only?: boolean;
+  as_of?: string;
+}
+
+export interface PlaybackSummary {
   plays: number;
   watched_ms: number;
   unique_items: number;
@@ -1374,11 +1406,35 @@ export interface PlaybackStats {
   avg_session_ms: number;
   completed_plays: number;
   hdr_plays: number;
+  first_played_at?: string;
+  last_played_at?: string;
+}
+
+export interface PlaybackTitleStat {
+  /** series, episode, movie, … */
+  kind: string;
+  /** The item, or for a series its most recently played episode. */
+  item_id: string;
+  library_id: string;
+  /** Item title, or the series title for a series. */
+  title: string;
+  series_title?: string;
+  year?: number;
+  season_number?: number;
+  episode_number?: number;
+  plays: number;
+  watched_ms: number;
+}
+
+export interface PlaybackStats extends PlaybackSummary {
+  /** The same filters over the equally long range just before; absent for all time. */
+  previous?: PlaybackSummary;
   peak_concurrent: number;
   local_plays: number;
   remote_plays: number;
   by_mode: { mode: string; plays: number; watched_ms: number }[];
-  top_titles: { title: string; kind: string; item_id: string; plays: number; watched_ms: number }[];
+  top_titles: PlaybackTitleStat[];
+  /** One entry per day of the range (zero-filled), in the viewer's time zone. */
   daily: { day: string; plays: number; watched_ms: number }[];
   by_user?:
     | { user_id: string; username: string; display_name?: string; avatar_url?: string; avatar_icon?: string; plays: number; watched_ms: number }[]
@@ -1391,7 +1447,7 @@ export interface PlaybackStats {
 
 export interface HistoryOptions {
   clients: string[];
-  users?: { user_id: string; username: string; display_name?: string }[];
+  users?: { user_id: string; username: string; display_name?: string; avatar_url?: string; avatar_icon?: string }[];
 }
 
 function historyQuery(f: HistoryFilters, extra: Record<string, string | number | undefined> = {}): string {
@@ -1408,10 +1464,31 @@ function historyQuery(f: HistoryFilters, extra: Record<string, string | number |
   set('client', f.client);
   set('status', f.status);
   set('user_id', f.user_id);
-  // Day and hour buckets follow the viewer's clock (getTimezoneOffset is minutes behind UTC).
+  set('item_id', f.item_id);
+  set('series_library_id', f.series_library_id);
+  set('series_title', f.series_title);
+  // Dates and day/hour buckets follow the viewer's clock. The zone name keeps them right across
+  // daylight-saving changes; the offset (minutes ahead of UTC) is the fallback.
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz) p.set('tz', tz);
+  } catch {
+    // no Intl time zone support
+  }
   p.set('tz_offset', String(-new Date().getTimezoneOffset()));
   for (const [k, v] of Object.entries(extra)) set(k, v);
   return p.toString();
+}
+
+function historyPageQuery(f: HistoryFilters, page: HistoryPageParams): string {
+  return historyQuery(f, {
+    limit: page.limit ?? 50,
+    offset: page.offset,
+    sort: page.sort,
+    order: page.order,
+    plays_only: page.plays_only ? 'true' : undefined,
+    as_of: page.as_of,
+  });
 }
 
 export interface ActiveStream {
@@ -2377,22 +2454,12 @@ export const api = {
       keepalive: true,
     }),
 
-  listPlaybackHistory: (
-    f: HistoryFilters,
-    page: { limit?: number; offset?: number; sort?: HistorySortField; order?: 'asc' | 'desc' } = {},
-  ) =>
-    request<HistoryPage>(
-      `/api/v1/playback/history?${historyQuery(f, { limit: page.limit ?? 50, offset: page.offset, sort: page.sort, order: page.order })}`,
-    ),
+  listPlaybackHistory: (f: HistoryFilters, page: HistoryPageParams = {}) =>
+    request<HistoryPage>(`/api/v1/playback/history?${historyPageQuery(f, page)}`),
   getPlaybackStats: (f: HistoryFilters) => request<PlaybackStats>(`/api/v1/playback/stats?${historyQuery(f)}`),
   getPlaybackHistoryOptions: () => request<HistoryOptions>('/api/v1/playback/history/options'),
-  adminListPlaybackHistory: (
-    f: HistoryFilters,
-    page: { limit?: number; offset?: number; sort?: HistorySortField; order?: 'asc' | 'desc' } = {},
-  ) =>
-    request<HistoryPage>(
-      `/api/v1/admin/playback/history?${historyQuery(f, { limit: page.limit ?? 50, offset: page.offset, sort: page.sort, order: page.order })}`,
-    ),
+  adminListPlaybackHistory: (f: HistoryFilters, page: HistoryPageParams = {}) =>
+    request<HistoryPage>(`/api/v1/admin/playback/history?${historyPageQuery(f, page)}`),
   adminGetPlaybackStats: (f: HistoryFilters) => request<PlaybackStats>(`/api/v1/admin/playback/stats?${historyQuery(f)}`),
   adminGetPlaybackHistoryOptions: () => request<HistoryOptions>('/api/v1/admin/playback/history/options'),
   listActiveStreams: () => request<{ streams: ActiveStream[] }>('/api/v1/admin/streams'),
