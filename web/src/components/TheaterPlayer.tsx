@@ -672,8 +672,17 @@ export function TheaterPlayer({
       hlsRef.current = hlsInstance;
 
       hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal || isStaleSession() || hlsRef.current !== hlsInstance) return;
+        if (isStaleSession() || hlsRef.current !== hlsInstance) return;
         const httpCode = data.response?.code;
+        // A 401/403 means this session was stopped or replaced (e.g. by a second tab). Stop at the
+        // first one instead of letting hls.js retry against a dead token.
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && (httpCode === 401 || httpCode === 403)) {
+          setBuffering(false);
+          setError('Stream session expired or was stopped. Click Retry to resume.');
+          destroyHlsInstance(hlsInstance);
+          return;
+        }
+        if (!data.fatal) return;
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           if (httpCode === 429) {
             setBuffering(false);

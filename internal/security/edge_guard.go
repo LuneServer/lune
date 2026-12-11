@@ -1,6 +1,7 @@
 package security
 
 import (
+	"context"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -541,6 +543,18 @@ func IsPrivateOrLocalIP(addr netip.Addr) bool {
 	return tailscaleCGNAT.Contains(addr)
 }
 
+type staleSessionKey struct{}
+
+// MarkStaleStreamSession tells EdgeGuardMiddleware that a 401/403 on a /stream/ request came
+// from a validly signed token whose playback session was stopped or replaced (for example by a
+// second tab on the same item). That is a client lagging behind the server, not token forgery,
+// so it must not accrue abuse strikes.
+func MarkStaleStreamSession(r *http.Request) {
+	if flag, ok := r.Context().Value(staleSessionKey{}).(*atomic.Bool); ok {
+		flag.Store(true)
+	}
+}
+
 type statusCaptureWriter struct {
 	http.ResponseWriter
 	status int
@@ -652,6 +666,8 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 			}
 
 			sw := &statusCaptureWriter{ResponseWriter: w}
+			var staleSession atomic.Bool
+			r = r.WithContext(context.WithValue(r.Context(), staleSessionKey{}, &staleSession))
 			next.ServeHTTP(sw, r)
 
 			code := sw.status
@@ -662,7 +678,7 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 			// Accrue abuse strikes for forged stream tokens or unauthenticated API/asset scanning.
 			if addr.IsValid() {
 				ipStr := addr.Unmap().String()
-				if isStream && (code == http.StatusUnauthorized || code == http.StatusForbidden) {
+				if isStream && (code == http.StatusUnauthorized || code == http.StatusForbidden) && !staleSession.Load() {
 					if guard.RecordAbuse(ipStr, "invalid stream token", 3) && logger != nil {
 						logger.Warn("security.ip_banned", "ip", ipStr, "reason", "invalid stream token")
 					}
