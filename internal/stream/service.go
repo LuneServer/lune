@@ -91,6 +91,8 @@ type PlaybackPlan struct {
 	VideoCopy             bool                   `json:"video_copy"`
 	AudioCopy             bool                   `json:"audio_copy"`
 	HWAccel               string                 `json:"hw_accel,omitempty"`
+	TargetVideoCodec      string                 `json:"target_video_codec,omitempty"`
+	HDRPreserved          bool                   `json:"hdr_preserved,omitempty"`
 	StreamURL             string                 `json:"stream_url"`
 	MimeType              string                 `json:"mime_type"`
 	AudioTracks           []AudioTrackDTO        `json:"audio_tracks"`
@@ -113,16 +115,18 @@ type PlaybackPlan struct {
 
 // ActiveStream represents a currently active playback session visible to admins.
 type ActiveStream struct {
-	SessionID  string    `json:"session_id"`
-	UserID     string    `json:"user_id"`
-	Username   string    `json:"username"`
-	ItemID     string    `json:"item_id"`
-	ItemTitle  string    `json:"item_title"`
-	Mode       string    `json:"mode"`
-	HWAccel    string    `json:"hw_accel,omitempty"`
-	ClientName string    `json:"client_name"`
-	ClientIP   string    `json:"client_ip"`
-	StartedAt  time.Time `json:"started_at"`
+	SessionID        string    `json:"session_id"`
+	UserID           string    `json:"user_id"`
+	Username         string    `json:"username"`
+	ItemID           string    `json:"item_id"`
+	ItemTitle        string    `json:"item_title"`
+	Mode             string    `json:"mode"`
+	HWAccel          string    `json:"hw_accel,omitempty"`
+	TargetVideoCodec string    `json:"target_video_codec,omitempty"`
+	PreserveHDR      bool      `json:"hdr_preserved,omitempty"`
+	ClientName       string    `json:"client_name"`
+	ClientIP         string    `json:"client_ip"`
+	StartedAt        time.Time `json:"started_at"`
 	// PositionMS is the latest playback position the client reported (0 until the first report).
 	PositionMS            int64             `json:"position_ms"`
 	LastSeenAt            time.Time         `json:"last_seen_at"`
@@ -199,8 +203,11 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 		segments.IntroDBProvider(segments.NewIntroDBClient(userAgent)),
 	)
 	if raw, err := s.GetSetting(ctx, StreamingConfigSettingKey); err == nil && strings.TrimSpace(raw) != "" {
-		// Configs saved before introdb_enabled existed keep the default (on).
-		cfg := StreamingConfig{IntroDBEnabled: true}
+		// Configs saved before newer fields existed keep their defaults.
+		cfg := StreamingConfig{
+			IntroDBEnabled:  true,
+			AllowHEVCEncode: true,
+		}
 		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			logger.Warn("ignoring invalid persisted streaming_config", "error", err)
 		} else {
@@ -310,11 +317,13 @@ func (s *Service) UpdateStreamingConfig(ctx context.Context, actor store.User, c
 		ActorID:   actor.ID,
 		ClientIP:  clientIP,
 		Detail: fmt.Sprintf(
-			"max_global_transcodes=%d max_user_transcodes=%d idle_timeout_minutes=%d introdb_enabled=%t",
+			"max_global_transcodes=%d max_user_transcodes=%d idle_timeout_minutes=%d introdb_enabled=%t allow_hevc_encode=%t allow_av1_encode=%t",
 			cfg.MaxGlobalTranscodes,
 			cfg.MaxUserTranscodes,
 			cfg.IdleTimeoutMinutes,
 			cfg.IntroDBEnabled,
+			cfg.AllowHEVCEncode,
+			cfg.AllowAV1Encode,
 		),
 	})
 
@@ -570,17 +579,6 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		clientName = "Lune Client"
 	}
 
-	var replaced []string
-	s.mu.Lock()
-	for id, existing := range s.active {
-		if existing.UserID == user.ID &&
-			existing.ItemID == item.ID &&
-			existing.ClientName == clientName &&
-			existing.ClientIP == clientIP {
-			delete(s.active, id)
-			replaced = append(replaced, id)
-		}
-	}
 	var videoProfile, videoPixFmt string
 	var dvProfile, dvCompatID int
 	for _, st := range streams {
@@ -593,6 +591,24 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		}
 	}
 
+	targetVideoCodec := ""
+	preserveHDR := false
+	if mode == "transcode" {
+		targetVideoCodec, preserveHDR = selectTranscodeOutput(item, dvProfile, dvCompatID, caps, s.transcoder)
+	}
+
+	var replaced []string
+	s.mu.Lock()
+	for id, existing := range s.active {
+		if existing.UserID == user.ID &&
+			existing.ItemID == item.ID &&
+			existing.ClientName == clientName &&
+			existing.ClientIP == clientIP {
+			delete(s.active, id)
+			replaced = append(replaced, id)
+		}
+	}
+
 	s.active[sessionID] = &ActiveStream{
 		SessionID:             sessionID,
 		UserID:                user.ID,
@@ -601,6 +617,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		ItemTitle:             item.Title,
 		Mode:                  mode,
 		HWAccel:               hwAccel,
+		TargetVideoCodec:      targetVideoCodec,
+		PreserveHDR:           preserveHDR,
 		ClientName:            clientName,
 		ClientIP:              clientIP,
 		StartedAt:             now,
@@ -638,6 +656,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		"user", user.Username,
 		"item", item.Title,
 		"mode", mode,
+		"target_video_codec", targetVideoCodec,
+		"hdr_preserved", preserveHDR,
 		"replaced", len(replaced),
 	)
 
@@ -660,6 +680,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		hdrToneMap = s.transcoder.ToneMapMethod(TranscodeOptions{
 			Mode:                  mode,
 			VideoCodec:            item.VideoCodec,
+			TargetVideoCodec:      targetVideoCodec,
+			PreserveHDR:           preserveHDR,
 			VideoProfile:          videoProfile,
 			VideoPixFmt:           videoPixFmt,
 			VideoHDR:              item.VideoHDR,
@@ -676,6 +698,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		VideoCopy:             decision.videoCopy,
 		AudioCopy:             decision.audioCopy,
 		HWAccel:               hwAccel,
+		TargetVideoCodec:      targetVideoCodec,
+		HDRPreserved:          preserveHDR,
 		StreamURL:             streamURL,
 		MimeType:              mimeType,
 		AudioTracks:           audioTracks,
@@ -882,6 +906,8 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		opts.Bitrate = act.Bitrate
 		opts.DurationMS = act.DurationMS
 		opts.VideoCodec = act.VideoCodec
+		opts.TargetVideoCodec = act.TargetVideoCodec
+		opts.PreserveHDR = act.PreserveHDR
 		opts.VideoProfile = act.VideoProfile
 		opts.VideoPixFmt = act.VideoPixFmt
 		opts.VideoHDR = act.VideoHDR
@@ -936,12 +962,16 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		http.Error(w, "stream unavailable", http.StatusBadGateway)
 		return
 	}
-	// Reflect actual runtime HWAccel on ActiveStream in case EnsureSession fell back to software.
+	// Reflect actual runtime HWAccel, target codec, and HDR state on ActiveStream in case EnsureSession fell back.
 	if claims.Mode == "transcode" {
-		if actualHW := s.transcoder.SessionHWAccel(claims.SessionID); actualHW != "" {
+		if actualHW, actualCodec, actualHDR := s.transcoder.SessionCodecInfo(claims.SessionID); actualHW != "" {
 			s.mu.Lock()
 			if a, exists := s.active[claims.SessionID]; exists {
 				a.HWAccel = string(actualHW)
+				if actualCodec != "" {
+					a.TargetVideoCodec = actualCodec
+				}
+				a.PreserveHDR = actualHDR
 			}
 			s.mu.Unlock()
 		}
@@ -1361,6 +1391,44 @@ type playbackDecision struct {
 	reason    string
 	videoCopy bool
 	audioCopy bool
+}
+
+// selectTranscodeOutput chooses the output video codec ("h264", "hevc", or "av1") and
+// whether 10-bit HDR should be preserved without tone-mapping, based on source HDR format,
+// client decode capabilities, and verified server hardware encoders.
+func selectTranscodeOutput(item store.MediaItem, dvProfile, dvCompatID int, caps ClientCapabilities, tr *Transcoder) (string, bool) {
+	if tr == nil {
+		return "h264", false
+	}
+
+	clientSupportsHEVC := containsFold(caps.VideoCodecs, "hevc") || containsFold(caps.VideoCodecs, "h265")
+	clientSupports10BitHEVC := clientSupportsHEVC && caps.Supports10BitHEVC != nil && *caps.Supports10BitHEVC
+	clientSupportsAV1 := containsFold(caps.VideoCodecs, "av1")
+	clientSupportsHDR := caps.SupportsHDR != nil && *caps.SupportsHDR
+
+	isDoVi := strings.EqualFold(item.VideoHDR, "dovi") || strings.EqualFold(item.VideoHDR, "dovi_hdr10")
+	hasHDR10BaseLayer := strings.EqualFold(item.VideoHDR, "dovi_hdr10") ||
+		dvProfile == 7 || (dvProfile == 8 && (dvCompatID == 1 || dvCompatID == 6))
+	// Pure Dolby Vision Profile 5 (IPTPQc2 without an HDR10 base layer) cannot be re-encoded
+	// as standard HDR10/PQ and must be tone-mapped to SDR.
+	sourceCanPreserveHDR := isHDRSource(item.VideoHDR) && !(isDoVi && !hasHDR10BaseLayer)
+
+	if sourceCanPreserveHDR && clientSupportsHDR {
+		if tr.CanEncodeAV110Bit() && clientSupportsAV1 {
+			return "av1", true
+		}
+		if tr.CanEncodeHEVC10Bit() && clientSupports10BitHEVC {
+			return "hevc", true
+		}
+	}
+
+	if tr.CanEncodeAV1() && clientSupportsAV1 {
+		return "av1", false
+	}
+	if tr.CanEncodeHEVC() && clientSupportsHEVC {
+		return "hevc", false
+	}
+	return "h264", false
 }
 
 func choosePlaybackMode(item store.MediaItem, caps ClientCapabilities, ffmpegAvailable bool) (string, string) {

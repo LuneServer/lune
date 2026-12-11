@@ -125,6 +125,10 @@ type UpdateStreamingConfigInput struct {
 		// IntroDBEnabled toggles community skip-segment lookups (TheIntroDB and IntroDB); omitted
 		// keeps the current value.
 		IntroDBEnabled *bool `json:"introdb_enabled,omitempty" required:"false"`
+		// AllowHEVCEncode toggles hardware HEVC and 10-bit HDR transcoding; omitted keeps the current value.
+		AllowHEVCEncode *bool `json:"allow_hevc_encode,omitempty" required:"false"`
+		// AllowAV1Encode toggles hardware AV1 transcoding; omitted keeps the current value.
+		AllowAV1Encode *bool `json:"allow_av1_encode,omitempty" required:"false"`
 	}
 }
 
@@ -426,15 +430,26 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if user.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		introDB := streamSvc.GetStreamingConfig().IntroDBEnabled
+		curCfg := streamSvc.GetStreamingConfig()
+		introDB := curCfg.IntroDBEnabled
 		if in.Body.IntroDBEnabled != nil {
 			introDB = *in.Body.IntroDBEnabled
+		}
+		allowHEVC := curCfg.AllowHEVCEncode
+		if in.Body.AllowHEVCEncode != nil {
+			allowHEVC = *in.Body.AllowHEVCEncode
+		}
+		allowAV1 := curCfg.AllowAV1Encode
+		if in.Body.AllowAV1Encode != nil {
+			allowAV1 = *in.Body.AllowAV1Encode
 		}
 		updated, err := streamSvc.UpdateStreamingConfig(ctx, user, stream.StreamingConfig{
 			MaxGlobalTranscodes: in.Body.MaxGlobalTranscodes,
 			MaxUserTranscodes:   in.Body.MaxUserTranscodes,
 			IdleTimeoutMinutes:  in.Body.IdleTimeoutMinutes,
 			IntroDBEnabled:      introDB,
+			AllowHEVCEncode:     allowHEVC,
+			AllowAV1Encode:      allowAV1,
 		}, clientIPFromContext(ctx))
 		if err != nil {
 			if errors.Is(err, stream.ErrInvalidStreamingConfig) {
