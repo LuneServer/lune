@@ -1570,6 +1570,7 @@ export function ItemDetailPage({
         {currentSeason && currentSeason.episodes.length > 1 && seriesDetail && (
           <MediaShelf
             itemCount={currentSeason.episodes.length}
+            startIndex={currentSeason.episodes.findIndex((e) => e.item.id === itemId)}
             header={
               <button
                 type="button"

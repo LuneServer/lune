@@ -11,9 +11,15 @@ interface Props {
    * once per change and at most once per frame. Mouse scrolling never calls it; hover does that job.
    */
   onLeadingItemChange?: (index: number) => void;
+  /**
+   * Index of the card to bring to the track's leading edge when the cards first render, e.g. the
+   * episode being viewed in a season shelf. Applied once per mount, so later refetches or the
+   * user's own scrolling are never overridden.
+   */
+  startIndex?: number;
 }
 
-export function MediaShelf({ header, children, itemCount, onLeadingItemChange }: Props) {
+export function MediaShelf({ header, children, itemCount, onLeadingItemChange, startIndex }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -88,6 +94,22 @@ export function MediaShelf({ header, children, itemCount, onLeadingItemChange }:
     ro.observe(el);
     return () => ro.disconnect();
   }, [updateScrollState, itemCount]);
+
+  // Jump (not smooth-scroll) to the start card the first time the track has cards to show.
+  const didApplyStartRef = useRef(false);
+  useEffect(() => {
+    if (didApplyStartRef.current || startIndex == null || startIndex < 0) return;
+    const el = trackRef.current;
+    const card = el?.children[startIndex] as HTMLElement | undefined;
+    if (!el || !card) return;
+    didApplyStartRef.current = true;
+    if (startIndex === 0) return;
+    const snapPadding = parseFloat(getComputedStyle(el).scrollPaddingLeft) || 0;
+    const left =
+      card.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft - snapPadding;
+    el.scrollTo({ left: Math.max(0, left), behavior: 'instant' });
+    updateScrollState();
+  }, [startIndex, itemCount, updateScrollState]);
 
   const scrollByPage = (direction: -1 | 1) => {
     const el = trackRef.current;
