@@ -21,6 +21,34 @@ function formatHWAccelBackend(hw?: string): string {
   }
 }
 
+/**
+ * Why a hardware encoder can't be used, or null when it can (or the probe status hasn't loaded,
+ * in which case the switch stays usable). Probe notes read like
+ * "vaapi: av1_vaapi unavailable (No usable encoding entrypoint found ...)".
+ */
+function encoderUnavailableReason(
+  transcoder: TranscoderStatus | null,
+  hwActive: boolean,
+  codec: 'hevc' | 'av1',
+): string | null {
+  if (!transcoder) return null;
+  if (codec === 'av1' ? transcoder.av1_encode : transcoder.hevc_encode) return null;
+  const name = codec === 'av1' ? 'AV1' : 'HEVC';
+  if (!hwActive) {
+    return `Needs hardware acceleration. This server transcodes on the CPU, so every transcode uses H.264.`;
+  }
+  const marker = ' unavailable (';
+  const note = transcoder.probe_notes?.find(
+    (n) => n.includes(`${codec}_`) && n.includes(marker) && !n.includes('10-bit'),
+  );
+  const restart = 'Lune checks again on restart, e.g. after a driver update.';
+  if (note && note.endsWith(')')) {
+    const detail = note.slice(note.indexOf(marker) + marker.length, -1);
+    return `This server's GPU or driver can't encode ${name} (${detail}). ${restart}`;
+  }
+  return `No hardware ${name} encoder was found on this server. ${restart}`;
+}
+
 const DEFAULT_CONFIG: StreamingConfig = {
   max_global_transcodes: 0,
   max_user_transcodes: 3,
@@ -190,6 +218,8 @@ export function ConsolePlayback() {
   const hwActive = Boolean(
     transcoder?.ffmpeg_available && transcoder.hw_accel && transcoder.hw_accel !== 'software',
   );
+  const hevcUnavailable = encoderUnavailableReason(transcoder, hwActive, 'hevc');
+  const av1Unavailable = encoderUnavailableReason(transcoder, hwActive, 'av1');
 
   return (
     <form onSubmit={handleSave} className="space-y-6">
@@ -517,13 +547,15 @@ export function ConsolePlayback() {
             <div className="space-y-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Hardware HEVC &amp; 10-bit HDR Transcoding</div>
               <p className="text-[13px] leading-relaxed text-ink-muted">
-                Encode transcoded streams with hardware HEVC when both the server GPU and client
-                support it, and preserve 10-bit HDR without tone-mapping when transcoding is
-                triggered only by bitrate limits or subtitle burn-in.
+                Encode transcoded streams with hardware HEVC for clients that can play it, and
+                preserve 10-bit HDR without tone-mapping when transcoding is triggered only by
+                bitrate limits or subtitle burn-in. Other clients get H.264.
               </p>
+              {hevcUnavailable && <EncoderUnavailable reason={hevcUnavailable} />}
             </div>
             <Switch
-              checked={allowHEVCEncode}
+              checked={hevcUnavailable ? false : allowHEVCEncode}
+              disabled={Boolean(hevcUnavailable)}
               loading={loading}
               onChange={(v) => {
                 setAllowHEVCEncode(v);
@@ -538,12 +570,14 @@ export function ConsolePlayback() {
             <div className="space-y-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Hardware AV1 Transcoding</div>
               <p className="text-[13px] leading-relaxed text-ink-muted">
-                Prefer hardware AV1 encoding for AV1-capable clients when supported by the server
-                GPU. Falls back to HEVC or H.264 automatically if unsupported.
+                Prefer hardware AV1 for clients that can play it. Other clients get HEVC when it is
+                on and they support it, otherwise H.264.
               </p>
+              {av1Unavailable && <EncoderUnavailable reason={av1Unavailable} />}
             </div>
             <Switch
-              checked={allowAV1Encode}
+              checked={av1Unavailable ? false : allowAV1Encode}
+              disabled={Boolean(av1Unavailable)}
               loading={loading}
               onChange={(v) => {
                 setAllowAV1Encode(v);
@@ -611,5 +645,14 @@ export function ConsolePlayback() {
         </button>
       </div>
     </form>
+  );
+}
+
+function EncoderUnavailable({ reason }: { reason: string }) {
+  return (
+    <p className="flex items-start gap-1.5 pt-1 text-[13px] leading-relaxed text-ink-secondary">
+      <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-[3px]" />
+      <span className="break-words">{reason}</span>
+    </p>
   );
 }
