@@ -172,8 +172,11 @@ All configuration is environment-driven:
 | `LUNE_TRUSTED_PROXIES` | *(empty)* | Comma-separated IPs/CIDRs allowed to supply `X-Forwarded-For`. In `proxy` mode with none set, every private address is trusted (compatibility default; logged as a startup warning) |
 | `LUNE_ADMIN_LAN_ONLY` | `false` | Admin rights only from loopback, RFC1918 LAN, Tailscale CGNAT (`100.64.0.0/10`), or `LUNE_IP_ALLOWLIST`: elsewhere an admin's requests are handled as a member's (so every admin-only route is covered, not just `/api/v1/admin/*`) |
 | `LUNE_SETUP_TOKEN` | *(generated)* | One-time setup code for creating the first administrator. When unset and no users exist, a random `XXXX-XXXX-XXXX` code is logged at startup (`setup_code`). Required for setup except from a private/loopback address in `local`/`dev` mode |
-| `LUNE_IP_ALLOWLIST` | *(empty)* | Comma-separated IPs/CIDRs exempt from edge rate limits/auto-bans and permitted under `LUNE_ADMIN_LAN_ONLY` |
-| `LUNE_IP_BLOCKLIST` | *(empty)* | Comma-separated IPs/CIDRs immediately rejected with HTTP `403` at the edge |
+| `LUNE_IP_ALLOWLIST` | *(empty)* | Comma-separated IPs/CIDRs exempt from edge rate limits/auto-bans/CrowdSec and permitted under `LUNE_ADMIN_LAN_ONLY` |
+| `LUNE_IP_BLOCKLIST` | *(empty)* | Comma-separated IPs/CIDRs immediately rejected with HTTP `403` at the edge (dropped pre-TLS in `acme` mode) |
+| `LUNE_CROWDSEC_ENABLED` | *(auto)* | Enable native CrowdSec LAPI bouncer (auto-enabled when both `LUNE_CROWDSEC_URL` and `LUNE_CROWDSEC_API_KEY` are set) |
+| `LUNE_CROWDSEC_URL` | *(empty)* | CrowdSec LAPI base URL (e.g. `http://crowdsec:8080`) |
+| `LUNE_CROWDSEC_API_KEY` | *(empty)* | CrowdSec bouncer API key (`X-Api-Key`) |
 | `LUNE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LUNE_LOG_FORMAT` | `text` | `text` or `json` (`Dockerfile` sets `json`) |
 

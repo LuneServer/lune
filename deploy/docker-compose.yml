@@ -28,6 +28,9 @@ services:
       # Optional: use Cloudflare DNS-01 instead of port-80 HTTP-01 validation
       # LUNE_ACME_DNS_PROVIDER: cloudflare
       # LUNE_CF_API_TOKEN: your-cloudflare-dns-edit-token
+      # Optional: native CrowdSec LAPI bouncer (enforces Community Blocklist + local bans; see deploy/crowdsec/README.md)
+      # LUNE_CROWDSEC_URL: http://crowdsec:8080
+      # LUNE_CROWDSEC_API_KEY: your-crowdsec-bouncer-api-key
       # Optional: override TMDB key or proxy URL
       # LUNE_TMDB_API_KEY: your-tmdb-v3-api-key
       # LUNE_TMDB_BASE_URL: https://tmdb.example.com

@@ -1,0 +1,10 @@
+type: trigger
+name: luneserver/lune-ip-banned
+description: "Propagate Lune EdgeGuard automatic IP bans to CrowdSec"
+filter: "evt.Meta.log_type == 'lune_ip_banned' && evt.Meta.source_ip != ''"
+groupby: evt.Meta.source_ip
+blackhole: 15m
+labels:
+  remediation: true
+  service: lune
+  type: bruteforce

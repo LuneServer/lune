@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
@@ -44,6 +45,9 @@ type Dependencies struct {
 	Notifications *notifications.Service
 	Events        *events.Hub
 	Together      *together.Manager
+	IPResolver    *security.ClientIPResolver
+	EdgeGuard     *security.EdgeGuard
+	CrowdSec      *security.CrowdSecBouncer
 	Logger        *slog.Logger
 	StartedAt     time.Time
 }
@@ -51,10 +55,10 @@ type Dependencies struct {
 type HealthOutput struct {
 	Body struct {
 		Status        string `json:"status" example:"ok"`
-		Version       string `json:"version" example:"0.1.0-dev"`
-		EdgeMode      string `json:"edge_mode" example:"dev"`
+		Version       string `json:"version,omitempty" example:"0.1.0-dev"`
+		EdgeMode      string `json:"edge_mode,omitempty" example:"dev"`
 		DatabaseOK    bool   `json:"database_ok"`
-		UptimeSeconds int64  `json:"uptime_seconds"`
+		UptimeSeconds *int64 `json:"uptime_seconds,omitempty"`
 	}
 }
 
@@ -154,10 +158,26 @@ func NewHandler(deps Dependencies) http.Handler {
 	if deps.Together == nil {
 		deps.Together = NewTogetherManager(context.Background(), deps.Store, deps.Events)
 	}
-	ipResolver := security.NewClientIPResolver(deps.Config.TrustedProxies)
-	edgeGuard := security.NewEdgeGuard()
+	ipResolver := deps.IPResolver
+	if ipResolver == nil {
+		ipResolver = security.NewClientIPResolver(deps.Config.TrustedProxies)
+	}
+	edgeGuard := deps.EdgeGuard
+	if edgeGuard == nil {
+		edgeGuard = security.NewEdgeGuard()
+	}
 	edgeGuard.UpdateLists(deps.Config.IPAllowlist, deps.Config.IPBlocklist)
-	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard)
+	crowdsec := deps.CrowdSec
+	if crowdsec == nil {
+		crowdsec = security.NewCrowdSecBouncer(context.Background(), version.Version, deps.Logger)
+	}
+	crowdsec.Configure(security.CrowdSecConfig{
+		Enabled: deps.Config.CrowdSecEnabled,
+		URL:     deps.Config.CrowdSecURL,
+		APIKey:  deps.Config.CrowdSecAPIKey,
+	})
+	edgeGuard.SetExternalBlocker(crowdsec)
+	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard, crowdsec)
 	deps.Library.SetScanCompletedHook(func(libraryID string, status library.ScanStatus) {
 		if status.Added > 0 || status.Updated > 0 || status.Removed > 0 {
 			deps.Events.Publish(events.Event{
@@ -380,10 +400,22 @@ func NewHandler(deps Dependencies) http.Handler {
 		if dbErr != nil {
 			out.Body.Status = "degraded"
 		}
-		out.Body.Version = version.Version
-		out.Body.EdgeMode = string(runtimeNet.EffectiveMode())
 		out.Body.DatabaseOK = dbErr == nil
-		out.Body.UptimeSeconds = int64(time.Since(deps.StartedAt).Seconds())
+
+		// Expose operational details (version, edge mode, uptime) only to authenticated
+		// admins or loopback/LAN callers so public internet probes cannot fingerprint the node.
+		showDetails := false
+		if actor, _, ok := currentPrincipal(ctx); ok && actor.Role == "admin" {
+			showDetails = true
+		} else if addr, err := netip.ParseAddr(clientIPFromContext(ctx)); err == nil && security.IsPrivateOrLocalIP(addr) {
+			showDetails = true
+		}
+		if showDetails {
+			out.Body.Version = version.Version
+			out.Body.EdgeMode = string(runtimeNet.EffectiveMode())
+			uptime := int64(time.Since(deps.StartedAt).Seconds())
+			out.Body.UptimeSeconds = &uptime
+		}
 		return out, nil
 	})
 

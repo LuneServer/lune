@@ -149,3 +149,106 @@ func TestEdgeGuardLoadBansAndUnbanCallback(t *testing.T) {
 		t.Fatalf("expected onUnban callback for 203.0.113.1, got %q", unbanned)
 	}
 }
+
+type stubExternalBlocker struct {
+	blocked netip.Addr
+}
+
+func (s stubExternalBlocker) IsBlocked(addr netip.Addr) bool {
+	return addr.Unmap() == s.blocked
+}
+
+func TestEdgeGuardAssetRateLimitAndProbingStrikes(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	guard := NewEdgeGuardWithClock(func() time.Time { return now })
+	resolver := NewClientIPResolver(nil)
+
+	mw := EdgeGuardMiddleware(guard, resolver, nil, nil)
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/assets/missing.js" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Repeated unauthenticated 404s under /assets/ accrue probing strikes and trigger auto-ban.
+	banned := false
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/assets/missing.js", nil)
+		req.RemoteAddr = "203.0.113.88:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			banned = true
+			break
+		}
+	}
+	if !banned {
+		t.Fatal("expected unauthenticated /assets/ 404 probing to trigger auto-ban")
+	}
+
+	// Unauthenticated /assets/ requests are also bounded by the anonymous burst (30).
+	limited := false
+	for i := 0; i < 35; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
+		req.RemoteAddr = "203.0.113.89:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("expected unauthenticated /assets/ burst to be rate limited")
+	}
+}
+
+func TestEdgeGuardEvictsSoonestTempBanWhenShardFull(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	entries := make(map[string]*ipEntry, guardMaxPerShard)
+	entries["perm"] = &ipEntry{permanent: true, lastSeen: now}
+	entries["soonest"] = &ipEntry{bannedTill: now.Add(2 * time.Minute), lastSeen: now}
+	entries["later"] = &ipEntry{bannedTill: now.Add(30 * time.Minute), lastSeen: now}
+
+	evictOldestEntryLocked(entries, now)
+
+	if _, ok := entries["soonest"]; ok {
+		t.Fatal("expected soonest-expiring temporary ban to be evicted when all slots are banned")
+	}
+	if _, ok := entries["perm"]; !ok {
+		t.Fatal("permanent ban must be preserved during fallback eviction")
+	}
+	if _, ok := entries["later"]; !ok {
+		t.Fatal("later-expiring ban should remain when an earlier temporary ban existed")
+	}
+}
+
+func TestEdgeGuardPreTLSBlockAndExternalBlocker(t *testing.T) {
+	guard := NewEdgeGuard()
+	guard.UpdateLists(
+		[]netip.Prefix{netip.MustParsePrefix("198.51.100.10/32")},
+		[]netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+	)
+	guard.SetExternalBlocker(stubExternalBlocker{blocked: netip.MustParseAddr("203.0.113.55")})
+
+	if !guard.IsPreTLSBlocked(netip.MustParseAddr("192.0.2.5")) {
+		t.Fatal("expected manually blocklisted IP to be pre-TLS blocked")
+	}
+	if !guard.IsPreTLSBlocked(netip.MustParseAddr("203.0.113.55")) {
+		t.Fatal("expected externally blocked IP to be pre-TLS blocked")
+	}
+	if guard.IsPreTLSBlocked(netip.MustParseAddr("127.0.0.1")) {
+		t.Fatal("loopback must never be pre-TLS blocked")
+	}
+
+	// Allowlist overrides external blocker.
+	guard.SetExternalBlocker(stubExternalBlocker{blocked: netip.MustParseAddr("198.51.100.10")})
+	if guard.IsPreTLSBlocked(netip.MustParseAddr("198.51.100.10")) {
+		t.Fatal("allowlisted IP must not be blocked by external blocker")
+	}
+	if blocked, _, _ := guard.IsBlocked(netip.MustParseAddr("198.51.100.10")); blocked {
+		t.Fatal("allowlisted IP must not be rejected by IsBlocked")
+	}
+}

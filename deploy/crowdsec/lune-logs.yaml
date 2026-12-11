@@ -1,0 +1,17 @@
+onsuccess: next_stage
+filter: "evt.Parsed.program == 'lune' || evt.Line.Labels.type == 'lune'"
+name: luneserver/lune-logs
+description: "Parse Lune Server JSON security logs"
+statics:
+  - parsed: log_msg
+    expression: JsonExtract(evt.Line.Raw, "msg")
+  - parsed: source_ip
+    expression: JsonExtract(evt.Line.Raw, "ip")
+  - parsed: ban_reason
+    expression: JsonExtract(evt.Line.Raw, "reason")
+  - meta: log_type
+    expression: "evt.Parsed.log_msg == 'security.ip_banned' ? 'lune_ip_banned' : ''"
+  - meta: source_ip
+    expression: evt.Parsed.source_ip
+  - meta: reason
+    expression: evt.Parsed.ban_reason

@@ -10,11 +10,20 @@ import {
   Loader2,
   Lock,
   Network,
+  RefreshCw,
   Save,
+  Shield,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { api, ApiError, type EdgeMode, type IPBan, type NetworkConfig } from '../../lib/api';
+import {
+  api,
+  ApiError,
+  type CrowdSecStatus,
+  type EdgeMode,
+  type IPBan,
+  type NetworkConfig,
+} from '../../lib/api';
 
 interface Props {
   onNetworkConfigChange?: (cfg: NetworkConfig) => void;
@@ -51,6 +60,10 @@ function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkCon
     admin_lan_only: Boolean(raw?.admin_lan_only),
     ip_allowlist: raw?.ip_allowlist ?? '',
     ip_blocklist: raw?.ip_blocklist ?? '',
+    crowdsec_enabled: Boolean(raw?.crowdsec_enabled),
+    crowdsec_url: raw?.crowdsec_url ?? '',
+    crowdsec_api_key: raw?.crowdsec_api_key ?? '',
+    has_crowdsec_api_key: Boolean(raw?.has_crowdsec_api_key),
   };
 }
 
@@ -108,6 +121,41 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [banMinutes, setBanMinutes] = useState('60');
   const [banBusy, setBanBusy] = useState(false);
   const [banErr, setBanErr] = useState('');
+  const [csStatus, setCsStatus] = useState<CrowdSecStatus | null>(null);
+  const [csTesting, setCsTesting] = useState(false);
+  const [csTestResult, setCsTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [csRefreshing, setCsRefreshing] = useState(false);
+
+  async function loadCrowdSecStatus() {
+    setCsRefreshing(true);
+    try {
+      const st = await api.adminGetCrowdSecStatus();
+      setCsStatus(st);
+    } catch {
+      // Non-fatal if CrowdSec status endpoint unavailable
+    } finally {
+      setCsRefreshing(false);
+    }
+  }
+
+  async function handleTestCrowdSec() {
+    setCsTestResult(null);
+    setCsTesting(true);
+    try {
+      const res = await api.adminTestCrowdSec({
+        url: (cfg.crowdsec_url ?? '').trim(),
+        api_key: (cfg.crowdsec_api_key ?? '').trim() || undefined,
+      });
+      setCsTestResult(res);
+    } catch (error) {
+      setCsTestResult({
+        ok: false,
+        message: error instanceof ApiError ? error.message : 'Failed to test CrowdSec connection',
+      });
+    } finally {
+      setCsTesting(false);
+    }
+  }
 
   async function loadBans() {
     try {
@@ -122,11 +170,16 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
     let cancelled = false;
     setLoading(true);
     setErr('');
-    Promise.all([api.adminGetNetworkConfig(), api.adminListIPBans().catch(() => ({ bans: [] }))])
-      .then(([res, banRes]) => {
+    Promise.all([
+      api.adminGetNetworkConfig(),
+      api.adminListIPBans().catch(() => ({ bans: [] })),
+      api.adminGetCrowdSecStatus().catch(() => null),
+    ])
+      .then(([res, banRes, crowdsecRes]) => {
         if (!cancelled) {
           setCfg(normalizeNetworkConfig(res));
           setBans(banRes.bans ?? []);
+          setCsStatus(crowdsecRes);
         }
       })
       .catch((error) => {
@@ -204,11 +257,15 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         admin_lan_only: Boolean(cfg.admin_lan_only),
         ip_allowlist: (cfg.ip_allowlist ?? '').trim(),
         ip_blocklist: (cfg.ip_blocklist ?? '').trim(),
+        crowdsec_enabled: Boolean(cfg.crowdsec_enabled),
+        crowdsec_url: (cfg.crowdsec_url ?? '').trim(),
+        crowdsec_api_key: (cfg.crowdsec_api_key ?? '').trim(),
       };
       const saved = normalizeNetworkConfig(await api.adminSaveNetworkConfig(payload));
       setCfg(saved);
       setSaveState(saved.restart_required ? 'restart' : 'live');
       onNetworkConfigChange?.(saved);
+      void loadCrowdSecStatus();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
     } finally {
@@ -557,8 +614,8 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               Edge Security &amp; Access Control
             </h3>
             <p className="text-sm text-ink-secondary mt-0.5">
-              Hardening rules applied live at Lune&apos;s edge without restarting. Media streams and
-              static assets remain unthrottled for maximum speed.
+              Hardening rules applied live at Lune&apos;s edge without restarting. Media streams
+              remain unthrottled for maximum speed.
             </p>
           </div>
 
@@ -622,6 +679,172 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 Immediately rejected with HTTP 403 at the edge.
               </p>
             </div>
+          </div>
+
+          {/* Native CrowdSec LAPI Bouncer */}
+          <div className="pt-4 border-t border-tone/[0.08] space-y-3.5">
+            <label className="flex items-start justify-between gap-4 rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 cursor-pointer">
+              <div>
+                <div className="text-base font-semibold text-ink flex items-center gap-2 flex-wrap">
+                  <Shield className="w-4 h-4 text-telemetry shrink-0" />
+                  <span>CrowdSec LAPI Bouncer</span>
+                  {csStatus?.enabled && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                        csStatus.connected
+                          ? 'bg-healthy/15 text-healthy'
+                          : 'bg-warning/15 text-warning'
+                      }`}
+                    >
+                      {csStatus.connected
+                        ? `Connected · ${csStatus.blocked_total.toLocaleString()} blocked`
+                        : 'Disconnected'}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[13px] text-ink-muted mt-0.5 leading-relaxed">
+                  Stream global Community Blocklist &amp; local ban decisions directly from a
+                  CrowdSec LAPI container. In ACME mode, blocked IPs are dropped before TLS
+                  handshake; loopback and allowlisted IPs are always exempt.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.crowdsec_enabled)}
+                onChange={(e) => {
+                  updateField('crowdsec_enabled', e.target.checked);
+                  setCsTestResult(null);
+                }}
+                className="accent-accent w-4 h-4 mt-0.5 shrink-0 cursor-pointer"
+              />
+            </label>
+
+            {cfg.crowdsec_enabled && (
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="lune-net-crowdsec-url"
+                      className="block text-[13px] font-medium text-ink-secondary mb-1"
+                    >
+                      CrowdSec LAPI URL <span className="text-danger">*</span>
+                    </label>
+                    <input
+                      id="lune-net-crowdsec-url"
+                      type="url"
+                      value={cfg.crowdsec_url ?? ''}
+                      onChange={(e) => {
+                        updateField('crowdsec_url', e.target.value);
+                        setCsTestResult(null);
+                      }}
+                      placeholder="http://crowdsec:8080"
+                      className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                    />
+                    <p className="text-[13px] text-ink-muted mt-1">
+                      Internal URL of your CrowdSec container (e.g.{' '}
+                      <span className="font-mono">http://crowdsec:8080</span> or{' '}
+                      <span className="font-mono">http://&lt;host-ip&gt;:8080</span>).
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="lune-net-crowdsec-key"
+                      className="block text-[13px] font-medium text-ink-secondary mb-1"
+                    >
+                      Bouncer API Key <span className="text-danger">*</span>
+                    </label>
+                    <input
+                      id="lune-net-crowdsec-key"
+                      type="password"
+                      autoComplete="new-password"
+                      value={cfg.crowdsec_api_key ?? ''}
+                      onChange={(e) => {
+                        updateField('crowdsec_api_key', e.target.value);
+                        setCsTestResult(null);
+                      }}
+                      placeholder={
+                        cfg.has_crowdsec_api_key
+                          ? 'Saved (leave blank to keep)'
+                          : 'Generated via cscli bouncers add lune'
+                      }
+                      className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                    />
+                    <p className="text-[13px] text-ink-muted mt-1">
+                      Set <span className="font-mono">BOUNCER_KEY_lune</span> on your CrowdSec
+                      container or run <span className="font-mono">cscli bouncers add lune</span>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={csTesting || !(cfg.crowdsec_url ?? '').trim()}
+                      onClick={handleTestCrowdSec}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 border border-tone/[0.08] text-sm font-medium text-ink h-9 px-3 transition-colors cursor-pointer"
+                    >
+                      {csTesting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 text-telemetry" />
+                      )}
+                      Test Connection
+                    </button>
+
+                    {csStatus?.enabled && (
+                      <button
+                        type="button"
+                        disabled={csRefreshing}
+                        onClick={loadCrowdSecStatus}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated disabled:opacity-50 border border-hairline text-sm text-ink-secondary hover:text-ink h-9 px-3 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${csRefreshing ? 'animate-spin' : ''}`}
+                        />
+                        Refresh Status
+                      </button>
+                    )}
+                  </div>
+
+                  {csStatus?.enabled && csStatus.connected && (
+                    <div className="text-[13px] text-ink-muted tabular-nums">
+                      {csStatus.blocked_ips.toLocaleString()} IPs ·{' '}
+                      {csStatus.blocked_ranges.toLocaleString()} ranges ·{' '}
+                      {csStatus.blocked_hits.toLocaleString()} blocked hits
+                      {csStatus.last_sync_at
+                        ? ` · synced ${new Date(csStatus.last_sync_at).toLocaleTimeString()}`
+                        : ''}
+                    </div>
+                  )}
+                </div>
+
+                {csTestResult && (
+                  <div
+                    className={`rounded-lg px-3 py-2 text-sm border flex items-center gap-2 ${
+                      csTestResult.ok
+                        ? 'bg-healthy/10 border-healthy/30 text-healthy'
+                        : 'bg-danger/10 border-danger/30 text-danger'
+                    }`}
+                  >
+                    {csTestResult.ok ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{csTestResult.message}</span>
+                  </div>
+                )}
+
+                {csStatus?.enabled && csStatus.last_error && !csStatus.connected && (
+                  <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2 text-sm text-warning flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>Last sync error: {csStatus.last_error}</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

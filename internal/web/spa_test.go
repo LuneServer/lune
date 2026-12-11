@@ -23,6 +23,15 @@ func TestSPAHandler(t *testing.T) {
 		t.Fatalf("static asset: status=%d body=%q", rec.Code, rec.Body.String())
 	}
 
+	// Missing paths under /assets/ return 404 (never fall back to index.html).
+	for _, p := range []string{"/assets/does-not-exist.js", "/assets", "/assets/"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("missing asset %q: status=%d, want 404", p, rec.Code)
+		}
+	}
+
 	// Client-side route falls back to index.html.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/console/libraries", nil))

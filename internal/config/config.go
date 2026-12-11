@@ -55,6 +55,9 @@ type Config struct {
 	AdminLANOnly       bool
 	IPAllowlist        []netip.Prefix
 	IPBlocklist        []netip.Prefix
+	CrowdSecEnabled    bool
+	CrowdSecURL        string
+	CrowdSecAPIKey     string
 	LogLevel           string
 	LogFormat          string
 
@@ -102,6 +105,16 @@ func Load() (Config, error) {
 	ipBlocklist, err := ParseCIDRs(os.Getenv("LUNE_IP_BLOCKLIST"))
 	if err != nil {
 		return Config{}, fmt.Errorf("invalid LUNE_IP_BLOCKLIST: %w", err)
+	}
+	crowdsecURL := strings.TrimRight(strings.TrimSpace(os.Getenv("LUNE_CROWDSEC_URL")), "/")
+	crowdsecAPIKey := strings.TrimSpace(os.Getenv("LUNE_CROWDSEC_API_KEY"))
+	crowdsecEnabled := crowdsecURL != "" && crowdsecAPIKey != ""
+	if raw := strings.TrimSpace(os.Getenv("LUNE_CROWDSEC_ENABLED")); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid boolean LUNE_CROWDSEC_ENABLED=%q: %w", raw, err)
+		}
+		crowdsecEnabled = b
 	}
 
 	scanInterval := 30 * time.Minute
@@ -155,6 +168,9 @@ func Load() (Config, error) {
 		AdminLANOnly:       adminLANOnly,
 		IPAllowlist:        ipAllowlist,
 		IPBlocklist:        ipBlocklist,
+		CrowdSecEnabled:    crowdsecEnabled,
+		CrowdSecURL:        crowdsecURL,
+		CrowdSecAPIKey:     crowdsecAPIKey,
 		LogLevel:           strings.ToLower(envOr("LUNE_LOG_LEVEL", "info")),
 		LogFormat:          strings.ToLower(envOr("LUNE_LOG_FORMAT", "text")),
 	}
@@ -178,6 +194,15 @@ func (c Config) Validate() error {
 	}
 	if c.ACMEDNSProvider == "cloudflare" && c.CloudflareAPIToken == "" {
 		return errors.New("LUNE_CF_API_TOKEN is required when LUNE_ACME_DNS_PROVIDER=cloudflare")
+	}
+	if c.CrowdSecEnabled {
+		lower := strings.ToLower(strings.TrimSpace(c.CrowdSecURL))
+		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+			return errors.New("LUNE_CROWDSEC_URL must start with http:// or https:// when CrowdSec is enabled")
+		}
+		if strings.TrimSpace(c.CrowdSecAPIKey) == "" {
+			return errors.New("LUNE_CROWDSEC_API_KEY is required when CrowdSec is enabled")
+		}
 	}
 	return nil
 }
