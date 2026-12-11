@@ -2201,19 +2201,43 @@ func checkDRIAccess(dev string) error {
 // changes on every run and is noise in diagnostics.
 var reFFmpegLogPrefix = regexp.MustCompile(`^\[[^\]]*@ 0x[0-9a-fA-F]+\]\s*`)
 
-// compactFFmpegErr reduces ffmpeg output to one readable line for diagnostics. ffmpeg's last line
-// is often the generic "Nothing was written into output file" that follows the real cause, so
-// that line is skipped in favour of the most recent specific one.
+// ffmpegGenericErrs are lines ffmpeg prints while tearing down after a failure. They follow the
+// real cause and say nothing about it, e.g. "Terminating thread with return code -22 (Invalid argument)".
+var ffmpegGenericErrs = []string{
+	"Nothing was written into output file",
+	"Terminating thread with return code",
+	"Task finished with error code",
+	"Error sending frames to consumers",
+	"Could not open encoder before EOF",
+	"Error while opening encoder",
+	"Error initializing output stream",
+	"Error while filtering",
+	"Error marking filters as finished",
+	"Error parsing global options",
+	"Conversion failed",
+}
+
+func isGenericFFmpegErr(line string) bool {
+	for _, g := range ffmpegGenericErrs {
+		if strings.Contains(line, g) {
+			return true
+		}
+	}
+	return false
+}
+
+// compactFFmpegErr reduces ffmpeg output to one readable line for diagnostics. ffmpeg logs the
+// root cause first and then a cascade of generic teardown lines, so this returns the first line
+// that is not one of those, without its "[x @ 0x...]" prefix.
 func compactFFmpegErr(out []byte, err error) string {
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	sawNoOutput := false
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
+	sawGeneric := false
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		if strings.Contains(line, "Nothing was written into output file") {
-			sawNoOutput = true
+		if isGenericFFmpegErr(line) {
+			sawGeneric = true
 			continue
 		}
 		line = strings.TrimSpace(reFFmpegLogPrefix.ReplaceAllString(line, ""))
@@ -2225,8 +2249,8 @@ func compactFFmpegErr(out []byte, err error) string {
 		}
 		return line
 	}
-	if sawNoOutput {
-		return "encoder produced no output; not supported by this hardware or driver"
+	if sawGeneric {
+		return "encoder failed to start; not supported by this hardware or driver"
 	}
 	if err != nil {
 		return err.Error()
