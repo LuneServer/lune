@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
+  ArrowDownRight,
   ArrowUp,
   ArrowUpDown,
+  ArrowUpRight,
   CalendarDays,
+  CheckCircle2,
   Clock,
   Film,
   Globe,
@@ -18,12 +21,15 @@ import {
 import {
   api,
   ApiError,
+  subjectFilters,
   type HistoryFilters,
   type HistoryOptions,
   type HistorySortField,
   type HistoryStatus,
+  type InsightSubject,
   type PlaybackHistoryEntry,
   type PlaybackStats,
+  type PlaybackTitleStat,
 } from '../lib/api';
 import {
   MODE_LABEL,
@@ -41,37 +47,84 @@ import { ProfileAvatar } from './ProfileAvatar';
 const PAGE = 25;
 
 const RANGES = [
-  { id: '7', label: '7d', days: 7 },
-  { id: '30', label: '30d', days: 30 },
-  { id: '365', label: '1y', days: 365 },
-  { id: 'all', label: 'All', days: 0 },
-  { id: 'custom', label: 'Custom', days: 0 },
+  { id: '7', label: '7d', days: 7, prior: 'prior 7 days' },
+  { id: '30', label: '30d', days: 30, prior: 'prior 30 days' },
+  { id: '365', label: '1y', days: 365, prior: 'prior year' },
+  { id: 'all', label: 'All', days: 0, prior: '' },
+  { id: 'custom', label: 'Custom', days: 0, prior: 'prior period' },
 ] as const;
 type RangeId = (typeof RANGES)[number]['id'];
 
-const STATUS_LABEL: Record<HistoryStatus, string> = { watched: 'Watched', engaged: 'Engaged', abandoned: 'Abandoned' };
+/** Outcome labels: the API's status values, worded for people rather than analytics. */
+const STATUS_LABEL: Record<HistoryStatus, string> = {
+  watched: 'Finished',
+  engaged: 'In progress',
+  abandoned: 'Stopped early',
+};
 const STATUS_DOT: Record<HistoryStatus, string> = {
   watched: 'bg-healthy',
-  engaged: 'bg-telemetry',
+  engaged: 'bg-ink-secondary',
   abandoned: 'bg-ink-muted',
 };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const SEGMENT_COLORS = ['bg-telemetry', 'bg-healthy', 'bg-warning', 'bg-ink-secondary', 'bg-ink-muted'];
+const SEGMENT_COLORS = ['bg-ink-secondary', 'bg-ink-muted', 'bg-telemetry', 'bg-healthy', 'bg-warning'];
 
 const card = 'rounded-xl bg-surface border border-tone/[0.08]';
 const selectClass =
   'w-full rounded-lg bg-canvas border border-hairline h-9 px-2.5 text-sm text-ink focus:outline-none focus:border-tone/50';
 
-function Tile({ icon, value, label }: { icon: ReactNode; value: string; label: string }) {
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "4 Dec 2026" from a YYYY-MM-DD day, read as a local calendar date. */
+function dayDate(day: string): Date {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, (m ?? 1) - 1, d ?? 1);
+}
+
+/** Change against the previous range: "+18%", "−4%", "new", or undefined when there's nothing to compare. */
+function change(cur: number, prev: number | undefined): { text: string; up: boolean | null } | undefined {
+  if (prev === undefined) return undefined;
+  if (prev === 0) return cur > 0 ? { text: 'new', up: true } : undefined;
+  const pct = Math.round(((cur - prev) / prev) * 100);
+  if (pct === 0) return { text: 'no change', up: null };
+  return { text: `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`, up: pct > 0 };
+}
+
+/** Change in a rate, in percentage points. */
+function changePts(cur: number, prev: number | undefined): { text: string; up: boolean | null } | undefined {
+  if (prev === undefined) return undefined;
+  const pts = Math.round(cur - prev);
+  if (pts === 0) return { text: 'no change', up: null };
+  return { text: `${pts > 0 ? '+' : '−'}${Math.abs(pts)} pts`, up: pts > 0 };
+}
+
+const rate = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0);
+const pctLabel = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 100)}%` : '–');
+
+interface TileSpec {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  delta?: { text: string; up: boolean | null };
+}
+
+function Tile({ icon, label, value, delta, prior }: TileSpec & { prior: string }) {
+  const Arrow = delta?.up === true ? ArrowUpRight : delta?.up === false ? ArrowDownRight : null;
   return (
     <div className={`${card} px-4 py-3.5 flex items-center gap-3.5`}>
-      <span className="w-10 h-10 rounded-lg bg-telemetry/10 text-telemetry flex items-center justify-center shrink-0">
+      <span className="w-10 h-10 rounded-lg bg-tone/[0.06] text-ink-secondary flex items-center justify-center shrink-0">
         {icon}
       </span>
       <div className="min-w-0">
         <div className="text-2xl font-semibold text-ink tabular-nums leading-tight">{value}</div>
         <div className="text-sm text-ink-secondary">{label}</div>
+        {delta && prior && (
+          <div className="text-xs text-ink-muted tabular-nums inline-flex items-center gap-0.5 mt-0.5">
+            {Arrow && <Arrow className="w-3 h-3" aria-hidden="true" />}
+            {delta.text} vs {prior}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -79,7 +132,7 @@ function Tile({ icon, value, label }: { icon: ReactNode; value: string; label: s
 
 function Chip({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-lg bg-tone/[0.04] border border-tone/[0.06] px-3 py-2" title={hint}>
+    <div className="rounded-lg bg-tone/[0.04] border border-tone/[0.06] px-3 py-2 min-w-[8.5rem]" title={hint}>
       <div className="text-[11px] uppercase tracking-[0.06em] text-ink-muted">{label}</div>
       <div className="text-base font-semibold text-ink tabular-nums mt-0.5">{value}</div>
     </div>
@@ -95,29 +148,47 @@ function Panel({ title, children, className = '' }: { title: string; children: R
   );
 }
 
-function Bars({ rows }: { rows: { label: string; value: number; detail: string; onSelect?: () => void }[] }) {
+interface BarRow {
+  key: string;
+  label: string;
+  sub?: string;
+  value: number;
+  detail: string;
+  lead?: ReactNode;
+  onSelect?: () => void;
+  selectHint?: string;
+}
+
+/** Ranked rows with a thin neutral bar; an optional poster or avatar leads each row. */
+function Bars({ rows }: { rows: BarRow[] }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
-    <ul className="space-y-2.5">
+    <ul className="space-y-3">
       {rows.map((r) => (
-        <li key={r.label}>
-          <div className="flex items-baseline justify-between gap-3 text-sm">
-            {r.onSelect ? (
-              <button
-                type="button"
-                onClick={r.onSelect}
-                title={`Show history for ${r.label}`}
-                className="text-ink truncate text-left hover:underline cursor-pointer"
-              >
-                {r.label}
-              </button>
-            ) : (
-              <span className="text-ink truncate">{r.label}</span>
-            )}
-            <span className="text-ink-secondary tabular-nums shrink-0">{r.detail}</span>
-          </div>
-          <div className="h-1.5 rounded-full bg-tone/[0.08] mt-1 overflow-hidden">
-            <div className="h-full rounded-full bg-telemetry" style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} />
+        <li key={r.key} className="flex items-center gap-3">
+          {r.lead}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                {r.onSelect ? (
+                  <button
+                    type="button"
+                    onClick={r.onSelect}
+                    title={r.selectHint}
+                    className="block max-w-full text-ink truncate text-left hover:underline cursor-pointer"
+                  >
+                    {r.label}
+                  </button>
+                ) : (
+                  <span className="block text-ink truncate">{r.label}</span>
+                )}
+                {r.sub && <span className="block text-xs text-ink-muted truncate">{r.sub}</span>}
+              </div>
+              <span className="text-ink-secondary tabular-nums shrink-0">{r.detail}</span>
+            </div>
+            <div className="h-1 rounded-full bg-tone/[0.08] mt-1.5 overflow-hidden">
+              <div className="h-full rounded-full bg-ink-secondary/60" style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} />
+            </div>
           </div>
         </li>
       ))}
@@ -129,54 +200,95 @@ function Bars({ rows }: { rows: { label: string; value: number; detail: string; 
 function Stacked({ title, parts }: { title: string; parts: { label: string; value: number; color?: string }[] }) {
   const total = parts.reduce((n, p) => n + p.value, 0);
   if (total === 0) return null;
+  const shown = parts.filter((p) => p.value > 0);
   return (
     <div>
       <div className="text-xs text-ink-muted mb-1.5">{title}</div>
-      <div className="flex h-2.5 rounded-full overflow-hidden bg-tone/[0.08]" role="img" aria-label={title}>
-        {parts
-          .filter((p) => p.value > 0)
-          .map((p, i) => (
-            <div
-              key={p.label}
-              className={p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}
-              style={{ width: `${(p.value / total) * 100}%` }}
-              title={`${p.label}: ${p.value}`}
-            />
-          ))}
+      <div className="flex h-2.5 rounded-full overflow-hidden bg-tone/[0.08] gap-px" role="img" aria-label={title}>
+        {shown.map((p, i) => (
+          <div
+            key={p.label}
+            className={p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}
+            style={{ width: `${(p.value / total) * 100}%` }}
+            title={`${p.label}: ${p.value}`}
+          />
+        ))}
       </div>
       <div className="flex flex-wrap gap-x-3.5 gap-y-1 mt-1.5 text-xs text-ink-secondary">
-        {parts
-          .filter((p) => p.value > 0)
-          .map((p, i) => (
-            <span key={p.label} className="inline-flex items-center gap-1.5 tabular-nums">
-              <span className={`w-2 h-2 rounded-full ${p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}`} />
-              {p.label} {Math.round((p.value / total) * 100)}%
-            </span>
-          ))}
+        {shown.map((p, i) => (
+          <span key={p.label} className="inline-flex items-center gap-1.5 tabular-nums">
+            <span className={`w-2 h-2 rounded-full ${p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}`} />
+            {p.label} {Math.round((p.value / total) * 100)}%
+          </span>
+        ))}
       </div>
     </div>
   );
 }
 
-function DailyChart({ daily }: { daily: PlaybackStats['daily'] }) {
-  const max = Math.max(1, ...daily.map((d) => d.watched_ms));
+type Bucket = { key: string; label: string; plays: number; watched_ms: number };
+type BucketUnit = 'day' | 'week' | 'month';
+
+/** Long ranges read better as weeks or months than as hundreds of one-pixel days. */
+function bucketDaily(daily: PlaybackStats['daily']): { unit: BucketUnit; buckets: Bucket[] } {
+  const unit: BucketUnit = daily.length <= 92 ? 'day' : daily.length <= 730 ? 'week' : 'month';
+  const fmtDay = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const out: Bucket[] = [];
+  for (const d of daily) {
+    const date = dayDate(d.day);
+    let key = d.day;
+    let label = date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    if (unit === 'week') {
+      // Weeks start on Monday.
+      const start = new Date(date);
+      start.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+      key = `${start.getFullYear()}-${start.getMonth()}-${start.getDate()}`;
+      label = `Week of ${fmtDay(start)} ${start.getFullYear()}`;
+    } else if (unit === 'month') {
+      key = `${date.getFullYear()}-${date.getMonth()}`;
+      label = date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    }
+    const last = out[out.length - 1];
+    if (last && last.key === key) {
+      last.plays += d.plays;
+      last.watched_ms += d.watched_ms;
+    } else {
+      out.push({ key, label, plays: d.plays, watched_ms: d.watched_ms });
+    }
+  }
+  return { unit, buckets: out };
+}
+
+function WatchTimeChart({ daily }: { daily: PlaybackStats['daily'] }) {
+  const { unit, buckets } = useMemo(() => bucketDaily(daily), [daily]);
+  const max = Math.max(1, ...buckets.map((b) => b.watched_ms));
+  const peak = buckets.reduce((best, b) => (b.watched_ms > best.watched_ms ? b : best), buckets[0]);
+  const edge = (day: string) =>
+    dayDate(day).toLocaleDateString(undefined, unit === 'month' ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
   return (
-    <div>
-      <div className="flex items-end gap-[3px] h-28" role="img" aria-label="Watch time per day">
-        {daily.map((d) => (
+    <Panel title={`Watch time per ${unit}`}>
+      <div className="text-xs text-ink-muted tabular-nums">Peak {formatWatched(peak?.watched_ms ?? 0)}</div>
+      <div
+        className="flex items-end gap-[2px] h-28 border-b border-tone/[0.08]"
+        role="img"
+        aria-label={`Watch time per ${unit}, peaking at ${formatWatched(peak?.watched_ms ?? 0)} (${peak?.label ?? ''})`}
+      >
+        {buckets.map((b) => (
           <div
-            key={d.day}
-            title={`${d.day}: ${formatWatched(d.watched_ms)} · ${d.plays} ${d.plays === 1 ? 'play' : 'plays'}`}
-            className="flex-1 min-w-[3px] rounded-t-sm bg-telemetry/75 hover:bg-telemetry transition-colors"
-            style={{ height: `${Math.max(4, (d.watched_ms / max) * 100)}%` }}
+            key={b.key}
+            title={`${b.label}: ${formatWatched(b.watched_ms)} · ${plural(b.plays, 'play')}`}
+            className={`flex-1 min-w-[2px] rounded-t-sm transition-colors ${
+              b.watched_ms > 0 ? 'bg-ink-secondary/45 hover:bg-telemetry' : 'bg-transparent'
+            }`}
+            style={{ height: b.watched_ms > 0 ? `${Math.max(3, (b.watched_ms / max) * 100)}%` : 0 }}
           />
         ))}
       </div>
-      <div className="flex justify-between text-[11px] text-ink-muted mt-1.5 tabular-nums">
-        <span>{daily[0]?.day}</span>
-        <span>{daily[daily.length - 1]?.day}</span>
+      <div className="flex justify-between text-[11px] text-ink-muted tabular-nums">
+        <span>{daily[0] && edge(daily[0].day)}</span>
+        <span>{daily.length > 0 && edge(daily[daily.length - 1].day)}</span>
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -192,7 +304,7 @@ function Heatmap({ grid }: { grid: number[][] }) {
               {row.map((n, h) => (
                 <div
                   key={h}
-                  title={`${DAYS[d]} ${String(h).padStart(2, '0')}:00 — ${n} ${n === 1 ? 'play' : 'plays'}`}
+                  title={`${DAYS[d]} ${String(h).padStart(2, '0')}:00 — ${plural(n, 'play')}`}
                   className={`aspect-square rounded-[3px] ${n > 0 ? 'bg-telemetry' : 'bg-tone/[0.06]'}`}
                   style={n > 0 ? { opacity: 0.18 + 0.82 * (n / max) } : undefined}
                 />
@@ -224,12 +336,14 @@ function FiltersMenu({
   value,
   onChange,
   options,
-  admin,
+  showUser,
+  showKind,
 }: {
   value: FilterState;
   onChange: (v: FilterState) => void;
   options: HistoryOptions | null;
-  admin: boolean;
+  showUser: boolean;
+  showKind: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -267,14 +381,14 @@ function FiltersMenu({
         <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
         Filters
         {active > 0 && (
-          <span className="min-w-5 h-5 px-1.5 rounded-full bg-telemetry/15 text-telemetry text-xs font-medium inline-flex items-center justify-center tabular-nums">
+          <span className="min-w-5 h-5 px-1.5 rounded-full bg-tone/[0.1] text-ink text-xs font-medium inline-flex items-center justify-center tabular-nums">
             {active}
           </span>
         )}
       </button>
       {open && (
         <div className="absolute z-20 left-0 sm:right-0 sm:left-auto mt-2 w-72 rounded-xl bg-elevated border border-tone/[0.12] shadow-xl p-4 space-y-3">
-          {admin &&
+          {showUser &&
             field(
               'User',
               <select className={selectClass} value={value.user_id} onChange={(e) => set({ user_id: e.target.value })}>
@@ -295,25 +409,26 @@ function FiltersMenu({
               <option value="transcode">Transcode</option>
             </select>,
           )}
-          {field(
-            'Content',
-            <select className={selectClass} value={value.kind} onChange={(e) => set({ kind: e.target.value })}>
-              <option value="">Anything</option>
-              <option value="movie">Movies</option>
-              <option value="episode">Episodes</option>
-            </select>,
-          )}
+          {showKind &&
+            field(
+              'Content',
+              <select className={selectClass} value={value.kind} onChange={(e) => set({ kind: e.target.value })}>
+                <option value="">Anything</option>
+                <option value="movie">Movies</option>
+                <option value="episode">Episodes</option>
+              </select>,
+            )}
           {field(
             'Outcome',
             <select className={selectClass} value={value.status} onChange={(e) => set({ status: e.target.value })}>
               <option value="">Any</option>
-              <option value="watched">Watched (90%+)</option>
-              <option value="engaged">Engaged</option>
-              <option value="abandoned">Abandoned (under 25%)</option>
+              <option value="watched">{STATUS_LABEL.watched} (90%+)</option>
+              <option value="engaged">{STATUS_LABEL.engaged}</option>
+              <option value="abandoned">{STATUS_LABEL.abandoned} (under 25%)</option>
             </select>,
           )}
           {field(
-            'Platform',
+            'Device',
             <select className={selectClass} value={value.client} onChange={(e) => set({ client: e.target.value })}>
               <option value="">Any</option>
               {options?.clients.map((c) => (
@@ -343,23 +458,22 @@ function SortHeader({
   field,
   sort,
   onSort,
-  className = '',
 }: {
   label: string;
   field?: HistorySortField;
   sort: { field: HistorySortField; order: 'asc' | 'desc' };
   onSort: (f: HistorySortField) => void;
-  className?: string;
 }) {
-  if (!field) return <th className={`py-3 px-3 font-medium ${className}`}>{label}</th>;
+  const base = 'py-3 px-3 font-medium uppercase tracking-[0.06em] text-[11px]';
+  if (!field) return <th className={base}>{label}</th>;
   const on = sort.field === field;
   const Icon = !on ? ArrowUpDown : sort.order === 'asc' ? ArrowUp : ArrowDown;
   return (
-    <th className={`py-3 px-3 font-medium ${className}`} aria-sort={on ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'}>
+    <th className={base} aria-sort={on ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button
         type="button"
         onClick={() => onSort(field)}
-        className={`inline-flex items-center gap-1.5 uppercase tracking-[0.06em] text-[11px] cursor-pointer hover:text-ink ${on ? 'text-ink' : ''}`}
+        className={`inline-flex items-center gap-1.5 uppercase tracking-[0.06em] cursor-pointer hover:text-ink ${on ? 'text-ink' : ''}`}
       >
         {label}
         <Icon className={`w-3 h-3 ${on ? '' : 'opacity-50'}`} aria-hidden="true" />
@@ -376,28 +490,55 @@ function formatDate(iso: string): { day: string; time: string } {
   };
 }
 
+function sameSubject(a?: InsightSubject, b?: InsightSubject): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'user' && b.kind === 'user') return a.userId === b.userId;
+  if (a.kind === 'item' && b.kind === 'item') return a.itemId === b.itemId;
+  if (a.kind === 'series' && b.kind === 'series') return a.libraryId === b.libraryId && a.title === b.title;
+  return false;
+}
+
+/** The drill-down a "most watched" row leads to. */
+function titleStatSubject(t: PlaybackTitleStat): InsightSubject {
+  return t.kind === 'series'
+    ? { kind: 'series', libraryId: t.library_id, title: t.title }
+    : { kind: 'item', itemId: t.item_id };
+}
+
+/** The drill-down a history row's title leads to: its series, or within a series page the episode. */
+function entrySubject(e: PlaybackHistoryEntry, current?: InsightSubject): InsightSubject {
+  if (e.kind === 'episode' && e.series_title && current?.kind !== 'series') {
+    return { kind: 'series', libraryId: e.library_id ?? '', title: e.series_title };
+  }
+  return { kind: 'item', itemId: e.item_id };
+}
+
 function HistoryRow({
   e,
-  admin,
-  onSelectItem,
-  onSelectUser,
+  showUser,
+  subject,
+  onOpenTitle,
+  onOpenUser,
 }: {
   e: PlaybackHistoryEntry;
-  admin: boolean;
-  onSelectItem?: (id: string) => void;
-  onSelectUser?: (userId: string) => void;
+  showUser: boolean;
+  subject?: InsightSubject;
+  onOpenTitle?: (s: InsightSubject) => void;
+  onOpenUser?: (userId: string) => void;
 }) {
   const when = formatDate(e.started_at);
   const isEpisode = e.kind === 'episode' && e.series_title;
-  const name = isEpisode ? e.series_title! : e.title;
+  const name = isEpisode && subject?.kind !== 'series' ? e.series_title! : e.title;
   const sub = isEpisode
-    ? [episodeLabel(e.season_number, e.episode_number), e.title].filter(Boolean).join(' · ')
+    ? [episodeLabel(e.season_number, e.episode_number), subject?.kind !== 'series' ? e.title : ''].filter(Boolean).join(' · ')
     : e.year
       ? String(e.year)
       : '';
   const pct = e.duration_ms > 0 ? Math.min(100, Math.round((e.position_ms / e.duration_ms) * 100)) : 0;
   const video = videoSummary({ ...e, mode: undefined });
-  const open = onSelectItem ? () => onSelectItem(e.item_id) : undefined;
+  const target = entrySubject(e, subject);
+  const open = onOpenTitle && !sameSubject(target, subject) ? () => onOpenTitle(target) : undefined;
+  const userName = e.display_name || e.username || 'Deleted user';
 
   return (
     <tr className="border-t border-tone/[0.06] hover:bg-tone/[0.03]">
@@ -405,35 +546,24 @@ function HistoryRow({
         <div className="text-sm text-ink">{when.day}</div>
         <div className="text-xs text-ink-muted tabular-nums">{when.time}</div>
       </td>
-      {admin && (
+      {showUser && (
         <td className="py-3 px-3 align-middle">
-          {(() => {
-            const userName = e.display_name || e.username || 'Deleted user';
-            const content = (
-              <>
-                <ProfileAvatar
-                  displayName={e.display_name}
-                  username={e.username}
-                  avatarUrl={e.avatar_url}
-                  avatarIcon={e.avatar_icon}
-                  size="sm"
-                />
-                <span className="text-sm text-ink truncate max-w-[8rem]">{userName}</span>
-              </>
-            );
-            return onSelectUser && e.user_id ? (
-              <button
-                type="button"
-                onClick={() => onSelectUser(e.user_id)}
-                title={`Show history for ${userName}`}
-                className="flex items-center gap-2 text-left rounded-md hover:bg-tone/[0.06] -mx-1 px-1 py-0.5 cursor-pointer"
-              >
-                {content}
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">{content}</div>
-            );
-          })()}
+          {onOpenUser && e.user_id ? (
+            <button
+              type="button"
+              onClick={() => onOpenUser(e.user_id)}
+              title={`View ${userName}'s insights`}
+              className="flex items-center gap-2 text-left rounded-md hover:bg-tone/[0.06] -mx-1 px-1 py-0.5 cursor-pointer"
+            >
+              <ProfileAvatar displayName={e.display_name} username={e.username} avatarUrl={e.avatar_url} avatarIcon={e.avatar_icon} size="sm" />
+              <span className="text-sm text-ink truncate max-w-[8rem]">{userName}</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <ProfileAvatar displayName={e.display_name} username={e.username} avatarUrl={e.avatar_url} avatarIcon={e.avatar_icon} size="sm" />
+              <span className="text-sm text-ink truncate max-w-[8rem]">{userName}</span>
+            </div>
+          )}
         </td>
       )}
       <td className="py-3 px-3 align-middle min-w-[16rem]">
@@ -457,48 +587,30 @@ function HistoryRow({
           </div>
         </div>
       </td>
-      <td className="py-3 px-3 align-middle">
-        <div className="text-sm text-ink">{e.client_name || 'Unknown'}</div>
-      </td>
       <td className="py-3 px-3 align-middle whitespace-nowrap">
-        {e.network ? (
-          <div className="flex items-center gap-1.5 text-sm text-ink">
-            {e.network === 'local' ? (
-              <Home className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-            ) : (
-              <Globe className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-            )}
-            {e.network === 'local' ? 'Local network' : 'Remote'}
+        <div className="text-sm text-ink">{e.client_name || 'Unknown'}</div>
+        {e.network && (
+          <div className="flex items-center gap-1 text-xs text-ink-muted tabular-nums" title={e.network === 'local' ? 'Local network' : 'Remote'}>
+            {e.network === 'local' ? <Home className="w-3 h-3" aria-hidden="true" /> : <Globe className="w-3 h-3" aria-hidden="true" />}
+            {e.client_ip || (e.network === 'local' ? 'Local' : 'Remote')}
           </div>
-        ) : (
-          <span className="text-sm text-ink-muted">–</span>
         )}
-        {e.client_ip && <div className="text-xs text-ink-muted tabular-nums">{e.client_ip}</div>}
       </td>
       <td className="py-3 px-3 align-middle whitespace-nowrap">
         {e.mode ? (
-          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${modeBadgeClass(e.mode)}`}>
-            {MODE_LABEL[e.mode] ?? e.mode}
-          </span>
+          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${modeBadgeClass(e.mode)}`}>{MODE_LABEL[e.mode] ?? e.mode}</span>
         ) : (
           <span className="text-sm text-ink-muted">–</span>
         )}
         {(video || e.bitrate) && (
-          <div className="text-xs text-ink-muted mt-1 tabular-nums">
-            {[video, mbps(e.bitrate)].filter(Boolean).join(' · ')}
-          </div>
+          <div className="text-xs text-ink-muted mt-1 tabular-nums">{[video, mbps(e.bitrate)].filter(Boolean).join(' · ')}</div>
         )}
       </td>
-      <td className="py-3 px-3 align-middle whitespace-nowrap text-sm text-ink tabular-nums">
-        <span className="inline-flex items-center gap-1.5">
-          <Clock className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-          {formatSession(e.watched_ms)}
-        </span>
-      </td>
+      <td className="py-3 px-3 align-middle whitespace-nowrap text-sm text-ink tabular-nums">{formatSession(e.watched_ms)}</td>
       <td className="py-3 px-3 align-middle whitespace-nowrap">
         <div className="flex items-center gap-2" title={e.duration_ms > 0 ? `${clock(e.position_ms)} / ${clock(e.duration_ms)}` : undefined}>
           <div className="h-1.5 w-20 rounded-full bg-tone/[0.1] overflow-hidden">
-            <div className="h-full rounded-full bg-telemetry" style={{ width: `${pct}%` }} />
+            <div className="h-full rounded-full bg-ink-secondary/70" style={{ width: `${pct}%` }} />
           </div>
           <span className="text-sm text-ink-secondary tabular-nums w-9 text-right">{pct}%</span>
         </div>
@@ -516,15 +628,35 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-interface Props {
-  /** `admin` reads server-wide data (with per-user breakdown); `me` reads the signed-in profile only. */
-  scope: 'admin' | 'me';
-  onSelectItem?: (itemId: string) => void;
+function titleRow(t: PlaybackTitleStat, inSeries: boolean): { label: string; sub: string } {
+  if (t.kind === 'series') return { label: t.title, sub: 'Series' };
+  if (t.kind === 'episode') {
+    const ep = episodeLabel(t.season_number, t.episode_number);
+    return inSeries ? { label: t.title, sub: ep } : { label: t.series_title || t.title, sub: [ep, t.title].filter(Boolean).join(' · ') };
+  }
+  return { label: t.title, sub: t.year ? String(t.year) : '' };
 }
 
-/** Playback history and statistics, filterable and searchable. Shared by Console › Insights and the personal History page. */
-export function WatchInsights({ scope, onSelectItem }: Props) {
+interface Props {
+  /** `admin` reads server-wide data; `me` reads the signed-in profile only. */
+  scope: 'admin' | 'me';
+  /** Pins the view to one user or title (the drill-down pages). */
+  subject?: InsightSubject;
+  /** Opens a user's insights page (admin). */
+  onOpenUser?: (userId: string) => void;
+  /** Opens a title's insights page. */
+  onOpenTitle?: (subject: InsightSubject) => void;
+}
+
+/** Playback history and statistics, filterable and searchable. Shared by Console › Insights, the
+ * personal History page and their per-user and per-title drill-downs. */
+export function WatchInsights({ scope, subject, onOpenUser, onOpenTitle }: Props) {
   const admin = scope === 'admin';
+  const userPage = subject?.kind === 'user';
+  const titlePage = subject?.kind === 'item' || subject?.kind === 'series';
+  const serverWide = admin && !subject;
+  const showUsers = admin && !userPage;
+
   const [range, setRange] = useState<RangeId>('30');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -532,42 +664,52 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
   const q = useDebounced(searchInput, 300);
   const [filter, setFilter] = useState<FilterState>(NO_FILTERS);
   const [sort, setSort] = useState<{ field: HistorySortField; order: 'asc' | 'desc' }>({ field: 'date', order: 'desc' });
+  const [showShort, setShowShort] = useState(false);
   const [options, setOptions] = useState<HistoryOptions | null>(null);
 
   const [stats, setStats] = useState<PlaybackStats | null>(null);
   const [entries, setEntries] = useState<PlaybackHistoryEntry[]>([]);
   const [total, setTotal] = useState(0);
+  const [asOf, setAsOf] = useState<string | undefined>();
   const [statsLoading, setStatsLoading] = useState(true);
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [err, setErr] = useState('');
+  const [statsErr, setStatsErr] = useState('');
+  const [listErr, setListErr] = useState('');
+  // Bumped whenever the list restarts, so a "Show more" still in flight can't append a stale page.
+  const listGen = useRef(0);
 
-  const filters: HistoryFilters = useMemo(() => {
-    const days = RANGES.find((r) => r.id === range)?.days ?? 0;
-    return {
-      days,
+  const rangeInfo = RANGES.find((r) => r.id === range) ?? RANGES[1];
+  const filters: HistoryFilters = useMemo(
+    () => ({
+      days: rangeInfo.days,
       ...(range === 'custom' ? { from, to } : {}),
       q,
       mode: filter.mode,
-      kind: filter.kind,
+      kind: titlePage ? '' : filter.kind,
       status: filter.status,
       client: filter.client,
-      ...(admin ? { user_id: filter.user_id } : {}),
-    };
-  }, [range, from, to, q, filter, admin]);
+      ...(showUsers ? { user_id: filter.user_id } : {}),
+      ...subjectFilters(subject),
+    }),
+    [rangeInfo.days, range, from, to, q, filter, titlePage, showUsers, subject],
+  );
 
   useEffect(() => {
     const load = admin ? api.adminGetPlaybackHistoryOptions : api.getPlaybackHistoryOptions;
-    load().then(setOptions).catch(() => {});
+    load()
+      .then(setOptions)
+      .catch(() => {});
   }, [admin]);
 
-  // Statistics follow the filters (never the sort).
+  // Statistics follow the filters (never the sort or the short-session toggle).
   useEffect(() => {
     let cancelled = false;
     setStatsLoading(true);
+    setStatsErr('');
     (admin ? api.adminGetPlaybackStats : api.getPlaybackStats)(filters)
       .then((s) => !cancelled && setStats(s))
-      .catch((e) => !cancelled && setErr(e instanceof ApiError ? e.message : 'Failed to load statistics'))
+      .catch((e) => !cancelled && setStatsErr(e instanceof ApiError ? e.message : 'Failed to load statistics'))
       .finally(() => !cancelled && setStatsLoading(false));
     return () => {
       cancelled = true;
@@ -575,23 +717,27 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
   }, [filters, admin]);
 
   useEffect(() => {
-    let cancelled = false;
+    const gen = ++listGen.current;
     setListLoading(true);
-    setErr('');
-    (admin ? api.adminListPlaybackHistory : api.listPlaybackHistory)(filters, { limit: PAGE, sort: sort.field, order: sort.order })
+    setListErr('');
+    (admin ? api.adminListPlaybackHistory : api.listPlaybackHistory)(filters, {
+      limit: PAGE,
+      sort: sort.field,
+      order: sort.order,
+      plays_only: !showShort,
+    })
       .then((h) => {
-        if (cancelled) return;
+        if (gen !== listGen.current) return;
         setEntries(h.entries);
         setTotal(h.total);
+        setAsOf(h.as_of);
       })
-      .catch((e) => !cancelled && setErr(e instanceof ApiError ? e.message : 'Failed to load watch history'))
-      .finally(() => !cancelled && setListLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [filters, sort, admin]);
+      .catch((e) => gen === listGen.current && setListErr(e instanceof ApiError ? e.message : 'Failed to load watch history'))
+      .finally(() => gen === listGen.current && setListLoading(false));
+  }, [filters, sort, showShort, admin]);
 
   const loadMore = useCallback(async () => {
+    const gen = listGen.current;
     setLoadingMore(true);
     try {
       const h = await (admin ? api.adminListPlaybackHistory : api.listPlaybackHistory)(filters, {
@@ -599,45 +745,93 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
         offset: entries.length,
         sort: sort.field,
         order: sort.order,
+        plays_only: !showShort,
+        as_of: asOf,
       });
-      setEntries((prev) => [...prev, ...h.entries]);
+      if (gen !== listGen.current) return;
+      setEntries((prev) => {
+        // Rows can still move between pages when a live session's progress changes its sort key.
+        const seen = new Set(prev.map((e) => e.id));
+        return [...prev, ...h.entries.filter((e) => !seen.has(e.id))];
+      });
       setTotal(h.total);
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Failed to load more history');
+      if (gen === listGen.current) setListErr(e instanceof ApiError ? e.message : 'Failed to load more history');
     } finally {
       setLoadingMore(false);
     }
-  }, [admin, filters, entries.length, sort]);
+  }, [admin, filters, entries.length, sort, showShort, asOf]);
 
   function toggleSort(field: HistorySortField) {
     setSort((s) =>
-      s.field === field
-        ? { field, order: s.order === 'asc' ? 'desc' : 'asc' }
-        : { field, order: field === 'content' || field === 'user' ? 'asc' : 'desc' },
+      s.field === field ? { field, order: s.order === 'asc' ? 'desc' : 'asc' } : { field, order: field === 'content' || field === 'user' ? 'asc' : 'desc' },
     );
   }
 
-  const selectUser = useCallback((userId: string) => setFilter((f) => ({ ...f, user_id: userId })), []);
+  const prev = stats?.previous;
+  const prior = range === 'custom' && !(from && to) ? '' : rangeInfo.prior;
+  const finishedRate = stats ? rate(stats.completed_plays, stats.plays) : 0;
+  const prevFinishedRate = prev ? rate(prev.completed_plays, prev.plays) : undefined;
 
-  const hasFilters = Boolean(q.trim()) || Object.values(filter).some(Boolean);
-  const modePlays = stats?.by_mode.reduce((n, m) => n + m.plays, 0) ?? 0;
+  const tiles: TileSpec[] = useMemo(() => {
+    if (!stats) return [];
+    const plays: TileSpec = {
+      icon: <Play className="w-5 h-5" />,
+      label: 'Plays',
+      value: String(stats.plays),
+      delta: change(stats.plays, prev?.plays),
+    };
+    const watched: TileSpec = {
+      icon: <Clock className="w-5 h-5" />,
+      label: 'Watch time',
+      value: formatWatched(stats.watched_ms),
+      delta: change(stats.watched_ms, prev?.watched_ms),
+    };
+    const titles: TileSpec = {
+      icon: <Film className="w-5 h-5" />,
+      label: subject?.kind === 'series' ? 'Episodes' : 'Titles',
+      value: String(stats.unique_items),
+      delta: change(stats.unique_items, prev?.unique_items),
+    };
+    const people: TileSpec = {
+      icon: <Users className="w-5 h-5" />,
+      label: titlePage ? 'Viewers' : 'Active users',
+      value: String(stats.unique_users),
+      delta: change(stats.unique_users, prev?.unique_users),
+    };
+    const finished: TileSpec = {
+      icon: <CheckCircle2 className="w-5 h-5" />,
+      label: 'Finished',
+      value: pctLabel(stats.completed_plays, stats.plays),
+      delta: stats.plays > 0 && prev && prev.plays > 0 ? changePts(finishedRate, prevFinishedRate) : undefined,
+    };
+    const avg: TileSpec = {
+      icon: <Clock className="w-5 h-5" />,
+      label: 'Avg. play',
+      value: formatWatched(stats.avg_session_ms),
+      delta: change(stats.avg_session_ms, prev?.avg_session_ms),
+    };
+    if (serverWide) return [plays, watched, people, titles];
+    if (subject?.kind === 'item') return [plays, watched, admin ? people : avg, finished];
+    if (subject?.kind === 'series') return [plays, watched, admin ? people : titles, finished];
+    return [plays, watched, titles, finished];
+  }, [stats, prev, subject, titlePage, serverWide, admin, finishedRate, prevFinishedRate]);
+
   const modeCount = (m: string) => stats?.by_mode.find((x) => x.mode === m)?.plays ?? 0;
-  const pct = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 100)}%` : '–');
-  const empty = stats !== null && stats.plays === 0 && total === 0 && !listLoading;
+  const modePlays = stats?.by_mode.reduce((n, m) => n + m.plays, 0) ?? 0;
+  const hasFilters = Boolean(q.trim()) || Object.values(filter).some(Boolean);
+  const empty = stats !== null && stats.plays === 0 && total === 0 && !listLoading && !showShort;
   const busy = statsLoading || listLoading;
+  const err = statsErr || listErr;
+  const inSeries = subject?.kind === 'series';
 
   return (
     <div className="space-y-6">
       {/* Headline numbers */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Tile icon={<Play className="w-5 h-5" />} value={stats ? String(stats.plays) : '–'} label="Total plays" />
-        <Tile icon={<Clock className="w-5 h-5" />} value={stats ? formatWatched(stats.watched_ms) : '–'} label="Watch time" />
-        {admin ? (
-          <Tile icon={<Users className="w-5 h-5" />} value={stats ? String(stats.unique_users) : '–'} label="Unique users" />
-        ) : (
-          <Tile icon={<Clock className="w-5 h-5" />} value={stats ? formatWatched(stats.avg_session_ms) : '–'} label="Avg. play" />
-        )}
-        <Tile icon={<Film className="w-5 h-5" />} value={stats ? String(stats.unique_items) : '–'} label="Unique titles" />
+        {stats
+          ? tiles.map((t) => <Tile key={t.label} {...t} prior={prior} />)
+          : Array.from({ length: 4 }, (_, i) => <div key={i} className={`${card} h-[4.75rem] animate-pulse`} />)}
       </div>
 
       {/* Range, search, filters */}
@@ -650,7 +844,7 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
               onClick={() => setRange(r.id)}
               aria-pressed={range === r.id}
               className={`px-3 h-9 text-sm rounded-md transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                range === r.id ? 'bg-tone/[0.1] text-telemetry font-medium' : 'text-ink-secondary hover:text-ink'
+                range === r.id ? 'bg-tone/[0.1] text-ink font-medium' : 'text-ink-secondary hover:text-ink'
               }`}
             >
               {r.id === 'custom' && <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -685,12 +879,12 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={admin ? 'Search titles, users, platforms, IPs' : 'Search titles, platforms'}
+            placeholder={showUsers ? 'Search titles, users, devices, IPs' : 'Search titles, devices'}
             aria-label="Search history"
             className="w-full h-10 rounded-lg bg-canvas border border-hairline pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
           />
         </div>
-        <FiltersMenu value={filter} onChange={setFilter} options={options} admin={admin} />
+        <FiltersMenu value={filter} onChange={setFilter} options={options} showUser={showUsers} showKind={!titlePage} />
         {busy && <Loader2 className="w-4 h-4 animate-spin text-ink-muted" aria-label="Loading" />}
       </div>
 
@@ -713,126 +907,170 @@ export function WatchInsights({ scope, onSelectItem }: Props) {
         <>
           {stats && (
             <div className={`space-y-4 transition-opacity ${statsLoading ? 'opacity-60' : ''}`}>
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+              <div className="flex flex-wrap gap-3">
                 <Chip label="Avg. play" value={formatWatched(stats.avg_session_ms)} hint="Mean watch time of a play" />
-                <Chip
-                  label="Finished"
-                  value={pct(stats.completed_plays, stats.plays)}
-                  hint="Plays that reached 90% or were marked watched"
-                />
-                <Chip
-                  label="Direct Play"
-                  value={pct(modeCount('direct'), modePlays)}
-                  hint="Plays that needed no remux or transcode"
-                />
-                <Chip label="Transcoded" value={pct(modeCount('transcode'), modePlays)} hint="Plays that needed the server to re-encode video" />
-                <Chip
-                  label={admin ? 'Peak concurrent' : 'Remote plays'}
-                  value={admin ? String(stats.peak_concurrent) : pct(stats.remote_plays, stats.local_plays + stats.remote_plays)}
-                  hint={admin ? 'Most simultaneous streams in this range' : 'Plays from outside your local network'}
-                />
+                {serverWide && <Chip label="Finished" value={pctLabel(stats.completed_plays, stats.plays)} hint="Plays that reached 90% or were marked watched" />}
+                {serverWide && <Chip label="Peak concurrent" value={String(stats.peak_concurrent)} hint="Most simultaneous streams in this range" />}
+                {admin && (
+                  <Chip
+                    label="Remote"
+                    value={pctLabel(stats.remote_plays, stats.local_plays + stats.remote_plays)}
+                    hint="Plays from outside the local network (Tailscale counts as local)"
+                  />
+                )}
+                {stats.last_played_at && (
+                  <Chip
+                    label="Last played"
+                    value={new Date(stats.last_played_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                  />
+                )}
               </div>
 
               <div className="grid gap-4 lg:grid-cols-2">
-                {stats.daily.length > 1 && (
-                  <Panel title="Watch time per day">
-                    <DailyChart daily={stats.daily} />
-                  </Panel>
-                )}
+                {stats.daily.length > 1 && <WatchTimeChart daily={stats.daily} />}
                 {stats.heatmap.some((r) => r.some((n) => n > 0)) && (
                   <Panel title="When it gets watched">
                     <Heatmap grid={stats.heatmap} />
                   </Panel>
                 )}
-                {stats.top_titles.length > 0 && (
-                  <Panel title="Most watched">
+                {subject?.kind !== 'item' && stats.top_titles.length > 0 && (
+                  <Panel title={inSeries ? 'Most watched episodes' : 'Most watched'}>
                     <Bars
-                      rows={stats.top_titles.map((t) => ({
-                        label: t.title,
-                        value: t.watched_ms,
-                        detail: `${formatWatched(t.watched_ms)} · ${t.plays} ${t.plays === 1 ? 'play' : 'plays'}`,
-                      }))}
+                      rows={stats.top_titles.map((t) => {
+                        const target = titleStatSubject(t);
+                        const { label, sub } = titleRow(t, inSeries);
+                        return {
+                          key: `${t.kind}:${t.library_id}:${t.item_id}:${t.title}`,
+                          label,
+                          sub,
+                          value: t.watched_ms,
+                          detail: `${formatWatched(t.watched_ms)} · ${plural(t.plays, 'play')}`,
+                          lead: <Poster itemId={t.item_id} className="w-8 aspect-[2/3]" />,
+                          onSelect: onOpenTitle && !sameSubject(target, subject) ? () => onOpenTitle(target) : undefined,
+                          selectHint: `View insights for ${label}`,
+                        };
+                      })}
                     />
                   </Panel>
                 )}
-                {admin && stats.by_user && stats.by_user.length > 0 ? (
-                  <Panel title="Most active users">
+                {showUsers && stats.by_user && stats.by_user.length > 0 && (
+                  <Panel title={titlePage ? 'Who watched' : 'Most active users'}>
                     <Bars
-                      rows={stats.by_user.slice(0, 8).map((u) => ({
-                        label: u.display_name || u.username || 'Deleted user',
-                        onSelect: u.user_id ? () => selectUser(u.user_id) : undefined,
-                        value: u.watched_ms,
-                        detail: `${formatWatched(u.watched_ms)} · ${u.plays} ${u.plays === 1 ? 'play' : 'plays'}`,
-                      }))}
+                      rows={stats.by_user.slice(0, 8).map((u) => {
+                        const name = u.display_name || u.username || 'Deleted user';
+                        return {
+                          key: u.user_id,
+                          label: name,
+                          value: u.watched_ms,
+                          detail: `${formatWatched(u.watched_ms)} · ${plural(u.plays, 'play')}`,
+                          lead: (
+                            <ProfileAvatar displayName={u.display_name} username={u.username} avatarUrl={u.avatar_url} avatarIcon={u.avatar_icon} size="sm" />
+                          ),
+                          onSelect: onOpenUser && u.user_id ? () => onOpenUser(u.user_id) : undefined,
+                          selectHint: `View ${name}'s insights`,
+                        };
+                      })}
                     />
                   </Panel>
-                ) : null}
-                {stats.by_client.length > 0 && (
-                  <Panel title="Platforms">
+                )}
+                {admin && stats.by_client.length > 0 && (
+                  <Panel title="Devices">
                     <Bars
                       rows={stats.by_client.map((c) => ({
+                        key: c.client,
                         label: c.client,
                         value: c.plays,
-                        detail: `${c.plays} ${c.plays === 1 ? 'play' : 'plays'} · ${formatWatched(c.watched_ms)}`,
+                        detail: `${plural(c.plays, 'play')} · ${formatWatched(c.watched_ms)}`,
                       }))}
                     />
                   </Panel>
                 )}
-                <Panel title="Stream mix">
-                  <div className="space-y-4">
-                    <Stacked
-                      title="Playback type"
-                      parts={stats.by_mode.map((m) => ({
-                        label: MODE_LABEL[m.mode] ?? m.mode,
-                        value: m.plays,
-                        color: m.mode === 'direct' ? 'bg-healthy' : m.mode === 'remux' ? 'bg-telemetry' : m.mode === 'transcode' ? 'bg-warning' : 'bg-ink-muted',
-                      }))}
-                    />
-                    <Stacked title="Video quality" parts={stats.quality.map((x) => ({ label: x.label, value: x.plays }))} />
-                    <Stacked
-                      title="Network"
-                      parts={[
-                        { label: 'Local', value: stats.local_plays, color: 'bg-healthy' },
-                        { label: 'Remote', value: stats.remote_plays, color: 'bg-telemetry' },
-                      ]}
-                    />
-                  </div>
-                </Panel>
+                {admin && (
+                  <Panel title="Stream mix">
+                    <div className="space-y-4">
+                      <Stacked
+                        title="Playback type"
+                        parts={stats.by_mode.map((m) => ({
+                          label: MODE_LABEL[m.mode] ?? m.mode,
+                          value: m.plays,
+                          color:
+                            m.mode === 'direct'
+                              ? 'bg-healthy'
+                              : m.mode === 'remux'
+                                ? 'bg-telemetry'
+                                : m.mode === 'transcode'
+                                  ? 'bg-warning'
+                                  : 'bg-ink-muted',
+                        }))}
+                      />
+                      <Stacked title="Video quality" parts={stats.quality.map((x) => ({ label: x.label, value: x.plays }))} />
+                      <Stacked
+                        title="Network"
+                        parts={[
+                          { label: 'Local', value: stats.local_plays, color: 'bg-ink-secondary' },
+                          { label: 'Remote', value: stats.remote_plays, color: 'bg-ink-muted' },
+                        ]}
+                      />
+                      {modePlays > 0 && (
+                        <p className="text-xs text-ink-muted tabular-nums">
+                          {pctLabel(modeCount('direct'), modePlays)} of plays needed no transcode or remux.
+                        </p>
+                      )}
+                    </div>
+                  </Panel>
+                )}
               </div>
             </div>
           )}
 
           {/* History table */}
           <section className={`${card} overflow-hidden`}>
-            <div className="flex items-baseline justify-between px-5 pt-4 pb-3">
-              <h3 className="text-sm font-semibold text-ink">History</h3>
-              <span className="text-xs text-ink-muted tabular-nums">
-                {total} {total === 1 ? 'session' : 'sessions'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3">
+              <div className="flex items-baseline gap-3">
+                <h3 className="text-sm font-semibold text-ink">History</h3>
+                <span className="text-xs text-ink-muted tabular-nums">{plural(total, showShort ? 'session' : 'play')}</span>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showShort}
+                  onChange={(e) => setShowShort(e.target.checked)}
+                  className="accent-[var(--color-ink-secondary)]"
+                />
+                Show short sessions
+              </label>
             </div>
             <div className={`overflow-x-auto transition-opacity ${listLoading ? 'opacity-60' : ''}`}>
-              <table className="w-full text-left min-w-[62rem]">
+              <table className="w-full text-left min-w-[56rem]">
                 <thead className="text-ink-muted">
                   <tr className="border-t border-tone/[0.08] bg-tone/[0.03]">
                     <SortHeader label="Date" field="date" sort={sort} onSort={toggleSort} />
-                    {admin && <SortHeader label="User" field="user" sort={sort} onSort={toggleSort} />}
+                    {showUsers && <SortHeader label="User" field="user" sort={sort} onSort={toggleSort} />}
                     <SortHeader label="Content" field="content" sort={sort} onSort={toggleSort} />
-                    <SortHeader label="Platform" sort={sort} onSort={toggleSort} className="uppercase tracking-[0.06em] text-[11px]" />
-                    <SortHeader label="Location" sort={sort} onSort={toggleSort} className="uppercase tracking-[0.06em] text-[11px]" />
-                    <SortHeader label="Quality" sort={sort} onSort={toggleSort} className="uppercase tracking-[0.06em] text-[11px]" />
-                    <SortHeader label="Duration" field="duration" sort={sort} onSort={toggleSort} />
+                    <SortHeader label="Device" sort={sort} onSort={toggleSort} />
+                    <SortHeader label="Stream" sort={sort} onSort={toggleSort} />
+                    <SortHeader label="Watched" field="duration" sort={sort} onSort={toggleSort} />
                     <SortHeader label="Progress" field="progress" sort={sort} onSort={toggleSort} />
                   </tr>
                 </thead>
                 <tbody>
                   {entries.map((e) => (
-                    <HistoryRow key={e.id} e={e} admin={admin} onSelectItem={onSelectItem} onSelectUser={selectUser} />
+                    <HistoryRow
+                      key={e.id}
+                      e={e}
+                      showUser={showUsers}
+                      subject={subject}
+                      onOpenTitle={onOpenTitle}
+                      onOpenUser={onOpenUser}
+                    />
                   ))}
                 </tbody>
               </table>
             </div>
             {entries.length === 0 && !listLoading && (
-              <div className="px-5 py-8 text-center text-sm text-ink-secondary">No sessions match.</div>
+              <div className="px-5 py-8 text-center text-sm text-ink-secondary">
+                {showShort ? 'No sessions match.' : 'No plays match. Short sessions are hidden.'}
+              </div>
             )}
             {entries.length < total && (
               <div className="px-5 py-3 border-t border-tone/[0.06]">

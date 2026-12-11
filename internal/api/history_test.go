@@ -109,14 +109,46 @@ func TestPlaybackHistoryEndpoints(t *testing.T) {
 		t.Fatalf("paused stream = %+v", live.Streams)
 	}
 
+	// Renegotiating mid-viewing (seek, quality or audio change) continues the same history row,
+	// and so does stopping and renegotiating (as the Apple client seeks) within a few minutes.
+	negotiate := func() stream.PlaybackPlan {
+		t.Helper()
+		rec := doJSON(t, h, http.MethodPost, "/api/v1/items/"+itemID+"/playback", map[string]any{"client_name": "Lune Web", "start_position_ms": 60000}, cookie, "")
+		var p stream.PlaybackPlan
+		_ = json.Unmarshal(rec.Body.Bytes(), &p)
+		if p.SessionID == "" {
+			t.Fatalf("no session in plan: %s", rec.Body.String())
+		}
+		return p
+	}
+	plan2 := negotiate()
+	doJSON(t, h, http.MethodPut, "/api/v1/items/"+itemID+"/progress", map[string]any{"position_ms": 61000, "session_id": plan2.SessionID}, cookie, "")
+	if rec = doJSON(t, h, http.MethodDelete, "/api/v1/playback/sessions/"+plan2.SessionID, nil, cookie, ""); rec.Code >= 300 {
+		t.Fatalf("stop session status = %d: %s", rec.Code, rec.Body.String())
+	}
+	plan3 := negotiate()
+	doJSON(t, h, http.MethodPut, "/api/v1/items/"+itemID+"/progress", map[string]any{"position_ms": 62000, "session_id": plan3.SessionID}, cookie, "")
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history", nil, cookie, "")
+	hist = PlaybackHistoryResponse{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &hist.Body)
+	if hist.Body.Total != 1 || hist.Body.Entries[0].PositionMS != 62000 || hist.Body.AsOf.IsZero() {
+		t.Fatalf("stitched history = %+v", hist.Body)
+	}
+
 	// Filters, search and sorting go through the API; bad dates are rejected.
 	for path, want := range map[string]int{
-		"/api/v1/playback/history?q=arrival":               1,
-		"/api/v1/playback/history?q=nomatch":               0,
-		"/api/v1/playback/history?mode=direct":             1,
-		"/api/v1/playback/history?mode=transcode":          0,
-		"/api/v1/playback/history?sort=duration&order=asc": 1,
-		"/api/v1/admin/playback/history?q=dan":             1,
+		"/api/v1/playback/history?q=arrival":                  1,
+		"/api/v1/playback/history?q=nomatch":                  0,
+		"/api/v1/playback/history?mode=direct":                1,
+		"/api/v1/playback/history?mode=transcode":             0,
+		"/api/v1/playback/history?sort=duration&order=asc":    1,
+		"/api/v1/admin/playback/history?q=dan":                1,
+		"/api/v1/playback/history?item_id=" + itemID:          1,
+		"/api/v1/playback/history?item_id=other":              0,
+		"/api/v1/playback/history?plays_only=true":            0,
+		"/api/v1/playback/history?as_of=2000-01-01T00:00:00Z": 0,
+		"/api/v1/playback/history?tz=Europe/London&days=7":    1,
+		"/api/v1/playback/history?tz=Not/AZone&days=7":        1,
 	} {
 		rec = doJSON(t, h, http.MethodGet, path, nil, cookie, "")
 		if rec.Code != http.StatusOK {
@@ -128,9 +160,28 @@ func TestPlaybackHistoryEndpoints(t *testing.T) {
 			t.Fatalf("%s total = %d, want %d", path, got.Body.Total, want)
 		}
 	}
-	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history?from=garbage", nil, cookie, "")
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("bad from status = %d, want 422", rec.Code)
+	for _, path := range []string{
+		"/api/v1/playback/history?from=garbage",
+		"/api/v1/playback/history?series_title=Show",
+		"/api/v1/playback/history?as_of=yesterday",
+	} {
+		if rec = doJSON(t, h, http.MethodGet, path, nil, cookie, ""); rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s status = %d, want 422", path, rec.Code)
+		}
+	}
+
+	// Bounded ranges carry the previous range's totals; all-time ranges have none.
+	var stats PlaybackStatsDTO
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/stats?days=7", nil, cookie, "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &stats)
+	if stats.Previous == nil || stats.Previous.Plays != 0 {
+		t.Fatalf("7-day stats previous = %+v", stats.Previous)
+	}
+	stats = PlaybackStatsDTO{}
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/stats", nil, cookie, "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &stats)
+	if stats.Previous != nil || len(stats.Daily) == 0 {
+		t.Fatalf("all-time stats previous = %+v daily = %d", stats.Previous, len(stats.Daily))
 	}
 
 	for _, path := range []string{"/api/v1/playback/history/options", "/api/v1/admin/playback/history/options", "/api/v1/playback/stats", "/api/v1/admin/playback/stats", "/api/v1/admin/playback/history"} {

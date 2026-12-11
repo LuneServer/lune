@@ -10,6 +10,8 @@ import {
   type Library,
   type NetworkConfig,
   type RatingSource,
+  type InsightSubject,
+  type PlaybackHistoryEntry,
 } from '../lib/api';
 import { ConsoleOverview } from './console/ConsoleOverview';
 import { ConsoleLibraries } from './console/ConsoleLibraries';
@@ -23,6 +25,7 @@ import { ConsoleNetwork } from './console/ConsoleNetwork';
 import { ConsoleNotifications } from './console/ConsoleNotifications';
 import { ConsoleAPIKeys } from './console/ConsoleAPIKeys';
 import { WatchInsights } from './WatchInsights';
+import { InsightsDetail } from './InsightsDetail';
 import { ConsoleMaintenance } from './console/ConsoleMaintenance';
 import { buildConsoleAlerts } from './console/auditUtils';
 import { AppLink, consolePath } from './AppLink';
@@ -55,6 +58,10 @@ function saveLocalDismissed(ids: Set<string>) {
 interface Props {
   section: ConsoleSection;
   onSectionChange: (section: ConsoleSection) => void;
+  /** Insights drill-down: one user or title (undefined = the server-wide view). */
+  insight?: InsightSubject;
+  onOpenInsight: (insight?: InsightSubject) => void;
+  onOpenInLibrary: (subject: InsightSubject, entry: PlaybackHistoryEntry) => void;
   currentUserId: string;
   libraries: Library[];
   publicUrl?: string;
@@ -117,6 +124,9 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
 export function AdminConsole({
   section,
   onSectionChange,
+  insight,
+  onOpenInsight,
+  onOpenInLibrary,
   currentUserId,
   libraries,
   publicUrl,
@@ -389,7 +399,24 @@ export function AdminConsole({
             </div>
           )}
 
-          {section === 'insights' && <WatchInsights scope="admin" />}
+          {section === 'insights' &&
+            (insight ? (
+              <InsightsDetail
+                scope="admin"
+                subject={insight}
+                backLabel="All insights"
+                onBack={() => onOpenInsight(undefined)}
+                onOpenUser={(userId) => onOpenInsight({ kind: 'user', userId })}
+                onOpenTitle={onOpenInsight}
+                onOpenInLibrary={onOpenInLibrary}
+              />
+            ) : (
+              <WatchInsights
+                scope="admin"
+                onOpenUser={(userId) => onOpenInsight({ kind: 'user', userId })}
+                onOpenTitle={onOpenInsight}
+              />
+            ))}
 
           {section === 'network' && (
             <ConsoleNetwork

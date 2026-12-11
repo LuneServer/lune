@@ -44,6 +44,7 @@ import {
   type TogetherRoomResponse,
   type User,
   type UserNotification,
+  type InsightSubject,
 } from './lib/api';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
@@ -76,6 +77,7 @@ import { PreferencesModal } from './components/PreferencesModal';
 import { ProfileSwitcherModal } from './components/ProfileSwitcherModal';
 import { RequestsPage } from './components/RequestsPage';
 import { WatchInsights } from './components/WatchInsights';
+import { InsightsDetail } from './components/InsightsDetail';
 import { CollectionsPage } from './components/CollectionsPage';
 import { CollectionDetailPage } from './components/CollectionDetailPage';
 
@@ -85,13 +87,13 @@ type View =
   | { kind: 'collections' }
   | { kind: 'collection'; collectionId: string }
   | { kind: 'requests' }
-  | { kind: 'history' }
+  | { kind: 'history'; insight?: InsightSubject }
   | { kind: 'library'; libraryId: string }
   | { kind: 'recent'; libraryId: string }
   | { kind: 'discover'; filterKind: DiscoverFilterKind; value: string }
   | { kind: 'pair' }
   | { kind: 'together'; code?: string }
-  | { kind: 'console'; section: ConsoleSection }
+  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
   | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions };
@@ -129,6 +131,24 @@ interface HomeShelf {
   entries: RecentlyAddedEntry[];
 }
 
+/** URL segments for a drill-down Insights page: users/{id}, items/{id} or series/{library}/{title}. */
+function insightPath(s: InsightSubject): string {
+  if (s.kind === 'user') return `users/${encodeURIComponent(s.userId)}`;
+  if (s.kind === 'item') return `items/${encodeURIComponent(s.itemId)}`;
+  return `series/${encodeURIComponent(s.libraryId)}/${encodeURIComponent(s.title)}`;
+}
+
+function parseInsightPath(parts: string[]): InsightSubject | undefined {
+  const [kind, a] = parts;
+  if (!a) return undefined;
+  if (kind === 'users') return { kind: 'user', userId: decodeURIComponent(a) };
+  if (kind === 'items') return { kind: 'item', itemId: decodeURIComponent(a) };
+  if (kind === 'series' && parts[2]) {
+    return { kind: 'series', libraryId: decodeURIComponent(a), title: decodeURIComponent(parts.slice(2).join('/')) };
+  }
+  return undefined;
+}
+
 function viewToPath(v: View): string {
   switch (v.kind) {
     case 'home':
@@ -142,7 +162,7 @@ function viewToPath(v: View): string {
     case 'requests':
       return '/requests';
     case 'history':
-      return '/history';
+      return v.insight ? `/history/${insightPath(v.insight)}` : '/history';
     case 'library':
       return `/libraries/${encodeURIComponent(v.libraryId)}`;
     case 'recent':
@@ -160,6 +180,7 @@ function viewToPath(v: View): string {
     case 'together':
       return v.code ? `/together/${encodeURIComponent(v.code)}` : '/together';
     case 'console':
+      if (v.section === 'insights' && v.insight) return `/console/insights/${insightPath(v.insight)}`;
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
   }
 }
@@ -181,10 +202,18 @@ function pathToView(pathname: string): View {
   const parts = clean.split('/').filter(Boolean);
   if (parts[0] === 'console') {
     const sec = (parts[1] ?? 'overview') as ConsoleSection;
+    if (sec === 'insights') {
+      return { kind: 'console', section: 'insights', insight: parseInsightPath(parts.slice(2)) };
+    }
     return {
       kind: 'console',
       section: VALID_CONSOLE_SECTIONS.has(sec) ? sec : 'overview',
     };
+  }
+  if (parts[0] === 'history') {
+    const insight = parseInsightPath(parts.slice(1));
+    // Members drill into titles only.
+    return { kind: 'history', insight: insight?.kind === 'user' ? undefined : insight };
   }
   if (parts[0] === 'collections' && parts[1]) {
     return { kind: 'collection', collectionId: decodeURIComponent(parts[1]) };
@@ -554,6 +583,15 @@ export function App() {
       navigateTo(fallback);
     },
     [historyDepth, navigateTo],
+  );
+
+  // From an Insights page to the title in the library.
+  const openInsightInLibrary = useCallback(
+    (subject: InsightSubject, entry: { item_id: string }) => {
+      if (subject.kind === 'series') navigateTo({ kind: 'series', libraryId: subject.libraryId, title: subject.title });
+      else navigateTo({ kind: 'item', itemId: entry.item_id });
+    },
+    [navigateTo],
   );
 
   // Navigate up to a parent view (e.g. Episode -> Series): pop history when the previous entry
@@ -1804,6 +1842,13 @@ export function App() {
             <AdminConsole
               section={view.section}
               onSectionChange={(sec) => navigateTo({ kind: 'console', section: sec })}
+              insight={view.insight}
+              onOpenInsight={(insight) =>
+                insight
+                  ? navigateTo({ kind: 'console', section: 'insights', insight })
+                  : goToTargetOrBack({ kind: 'console', section: 'insights' })
+              }
+              onOpenInLibrary={openInsightInLibrary}
               onBadgesChange={setConsoleBadges}
               currentUserId={user.id}
               libraries={libraries}
@@ -1860,7 +1905,7 @@ export function App() {
             )
           )}
 
-          {view.kind === 'history' && (
+          {view.kind === 'history' && !view.insight && (
             <div className="space-y-6">
               <div>
                 <h1 className="text-2xl font-semibold text-ink">Watch history</h1>
@@ -1868,8 +1913,19 @@ export function App() {
                   What you've watched on this profile, and how much.
                 </p>
               </div>
-              <WatchInsights scope="me" onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })} />
+              <WatchInsights scope="me" onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })} />
             </div>
+          )}
+
+          {view.kind === 'history' && view.insight && (
+            <InsightsDetail
+              scope="me"
+              subject={view.insight}
+              backLabel="Watch history"
+              onBack={() => goToTargetOrBack({ kind: 'history' })}
+              onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
+              onOpenInLibrary={openInsightInLibrary}
+            />
           )}
 
           {view.kind === 'requests' && (
