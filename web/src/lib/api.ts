@@ -351,6 +351,8 @@ export interface UserPreferences {
   anime_audio?: AnimeAudioMode;
   /** Rating sources shown on the Home hero banner and media pages (default ['imdb']). */
   rating_sources?: RatingSource[];
+  /** Show the in-app notifications bell and receive inbox alerts (default true). */
+  notifications_enabled?: boolean;
 }
 
 export type AnimeAudioMode = 'subbed' | 'dubbed';

@@ -186,4 +186,45 @@ func TestUserNotificationsEndpointsAndIsolation(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("API key GET /api/v1/notifications = %d, want 403", rec.Code)
 	}
+
+	// Disabling notifications_enabled suppresses new inbox entries for that user,
+	// and omitting notifications_enabled in a later PATCH preserves false.
+	rec = doJSON(t, h, http.MethodPatch, "/api/v1/users/me", map[string]any{
+		"preferences": map[string]any{
+			"autoplay_next":         true,
+			"subtitles_enabled":     false,
+			"notifications_enabled": false,
+		},
+	}, memberCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH notifications_enabled=false = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Subsequent PATCH omitting notifications_enabled must keep it false.
+	rec = doJSON(t, h, http.MethodPatch, "/api/v1/users/me", map[string]any{
+		"preferences": map[string]any{
+			"autoplay_next":     true,
+			"subtitles_enabled": false,
+		},
+	}, memberCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH without notifications_enabled = %d: %s", rec.Code, rec.Body.String())
+	}
+	var updatedMe UserDTO
+	_ = json.Unmarshal(rec.Body.Bytes(), &updatedMe)
+	if updatedMe.Preferences.IsNotificationsEnabled() {
+		t.Fatalf("expected notifications_enabled to stay false after PATCH omitting it")
+	}
+
+	pushUserNotification(ctx, db, hub, store.UserNotification{
+		UserID:   memberUser.ID,
+		Kind:     "request.approved",
+		Title:    "Should be suppressed",
+		Severity: "info",
+	})
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/notifications", nil, memberCookie, "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if len(listResp.Notifications) != 1 {
+		t.Fatalf("expected suppressed notification not added (still 1 existing), got %d", len(listResp.Notifications))
+	}
 }

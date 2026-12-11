@@ -25,7 +25,7 @@ export function MobileTopBar(props: ShellNavProps) {
         <span className="text-[17px] font-semibold tracking-tight text-ink">Lune</span>
       </AppLink>
       <div className="flex items-center gap-1">
-        <NotificationsMenu variant="topbar" notifications={props.notifications} />
+        {props.notifications && <NotificationsMenu variant="topbar" notifications={props.notifications} />}
         <AccountMenu variant="avatar" {...props} />
       </div>
     </header>

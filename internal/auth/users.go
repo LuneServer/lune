@@ -951,6 +951,9 @@ func (s *Service) UpdateSelfProfile(ctx context.Context, actor store.User, displ
 			}
 			p.RatingSources = cleaned
 		}
+		if p.NotificationsEnabled == nil {
+			p.NotificationsEnabled = curPrefs.NotificationsEnabled
+		}
 		curPrefs = p
 	}
 
