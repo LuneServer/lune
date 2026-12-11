@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -122,6 +123,9 @@ func NewHandler(deps Dependencies) http.Handler {
 	}
 	if deps.Library == nil {
 		deps.Library = library.NewService(deps.Store, nil, nil)
+	}
+	if deps.Config.DataDir != "" {
+		deps.Library.SetSubtitlesDir(filepath.Join(deps.Config.DataDir, "subtitles"))
 	}
 	if deps.Stream == nil {
 		deps.Stream, _ = stream.NewService(context.Background(), deps.Store, deps.Config.DataDir, nil)
@@ -473,6 +477,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events)
 		registerPlaybackHistoryRoutes(api, deps.Store)
 	}
+	registerSubtitleAndTrackRoutes(r, api, deps.Library, deps.Stream, deps.Events)
 	registerTogetherRoutes(r, api, deps.Store, deps.Together, edgeGuard)
 	if deps.Config.WebDir != "" {
 		r.NotFound(web.NewSPAHandler(deps.Config.WebDir).ServeHTTP)

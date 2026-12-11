@@ -1917,9 +1917,39 @@ export function TheaterPlayer({
     setOpenMenu('none');
   }
 
-  function handleAudioChange(idx: number | undefined, burnOverride?: number | undefined, clearBurn = false) {
+  function persistSeriesTrackPref(update: {
+    audio_language?: string;
+    audio_title?: string;
+    subtitle_mode?: '' | 'off' | 'track';
+    subtitle_language?: string;
+    subtitle_title?: string;
+    subtitle_forced?: boolean;
+  }) {
+    const kind = detail?.kind ?? initialItem?.kind;
+    const libId = detail?.library_id ?? initialItem?.library_id;
+    const seriesTitle = detail?.series_title ?? initialItem?.series_title;
+    if (kind !== 'episode' || !libId || !seriesTitle) return;
+    api
+      .setSeriesTrackPreference({
+        library_id: libId,
+        series_title: seriesTitle,
+        ...update,
+      })
+      .catch(() => {});
+  }
+
+  function handleAudioChange(idx: number | undefined, burnOverride?: number | undefined, clearBurn = false, skipRemember = false) {
     shouldAutoPlayRef.current = videoRef.current ? !videoRef.current.paused || buffering : true;
     setSelectedAudioIdx(idx);
+    if (!skipRemember && idx !== undefined) {
+      const tr = (plan?.audio_tracks ?? []).find((t) => t.index === idx);
+      if (tr) {
+        persistSeriesTrackPref({
+          audio_language: tr.language ?? '',
+          audio_title: tr.title ?? '',
+        });
+      }
+    }
     const posMS = Math.floor(currentTimeRef.current * 1000);
     negotiate(
       buildCurrentOpts({
@@ -1934,6 +1964,7 @@ export function TheaterPlayer({
   function handleSubtitleSelect(sub: SubtitleStream | null) {
     if (!sub) {
       setSelectedSubIdx(null);
+      persistSeriesTrackPref({ subtitle_mode: 'off' });
       if (burnSubStreamIdx !== undefined) {
         shouldAutoPlayRef.current = videoRef.current ? !videoRef.current.paused || buffering : true;
         setBurnSubStreamIdx(undefined);
@@ -1946,6 +1977,13 @@ export function TheaterPlayer({
       }
       return;
     }
+
+    persistSeriesTrackPref({
+      subtitle_mode: 'track',
+      subtitle_language: sub.language ?? '',
+      subtitle_title: sub.label ?? '',
+      subtitle_forced: Boolean(sub.forced),
+    });
 
     if (sub.requires_burn_in && sub.stream_index !== undefined) {
       shouldAutoPlayRef.current = videoRef.current ? !videoRef.current.paused || buffering : true;
@@ -2015,20 +2053,29 @@ export function TheaterPlayer({
     const switchToDub = isCurrentlyJapanese;
     const targetAudio = switchToDub ? enAudioTrack : jpAudioTrack;
     const subs = (plan.subtitles ?? []).filter((s) => !s.requires_burn_in);
+    let chosenSub: SubtitleStream | undefined;
     if (switchToDub) {
-      const forcedEn = subs.find((s) => s.forced && normalizeLangCode(s.language) === 'en') ?? subs.find((s) => s.forced);
-      setSelectedSubIdx(forcedEn ? forcedEn.index : null);
+      chosenSub = subs.find((s) => s.forced && normalizeLangCode(s.language) === 'en') ?? subs.find((s) => s.forced);
+      setSelectedSubIdx(chosenSub ? chosenSub.index : null);
     } else {
-      const fullEn =
+      chosenSub =
         subs.find((s) => !s.forced && normalizeLangCode(s.language) === 'en') ??
         subs.find((s) => !s.forced);
-      setSelectedSubIdx(fullEn ? fullEn.index : null);
+      setSelectedSubIdx(chosenSub ? chosenSub.index : null);
     }
+    persistSeriesTrackPref({
+      audio_language: targetAudio.language ?? '',
+      audio_title: targetAudio.title ?? '',
+      subtitle_mode: chosenSub ? 'track' : 'off',
+      subtitle_language: chosenSub?.language ?? '',
+      subtitle_title: chosenSub?.label ?? '',
+      subtitle_forced: Boolean(chosenSub?.forced),
+    });
     const hadBurnIn = burnSubStreamIdx !== undefined;
     if (hadBurnIn) {
       setBurnSubStreamIdx(undefined);
     }
-    handleAudioChange(targetAudio.index, undefined, hadBurnIn);
+    handleAudioChange(targetAudio.index, undefined, hadBurnIn, true);
   }
 
   // Scrubber pointer drag + hover preview handlers

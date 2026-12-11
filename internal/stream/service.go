@@ -420,13 +420,21 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		_ = json.Unmarshal([]byte(item.SubtitlesJSON), &sidecarTracks)
 	}
 
+	// Load optional per-series remembered audio/subtitle preference for episodes.
+	var seriesPref *store.SeriesTrackPreference
+	if item.Kind == "episode" && strings.TrimSpace(item.SeriesTitle) != "" {
+		if sp, err := s.store.GetSeriesTrackPreference(ctx, user.ID, item.LibraryID, item.SeriesTitle); err == nil {
+			seriesPref = &sp
+		}
+	}
+
 	// Subbed anime only picks Japanese audio when there are subtitles to read, so it needs the
 	// candidate subtitles (without URLs yet) before the audio decision.
 	var subMeta []SubtitleStreamDTO
 	if isAnime {
 		subMeta = buildSubtitleCatalog(sidecarTracks, streams, s.transcoder.Available(), "")
 	}
-	selectedAudioIdx, selectedAudioLang := selectPreferredAudio(audioTracks, caps.AudioStreamIndex, prefs, isAnime, subMeta)
+	selectedAudioIdx, selectedAudioLang := selectPreferredAudioWithSeries(audioTracks, caps.AudioStreamIndex, prefs, seriesPref, isAnime, subMeta)
 
 	var selectedAudioTrack *AudioTrackDTO
 	if selectedAudioIdx != nil {
@@ -672,7 +680,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 			}
 		}
 	} else {
-		selectedSubIdx = selectPreferredSubtitle(subDTOs, selectedAudioLang, prefs, isAnime)
+		selectedSubIdx = selectPreferredSubtitleWithSeries(subDTOs, selectedAudioLang, prefs, seriesPref, isAnime)
 	}
 
 	hdrToneMap := ""
@@ -770,11 +778,18 @@ func (s *Service) InspectItemTracks(ctx context.Context, user store.User, item s
 		isAnime = true
 	}
 
+	var seriesPref *store.SeriesTrackPreference
+	if item.Kind == "episode" && strings.TrimSpace(item.SeriesTitle) != "" {
+		if sp, err := s.store.GetSeriesTrackPreference(ctx, user.ID, item.LibraryID, item.SeriesTitle); err == nil {
+			seriesPref = &sp
+		}
+	}
+
 	ffmpegAvail := s.transcoder != nil && s.transcoder.Available()
 	subDTOs := buildSubtitleCatalog(sidecarTracks, streams, ffmpegAvail, "")
 	prefs := user.Preferences()
-	selectedAudioIdx, selectedAudioLang := selectPreferredAudio(audioTracks, nil, prefs, isAnime, subDTOs)
-	selectedSubIdx := selectPreferredSubtitle(subDTOs, selectedAudioLang, prefs, isAnime)
+	selectedAudioIdx, selectedAudioLang := selectPreferredAudioWithSeries(audioTracks, nil, prefs, seriesPref, isAnime, subDTOs)
+	selectedSubIdx := selectPreferredSubtitleWithSeries(subDTOs, selectedAudioLang, prefs, seriesPref, isAnime)
 
 	return ItemTrackSelection{
 		AudioTracks:           audioTracks,
@@ -782,6 +797,108 @@ func (s *Service) InspectItemTracks(ctx context.Context, user store.User, item s
 		SelectedAudioIndex:    selectedAudioIdx,
 		SelectedSubtitleIndex: selectedSubIdx,
 	}
+}
+
+// SeriesTrackPreferenceUpdate carries partial updates to a user's remembered audio/subtitle
+// preferences for a series. Nil pointer fields leave the stored value untouched.
+type SeriesTrackPreferenceUpdate struct {
+	AudioLanguage    *string
+	AudioTitle       *string
+	SubtitleMode     *string // "" (inherit), "off", "track"
+	SubtitleLanguage *string
+	SubtitleTitle    *string
+	SubtitleForced   *bool
+}
+
+// GetSeriesTrackPreference returns the user's remembered track preference for a series.
+func (s *Service) GetSeriesTrackPreference(ctx context.Context, user store.User, libraryID, seriesTitle string) (store.SeriesTrackPreference, bool, error) {
+	allowed, err := s.store.CanUserAccessLibrary(ctx, user, libraryID)
+	if err != nil {
+		return store.SeriesTrackPreference{}, false, err
+	}
+	if !allowed {
+		return store.SeriesTrackPreference{}, false, ErrForbidden
+	}
+	pref, err := s.store.GetSeriesTrackPreference(ctx, user.ID, libraryID, seriesTitle)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.SeriesTrackPreference{
+				UserID:      user.ID,
+				LibraryID:   libraryID,
+				SeriesTitle: strings.TrimSpace(seriesTitle),
+			}, false, nil
+		}
+		return store.SeriesTrackPreference{}, false, err
+	}
+	return pref, true, nil
+}
+
+// SetSeriesTrackPreference merges partial updates into a user's remembered series track preference.
+func (s *Service) SetSeriesTrackPreference(ctx context.Context, user store.User, libraryID, seriesTitle string, upd SeriesTrackPreferenceUpdate) (store.SeriesTrackPreference, error) {
+	allowed, err := s.store.CanUserAccessLibrary(ctx, user, libraryID)
+	if err != nil {
+		return store.SeriesTrackPreference{}, err
+	}
+	if !allowed {
+		return store.SeriesTrackPreference{}, ErrForbidden
+	}
+	pref, err := s.store.GetSeriesTrackPreference(ctx, user.ID, libraryID, seriesTitle)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			return store.SeriesTrackPreference{}, err
+		}
+		pref = store.SeriesTrackPreference{
+			UserID:      user.ID,
+			LibraryID:   libraryID,
+			SeriesTitle: strings.TrimSpace(seriesTitle),
+		}
+	}
+	if upd.AudioLanguage != nil {
+		pref.AudioLanguage = metadata.NormalizeLanguage(*upd.AudioLanguage)
+	}
+	if upd.AudioTitle != nil {
+		pref.AudioTitle = strings.TrimSpace(*upd.AudioTitle)
+	}
+	if upd.SubtitleMode != nil {
+		switch strings.ToLower(strings.TrimSpace(*upd.SubtitleMode)) {
+		case "off":
+			pref.SubtitleMode = "off"
+			pref.SubtitleLanguage = ""
+			pref.SubtitleTitle = ""
+			pref.SubtitleForced = false
+		case "track":
+			pref.SubtitleMode = "track"
+		default:
+			pref.SubtitleMode = ""
+			pref.SubtitleLanguage = ""
+			pref.SubtitleTitle = ""
+			pref.SubtitleForced = false
+		}
+	}
+	if pref.SubtitleMode == "track" {
+		if upd.SubtitleLanguage != nil {
+			pref.SubtitleLanguage = metadata.NormalizeLanguage(*upd.SubtitleLanguage)
+		}
+		if upd.SubtitleTitle != nil {
+			pref.SubtitleTitle = strings.TrimSpace(*upd.SubtitleTitle)
+		}
+		if upd.SubtitleForced != nil {
+			pref.SubtitleForced = *upd.SubtitleForced
+		}
+	}
+	return s.store.UpsertSeriesTrackPreference(ctx, pref)
+}
+
+// ClearSeriesTrackPreference removes a user's remembered track preference for a series.
+func (s *Service) ClearSeriesTrackPreference(ctx context.Context, user store.User, libraryID, seriesTitle string) error {
+	allowed, err := s.store.CanUserAccessLibrary(ctx, user, libraryID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbidden
+	}
+	return s.store.DeleteSeriesTrackPreference(ctx, user.ID, libraryID, seriesTitle)
 }
 
 // CreateDirectLink generates short-lived HMAC-signed direct stream and attachment download URLs.
@@ -1777,6 +1894,10 @@ func buildSubtitleCatalog(sidecars []library.SubtitleTrack, streams []metadata.S
 }
 
 func selectPreferredAudio(tracks []AudioTrackDTO, explicitIdx *int, prefs store.UserPreferences, isAnime bool, subs []SubtitleStreamDTO) (*int, string) {
+	return selectPreferredAudioWithSeries(tracks, explicitIdx, prefs, nil, isAnime, subs)
+}
+
+func selectPreferredAudioWithSeries(tracks []AudioTrackDTO, explicitIdx *int, prefs store.UserPreferences, seriesPref *store.SeriesTrackPreference, isAnime bool, subs []SubtitleStreamDTO) (*int, string) {
 	if len(tracks) == 0 {
 		return explicitIdx, ""
 	}
@@ -1787,6 +1908,35 @@ func selectPreferredAudio(tracks []AudioTrackDTO, explicitIdx *int, prefs store.
 			}
 		}
 		return explicitIdx, ""
+	}
+
+	// Per-series audio memory overrides global audio_language and anime_audio defaults.
+	if seriesPref != nil && (seriesPref.AudioLanguage != "" || seriesPref.AudioTitle != "") {
+		wantLang := metadata.NormalizeLanguage(seriesPref.AudioLanguage)
+		wantTitle := strings.TrimSpace(seriesPref.AudioTitle)
+		if wantTitle != "" {
+			for _, tr := range tracks {
+				trLang := metadata.NormalizeLanguage(tr.Language)
+				if (wantLang == "" || trLang == wantLang) && strings.EqualFold(strings.TrimSpace(tr.Title), wantTitle) {
+					idx := tr.Index
+					return &idx, trLang
+				}
+			}
+		}
+		if wantLang != "" {
+			for _, tr := range tracks {
+				if metadata.NormalizeLanguage(tr.Language) == wantLang && !isCommentaryTitle(tr.Title) {
+					idx := tr.Index
+					return &idx, wantLang
+				}
+			}
+			for _, tr := range tracks {
+				if metadata.NormalizeLanguage(tr.Language) == wantLang {
+					idx := tr.Index
+					return &idx, wantLang
+				}
+			}
+		}
 	}
 
 	desiredLang := metadata.NormalizeLanguage(prefs.AudioLanguage)
@@ -1863,10 +2013,65 @@ func mainLanguage(prefs store.UserPreferences) string {
 	return "en"
 }
 
+func isCommentaryTitle(title string) bool {
+	lower := strings.ToLower(strings.TrimSpace(title))
+	return strings.Contains(lower, "commentary") || strings.Contains(lower, "director")
+}
+
 func selectPreferredSubtitle(subs []SubtitleStreamDTO, audioLang string, prefs store.UserPreferences, isAnime bool) *int {
+	return selectPreferredSubtitleWithSeries(subs, audioLang, prefs, nil, isAnime)
+}
+
+func selectPreferredSubtitleWithSeries(subs []SubtitleStreamDTO, audioLang string, prefs store.UserPreferences, seriesPref *store.SeriesTrackPreference, isAnime bool) *int {
 	if len(subs) == 0 {
 		return nil
 	}
+
+	// Per-series subtitle memory overrides global subtitles_enabled / subtitle_language / anime_audio defaults.
+	if seriesPref != nil {
+		switch seriesPref.SubtitleMode {
+		case "off":
+			return nil
+		case "track":
+			wantLang := metadata.NormalizeLanguage(seriesPref.SubtitleLanguage)
+			wantTitle := strings.TrimSpace(seriesPref.SubtitleTitle)
+			wantForced := seriesPref.SubtitleForced
+			if wantTitle != "" {
+				for _, s := range subs {
+					if !s.RequiresBurnIn && s.Forced == wantForced &&
+						(wantLang == "" || s.Language == wantLang) &&
+						strings.EqualFold(strings.TrimSpace(s.Label), wantTitle) {
+						idx := s.Index
+						return &idx
+					}
+				}
+			}
+			if wantLang != "" {
+				for _, s := range subs {
+					if !s.RequiresBurnIn && s.Forced == wantForced && s.Language == wantLang {
+						idx := s.Index
+						return &idx
+					}
+				}
+				if !wantForced {
+					for _, s := range subs {
+						if !s.RequiresBurnIn && !s.Forced && s.Language == wantLang {
+							idx := s.Index
+							return &idx
+						}
+					}
+				}
+			} else if wantTitle != "" {
+				for _, s := range subs {
+					if !s.RequiresBurnIn && strings.EqualFold(strings.TrimSpace(s.Label), wantTitle) {
+						idx := s.Index
+						return &idx
+					}
+				}
+			}
+		}
+	}
+
 	prefSubLang := metadata.NormalizeLanguage(prefs.SubtitleLanguage)
 	if prefSubLang == "" {
 		prefSubLang = "en"
