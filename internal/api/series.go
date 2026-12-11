@@ -38,6 +38,7 @@ type SeriesSummaryDTO struct {
 	PosterURL       string              `json:"poster_url,omitempty"`
 	BackdropURL     string              `json:"backdrop_url,omitempty"`
 	LatestAddedAt   time.Time           `json:"latest_added_at"`
+	SearchScore     float64             `json:"search_score,omitempty" doc:"Relevance of a search match when q is given: higher is better, comparable across /items and /series results for the same q"`
 }
 
 type SeriesEpisodeDTO struct {
@@ -64,7 +65,7 @@ type ListSeriesInput struct {
 	HDR           bool    `query:"hdr"`
 	DualAudio     bool    `query:"dual_audio"`
 	Watched       string  `query:"watched" enum:",watched,unwatched"`
-	Sort          string  `query:"sort" enum:"title,recent,year,rating" default:"title"`
+	Sort          string  `query:"sort" enum:",relevance,title,recent,year,rating" doc:"relevance (the default with q) ranks search matches best first; without q the default is title"`
 }
 
 type ListSeriesResponse struct {
@@ -172,6 +173,7 @@ type NextEpisodeResponse struct {
 func toSeriesSummaryDTO(ss store.SeriesSummary) SeriesSummaryDTO {
 	dto := SeriesSummaryDTO{
 		LibraryID:     ss.LibraryID,
+		SearchScore:   ss.SearchScore,
 		LibraryKind:   ss.LibraryKind,
 		Title:         ss.Title,
 		OriginalTitle: ss.OriginalTitle,

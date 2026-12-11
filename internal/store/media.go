@@ -62,7 +62,8 @@ type MediaItem struct {
 	ReleaseGroup          string
 	Edition               string
 	VersionGroupKey       string
-	VersionCount          int // populated on deduplicated list queries; not stored in DB
+	VersionCount          int     // populated on deduplicated list queries; not stored in DB
+	SearchScore           float64 // relevance of a search match (ListMediaItems with Query); not stored
 	FilePath              string
 	FileSize              int64
 	FileMtime             int64
@@ -688,15 +689,35 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		where = append(where, "m.kind = ?")
 		args = append(args, f.Kind)
 	}
-	if q := strings.TrimSpace(f.Query); q != "" {
-		if ftsQ := buildFTSQuery(q); ftsQ != "" {
-			where = append(where, "m.rowid IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ?)")
-			args = append(args, ftsQ)
-		} else {
-			like := "%" + q + "%"
-			where = append(where, "(m.title LIKE ? COLLATE NOCASE OR m.original_title LIKE ? COLLATE NOCASE OR m.series_title LIKE ? COLLATE NOCASE)")
-			args = append(args, like, like, like)
+	// A text query ranks matches in Go (search_index.go); SQL then walks them in rank order
+	// (h.key) and applies every other filter.
+	fromSQL := "media_items m"
+	rankColumn := "0"
+	var fromArgs []any
+	var scores map[string]float64
+	q := strings.TrimSpace(f.Query)
+	if q != "" {
+		ids, sc, err := s.searchItemIDs(ctx, q, searchScope{
+			libraryID:         f.LibraryID,
+			allowedLibraryIDs: f.AllowedLibraryIDs,
+			restrict:          f.RestrictLibraries,
+			kind:              f.Kind,
+		})
+		if err != nil {
+			return nil, 0, err
 		}
+		if len(ids) == 0 {
+			return []MediaItem{}, 0, nil
+		}
+		idsJSON, err := json.Marshal(ids)
+		if err != nil {
+			return nil, 0, err
+		}
+		fromSQL = "json_each(?) AS h CROSS JOIN media_items m"
+		fromArgs = []any{string(idsJSON)}
+		where = append(where, "m.id = h.value")
+		rankColumn = "h.key"
+		scores = sc
 	}
 	if genre := strings.TrimSpace(f.Genre); genre != "" {
 		where = append(where, `m.genres_json LIKE ? COLLATE NOCASE`)
@@ -790,13 +811,17 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 	var total int
 	countSQL := `
 		SELECT COUNT(DISTINCT CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END)
-		FROM media_items m ` + whereSQL
-	if err := s.reader.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+		FROM ` + fromSQL + ` ` + whereSQL
+	if err := s.reader.QueryRowContext(ctx, countSQL, append(append([]any{}, fromArgs...), args...)...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
 	orderSQL := "ORDER BY sort_title COLLATE NOCASE ASC, season_number ASC, episode_number ASC"
 	switch f.Sort {
+	case "", "relevance":
+		if q != "" {
+			orderSQL = "ORDER BY _grank ASC"
+		}
 	case "recent":
 		orderSQL = "ORDER BY created_at DESC, sort_title COLLATE NOCASE ASC"
 	case "year":
@@ -813,7 +838,7 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		scoreColumn = "m.rating"
 	}
 
-	queryArgs := append([]any{}, args...)
+	queryArgs := append(append([]any{}, fromArgs...), args...)
 	userProgressOrder := ""
 	if f.UserID != "" {
 		userProgressOrder = `CASE WHEN EXISTS (
@@ -827,8 +852,9 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		WITH filtered AS (
 			SELECT ` + mediaItemColumnsM + `,
 			       ` + scoreColumn + ` AS _score,
+			       ` + rankColumn + ` AS _rank,
 			       CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END AS _vgroup
-			FROM media_items m ` + whereSQL + `
+			FROM ` + fromSQL + ` ` + whereSQL + `
 		),
 		ranked AS (
 			SELECT *,
@@ -842,7 +868,8 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 			               CASE WHEN edition = '' THEN 0 ELSE 1 END ASC,
 			               id ASC
 			       ) AS _rn,
-			       COUNT(*) OVER (PARTITION BY _vgroup) AS _vcount
+			       COUNT(*) OVER (PARTITION BY _vgroup) AS _vcount,
+			       MIN(_rank) OVER (PARTITION BY _vgroup) AS _grank
 			FROM filtered
 		)
 		SELECT ` + mediaItemColumns + `, _vcount
@@ -864,6 +891,7 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		if err != nil {
 			return nil, 0, err
 		}
+		item.SearchScore = scores[item.ID]
 		items = append(items, item)
 	}
 	return items, total, rows.Err()

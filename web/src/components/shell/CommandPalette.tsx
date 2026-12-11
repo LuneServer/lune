@@ -9,6 +9,7 @@ import {
   type SeriesSummary,
 } from '../../lib/api';
 import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
+import { mergeByScore } from '../../lib/searchMerge';
 
 export interface PaletteCommand {
   id: string;
@@ -157,20 +158,27 @@ function PaletteDialog({
     const fresh = results.q === q;
 
     if (q !== '' && fresh) {
+      // Series and movies interleaved by relevance, best match first.
       const titles: Row[] = [];
-      for (const s of results.series) {
-        const seasons = `${s.season_count} season${s.season_count === 1 ? '' : 's'}`;
-        titles.push({
-          key: `series:${s.library_id}:${s.title}`,
-          group: 'Titles',
-          title: s.title,
-          detail: withKind('Series', libraryName(s.library_id), [seasons]),
-          thumb: { url: s.poster_url, shape: 'poster' },
-          run: close(() => onSelectSeries(s)),
-        });
-      }
-      for (const it of results.items) {
-        if (it.kind === 'episode') continue;
+      const titleEntries = mergeByScore(
+        results.series,
+        results.items.filter((it) => it.kind !== 'episode'),
+      );
+      for (const entry of titleEntries) {
+        if (entry.kind === 'series') {
+          const s = entry.series;
+          const seasons = `${s.season_count} season${s.season_count === 1 ? '' : 's'}`;
+          titles.push({
+            key: `series:${s.library_id}:${s.title}`,
+            group: 'Titles',
+            title: s.title,
+            detail: withKind('Series', libraryName(s.library_id), [seasons]),
+            thumb: { url: s.poster_url, shape: 'poster' },
+            run: close(() => onSelectSeries(s)),
+          });
+          continue;
+        }
+        const it = entry.item;
         titles.push({
           key: `item:${it.id}`,
           group: 'Titles',

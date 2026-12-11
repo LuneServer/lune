@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ type SeriesSummary struct {
 	ArtVersion         int64
 	IMDBID             string
 	TMDBID             string
+	SearchScore        float64 // relevance of a search match (query given); not stored
 }
 
 type EpisodeWithProgress struct {
@@ -98,15 +100,34 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		}
 		where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
 	}
-	if q := strings.TrimSpace(f.Query); q != "" {
-		if ftsQ := buildFTSQuery(q); ftsQ != "" {
-			where = append(where, "m.rowid IN (SELECT rowid FROM media_items_fts WHERE media_items_fts MATCH ?)")
-			args = append(args, ftsQ)
-		} else {
-			like := "%" + q + "%"
-			where = append(where, "(m.series_title LIKE ? COLLATE NOCASE OR m.original_title LIKE ? COLLATE NOCASE)")
-			args = append(args, like, like)
+	// A text query ranks matching series in Go (search_index.go); SQL walks them in rank
+	// order (h.key) and applies every other filter.
+	fromSQL := "media_items m"
+	var fromArgs []any
+	var scores map[string]float64
+	q := strings.TrimSpace(f.Query)
+	if q != "" {
+		keys, sc, err := s.searchSeriesKeys(ctx, q, searchScope{
+			libraryID:         f.LibraryID,
+			allowedLibraryIDs: f.AllowedLibraryIDs,
+			restrict:          f.RestrictLibraries,
+		})
+		if err != nil {
+			return nil, err
 		}
+		if len(keys) == 0 {
+			return []SeriesSummary{}, nil
+		}
+		keysJSON, err := json.Marshal(keys)
+		if err != nil {
+			return nil, err
+		}
+		fromSQL = "json_each(?) AS h CROSS JOIN media_items m"
+		fromArgs = []any{string(keysJSON)}
+		scores = sc
+		where = append(where,
+			"m.library_id = json_extract(h.value, '$[0]')",
+			"m.series_title = json_extract(h.value, '$[1]') COLLATE NOCASE")
 	}
 	if genre := strings.TrimSpace(f.Genre); genre != "" {
 		where = append(where, seriesField("genres", "genres_json")+` LIKE ? COLLATE NOCASE`)
@@ -183,6 +204,10 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 
 	orderSQL := "ORDER BY m.series_title COLLATE NOCASE ASC"
 	switch f.Sort {
+	case "", "relevance":
+		if q != "" {
+			orderSQL = "ORDER BY MIN(h.key) ASC"
+		}
 	case "recent":
 		orderSQL = "ORDER BY latest_added DESC, m.series_title COLLATE NOCASE ASC"
 	case "year":
@@ -218,7 +243,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 			COALESCE(MAX(o.updated_at), '') AS override_updated,
 			COALESCE(MAX(m.imdb_id), '') AS imdb_id,
 			COALESCE(MAX(m.tmdb_id), '') AS tmdb_id
-		FROM media_items m
+		FROM ` + fromSQL + `
 		JOIN libraries l ON l.id = m.library_id
 		` + seriesOverrideJoin + `
 		` + joinProgress + `
@@ -227,7 +252,8 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		` + havingSQL + `
 		` + orderSQL
 
-	queryArgs := make([]any, 0, len(joinArgs)+len(args)+len(havingArgs))
+	queryArgs := make([]any, 0, len(fromArgs)+len(joinArgs)+len(args)+len(havingArgs))
+	queryArgs = append(queryArgs, fromArgs...)
 	queryArgs = append(queryArgs, joinArgs...)
 	queryArgs = append(queryArgs, args...)
 	queryArgs = append(queryArgs, havingArgs...)
@@ -263,6 +289,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		ss.HasBackdrop = hasBackdrop != 0
 		ss.DualAudio = dualAudio != 0
 		ss.LatestAddedAt = parseTime(latestStr)
+		ss.SearchScore = scores[seriesKey(ss.LibraryID, ss.Title)]
 		if overrideUpdated != "" {
 			ss.ArtVersion = parseTime(overrideUpdated).UnixMilli()
 		}
