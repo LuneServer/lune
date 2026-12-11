@@ -2475,6 +2475,12 @@ export function TheaterPlayer({
                 <span className="text-ink">{formatHWAccelLabel(plan.hw_accel)}</span>
               </div>
             )}
+            {plan.mode === 'transcode' && plan.hdr_tonemap && (
+              <div>
+                HDR → SDR:{' '}
+                <span className="text-ink">{formatToneMapLabel(plan.hdr_tonemap)}</span>
+              </div>
+            )}
             <div>
               Reason: <span className="text-ink">{plan.reason}</span>
             </div>
@@ -3472,6 +3478,21 @@ function PanelMediaRow({
       </span>
     </button>
   );
+}
+
+function formatToneMapLabel(method?: string): string {
+  switch (method) {
+    case 'gpu':
+      return 'Tone-mapped on GPU (VA-API)';
+    case 'libplacebo':
+      return 'Tone-mapped with libplacebo (Vulkan)';
+    case 'cpu':
+      return 'Tone-mapped on CPU (zscale)';
+    case 'basic':
+      return 'Color conversion only (no tone-mapping available)';
+    default:
+      return '';
+  }
 }
 
 function formatHWAccelLabel(hw?: string): string {

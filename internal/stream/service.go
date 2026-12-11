@@ -107,6 +107,8 @@ type PlaybackPlan struct {
 	ResumePositionMS int64                   `json:"resume_position_ms"`
 	DurationMS       int64                   `json:"duration_ms"`
 	ExpiresAt        time.Time               `json:"expires_at"`
+	// HDRToneMap: how an HDR source is tone-mapped in a transcode ("gpu" | "libplacebo" | "cpu" | "basic").
+	HDRToneMap string `json:"hdr_tonemap,omitempty"`
 }
 
 // ActiveStream represents a currently active playback session visible to admins.
@@ -651,6 +653,19 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		selectedSubIdx = selectPreferredSubtitle(subDTOs, selectedAudioLang, prefs, isAnime)
 	}
 
+	hdrToneMap := ""
+	if mode == "transcode" {
+		hdrToneMap = s.transcoder.ToneMapMethod(TranscodeOptions{
+			Mode:                  mode,
+			VideoCodec:            item.VideoCodec,
+			VideoProfile:          videoProfile,
+			VideoPixFmt:           videoPixFmt,
+			VideoHDR:              item.VideoHDR,
+			DVProfile:             dvProfile,
+			BurnSubtitleStreamIdx: validBurnSubIdx,
+		})
+	}
+
 	return PlaybackPlan{
 		SessionID:             sessionID,
 		ItemID:                item.ID,
@@ -673,6 +688,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		ResumePositionMS:      resumeMS,
 		DurationMS:            item.DurationMS,
 		ExpiresAt:             exp,
+		HDRToneMap:            hdrToneMap,
 	}, nil
 }
 

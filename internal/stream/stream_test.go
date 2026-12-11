@@ -746,3 +746,36 @@ func TestIsDolbyAtmosAudio(t *testing.T) {
 		t.Fatalf("expected plain ac3 not to be flagged as Atmos")
 	}
 }
+
+func TestToneMapMethod(t *testing.T) {
+	base := TranscodeOptions{Mode: "transcode", VideoCodec: "hevc", VideoPixFmt: "yuv420p10le"}
+	with := func(hdr string) TranscodeOptions {
+		o := base
+		o.VideoHDR = hdr
+		return o
+	}
+
+	gpu := &Transcoder{hwAccel: HWAccelVAAPI, hasTonemapVAAPI: true, hasLibplacebo: true, hasZscaleTonemap: true}
+	cpuOnly := &Transcoder{hwAccel: HWAccelNone, hasZscaleTonemap: true}
+	bare := &Transcoder{hwAccel: HWAccelNone}
+
+	cases := []struct {
+		name string
+		tr   *Transcoder
+		opts TranscodeOptions
+		want string
+	}{
+		{"sdr is not tone-mapped", gpu, with("sdr"), ""},
+		{"remux is not tone-mapped", gpu, func() TranscodeOptions { o := with("hdr10"); o.Mode = "remux"; return o }(), ""},
+		{"hdr10 uses tonemap_vaapi", gpu, with("hdr10"), "gpu"},
+		{"dovi with hdr10 base layer prefers tonemap_vaapi", gpu, with("dovi_hdr10"), "gpu"},
+		{"dovi profile 5 uses libplacebo", gpu, with("dovi"), "libplacebo"},
+		{"software transcode falls back to zscale", cpuOnly, with("hdr10"), "cpu"},
+		{"nothing available converts color only", bare, with("hdr10"), "basic"},
+	}
+	for _, c := range cases {
+		if got := c.tr.ToneMapMethod(c.opts); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
