@@ -70,6 +70,7 @@ type MediaItemSummaryDTO struct {
 	ContentRating         string              `json:"content_rating,omitempty"`
 	Genres                []string            `json:"genres,omitempty"`
 	CreatedAt             time.Time           `json:"created_at"`
+	SearchScore           float64             `json:"search_score,omitempty" doc:"Relevance of a search match when q is given: higher is better, comparable across /items and /series results for the same q"`
 }
 
 type CreditPersonDTO struct {
@@ -188,7 +189,7 @@ type ListItemsInput struct {
 	HDR           bool    `query:"hdr"`
 	DualAudio     bool    `query:"dual_audio"`
 	Watched       string  `query:"watched" enum:",watched,unwatched"`
-	Sort          string  `query:"sort" enum:"title,recent,year,rating" default:"title"`
+	Sort          string  `query:"sort" enum:",relevance,title,recent,year,rating" doc:"relevance (the default with q) ranks search matches best first; without q the default is title"`
 	Limit         int     `query:"limit" default:"50" minimum:"1" maximum:"200"`
 	Offset        int     `query:"offset" default:"0" minimum:"0"`
 }
@@ -1060,6 +1061,7 @@ func toMediaSummaryDTO(m store.MediaItem) MediaItemSummaryDTO {
 	}
 	dto := MediaItemSummaryDTO{
 		ID:                    m.ID,
+		SearchScore:           m.SearchScore,
 		LibraryID:             m.LibraryID,
 		Kind:                  m.Kind,
 		Title:                 m.Title,

@@ -24,6 +24,7 @@ var migrationsFS embed.FS
 type Store struct {
 	db     *sql.DB // single-connection IMMEDIATE writer
 	reader *sql.DB // multi-connection read-only pool
+	search searchIndexHolder
 }
 
 // Open initializes the SQLite database in WAL mode with tuned cache/mmap pragmas

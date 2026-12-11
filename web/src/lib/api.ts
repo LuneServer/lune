@@ -694,6 +694,8 @@ export interface MediaItemSummary {
   content_rating?: string;
   genres?: string[];
   created_at: string;
+  /** Relevance when listed for a search (`q`): higher is better, comparable with series results of the same query. */
+  search_score?: number;
 }
 
 export interface StreamInfo {
@@ -1126,7 +1128,8 @@ export interface LibraryFilters {
   watched?: 'watched' | 'unwatched';
 }
 
-export type SortOption = 'title' | 'recent' | 'year' | 'rating';
+/** `relevance` (best match first) only applies with a search query, where it is the server's default. */
+export type SortOption = 'relevance' | 'title' | 'recent' | 'year' | 'rating';
 
 export interface AudioTrack {
   index: number;
@@ -1561,6 +1564,8 @@ export interface SeriesSummary {
   poster_url?: string;
   backdrop_url?: string;
   latest_added_at: string;
+  /** Relevance when listed for a search (`q`): higher is better, comparable with item results of the same query. */
+  search_score?: number;
 }
 
 /**

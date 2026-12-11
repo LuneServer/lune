@@ -48,6 +48,7 @@ import {
 } from './lib/api';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
+import { mergeByScore } from './lib/searchMerge';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
 import {
@@ -931,8 +932,9 @@ export function App() {
         }
         const libFilter = view.kind === 'library' ? view.libraryId : undefined;
         const [sRes, iRes] = await Promise.all([
-          api.listSeries({ library_id: libFilter, q, sort }, signal).catch(() => null),
-          api.listItems({ library_id: libFilter, q, sort, limit: 80 }, signal).catch(() => null),
+          // Search results have no sort control: always best match first.
+          api.listSeries({ library_id: libFilter, q, sort: 'relevance' }, signal).catch(() => null),
+          api.listItems({ library_id: libFilter, q, sort: 'relevance', limit: 80 }, signal).catch(() => null),
         ]);
         if (signal?.aborted || !sRes || !iRes) return;
         const items = iRes.items.filter((m) => m.kind !== 'episode');
@@ -1431,6 +1433,7 @@ export function App() {
     (activeGridKey && gridState.key === activeGridKey ? gridState.items : cachedGrid?.items) ?? [];
   const recentEntries =
     (activeGridKey && gridState.key === activeGridKey ? gridState.recent : cachedGrid?.recent) ?? [];
+  const searchEntries = mergeByScore(libSeries, libItems);
 
   const activeLibrary =
     view.kind === 'library' ? libraries.find((l) => l.id === view.libraryId) ?? null : null;
@@ -1987,51 +1990,53 @@ export function App() {
                 </div>
               ) : viewMode === 'list' ? (
                 <div className="flex flex-col gap-2">
-                  {libSeries.map((s) => (
-                    <SeriesListRow
-                      key={`${s.library_id}:${s.title}`}
-                      series={s}
-                      onSelect={(ser) =>
-                        navigateTo({
-                          kind: 'series',
-                          libraryId: ser.library_id,
-                          title: ser.title,
-                          initialSeries: ser,
-                        })
-                      }
-                    />
-                  ))}
-                  {libItems.map((item) => (
-                    <MediaListRow
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-                    />
-                  ))}
+                  {searchEntries.map((entry) =>
+                    entry.kind === 'series' ? (
+                      <SeriesListRow
+                        key={`${entry.series.library_id}:${entry.series.title}`}
+                        series={entry.series}
+                        onSelect={(ser) =>
+                          navigateTo({
+                            kind: 'series',
+                            libraryId: ser.library_id,
+                            title: ser.title,
+                            initialSeries: ser,
+                          })
+                        }
+                      />
+                    ) : (
+                      <MediaListRow
+                        key={entry.item.id}
+                        item={entry.item}
+                        onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                      />
+                    ),
+                  )}
                 </div>
               ) : (
                 <div className="lune-poster-grid">
-                  {libSeries.map((s) => (
-                    <SeriesCard
-                      key={`${s.library_id}:${s.title}`}
-                      series={s}
-                      onSelect={(ser) =>
-                        navigateTo({
-                          kind: 'series',
-                          libraryId: ser.library_id,
-                          title: ser.title,
-                          initialSeries: ser,
-                        })
-                      }
-                    />
-                  ))}
-                  {libItems.map((item) => (
-                    <MediaCard
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-                    />
-                  ))}
+                  {searchEntries.map((entry) =>
+                    entry.kind === 'series' ? (
+                      <SeriesCard
+                        key={`${entry.series.library_id}:${entry.series.title}`}
+                        series={entry.series}
+                        onSelect={(ser) =>
+                          navigateTo({
+                            kind: 'series',
+                            libraryId: ser.library_id,
+                            title: ser.title,
+                            initialSeries: ser,
+                          })
+                        }
+                      />
+                    ) : (
+                      <MediaCard
+                        key={entry.item.id}
+                        item={entry.item}
+                        onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                      />
+                    ),
+                  )}
                 </div>
               )}
             </div>
