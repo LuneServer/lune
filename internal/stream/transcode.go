@@ -2197,16 +2197,36 @@ func checkDRIAccess(dev string) error {
 	return f.Close()
 }
 
+// reFFmpegLogPrefix matches ffmpeg's "[component @ 0x55d972822700] " log prefix. The pointer
+// changes on every run and is noise in diagnostics.
+var reFFmpegLogPrefix = regexp.MustCompile(`^\[[^\]]*@ 0x[0-9a-fA-F]+\]\s*`)
+
+// compactFFmpegErr reduces ffmpeg output to one readable line for diagnostics. ffmpeg's last line
+// is often the generic "Nothing was written into output file" that follows the real cause, so
+// that line is skipped in favour of the most recent specific one.
 func compactFFmpegErr(out []byte, err error) string {
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	sawNoOutput := false
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if line != "" {
-			if len(line) > 160 {
-				return line[:160] + "..."
-			}
-			return line
+		if line == "" {
+			continue
 		}
+		if strings.Contains(line, "Nothing was written into output file") {
+			sawNoOutput = true
+			continue
+		}
+		line = strings.TrimSpace(reFFmpegLogPrefix.ReplaceAllString(line, ""))
+		if line == "" {
+			continue
+		}
+		if len(line) > 160 {
+			return line[:160] + "..."
+		}
+		return line
+	}
+	if sawNoOutput {
+		return "encoder produced no output; not supported by this hardware or driver"
 	}
 	if err != nil {
 		return err.Error()
