@@ -10,6 +10,8 @@ const (
 	AvatarMaxBodyBytes  int64 = 4 << 20 // 4 MiB (avatar handler enforces 2 MiB image cap)
 	// ImageUploadMaxBodyBytes covers poster/backdrop uploads (handlers enforce a 10 MiB cap).
 	ImageUploadMaxBodyBytes int64 = 11 << 20
+	// SubtitleUploadMaxBodyBytes covers sidecar subtitle uploads (handlers enforce a 5 MiB cap).
+	SubtitleUploadMaxBodyBytes int64 = 6 << 20
 	// ImportMaxBodyBytes covers JSON watch-state import payloads for large libraries.
 	ImportMaxBodyBytes int64 = 16 << 20
 	// BackupUploadMaxBodyBytes covers uploaded SQLite database restore files (512 MiB + 1 MiB framing).
@@ -26,6 +28,8 @@ func BodyLimitMiddleware(next http.Handler) http.Handler {
 				limit = AvatarMaxBodyBytes
 			} else if strings.HasSuffix(r.URL.Path, "/upload") && strings.Contains(r.URL.Path, "/images/") {
 				limit = ImageUploadMaxBodyBytes
+			} else if strings.HasSuffix(r.URL.Path, "/subtitles/upload") {
+				limit = SubtitleUploadMaxBodyBytes
 			} else if strings.HasSuffix(r.URL.Path, "/import/watch-state") {
 				limit = ImportMaxBodyBytes
 			} else if r.URL.Path == "/api/v1/admin/maintenance/restore/upload" {

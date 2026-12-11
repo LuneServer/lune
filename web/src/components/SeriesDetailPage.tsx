@@ -18,6 +18,7 @@ import {
   ImageIcon,
   Loader2,
   Users,
+  RotateCcw,
 } from 'lucide-react';
 import {
   api,
@@ -32,6 +33,7 @@ import {
   type SeriesEditableField,
   type SeriesImagesResult,
   type SeriesMetadataEdit,
+  type SeriesTrackPreference,
   isImageLock,
   withCacheBust,
   type SeriesSummary,
@@ -190,7 +192,31 @@ export function SeriesDetailPage({
   }, [showEditor, editorLibraryId]);
   const [refreshing, setRefreshing] = useState(false);
   const [artBust, setArtBust] = useState(0);
+  const [trackPref, setTrackPref] = useState<SeriesTrackPreference | null>(null);
+  const [clearingTrackPref, setClearingTrackPref] = useState(false);
   const adminMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .getSeriesTrackPreference(libraryId, title, controller.signal)
+      .then((pref) => setTrackPref(pref.has_override ? pref : null))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [libraryId, title]);
+
+  async function handleResetTrackPref() {
+    if (clearingTrackPref) return;
+    setClearingTrackPref(true);
+    try {
+      await api.clearSeriesTrackPreference(libraryId, title);
+      setTrackPref(null);
+    } catch {
+      // ignore
+    } finally {
+      setClearingTrackPref(false);
+    }
+  }
 
   const loadSeries = useCallback(
     async (signal?: AbortSignal) => {
@@ -807,6 +833,36 @@ export function SeriesDetailPage({
             </div>
 
             {togetherErr && <p className="text-sm text-danger">{togetherErr}</p>}
+
+            {trackPref && (trackPref.audio_language || trackPref.audio_title || trackPref.subtitle_mode) && (
+              <div className="inline-flex flex-wrap items-center gap-2 rounded-full bg-surface/80 border border-tone/12 px-3.5 py-1.5 text-xs text-ink-secondary">
+                <Languages className="w-3.5 h-3.5 text-telemetry shrink-0" />
+                <span>
+                  Remembered tracks:{' '}
+                  {[
+                    trackPref.audio_language || trackPref.audio_title
+                      ? `Audio ${(trackPref.audio_title || trackPref.audio_language || '').toUpperCase()}`
+                      : null,
+                    trackPref.subtitle_mode === 'off'
+                      ? 'Subtitles Off'
+                      : trackPref.subtitle_mode === 'track'
+                        ? `Subtitles ${trackPref.subtitle_title || (trackPref.subtitle_language || '').toUpperCase() || 'On'}`
+                        : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                <button
+                  type="button"
+                  disabled={clearingTrackPref}
+                  onClick={handleResetTrackPref}
+                  className="inline-flex items-center gap-1 text-ink hover:text-telemetry font-medium transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset
+                </button>
+              </div>
+            )}
 
             {error && (
               <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">

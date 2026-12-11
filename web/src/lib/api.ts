@@ -1143,6 +1143,42 @@ export interface SubtitleStream {
   url: string;
 }
 
+export interface SeriesTrackPreference {
+  has_override: boolean;
+  library_id: string;
+  series_title: string;
+  audio_language?: string;
+  audio_title?: string;
+  subtitle_mode?: '' | 'off' | 'track';
+  subtitle_language?: string;
+  subtitle_title?: string;
+  subtitle_forced?: boolean;
+  updated_at?: string;
+}
+
+export interface UpdateSeriesTrackPreferenceInput {
+  library_id: string;
+  series_title: string;
+  audio_language?: string;
+  audio_title?: string;
+  subtitle_mode?: '' | 'off' | 'track';
+  subtitle_language?: string;
+  subtitle_title?: string;
+  subtitle_forced?: boolean;
+}
+
+export interface ItemSubtitlesMutation {
+  subtitles: SubtitleStream[];
+  added?: {
+    index: number;
+    language: string;
+    label: string;
+    format: string;
+    forced?: boolean;
+    sdh?: boolean;
+  };
+}
+
 /**
  * Each sheet is a `columns` x `rows` grid of `thumb_width` x `thumb_height` tiles in row-major
  * order; tile n lives on sheet n/(columns*rows). Tile n starts at `timestamps_ms[n]` when the
@@ -1977,6 +2013,44 @@ export const api = {
     }),
   resetItemImage: (id: string, kind: ImageLockField) =>
     request<MediaItemDetail>(`/api/v1/items/${id}/images/${kind}`, { method: 'DELETE' }),
+  uploadItemSubtitle: (
+    id: string,
+    file: File,
+    opts: { language?: string; forced?: boolean; sdh?: boolean },
+  ) => {
+    const q = new URLSearchParams();
+    q.set('filename', file.name);
+    if (opts.language) q.set('language', opts.language);
+    if (opts.forced) q.set('forced', 'true');
+    if (opts.sdh) q.set('sdh', 'true');
+    return request<ItemSubtitlesMutation>(`/api/v1/items/${encodeURIComponent(id)}/subtitles/upload?${q.toString()}`, {
+      method: 'POST',
+      body: file,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    });
+  },
+  deleteItemSubtitle: (id: string, index: number) =>
+    request<ItemSubtitlesMutation>(`/api/v1/items/${encodeURIComponent(id)}/subtitles/${index}`, {
+      method: 'DELETE',
+    }),
+  getSeriesTrackPreference: (libraryId: string, title: string, signal?: AbortSignal) => {
+    const q = new URLSearchParams({ library_id: libraryId, title });
+    return request<SeriesTrackPreference>(
+      `/api/v1/series/track-preferences?${q.toString()}`,
+      signal ? { signal } : undefined,
+    );
+  },
+  setSeriesTrackPreference: (body: UpdateSeriesTrackPreferenceInput) =>
+    request<SeriesTrackPreference>('/api/v1/series/track-preferences', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  clearSeriesTrackPreference: (libraryId: string, title: string) => {
+    const q = new URLSearchParams({ library_id: libraryId, title });
+    return request<void>(`/api/v1/series/track-preferences?${q.toString()}`, {
+      method: 'DELETE',
+    });
+  },
   getNextEpisode: (id: string) => request<{ next_item?: MediaItemSummary }>(`/api/v1/items/${id}/next`),
   listWatchlist: (limit = 100, signal?: AbortSignal) =>
     request<{ items: MediaItemSummary[]; total: number }>(

@@ -60,6 +60,7 @@ import { LuneMark } from './LuneMark';
 import { MediaCard } from './MediaCard';
 import { MediaInfoModal } from './MediaInfoModal';
 import { ImageEditorModal } from './ImageEditorModal';
+import { SubtitleManagerModal } from './SubtitleManagerModal';
 import { formatHDRLabel } from '../lib/hdr';
 import { copyText } from '../lib/clipboard';
 import {
@@ -334,6 +335,7 @@ export function ItemDetailPage({
   const [showRematch, setShowRematch] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [showImages, setShowImages] = useState(false);
+  const [showSubtitles, setShowSubtitles] = useState(false);
   // The library's existing genres, offered while editing so admins reuse them.
   const [genreSuggestions, setGenreSuggestions] = useState<string[]>([]);
   const editorLibraryId = detail?.library_id;
@@ -1231,6 +1233,23 @@ export function ItemDetailPage({
                           </span>
                         )}
                       </button>
+                      <button
+                        type="button"
+                        disabled={!detail}
+                        onClick={() => {
+                          setShowAdminMenu(false);
+                          setShowSubtitles(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Subtitles className="w-3.5 h-3.5 text-ink-secondary" />
+                        Manage Subtitles
+                        {subtitleTracks.length > 0 && (
+                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
+                            {subtitleTracks.length}
+                          </span>
+                        )}
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1287,7 +1306,23 @@ export function ItemDetailPage({
                     <Volume2 className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
                     <select
                       value={selectedAudioIdx ?? audioTracks[0].index}
-                      onChange={(e) => setSelectedAudioIdx(Number(e.target.value))}
+                      onChange={(e) => {
+                        const nextIdx = Number(e.target.value);
+                        setSelectedAudioIdx(nextIdx);
+                        if (detail?.kind === 'episode' && detail.series_title) {
+                          const tr = audioTracks.find((t) => t.index === nextIdx);
+                          if (tr) {
+                            api
+                              .setSeriesTrackPreference({
+                                library_id: detail.library_id,
+                                series_title: detail.series_title,
+                                audio_language: tr.language ?? '',
+                                audio_title: tr.title ?? '',
+                              })
+                              .catch(() => {});
+                          }
+                        }
+                      }}
                       className="appearance-none h-10 max-w-[18rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
                     >
                       {audioTracks.map((tr) => (
@@ -1305,7 +1340,35 @@ export function ItemDetailPage({
                     <Subtitles className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
                     <select
                       value={selectedSubIdx === null ? '' : String(selectedSubIdx)}
-                      onChange={(e) => setSelectedSubIdx(e.target.value === '' ? null : Number(e.target.value))}
+                      onChange={(e) => {
+                        const nextIdx = e.target.value === '' ? null : Number(e.target.value);
+                        setSelectedSubIdx(nextIdx);
+                        if (detail?.kind === 'episode' && detail.series_title) {
+                          if (nextIdx === null) {
+                            api
+                              .setSeriesTrackPreference({
+                                library_id: detail.library_id,
+                                series_title: detail.series_title,
+                                subtitle_mode: 'off',
+                              })
+                              .catch(() => {});
+                          } else {
+                            const sub = subtitleTracks.find((s) => s.index === nextIdx);
+                            if (sub) {
+                              api
+                                .setSeriesTrackPreference({
+                                  library_id: detail.library_id,
+                                  series_title: detail.series_title,
+                                  subtitle_mode: 'track',
+                                  subtitle_language: sub.language ?? '',
+                                  subtitle_title: sub.label ?? '',
+                                  subtitle_forced: Boolean(sub.forced),
+                                })
+                                .catch(() => {});
+                            }
+                          }
+                        }
+                      }}
                       className="appearance-none h-10 max-w-[18rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
                     >
                       <option value="">Subtitles off</option>
@@ -1676,6 +1739,23 @@ export function ItemDetailPage({
           }}
           {...imageHandlers}
           onClose={() => setShowImages(false)}
+        />
+      )}
+
+      {showSubtitles && isAdmin && detail && (
+        <SubtitleManagerModal
+          itemId={detail.id}
+          heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
+          subtitles={subtitleTracks}
+          onSubtitlesChanged={(nextSubs) => {
+            const nextDetail = { ...detail, subtitles: nextSubs };
+            setDetail(nextDetail);
+            viewCache.setItemDetail(detail.id, nextDetail);
+            if (selectedSubIdx !== null && !nextSubs.some((s) => s.index === selectedSubIdx)) {
+              setSelectedSubIdx(null);
+            }
+          }}
+          onClose={() => setShowSubtitles(false)}
         />
       )}
     </div>
