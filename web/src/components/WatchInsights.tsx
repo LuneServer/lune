@@ -141,7 +141,7 @@ function Chip({ label, value, hint }: { label: string; value: string; hint?: str
 
 function Panel({ title, children, className = '' }: { title: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`${card} p-5 space-y-3 ${className}`}>
+    <section className={`${card} p-5 space-y-3 min-w-0 ${className}`}>
       <h3 className="text-sm font-semibold text-ink">{title}</h3>
       {children}
     </section>
@@ -296,7 +296,7 @@ function Heatmap({ grid }: { grid: number[][] }) {
   const max = Math.max(1, ...grid.flat());
   return (
     <div className="overflow-x-auto">
-      <div className="min-w-[420px]">
+      <div className="min-w-[300px]">
         <div className="grid gap-[3px]" style={{ gridTemplateColumns: '2rem repeat(24, minmax(0, 1fr))' }}>
           {grid.map((row, d) => (
             <div key={DAYS[d]} className="contents">
@@ -926,7 +926,7 @@ export function WatchInsights({ scope, subject, onOpenUser, onOpenTitle }: Props
                 )}
               </div>
 
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {stats.daily.length > 1 && <WatchTimeChart daily={stats.daily} />}
                 {stats.heatmap.some((r) => r.some((n) => n > 0)) && (
                   <Panel title="When it gets watched">
