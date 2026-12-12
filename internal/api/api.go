@@ -231,7 +231,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				Title:      ev.Title,
 				Body:       ev.Message,
 				Severity:   "success",
-				ActionPath: "/requests",
+				ActionPath: requestActionPath(context.Background(), deps.Store, req),
 			})
 		}
 	})

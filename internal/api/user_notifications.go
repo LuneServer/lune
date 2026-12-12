@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -61,6 +62,39 @@ func toUserNotificationDTO(n store.UserNotification) UserNotificationDTO {
 		ReadAt:     n.ReadAt,
 		CreatedAt:  n.CreatedAt,
 	}
+}
+
+// requestActionPath picks where a request notification opens: the title itself once the
+// requester can watch it (`/items/{id}` for a movie, `/series/{library}/{title}` for a show,
+// the same SPA routes lune-web and the Apple clients resolve), else the Requests page.
+func requestActionPath(ctx context.Context, st *store.Store, req store.MediaRequestWithUser) string {
+	const fallback = "/requests"
+	if st == nil || req.UserID == "" || req.TMDBID <= 0 {
+		return fallback
+	}
+	user, err := st.GetUserByID(ctx, req.UserID)
+	if err != nil {
+		return fallback
+	}
+	allowed, unrestricted, err := st.AccessibleLibraryIDs(ctx, user)
+	if err != nil {
+		return fallback
+	}
+	matches, err := st.FindLocalMediaByTMDBAndType(ctx, req.MediaType, []int{req.TMDBID}, allowed, !unrestricted)
+	if err != nil {
+		return fallback
+	}
+	m, ok := matches[req.TMDBID]
+	if !ok {
+		return fallback
+	}
+	switch {
+	case req.MediaType == "tv" && m.LibraryID != "" && m.SeriesTitle != "":
+		return "/series/" + url.PathEscape(m.LibraryID) + "/" + url.PathEscape(m.SeriesTitle)
+	case req.MediaType == "movie" && m.ItemID != "":
+		return "/items/" + url.PathEscape(m.ItemID)
+	}
+	return fallback
 }
 
 func pushUserNotification(ctx context.Context, st *store.Store, hub *events.Hub, n store.UserNotification) {
