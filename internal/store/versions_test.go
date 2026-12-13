@@ -136,10 +136,18 @@ func TestMultiVersionDeduplicationAndSiblings(t *testing.T) {
 		t.Fatalf("expected 1 deduplicated continue watching entry (br-4k), got %+v", cw)
 	}
 
-	// 6. Completing one version marks the group watched for watched/unwatched filters.
+	// 6. Completing one version marks the group watched for watched/unwatched filters
+	//    and clears the group from Continue Watching even if a sibling still has partial progress.
 	completed := true
 	if _, err := s.UpsertPlaybackProgress(ctx, "u-1", "br-4k", 7_000_000, 7_000_000, &completed); err != nil {
 		t.Fatal(err)
+	}
+	cwAfterComplete, err := s.ListContinueWatching(ctx, "u-1", 10, nil, false)
+	if err != nil {
+		t.Fatalf("ListContinueWatching after completing br-4k: %v", err)
+	}
+	if len(cwAfterComplete) != 0 {
+		t.Fatalf("expected 0 continue watching entries after completing sibling version, got %+v", cwAfterComplete)
 	}
 	watched, wTotal, err := s.ListMediaItems(ctx, MediaListFilter{LibraryID: "lib-1", UserID: "u-1", Watched: "watched"})
 	if err != nil || wTotal != 1 || watched[0].VersionGroupKey != groupBR {

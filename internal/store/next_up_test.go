@@ -273,3 +273,142 @@ func TestListNextUpNewEpisodeComesFirst(t *testing.T) {
 		t.Fatalf("expected backlog-e2 unchanged, got %+v", again[2])
 	}
 }
+
+func TestContinueWatchingAndNextUpSeriesDedup(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+
+	user := User{ID: "u", Username: "u", DisplayName: "U", PasswordHash: "h", Role: "member", AllLibraries: true}
+	if err := s.CreateUserWithLibraries(ctx, user, nil); err != nil {
+		t.Fatalf("CreateUserWithLibraries: %v", err)
+	}
+	if err := s.CreateLibrary(ctx, Library{ID: "lib", Name: "Shows", Kind: "shows", RootPath: "/s"}); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	intPtr := func(v int) *int { return &v }
+	ep := func(id, series string, season, num int) MediaItem {
+		return MediaItem{
+			ID: id, LibraryID: "lib", Kind: "episode", Title: id, SortTitle: id,
+			SeriesTitle: series, SeasonNumber: intPtr(season), EpisodeNumber: intPtr(num),
+			FilePath: "/s/" + id + ".mkv", DurationMS: 3600_000,
+		}
+	}
+	if err := s.UpsertMediaItemsBatch(ctx, []MediaItem{
+		ep("lotr-e4", "Rings of Power", 3, 4),
+		ep("lotr-e5", "Rings of Power", 3, 5),
+		ep("lotr-e6", "Rings of Power", 3, 6),
+		ep("lotr-e7", "Rings of Power", 3, 7),
+	}); err != nil {
+		t.Fatalf("UpsertMediaItemsBatch: %v", err)
+	}
+
+	setProgress := func(id string, posMS int64, completed bool, at time.Time) {
+		t.Helper()
+		c := completed
+		if _, err := s.UpsertPlaybackProgress(ctx, user.ID, id, posMS, 3600_000, &c); err != nil {
+			t.Fatalf("UpsertPlaybackProgress %s: %v", id, err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE playback_progress SET last_played_at = ? WHERE user_id = ? AND item_id = ?`, formatTime(at), user.ID, id); err != nil {
+			t.Fatalf("set last_played_at %s: %v", id, err)
+		}
+	}
+
+	base := time.Now().UTC().Add(-2 * time.Hour)
+
+	// 1. Multiple in-progress episodes of the same series collapse to the most recently played one.
+	setProgress("lotr-e4", 1800_000, false, base)
+	setProgress("lotr-e5", 3200_000, false, base.Add(10*time.Minute)) // ~89%, under 92% threshold
+
+	cw, err := s.ListContinueWatching(ctx, user.ID, 20, nil, false)
+	if err != nil {
+		t.Fatalf("ListContinueWatching (multi in-progress): %v", err)
+	}
+	if len(cw) != 1 || cw[0].Item.ID != "lotr-e5" {
+		t.Fatalf("expected only lotr-e5 in Continue Watching, got %+v", cw)
+	}
+	nu, err := s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp (multi in-progress): %v", err)
+	}
+	if len(nu) != 0 {
+		t.Fatalf("expected 0 Next Up while in progress, got %+v", nu)
+	}
+
+	// 2. Completing S03E06 supersedes earlier pre-92% S03E05: Continue Watching drops S03E05
+	//    and Next Up advances to S03E07 (no duplicate show cards).
+	setProgress("lotr-e6", 3600_000, true, base.Add(20*time.Minute))
+
+	cw, err = s.ListContinueWatching(ctx, user.ID, 20, nil, false)
+	if err != nil {
+		t.Fatalf("ListContinueWatching (after E6 completed): %v", err)
+	}
+	if len(cw) != 0 {
+		t.Fatalf("expected 0 Continue Watching after E6 completed, got %+v", cw)
+	}
+	nu, err = s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp (after E6 completed): %v", err)
+	}
+	if len(nu) != 1 || nu[0].Item.ID != "lotr-e7" {
+		t.Fatalf("expected only lotr-e7 in Next Up, got %+v", nu)
+	}
+
+	// Series detail helper agrees with Home (points to S03E07, not stale S03E05).
+	eps, err := s.ListSeriesEpisodes(ctx, "lib", "Rings of Power", user.ID, nil, false)
+	if err != nil {
+		t.Fatalf("ListSeriesEpisodes: %v", err)
+	}
+	if idx := SelectSeriesNextUpIndex(eps); idx < 0 || eps[idx].Item.ID != "lotr-e7" {
+		t.Fatalf("expected SelectSeriesNextUpIndex -> lotr-e7, got idx=%d (%+v)", idx, eps)
+	}
+
+	// 3. Marking an episode unwatched (position=0, completed=false) does not disturb Next Up.
+	setProgress("lotr-e4", 0, false, base.Add(25*time.Minute))
+	nu, err = s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp (after mark unwatched): %v", err)
+	}
+	if len(nu) != 1 || nu[0].Item.ID != "lotr-e7" {
+		t.Fatalf("expected lotr-e7 still in Next Up after marking E4 unwatched, got %+v", nu)
+	}
+
+	// 4. Rewatching an earlier episode (S03E04) and pausing halfway puts ONLY S03E04 in
+	//    Continue Watching and temporarily omits the series from Next Up.
+	setProgress("lotr-e4", 900_000, false, base.Add(30*time.Minute))
+	cw, err = s.ListContinueWatching(ctx, user.ID, 20, nil, false)
+	if err != nil {
+		t.Fatalf("ListContinueWatching (rewatch pause): %v", err)
+	}
+	if len(cw) != 1 || cw[0].Item.ID != "lotr-e4" {
+		t.Fatalf("expected lotr-e4 in Continue Watching during rewatch, got %+v", cw)
+	}
+	nu, err = s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp (rewatch pause): %v", err)
+	}
+	if len(nu) != 0 {
+		t.Fatalf("expected 0 Next Up while rewatching E4, got %+v", nu)
+	}
+
+	// Once the rewatch finishes, S03E04 leaves Continue Watching and Next Up resumes at S03E07.
+	setProgress("lotr-e4", 3600_000, true, base.Add(40*time.Minute))
+	cw, err = s.ListContinueWatching(ctx, user.ID, 20, nil, false)
+	if err != nil {
+		t.Fatalf("ListContinueWatching (after rewatch finished): %v", err)
+	}
+	if len(cw) != 0 {
+		t.Fatalf("expected 0 Continue Watching after rewatch finished, got %+v", cw)
+	}
+	nu, err = s.ListNextUp(ctx, user.ID, nil, 20)
+	if err != nil {
+		t.Fatalf("ListNextUp (after rewatch finished): %v", err)
+	}
+	if len(nu) != 1 || nu[0].Item.ID != "lotr-e7" {
+		t.Fatalf("expected lotr-e7 back in Next Up after rewatch finished, got %+v", nu)
+	}
+}

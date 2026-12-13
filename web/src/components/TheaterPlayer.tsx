@@ -281,6 +281,9 @@ export function TheaterPlayer({
     [showTogetherNotice, togetherError],
   );
 
+  const markedCompletedItemRef = useRef<string | null>(null);
+  const creditsStartRef = useRef<{ itemId: string; startSec: number } | null>(null);
+
   /** Changes item: in a room, for everyone (the app follows the room); otherwise just here. */
   const selectItem = useCallback(
     (next: MediaItemSummary) => {
@@ -296,6 +299,31 @@ export function TheaterPlayer({
       t.control('set_item', { item_id: next.id }).catch(togetherError);
     },
     [showTogetherNotice, togetherError],
+  );
+
+  /** Marks the current item completed once (e.g. when advancing from closing credits). */
+  const markCurrentCompleted = useCallback(() => {
+    if (markedCompletedItemRef.current === itemId) return;
+    markedCompletedItemRef.current = itemId;
+    const totalSec = durationRef.current || currentTimeRef.current;
+    const finalMs = Math.floor(totalSec * 1000);
+    if (finalMs <= 0) return;
+    api
+      .updateProgress(itemId, finalMs, true)
+      .then(() => onProgressUpdatedRef.current())
+      .catch(() => {});
+  }, [itemId]);
+
+  /** Advances to the next episode from Up Next or a closing-credits skip, marking the current one done. */
+  const advanceToNext = useCallback(
+    (next: MediaItemSummary) => {
+      const t = activeTogetherRef.current;
+      if (!t || t.canControl) {
+        markCurrentCompleted();
+      }
+      selectItem(next);
+    },
+    [markCurrentCompleted, selectItem],
   );
 
   const [detail, setDetail] = useState<MediaItemDetail | null>(null);
@@ -795,7 +823,7 @@ export function TheaterPlayer({
       currentTimeRef.current = abs;
       setCurrentTime(abs);
       // A seek moves the position immediately; report it so live views don't wait for the timer.
-      if (abs > 0) {
+      if (abs > 0 && markedCompletedItemRef.current !== itemId) {
         api
           .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, video.paused)
           .catch(() => {});
@@ -886,7 +914,9 @@ export function TheaterPlayer({
       // Tell the server right away that playback resumed (admins watch this live).
       if (!isStaleSession()) {
         const abs = getAbsoluteTime();
-        if (abs > 0) api.updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id).catch(() => {});
+        if (abs > 0 && markedCompletedItemRef.current !== itemId) {
+          api.updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id).catch(() => {});
+        }
       }
     };
     const onCanPlay = () => {
@@ -917,7 +947,7 @@ export function TheaterPlayer({
       setPlaying(false);
       setOsdVisible(true);
       const abs = getAbsoluteTime();
-      if (abs > 0 && !video.ended) {
+      if (abs > 0 && !video.ended && markedCompletedItemRef.current !== itemId) {
         api
           .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, true)
           .then(() => onProgressUpdatedRef.current())
@@ -943,6 +973,7 @@ export function TheaterPlayer({
       setPlaying(false);
       setBuffering(false);
       setOsdVisible(true);
+      markedCompletedItemRef.current = itemId;
       const totalSec = durationRef.current || getAbsoluteTime();
       const finalMs = Math.floor(totalSec * 1000);
       api
@@ -971,7 +1002,7 @@ export function TheaterPlayer({
     video.addEventListener('ended', onEnded);
 
     const progressTimer = window.setInterval(() => {
-      if (!video.paused && !isStaleSession()) {
+      if (!video.paused && !isStaleSession() && markedCompletedItemRef.current !== itemId) {
         const abs = getAbsoluteTime();
         if (abs > 0) {
           api
@@ -1018,10 +1049,15 @@ export function TheaterPlayer({
         abs > 0 &&
         !video.ended &&
         !renegotiatingRef.current &&
-        activeSessionIdRef.current === plan.session_id
+        activeSessionIdRef.current === plan.session_id &&
+        markedCompletedItemRef.current !== itemId
       ) {
+        const credits = creditsStartRef.current;
+        const inClosingCredits = credits !== null && credits.itemId === itemId && abs >= credits.startSec;
+        const posMs = Math.floor((inClosingCredits ? durationRef.current || abs : abs) * 1000);
+        if (inClosingCredits) markedCompletedItemRef.current = itemId;
         api
-          .updateProgress(itemId, Math.floor(abs * 1000))
+          .updateProgress(itemId, posMs, inClosingCredits ? true : undefined)
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }
@@ -1225,14 +1261,14 @@ export function TheaterPlayer({
   useEffect(() => {
     if (upNextCountdown === null || !nextItem) return;
     if (upNextCountdown <= 0) {
-      selectItem(nextItem);
+      advanceToNext(nextItem);
       return;
     }
     const timer = window.setTimeout(() => {
       setUpNextCountdown((c) => (c !== null ? c - 1 : null));
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [upNextCountdown, nextItem, selectItem]);
+  }, [upNextCountdown, nextItem, advanceToNext]);
 
   // Track fullscreen & Picture-in-Picture changes
   useEffect(() => {
@@ -1802,13 +1838,13 @@ export function TheaterPlayer({
       skipTrackerRef.current?.tracker.markHandled(seg);
       evaluateSkip();
       if (state.endsPlayback && nextItem && !upNextDismissed) {
-        selectItem(nextItem);
+        advanceToNext(nextItem);
         return;
       }
       const maxSec = durationRef.current;
       seekTo(maxSec > 1 ? Math.min(seg.end_ms / 1000, maxSec - 0.5) : seg.end_ms / 1000);
     },
-    [evaluateSkip, nextItem, upNextDismissed, selectItem, seekTo],
+    [evaluateSkip, nextItem, upNextDismissed, advanceToNext, seekTo],
   );
 
   const cancelAutoSkip = useCallback(() => {
@@ -2251,6 +2287,9 @@ export function TheaterPlayer({
       .sort((a, b) => b.start_ms - a.start_ms);
     return outros.length > 0 ? outros[0].start_ms / 1000 : null;
   }, [skipSegments, duration]);
+  useEffect(() => {
+    creditsStartRef.current = creditsStartSec !== null ? { itemId, startSec: creditsStartSec } : null;
+  }, [itemId, creditsStartSec]);
   useEffect(() => {
     if (creditsStartSec === null || !nextItem || upNextDismissed) return;
     if (userPreferences?.autoplay_next === false) return;
@@ -2710,7 +2749,7 @@ export function TheaterPlayer({
             <div className="flex flex-wrap items-center gap-2.5 mt-1">
               <button
                 type="button"
-                onClick={() => selectItem(nextItem)}
+                onClick={() => advanceToNext(nextItem)}
                 className="relative overflow-hidden inline-flex items-center gap-2.5 h-12 pl-5 pr-6 rounded-full bg-white hover:bg-white/90 text-[#09090B] text-[15px] font-semibold transition-colors cursor-pointer"
               >
                 <span

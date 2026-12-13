@@ -1470,6 +1470,11 @@ export function App() {
       : null;
   const combineNextUp = user?.preferences?.combine_next_up ?? true;
 
+  const seriesKeyFor = (item: MediaItemSummary): string | null =>
+    item.kind === 'episode' && item.series_title
+      ? `${item.library_id}::${item.series_title.toLowerCase()}`
+      : null;
+
   const combinedContinueEntries: {
     item: MediaItemSummary;
     progress?: PlaybackProgress;
@@ -1477,16 +1482,13 @@ export function App() {
     sortTime: number;
   }[] = (() => {
     if (!combineNextUp) return [];
-    const seen = new Set<string>();
-    const merged: {
+    const candidates: {
       item: MediaItemSummary;
       progress?: PlaybackProgress;
       hasProgress: boolean;
       sortTime: number;
-    }[] = [];
-    for (const entry of continueItems) {
-      seen.add(entry.item.id);
-      merged.push({
+    }[] = [
+      ...continueItems.map((entry) => ({
         item: entry.item,
         progress: entry.progress,
         hasProgress: entry.progress.position_ms > 0,
@@ -1494,26 +1496,40 @@ export function App() {
           Date.parse(entry.progress.last_played_at ?? '') ||
           Date.parse(entry.item.created_at) ||
           0,
-      });
-    }
-    for (const nu of nextUpItems) {
-      if (seen.has(nu.item.id)) continue;
-      seen.add(nu.item.id);
-      merged.push({
+      })),
+      ...nextUpItems.map((nu) => ({
         item: nu.item,
         hasProgress: false,
         sortTime:
           Date.parse(nu.activity_at ?? nu.last_played_at) || Date.parse(nu.item.created_at) || 0,
-      });
+      })),
+    ];
+    candidates.sort((a, b) => b.sortTime - a.sortTime || Number(b.hasProgress) - Number(a.hasProgress));
+    const seenIds = new Set<string>();
+    const seenSeries = new Set<string>();
+    const merged: typeof candidates = [];
+    for (const entry of candidates) {
+      if (seenIds.has(entry.item.id)) continue;
+      const sk = seriesKeyFor(entry.item);
+      if (sk && seenSeries.has(sk)) continue;
+      seenIds.add(entry.item.id);
+      if (sk) seenSeries.add(sk);
+      merged.push(entry);
     }
-    merged.sort((a, b) => b.sortTime - a.sortTime);
     return merged;
   })();
 
   const separateNextUpItems: NextUpItem[] = (() => {
     if (combineNextUp) return [];
     const cwIds = new Set(continueItems.map((e) => e.item.id));
-    return nextUpItems.filter((nu) => !cwIds.has(nu.item.id));
+    const cwSeries = new Set(
+      continueItems.map((e) => seriesKeyFor(e.item)).filter((k): k is string => k !== null),
+    );
+    return nextUpItems.filter((nu) => {
+      if (cwIds.has(nu.item.id)) return false;
+      const sk = seriesKeyFor(nu.item);
+      return !sk || !cwSeries.has(sk);
+    });
   })();
   const recentLibrary =
     view.kind === 'recent' ? libraries.find((l) => l.id === view.libraryId) ?? null : null;
