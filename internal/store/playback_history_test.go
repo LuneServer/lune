@@ -12,7 +12,7 @@ func TestPlaybackHistoryHeartbeatAndStats(t *testing.T) {
 	if err := s.CreateInitialAdmin(ctx, User{ID: "u1", Username: "dan", DisplayName: "Dan", PasswordHash: "x", Role: "admin"}); err != nil {
 		t.Fatalf("CreateInitialAdmin: %v", err)
 	}
-	ep := MediaItem{ID: "e1", LibraryID: "lib1", Kind: "episode", Title: "Pilot", SeriesTitle: "Show", DurationMS: 1_200_000, VideoHeight: 1080}
+	ep := MediaItem{ID: "e1", LibraryID: "lib1", Kind: "episode", Title: "Pilot", SeriesTitle: "Show", DurationMS: 1_200_000, VideoWidth: 1920, VideoHeight: 800} // 2.40:1 1080p
 	movie := MediaItem{ID: "m1", LibraryID: "lib2", Kind: "movie", Title: "Arrival", DurationMS: 7_000_000}
 	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
 
@@ -45,7 +45,7 @@ func TestPlaybackHistoryHeartbeatAndStats(t *testing.T) {
 			a = e
 		}
 	}
-	if a.WatchedMS != 30_000 || !a.Completed || a.Username != "dan" || a.Title != "Pilot" {
+	if a.WatchedMS != 30_000 || !a.Completed || a.Username != "dan" || a.Title != "Pilot" || a.VideoWidth != 1920 {
 		t.Fatalf("session a = %+v, want watched 30000 completed", a)
 	}
 

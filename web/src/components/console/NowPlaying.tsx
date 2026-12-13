@@ -50,7 +50,7 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
         const local = isLocal(st.client_ip);
         const video = videoSummary(st);
         const audio = audioSummary(st);
-        const res = resolutionLabel(st.video_height);
+        const res = resolutionLabel(st.video_width, st.video_height);
         return (
           <article
             key={st.session_id}

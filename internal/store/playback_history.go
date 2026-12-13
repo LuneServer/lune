@@ -72,6 +72,7 @@ type PlaybackHistoryEntry struct {
 	ClientIP      string
 	HWAccel       string
 	VideoCodec    string
+	VideoWidth    int
 	VideoHeight   int
 	VideoHDR      string
 	AudioCodec    string
@@ -92,6 +93,15 @@ const historyStatusSQL = `CASE
 	WHEN h.completed = 1 OR (h.duration_ms > 0 AND h.position_ms * 10 >= h.duration_ms * 9) THEN 'watched'
 	WHEN h.duration_ms > 0 AND h.position_ms * 4 < h.duration_ms THEN 'abandoned'
 	ELSE 'engaged' END`
+
+// historyQualitySQL buckets a session by source resolution. Width or height, matching the catalog's
+// badges: a 2.40:1 1080p film is 1920x800 and a 4K one 3840x1600, so height alone undercounts them.
+const historyQualitySQL = `CASE
+	WHEN h.video_width >= 3200 OR h.video_height >= 2000 THEN '4K'
+	WHEN h.video_width >= 1800 OR h.video_height >= 1000 THEN '1080p'
+	WHEN h.video_width >= 1200 OR h.video_height >= 700 THEN '720p'
+	WHEN h.video_width > 0 OR h.video_height > 0 THEN 'SD'
+	ELSE 'Unknown' END`
 
 // HistoryFilter scopes history and statistics queries.
 type HistoryFilter struct {
@@ -309,13 +319,13 @@ func (s *Store) RecordHistoryHeartbeat(ctx context.Context, hb HistoryHeartbeat)
 			INSERT INTO playback_history
 				(id, session_id, user_id, item_id, library_id, kind, title, series_title, mode, client_name,
 				 started_at, ended_at, watched_ms, position_ms, duration_ms, completed, paused,
-				 client_ip, hw_accel, video_codec, video_height, video_hdr, audio_codec, audio_channels, bitrate,
+				 client_ip, hw_accel, video_codec, video_width, video_height, video_hdr, audio_codec, audio_channels, bitrate,
 				 season_number, episode_number, year)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, uuid.NewString(), hb.SessionID, hb.UserID, hb.Item.ID, hb.Item.LibraryID, hb.Item.Kind,
 			hb.Item.Title, hb.Item.SeriesTitle, hb.Mode, hb.ClientName,
 			historyTime(hb.At), historyTime(hb.At), hb.PositionMS, duration, completed, paused,
-			hb.ClientIP, hb.HWAccel, hb.VideoCodec, hb.Item.VideoHeight, hb.VideoHDR, hb.AudioCodec, hb.AudioChannels, hb.Bitrate,
+			hb.ClientIP, hb.HWAccel, hb.VideoCodec, hb.Item.VideoWidth, hb.Item.VideoHeight, hb.VideoHDR, hb.AudioCodec, hb.AudioChannels, hb.Bitrate,
 			deref(hb.Item.SeasonNumber), deref(hb.Item.EpisodeNumber), deref(hb.Item.Year))
 		if err != nil {
 			return err
@@ -467,7 +477,7 @@ func (s *Store) ListPlaybackHistory(ctx context.Context, f HistoryFilter, sortBy
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT h.id, h.session_id, h.user_id, COALESCE(u.username, ''), COALESCE(u.display_name, ''), COALESCE(u.avatar_path, ''), COALESCE(u.avatar_icon, ''), h.item_id, h.library_id, h.kind, h.title,
 		       h.series_title, h.year, h.season_number, h.episode_number, h.mode, h.client_name, h.client_ip, h.hw_accel,
-		       h.video_codec, h.video_height, h.video_hdr, h.audio_codec, h.audio_channels, h.bitrate,
+		       h.video_codec, h.video_width, h.video_height, h.video_hdr, h.audio_codec, h.audio_channels, h.bitrate,
 		       h.started_at, h.ended_at, h.watched_ms, h.position_ms, h.duration_ms, h.completed, `+historyStatusSQL+`
 		FROM `+historyFrom+`
 		WHERE `+where+`
@@ -486,7 +496,7 @@ func (s *Store) ListPlaybackHistory(ctx context.Context, f HistoryFilter, sortBy
 		var completed int
 		if err := rows.Scan(&e.ID, &e.SessionID, &e.UserID, &e.Username, &e.DisplayName, &e.AvatarPath, &e.AvatarIcon, &e.ItemID, &e.LibraryID, &e.Kind, &e.Title,
 			&e.SeriesTitle, &e.Year, &e.SeasonNumber, &e.EpisodeNumber, &e.Mode, &e.ClientName, &e.ClientIP, &e.HWAccel,
-			&e.VideoCodec, &e.VideoHeight, &e.VideoHDR, &e.AudioCodec, &e.AudioChannels, &e.Bitrate,
+			&e.VideoCodec, &e.VideoWidth, &e.VideoHeight, &e.VideoHDR, &e.AudioCodec, &e.AudioChannels, &e.Bitrate,
 			&started, &ended, &e.WatchedMS, &e.PositionMS, &e.DurationMS, &completed, &e.Status); err != nil {
 			return nil, 0, err
 		}
@@ -621,8 +631,7 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 		return st, err
 	}
 
-	if err := scan(`SELECT CASE WHEN h.video_height >= 1800 THEN '4K' WHEN h.video_height >= 1000 THEN '1080p'
-			WHEN h.video_height >= 700 THEN '720p' WHEN h.video_height > 0 THEN 'SD' ELSE 'Unknown' END AS q, `+playN+`
+	if err := scan(`SELECT `+historyQualitySQL+` AS q, `+playN+`
 		FROM `+historyFrom+` WHERE `+where+` GROUP BY q HAVING `+playN+` > 0 ORDER BY 2 DESC`, args, func(r *sql.Rows) error {
 		var q HistoryQualityStat
 		if err := r.Scan(&q.Label, &q.Plays); err != nil {
