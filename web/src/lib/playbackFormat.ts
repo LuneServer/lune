@@ -17,12 +17,18 @@ export function modeBadgeClass(mode?: PlaybackMode): string {
   return 'bg-tone/[0.08] text-ink-secondary';
 }
 
-export function resolutionLabel(height?: number): string {
-  if (!height) return '';
-  if (height >= 1800) return '4K';
-  if (height >= 1400) return '1440p';
-  if (height >= 1000) return '1080p';
-  if (height >= 700) return '720p';
+/**
+ * Width or height, like the catalog badges: a 2.40:1 1080p film is 1920x800 and a 4K one
+ * 3840x1600, so going by height alone labels them a tier too low.
+ */
+export function resolutionLabel(width?: number, height?: number): string {
+  const w = width ?? 0;
+  const h = height ?? 0;
+  if (!w && !h) return '';
+  if (w >= 3200 || h >= 2000) return '4K';
+  if (w >= 2400 || h >= 1400) return '1440p';
+  if (w >= 1800 || h >= 1000) return '1080p';
+  if (w >= 1200 || h >= 700) return '720p';
   return 'SD';
 }
 
@@ -48,6 +54,7 @@ export function hdrLabel(hdr?: string, dvProfile?: number): string {
 
 interface VideoFields {
   mode?: string;
+  video_width?: number;
   video_height?: number;
   video_codec?: string;
   video_hdr?: string;
@@ -62,11 +69,11 @@ interface VideoFields {
 
 /** "4K HEVC HDR10", or for a transcode "4K HEVC HDR10 → 1080p H.264 (VAAPI)". */
 export function videoSummary(v: VideoFields): string {
-  const source = [resolutionLabel(v.video_height), v.video_codec?.toUpperCase(), hdrLabel(v.video_hdr, v.dv_profile)]
+  const source = [resolutionLabel(v.video_width, v.video_height), v.video_codec?.toUpperCase(), hdrLabel(v.video_hdr, v.dv_profile)]
     .filter(Boolean)
     .join(' ');
   if (v.mode !== 'transcode') return source;
-  const target = v.max_height && v.video_height && v.max_height < v.video_height ? resolutionLabel(v.max_height) : '';
+  const target = v.max_height && v.video_height && v.max_height < v.video_height ? resolutionLabel(undefined, v.max_height) : '';
   const hw = v.hw_accel ? ` (${v.hw_accel.toUpperCase()})` : ' (software)';
   const codec = (v.target_video_codec || 'h264').replace(/^h264$/i, 'H.264').toUpperCase();
   const range = v.hdr_preserved ? ` ${hdrLabel(v.video_hdr, v.dv_profile) || 'HDR'}` : '';

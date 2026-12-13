@@ -32,6 +32,7 @@ type PlaybackHistoryEntryDTO struct {
 	Network       string    `json:"network,omitempty" enum:"local,remote" doc:"Whether the client address was on a private network"`
 	HWAccel       string    `json:"hw_accel,omitempty"`
 	VideoCodec    string    `json:"video_codec,omitempty"`
+	VideoWidth    int       `json:"video_width,omitempty"`
 	VideoHeight   int       `json:"video_height,omitempty"`
 	VideoHDR      string    `json:"video_hdr,omitempty"`
 	AudioCodec    string    `json:"audio_codec,omitempty"`
@@ -330,7 +331,7 @@ func historyResponse(entries []store.PlaybackHistoryEntry, total int, asOf time.
 			AvatarURL: avatarURLFor(store.User{ID: e.UserID, AvatarPath: e.AvatarPath}), AvatarIcon: e.AvatarIcon, ItemID: e.ItemID, LibraryID: e.LibraryID, Kind: e.Kind,
 			Title: e.Title, SeriesTitle: e.SeriesTitle, Year: e.Year, SeasonNumber: e.SeasonNumber, EpisodeNumber: e.EpisodeNumber,
 			Mode: e.Mode, ClientName: e.ClientName, ClientIP: e.ClientIP, Network: historyNetwork(e.ClientIP), HWAccel: e.HWAccel,
-			VideoCodec: e.VideoCodec, VideoHeight: e.VideoHeight, VideoHDR: e.VideoHDR, AudioCodec: e.AudioCodec,
+			VideoCodec: e.VideoCodec, VideoWidth: e.VideoWidth, VideoHeight: e.VideoHeight, VideoHDR: e.VideoHDR, AudioCodec: e.AudioCodec,
 			AudioChannels: e.AudioChannels, Bitrate: e.Bitrate,
 			StartedAt: e.StartedAt, EndedAt: e.EndedAt, WatchedMS: e.WatchedMS, PositionMS: e.PositionMS,
 			DurationMS: e.DurationMS, Completed: e.Completed, Status: e.Status,

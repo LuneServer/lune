@@ -1333,6 +1333,7 @@ export interface PlaybackHistoryEntry {
   network?: 'local' | 'remote';
   hw_accel?: string;
   video_codec?: string;
+  video_width?: number;
   video_height?: number;
   video_hdr?: string;
   audio_codec?: string;
