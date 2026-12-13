@@ -103,7 +103,13 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
       <div className="p-3 flex flex-col gap-0.5">
         <div className="text-sm font-medium tracking-[-0.01em] text-ink truncate">{series.title}</div>
         <div className="flex items-center justify-between text-[11px] text-ink-secondary tabular-nums">
-          <span>{series.year ?? (isAnime ? 'Anime' : 'Series')}</span>
+          {/* No year: the season count, not the library name, so the line still says something. */}
+          <span>
+            {series.year ??
+              (series.season_count > 0
+                ? `${series.season_count} ${series.season_count === 1 ? 'season' : 'seasons'}`
+                : '')}
+          </span>
           {newEpisodeCount ? (
             <span className="tabular-nums text-[10.5px] font-medium text-ink">
               {newEpisodeCount} new

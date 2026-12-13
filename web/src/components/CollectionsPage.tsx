@@ -87,7 +87,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter collections…"
               aria-label="Filter collections"
-              className="h-9 w-52 sm:w-64 rounded-full bg-surface border border-hairline focus:border-tone/40 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none transition-colors"
+              className="h-10 w-52 sm:w-64 rounded-full bg-surface border border-hairline focus:border-tone/40 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none transition-colors"
             />
           </div>
 
@@ -95,7 +95,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               New Collection

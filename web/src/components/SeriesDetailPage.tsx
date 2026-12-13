@@ -870,8 +870,9 @@ export function SeriesDetailPage({
             )}
           </div>
 
-          {/* Your progress + next episode (lg+) */}
-          {detail && episodeCount > 0 && (watchedCount > 0 || detail.next_up) && (
+          {/* Your progress + next episode (lg+). Hidden until something has been watched: before
+              that it says "0 of N" and repeats the Play button. */}
+          {detail && episodeCount > 0 && (watchedCount > 0 || nextUpResuming) && (
             <div className="hidden lg:flex flex-col gap-3 w-[300px] shrink-0 self-end p-[18px] rounded-2xl bg-surface/80 backdrop-blur-xl border border-tone/10">
               <div className="flex items-center justify-between text-[13px] tabular-nums">
                 <span className="text-ink-secondary">Your progress</span>
@@ -925,7 +926,7 @@ export function SeriesDetailPage({
                 <div
                   role="group"
                   aria-label="Season"
-                  className="inline-flex items-center p-[3px] rounded-full bg-surface border border-tone/[0.08] overflow-x-auto no-scrollbar max-w-full"
+                  className="inline-flex items-center h-8 p-0.5 rounded-full bg-surface border border-tone/[0.08] overflow-x-auto no-scrollbar max-w-full"
                 >
                   {detail.seasons.map((s) => (
                     <button
@@ -933,7 +934,7 @@ export function SeriesDetailPage({
                       type="button"
                       aria-pressed={activeSeason?.season_number === s.season_number}
                       onClick={() => setSelectedSeason(s.season_number)}
-                      className={`h-9 px-4 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      className={`h-full px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         activeSeason?.season_number === s.season_number
                           ? 'bg-accent text-on-accent'
                           : 'text-ink-secondary hover:text-ink'
@@ -944,7 +945,10 @@ export function SeriesDetailPage({
                           ? 'Specials & OVAs'
                           : 'Specials'
                         : `Season ${s.season_number}`}
+                      {/* Without the separator a screen reader reads "Season 1" + "3" as "Season 13". */}
+                      <span className="sr-only">, </span>
                       <span className="tabular-nums text-[11px] opacity-60 ml-1.5">{s.episodes.length}</span>
+                      <span className="sr-only">{s.episodes.length === 1 ? ' episode' : ' episodes'}</span>
                     </button>
                   ))}
                 </div>
@@ -954,7 +958,7 @@ export function SeriesDetailPage({
                     type="button"
                     disabled={togglingMark === 'season-watched'}
                     onClick={() => handleBulkWatched(!activeSeasonAllWatched, activeSeason.season_number)}
-                    className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full border border-tone/12 hover:border-tone/25 text-[13px] font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-2 h-8 px-3.5 rounded-full border border-tone/12 hover:border-tone/25 text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <Check className="w-3.5 h-3.5" />
                     {activeSeasonAllWatched ? 'Mark Season Unwatched' : 'Mark Season Watched'}
