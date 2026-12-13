@@ -92,6 +92,31 @@ body {
   );
 }
 
+/* Lighter left fade for item, series & collection heroes. Their text overlaps only the lower
+   part of the backdrop, which the bottom scrim already covers, so this one has no solid band
+   and clears by 60% to leave more of the artwork visible. Off on phones (see the pages). */
+.lune-scrim-left-soft {
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--lune-bg-canvas) 85.0%, transparent) 0%,
+    color-mix(in srgb, var(--lune-bg-canvas) 83.9%, transparent) 4.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 80.8%, transparent) 9.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 76.2%, transparent) 13.5%,
+    color-mix(in srgb, var(--lune-bg-canvas) 70.1%, transparent) 17.4%,
+    color-mix(in srgb, var(--lune-bg-canvas) 63.0%, transparent) 21.2%,
+    color-mix(in srgb, var(--lune-bg-canvas) 55.1%, transparent) 24.7%,
+    color-mix(in srgb, var(--lune-bg-canvas) 46.8%, transparent) 28.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 38.2%, transparent) 31.7%,
+    color-mix(in srgb, var(--lune-bg-canvas) 29.9%, transparent) 35.3%,
+    color-mix(in srgb, var(--lune-bg-canvas) 22.0%, transparent) 38.8%,
+    color-mix(in srgb, var(--lune-bg-canvas) 14.9%, transparent) 42.6%,
+    color-mix(in srgb, var(--lune-bg-canvas) 8.8%, transparent) 46.5%,
+    color-mix(in srgb, var(--lune-bg-canvas) 4.2%, transparent) 50.7%,
+    color-mix(in srgb, var(--lune-bg-canvas) 1.1%, transparent) 55.2%,
+    transparent 60%
+  );
+}
+
 .lune-scrim-bottom {
   background: linear-gradient(
     to top,
