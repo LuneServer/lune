@@ -206,12 +206,20 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 			       m.probed_at, m.created_at, m.updated_at,
 			       p.position_ms, p.duration_ms AS p_duration_ms, p.completed, p.play_count, p.last_played_at,
 			       ROW_NUMBER() OVER (
-			           PARTITION BY CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END
-			           ORDER BY p.last_played_at DESC, m.id ASC
+			           PARTITION BY CASE
+			               WHEN m.kind = 'episode' AND m.series_title != '' THEN 's:' || m.library_id || char(0) || LOWER(m.series_title)
+			               WHEN m.version_group_key != '' THEN 'v:' || m.library_id || char(0) || m.version_group_key
+			               ELSE 'i:' || m.id
+			           END
+			           ORDER BY p.last_played_at DESC,
+			                    COALESCE(m.season_number, 1) DESC,
+			                    COALESCE(m.episode_number, m.absolute_episode_number, 0) DESC,
+			                    p.completed DESC,
+			                    m.id ASC
 			       ) AS _rn
 			FROM playback_progress p
 			JOIN media_items m ON m.id = p.item_id
-			WHERE p.user_id = ? AND p.completed = 0 AND p.position_ms > 0 `+libClause+`
+			WHERE p.user_id = ? AND (p.completed = 1 OR p.position_ms > 0) `+libClause+`
 		)
 		SELECT id, library_id, kind, title, original_title, sort_title, year,
 		       series_title, season_number, episode_number, absolute_episode_number, release_group,
@@ -224,7 +232,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		       probed_at, created_at, updated_at,
 		       position_ms, p_duration_ms, completed, play_count, last_played_at
 		FROM cw
-		WHERE _rn = 1
+		WHERE _rn = 1 AND completed = 0 AND position_ms > 0
 		ORDER BY last_played_at DESC
 		LIMIT ?
 	`, args...)
@@ -328,7 +336,7 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 			SELECT p.user_id, m.library_id, m.series_title, MAX(p.last_played_at) AS last_played
 			FROM playback_progress p
 			JOIN media_items m ON m.id = p.item_id
-			WHERE p.user_id = ? AND m.kind = 'episode' AND m.series_title != '' `+libClause+`
+			WHERE p.user_id = ? AND (p.completed = 1 OR p.position_ms > 0) AND m.kind = 'episode' AND m.series_title != '' `+libClause+`
 			GROUP BY m.library_id, m.series_title COLLATE NOCASE
 		) a
 		LEFT JOIN (
@@ -378,13 +386,6 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 	}
 	rows.Close()
 
-	epSeason := func(m MediaItem) int {
-		if m.SeasonNumber != nil {
-			return *m.SeasonNumber
-		}
-		return 1
-	}
-
 	// A newly added next episode brings its series to the front, so series are visited by
 	// their upper bound and the walk stops once no remaining series can beat the limit-th entry.
 	sort.SliceStable(activeSeries, func(i, j int) bool { return activeSeries[i].bound.After(activeSeries[j].bound) })
@@ -405,60 +406,148 @@ func (s *Store) ListNextUp(ctx context.Context, userID string, allowedLibraryIDs
 			continue
 		}
 
-		// Find the highest completed regular-season episode (season > 0);
-		// fall back to season 0 only if no regular-season episodes have been completed.
-		lastCompletedIdx := -1
-		for i, ep := range eps {
-			if ep.Progress != nil && ep.Progress.Completed && epSeason(ep.Item) > 0 {
-				lastCompletedIdx = i
-			}
-		}
-		regularOnly := true
-		if lastCompletedIdx < 0 {
-			for i, ep := range eps {
-				if ep.Progress != nil && ep.Progress.Completed {
-					lastCompletedIdx = i
-				}
-			}
-			regularOnly = false
-		}
-		if lastCompletedIdx < 0 {
+		// If the series's most recent active playback row is in progress, it belongs in
+		// Continue Watching instead of Next Up (never duplicate the same series across both).
+		latestIdx, hasLatest := latestActiveEpisodeIndex(eps)
+		if !hasLatest || (!eps[latestIdx].Progress.Completed && eps[latestIdx].Progress.PositionMS > 0) {
 			continue
 		}
 
-		for _, ep := range eps[lastCompletedIdx+1:] {
-			if regularOnly && epSeason(ep.Item) <= 0 {
-				continue
-			}
-			if ep.Progress != nil && ep.Progress.Completed {
-				continue
-			}
-			// Exclude episodes currently in progress so they aren't duplicated across Continue Watching and Next Up.
-			if ep.Progress != nil && ep.Progress.PositionMS > 0 && !ep.Progress.Completed {
-				break
-			}
-			lastPlayed := sr.lastPlayedAt
-			if lastPlayed.IsZero() {
-				lastPlayed = ep.Item.CreatedAt
-			}
-			entry := NextUpEntry{
-				Item:         ep.Item,
-				LastPlayedAt: lastPlayed,
-				ActivityAt:   lastPlayed,
-			}
-			if ep.Item.CreatedAt.After(lastPlayed) {
-				entry.ActivityAt = ep.Item.CreatedAt
-				entry.NewEpisode = true
-			}
-			out = append(out, entry)
-			byActivity(out)
-			break
+		nextIdx, ok := nextUnwatchedAfterCompletedIndex(eps)
+		if !ok {
+			continue
 		}
+		ep := eps[nextIdx]
+		lastPlayed := sr.lastPlayedAt
+		if lastPlayed.IsZero() {
+			lastPlayed = ep.Item.CreatedAt
+		}
+		entry := NextUpEntry{
+			Item:         ep.Item,
+			LastPlayedAt: lastPlayed,
+			ActivityAt:   lastPlayed,
+		}
+		if ep.Item.CreatedAt.After(lastPlayed) {
+			entry.ActivityAt = ep.Item.CreatedAt
+			entry.NewEpisode = true
+		}
+		out = append(out, entry)
+		byActivity(out)
 	}
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func episodeSeasonNum(m MediaItem) int {
+	if m.SeasonNumber != nil {
+		return *m.SeasonNumber
+	}
+	return 1
+}
+
+func episodeOrderNum(m MediaItem) int {
+	if m.EpisodeNumber != nil {
+		return *m.EpisodeNumber
+	}
+	if m.AbsoluteEpisodeNumber != nil {
+		return *m.AbsoluteEpisodeNumber
+	}
+	return 0
+}
+
+// episodeActivityAfter reports whether a ranks ahead of b as the series's most recent
+// active playback row, matching ListContinueWatching's window ordering.
+func episodeActivityAfter(a, b EpisodeWithProgress) bool {
+	if !a.Progress.LastPlayedAt.Equal(b.Progress.LastPlayedAt) {
+		return a.Progress.LastPlayedAt.After(b.Progress.LastPlayedAt)
+	}
+	if sa, sb := episodeSeasonNum(a.Item), episodeSeasonNum(b.Item); sa != sb {
+		return sa > sb
+	}
+	if ea, eb := episodeOrderNum(a.Item), episodeOrderNum(b.Item); ea != eb {
+		return ea > eb
+	}
+	if a.Progress.Completed != b.Progress.Completed {
+		return a.Progress.Completed
+	}
+	return a.Item.ID < b.Item.ID
+}
+
+// latestActiveEpisodeIndex returns the index of the most recently played active episode
+// (completed or with resume position > 0) in eps.
+func latestActiveEpisodeIndex(eps []EpisodeWithProgress) (int, bool) {
+	best := -1
+	for i, ep := range eps {
+		if ep.Progress == nil || (!ep.Progress.Completed && ep.Progress.PositionMS <= 0) {
+			continue
+		}
+		if best < 0 || episodeActivityAfter(ep, eps[best]) {
+			best = i
+		}
+	}
+	return best, best >= 0
+}
+
+// nextUnwatchedAfterCompletedIndex returns the first unwatched episode after the highest
+// completed regular-season episode (falling back to season 0 if no regular-season episodes
+// have been completed).
+func nextUnwatchedAfterCompletedIndex(eps []EpisodeWithProgress) (int, bool) {
+	lastCompletedIdx := -1
+	for i, ep := range eps {
+		if ep.Progress != nil && ep.Progress.Completed && episodeSeasonNum(ep.Item) > 0 {
+			lastCompletedIdx = i
+		}
+	}
+	regularOnly := true
+	if lastCompletedIdx < 0 {
+		for i, ep := range eps {
+			if ep.Progress != nil && ep.Progress.Completed {
+				lastCompletedIdx = i
+			}
+		}
+		regularOnly = false
+	}
+	if lastCompletedIdx < 0 {
+		return -1, false
+	}
+	for i := lastCompletedIdx + 1; i < len(eps); i++ {
+		ep := eps[i]
+		if regularOnly && episodeSeasonNum(ep.Item) <= 0 {
+			continue
+		}
+		if ep.Progress != nil && ep.Progress.Completed {
+			continue
+		}
+		return i, true
+	}
+	return -1, false
+}
+
+// SelectSeriesNextUpIndex picks the episode a series detail page should surface as Next Up,
+// agreeing with ListContinueWatching and ListNextUp:
+//  1. If the series's most recent active playback row is in progress, resume that episode.
+//  2. Otherwise, pick the first unwatched episode after the highest completed episode.
+//  3. Fall back to the first unwatched episode overall, or eps[0] when all are completed.
+func SelectSeriesNextUpIndex(eps []EpisodeWithProgress) int {
+	if len(eps) == 0 {
+		return -1
+	}
+	if latestIdx, ok := latestActiveEpisodeIndex(eps); ok {
+		if !eps[latestIdx].Progress.Completed && eps[latestIdx].Progress.PositionMS > 0 {
+			return latestIdx
+		}
+		if nextIdx, ok := nextUnwatchedAfterCompletedIndex(eps); ok {
+			return nextIdx
+		}
+	}
+	for i, ep := range eps {
+		if ep.Progress == nil || !ep.Progress.Completed {
+			return i
+		}
+	}
+	return 0
 }
 
 // CompletedItemIDs returns the subset of itemIDs that userID has completed, including

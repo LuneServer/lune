@@ -130,6 +130,24 @@ func TestSeriesGroupingNextUpAndSeasonBridge(t *testing.T) {
 	}
 	doJSON(t, h, http.MethodDelete, "/api/v1/items/"+ep3.ID+"/progress", nil, cookie, "")
 
+	// 3c. An earlier episode stopped short of completion does not override a later completed
+	// episode: Series Detail NextUp advances past the completed episode (matching Home).
+	doJSON(t, h, http.MethodPut, "/api/v1/items/"+ep1.ID+"/progress", map[string]any{
+		"position_ms": 6_000_000,
+		"completed":   false,
+	}, cookie, "")
+	time.Sleep(5 * time.Millisecond)
+	doJSON(t, h, http.MethodPut, "/api/v1/items/"+ep2.ID+"/progress", map[string]any{
+		"position_ms": 7_100_000,
+		"completed":   true,
+	}, cookie, "")
+	rec = doJSON(t, h, http.MethodGet, detailURL, nil, cookie, "")
+	detail.NextUp = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	if detail.NextUp == nil || detail.NextUp.ID != ep3.ID {
+		t.Fatalf("expected NextUp=S02E01 after completing S01E02 (despite partial S01E01), got %+v", detail.NextUp)
+	}
+
 	// 4. /api/v1/items/{ep2}/next bridges Season 01 -> Season 02 (ep3), and ep3 -> nil.
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/items/"+ep2.ID+"/next", nil, cookie, "")
 	var nextResp struct {
