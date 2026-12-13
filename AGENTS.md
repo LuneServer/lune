@@ -9,7 +9,7 @@ Core Go media server and bundled React 19 / TypeScript / Vite / Tailwind CSS v4 
 - **Keep `main` clean; work in branches or isolated worktrees.** Never commit directly to `main`.
 - **Parallel work:** Prefer one isolated worktree per task/idea (e.g. T3 Code worktree threads or `git worktree`), branched from `origin/main` as `<type>/<short-topic>`. Delete the worktree and local branch once merged.
 - **Hot-spot files:** Avoid running two parallel branches that heavily edit `web/src/lib/api.ts`, `UserPreferences` DTOs, or `TheaterPlayer.tsx` at the same time—rebase or sequence those.
-- **Cross-repo features (`lune-apple` / `lune-brand`):** Land server API/DTO changes in `lune` `main` first, then build native client changes against `main`.
+- **Cross-repo features (`lune-apple` / `lune-android`):** Land server API/DTO changes in `lune` `main` first, then build native client changes against `main`.
 - **Never merge, rebase onto, or push unless the user asks.**
 - **Keep this file lean:** Only update `AGENTS.md` when build/test commands, top-level package layout, or core invariants change. Do **not** append per-PR changelogs here—put deep subsystem details in [`docs/architecture/server.md`](docs/architecture/server.md) or [`docs/architecture/web.md`](docs/architecture/web.md).
 
@@ -21,6 +21,7 @@ Core Go media server and bundled React 19 / TypeScript / Vite / Tailwind CSS v4 
 |---|---|---|
 | **`LuneServer/lune`** (this repo) | `../lune` | Core Go server (`cmd/`, `internal/`) + bundled web client & admin console (`web/`). |
 | **`LuneServer/lune-apple`** | `../lune-apple` | Native Apple clients (tvOS 26+ first; Swift 6, SwiftUI Liquid Glass, AetherEngine/AVKit). |
+| **`LuneServer/lune-android`** | `../lune-android` | Native Android clients (Android TV first; `minSdk 26`, `targetSdk 35`). |
 | **`LuneServer/lune-brand`** | `../lune-brand` | Source of truth for visual identity (`BRAND.md`), Horizon SVG/PNG marks, and design tokens (`tokens.css`, `tokens.json`). |
 
 ---
@@ -40,6 +41,7 @@ lune/
 │   ├── library/                 # Incremental scanner, filename/anime parser, sidecars/subtitles, fsnotify watcher
 │   ├── maintenance/             # Periodic housekeeping (artwork/trickplay/chapter stills, cache, SQLite optimize)
 │   ├── metadata/                # ffprobe, local .nfo, TMDB v3 enricher, image/person/vote providers
+│   ├── notifications/           # Outbound alerts (Discord, ntfy, Pushover, SMTP, webhook) for requests, scans, bans
 │   ├── ratings/                 # IMDb dataset + optional MDBList ratings sync & Discover warming
 │   ├── requests/                # Native Media Requests (TMDB Discover, approval workflow, Radarr/Sonarr v3)
 │   ├── security/                # CSP/COOP/CORP headers, CSRF/Origin checks, EdgeGuard rate-limiting, IP resolver
@@ -51,7 +53,7 @@ lune/
 │   └── web/                     # Static SPA handler serving LUNE_WEB_DIR
 ├── web/                         # React 19 + TS + Vite 6 + Tailwind v4 web client (see web/AGENTS.md)
 ├── docs/architecture/           # Deep reference docs: server.md, web.md (read on demand)
-├── deploy/                      # docker-compose.yml & PUID/PGID docker-entrypoint.sh
+├── deploy/                      # docker-compose.yml, PUID/PGID docker-entrypoint.sh, crowdsec/ parsers & scenarios
 ├── .github/workflows/           # ci.yml (Go + Web), edge.yml (:edge on main), release.yml (SemVer release)
 └── Dockerfile                   # Native cross-compile (Node 22 web-builder + Go builder) + Debian trixie-slim runtime
 ```
@@ -71,19 +73,18 @@ lune/
 
 ## Build, Test & Dev Commands
 
-Run before concluding changes (matches `.github/workflows/ci.yml`):
+While iterating, test only what changed. Go caches results for packages whose code and dependencies didn't change, so a plain `./...` run is cheap after the first one:
 
 ```bash
-# Go (backend)
 gofmt -l $(git ls-files '*.go')          # must print nothing
 go vet ./...
-go test -race -count=1 ./...
-CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune
-
-# Web (frontend)
-npm --prefix web ci
-npm --prefix web run build               # tsc -b && vite build
+go test ./internal/<pkg>/...             # packages you touched; or ./... (cached)
+npm --prefix web run build               # tsc -b && vite build, when web/ changed
 ```
+
+- Add `-race` to the affected packages when a change touches goroutines, channels, locks or shared state (e.g. `stream`, `together`, `events`, `edge`, store connection pools).
+- Run `npm --prefix web ci` only when `web/node_modules` is missing or `web/package-lock.json` changed.
+- CI (`.github/workflows/ci.yml`) runs the full `go test -race -count=1 ./...` and `CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune` on every PR. Run those locally only to reproduce a CI failure or for wide-reaching concurrency changes.
 
 Local development:
 
