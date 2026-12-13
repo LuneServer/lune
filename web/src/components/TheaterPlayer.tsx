@@ -2705,7 +2705,7 @@ export function TheaterPlayer({
               <div className="text-sm text-white/70 tabular-nums">{formatRuntime(nextItem.duration_ms)}</div>
             )}
             {nextItem.overview && (
-              <p className="hidden sm:block text-base leading-relaxed text-white/80 line-clamp-3">{nextItem.overview}</p>
+              <p className="max-sm:hidden text-base leading-relaxed text-white/80 line-clamp-3">{nextItem.overview}</p>
             )}
             <div className="flex flex-wrap items-center gap-2.5 mt-1">
               <button

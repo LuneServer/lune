@@ -31,7 +31,7 @@ import {
   scanPercent,
 } from '../../lib/api';
 import type { ConsoleSection } from '../AdminConsole';
-import { getEventMeta, type ConsoleAlert } from './auditUtils';
+import { formatEventTime, getEventMeta, type ConsoleAlert } from './auditUtils';
 
 
 /** Compact last-7-days digest under Active Playbacks; the full breakdown lives in Console › Insights. */
@@ -457,7 +457,7 @@ export function ConsoleOverview({
                       <td className="py-2 pr-4 text-ink">{ev.detail}</td>
                       <td className="py-2 pr-4 whitespace-nowrap font-mono">{ev.client_ip || 'local'}</td>
                       <td className="py-2 text-right text-ink-muted whitespace-nowrap">
-                        {new Date(ev.created_at).toLocaleTimeString()}
+                        {formatEventTime(ev.created_at)}
                       </td>
                     </tr>
                   );

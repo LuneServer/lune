@@ -2,7 +2,7 @@ package security
 
 import "net/http"
 
-const defaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://image.tmdb.org data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+const defaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' https://image.tmdb.org data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
 
 // HeadersMiddleware attaches baseline security headers to all HTTP responses.
 func HeadersMiddleware(resolver *ClientIPResolver) func(http.Handler) http.Handler {

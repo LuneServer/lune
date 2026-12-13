@@ -381,7 +381,6 @@ function PaletteDialog({
         <div className="hidden sm:flex items-center gap-4 h-10 px-5 border-t border-tone/[0.08] text-xs text-ink-muted">
           <span>↑ ↓ to move</span>
           <span>↵ to open</span>
-          <span className="ml-auto">Esc to close</span>
         </div>
       </div>
     </div>

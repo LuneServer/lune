@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Info, Play } from 'lucide-react';
+import { ChevronRight, Info, Play } from 'lucide-react';
 import {
   formatDuration,
   formatResolution,
@@ -147,7 +147,12 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
 
   const detailsHref = feature.kind === 'series' ? seriesPath(feature.series.library_id, feature.series.title) : itemPath(feature.item.id);
   const openDetails = () => (feature.kind === 'series' ? onOpenSeries(feature.series) : onOpenItem(feature.item));
-  const primary = () => (feature.kind === 'series' ? onOpenSeries(feature.series) : onPlay(feature.item));
+  const isSeries = feature.kind === 'series';
+  const primary = () => {
+    if (feature.kind === 'item') onPlay(feature.item);
+  };
+  const primaryClass =
+    'relative overflow-hidden inline-flex items-center gap-2.5 h-12 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-[15px] font-semibold transition-colors';
 
   return (
     <section
@@ -181,8 +186,11 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
           )}
         </div>
       ))}
-      <div aria-hidden="true" className="absolute inset-0 z-10 lune-scrim-left" />
+      {/* Phones stack the text at the bottom, so they swap the left fade for a second, denser
+          pass of the bottom one, which keeps the small eyebrow legible over bright artwork. */}
+      <div aria-hidden="true" className="absolute inset-0 z-10 hidden sm:block lune-scrim-left" />
       <div aria-hidden="true" className="absolute inset-0 z-10 lune-scrim-bottom" />
+      <div aria-hidden="true" className="absolute inset-0 z-10 sm:hidden lune-scrim-bottom" />
 
       <div className="relative z-20 h-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pb-10 sm:pb-14 flex flex-col justify-end">
         <div className="max-w-[640px] flex flex-col gap-3 sm:gap-4">
@@ -219,36 +227,43 @@ export function HomeHero({ feature, onPlay, onOpenItem, onOpenSeries }: Props) {
             ]}
           />
           {c.overview && (
-            <p className="hidden sm:block text-base leading-relaxed text-ink-secondary line-clamp-3 max-w-[560px]">
+            // max-sm:hidden, not "hidden sm:block": a display utility would override line-clamp's -webkit-box.
+            <p className="max-sm:hidden text-base leading-relaxed text-ink-secondary line-clamp-3 max-w-[560px]">
               {c.overview}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2.5 mt-1">
-            <button
-              type="button"
-              onClick={primary}
-              className="relative overflow-hidden inline-flex items-center gap-2.5 h-12 pl-5 pr-6 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-[15px] font-semibold transition-colors cursor-pointer"
-            >
-              <Play className="w-[18px] h-[18px] fill-current" aria-hidden="true" />
-              {c.primaryLabel}
-              {c.progress > 0 && (
-                // Inset so the bar never meets the pill's rounded ends.
-                <span
-                  aria-hidden="true"
-                  className="absolute left-5 right-6 bottom-[7px] h-[3px] rounded-full bg-on-accent/15 overflow-hidden"
+            {isSeries ? (
+              // A series has nothing to play from here, so its one button opens the series page.
+              <AppLink href={detailsHref} onNavigate={openDetails} className={`${primaryClass} pl-6 pr-5`}>
+                {c.primaryLabel}
+                <ChevronRight className="w-[18px] h-[18px]" aria-hidden="true" />
+              </AppLink>
+            ) : (
+              <>
+                <button type="button" onClick={primary} className={`${primaryClass} pl-5 pr-6 cursor-pointer`}>
+                  <Play className="w-[18px] h-[18px] fill-current" aria-hidden="true" />
+                  {c.primaryLabel}
+                  {c.progress > 0 && (
+                    // Inset so the bar never meets the pill's rounded ends.
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-5 right-6 bottom-[7px] h-[3px] rounded-full bg-on-accent/15 overflow-hidden"
+                    >
+                      <span className="block h-full rounded-full bg-on-accent/55" style={{ width: `${c.progress * 100}%` }} />
+                    </span>
+                  )}
+                </button>
+                <AppLink
+                  href={detailsHref}
+                  onNavigate={openDetails}
+                  className="inline-flex items-center gap-2 h-12 px-5 rounded-full bg-tone/[0.12] hover:bg-tone/[0.18] text-ink text-[15px] font-semibold transition-colors"
                 >
-                  <span className="block h-full rounded-full bg-on-accent/55" style={{ width: `${c.progress * 100}%` }} />
-                </span>
-              )}
-            </button>
-            <AppLink
-              href={detailsHref}
-              onNavigate={openDetails}
-              className="inline-flex items-center gap-2 h-12 px-5 rounded-full bg-tone/[0.12] hover:bg-tone/[0.18] text-ink text-[15px] font-semibold transition-colors"
-            >
-              <Info className="w-[18px] h-[18px]" aria-hidden="true" />
-              Details
-            </AppLink>
+                  <Info className="w-[18px] h-[18px]" aria-hidden="true" />
+                  Details
+                </AppLink>
+              </>
+            )}
           </div>
         </div>
       </div>

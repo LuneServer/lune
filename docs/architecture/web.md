@@ -29,7 +29,7 @@
 
 ```text
 lune-web/
-├── index.html                        # HTML shell, theme-color (#09090B), favicon, Google Fonts (Inter)
+├── index.html                        # HTML shell, theme-color (#09090B), favicon
 ├── package.json                      # Scripts: dev, build (tsc -b && vite build), preview
 ├── tsconfig.json                     # Strict ES2022 + bundler moduleResolution
 ├── vite.config.ts                    # Vite + Tailwind v4 plugin; dev proxy to http://localhost:5863 with `changeOrigin: false` (Lune's CSRF check needs the browser's Origin host to match the forwarded Host, or every signed-in mutation fails under `npm run dev`)
@@ -43,7 +43,8 @@ lune-web/
 └── src/
     ├── main.tsx                      # React root mount
     ├── tokens.css                    # Synced from lune-brand/tokens.css (--lune-* CSS variables for dark & light themes)
-    ├── index.css                     # Tailwind v4 @import + @theme inline CSS-variable mappings + .lune-backdrop + .lune-poster-grid fluid auto-fill grid + .lune-scrim-left / .lune-scrim-bottom eased backdrop fades (Home hero, item & series pages; straight two-stop gradients left a hard-edged block over dark art in light mode) + theme mark switcher + `.date-field` (native date inputs that shrink to their column: `min-width: 0`, and on touch WebKit no native appearance, since iOS Safari otherwise gives them an intrinsic min width that overflows narrow layouts; desktop pickers unchanged)
+    ├── fonts.css                     # Bundled Inter (variable, per-script unicode-range files in assets/fonts/inter/) so the client never calls Google Fonts
+    ├── index.css                     # Tailwind v4 @import + @theme inline CSS-variable mappings + .lune-backdrop + .lune-poster-grid fluid auto-fill grid + .lune-scrim-left / .lune-scrim-left-soft / .lune-scrim-bottom eased backdrop fades (strong left fade on the Home hero, lighter one on item, series & collection pages, both off on phones; straight two-stop gradients left a hard-edged block over dark art in light mode) + theme mark switcher + `.date-field` (native date inputs that shrink to their column: `min-width: 0`, and on touch WebKit no native appearance, since iOS Safari otherwise gives them an intrinsic min width that overflows narrow layouts; desktop pickers unchanged)
     ├── lib/
     │   ├── api.ts                    # Typed fetch client (with AbortSignal support), API DTO interfaces, ApiError, codec detection, formatters (including width+height-aware formatResolution, and `formatRuntime(ms)` for episode/Up Next runtimes: whole minutes as `1h 12m` / `42m`, seconds under a minute, never `0m`)
     │   ├── cache.ts                  # Bounded in-memory Stale-While-Revalidate cache (libraries, Home, My List, per-view grids, item/series details, similar items, plus `RequestsViewState` so navigating to an in-library item and back preserves Requests tabs/filters/loaded pages) with epoch-based invalidation; libraries + Home are also mirrored to `localStorage` (`lune_home_snapshot`, versioned, per user id, 7-day max age) and restored as stale entries by `viewCache.bindUser()` only after `/auth/me` confirms the same user, so a browser refresh paints the last Home and revalidates at once; `clearAllCaches()` (sign-out, profile switch) deletes it
