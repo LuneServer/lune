@@ -62,8 +62,13 @@ func setupAirlockTest(t *testing.T, requireApproval bool) (luneHandler http.Hand
 		t.Fatalf("gate.NewEngine: %v", err)
 	}
 
-	// Serve gate's ControlHandler over a real Unix socket so NewUnixGateClient is exercised end-to-end.
-	ctrlSock := filepath.Join(dataDir, "gate-ctrl.sock")
+	// Serve gate's ControlHandler over a short /tmp Unix socket path so macOS's 104-char sun_path limit is respected.
+	sockDir, err := os.MkdirTemp("/tmp", "lg")
+	if err != nil {
+		t.Fatalf("MkdirTemp /tmp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	ctrlSock := filepath.Join(sockDir, "c.sock")
 	ctrlLn, err := net.Listen("unix", ctrlSock)
 	if err != nil {
 		t.Fatalf("listen unix: %v", err)
@@ -202,6 +207,21 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 		t.Fatalf("accept invite through gate: %d %s", accRec.Code, accRec.Body.String())
 	}
 	aliceTok := extractSessionToken(t, accRec)
+
+	// Verify Alice's invite-admitted gate device is automatically assigned to Alice (shows up in /api/v1/gate/devices).
+	myDevsReq := httptest.NewRequest(http.MethodGet, "/api/v1/gate/devices", nil)
+	myDevsReq.Header.Set("Authorization", "Bearer "+aliceTok)
+	myDevsReq.AddCookie(gateCookie)
+	myDevsReq.RemoteAddr = "203.0.113.44:5002"
+	myDevsRec := httptest.NewRecorder()
+	gateH.ServeHTTP(myDevsRec, myDevsReq)
+	var myDevs struct {
+		Devices []gate.Device `json:"devices"`
+	}
+	_ = json.Unmarshal(myDevsRec.Body.Bytes(), &myDevs)
+	if myDevsRec.Code != http.StatusOK || len(myDevs.Devices) != 1 || myDevs.Devices[0].Username != "alice" {
+		t.Fatalf("expected invite-admitted device assigned to alice, got code=%d body=%s", myDevsRec.Code, myDevsRec.Body.String())
+	}
 
 	// 6. Alice requests direct-link through lune-gate -> URLs are wrapped in revocable stream passes!
 	dlReq := httptest.NewRequest(http.MethodPost, "/api/v1/items/"+item.ID+"/direct-link", nil)
@@ -375,7 +395,25 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 		t.Fatalf("approved TV expected 200, got %d", okRec.Code)
 	}
 
-	// Switching edge_mode to local auto-disables airlock_enabled and updates runtime.env.
+	// Disabling user "mom" automatically revokes mom's gate devices!
+	disReq := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/users/"+momUser.ID, strings.NewReader(`{"disabled":true}`))
+	disReq.Header.Set("Content-Type", "application/json")
+	disReq.Header.Set("Authorization", "Bearer "+adminTok)
+	disReq.RemoteAddr = "127.0.0.1:43210"
+	disRec := httptest.NewRecorder()
+	luneH.ServeHTTP(disRec, disReq)
+	if disRec.Code != http.StatusOK {
+		t.Fatalf("disable user mom: %d %s", disRec.Code, disRec.Body.String())
+	}
+	afterDis := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+	afterDis.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	afterDisRec := httptest.NewRecorder()
+	gateH.ServeHTTP(afterDisRec, afterDis)
+	if afterDisRec.Code != http.StatusNotFound {
+		t.Fatalf("disabled user's TV expected 404 at gate, got %d", afterDisRec.Code)
+	}
+
+	// Switching edge_mode to local auto-disables airlock_enabled and updates airlock-runtime.env.
 	putNet := httptest.NewRequest(http.MethodPut, "/api/v1/admin/network/config", strings.NewReader(`{"edge_mode":"local","airlock_enabled":true}`))
 	putNet.Header.Set("Content-Type", "application/json")
 	putNet.Header.Set("Authorization", "Bearer "+adminTok)
@@ -390,8 +428,8 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	if netCfg.AirlockEnabled {
 		t.Fatalf("expected local mode to auto-disable airlock_enabled")
 	}
-	envBytes, err := os.ReadFile(filepath.Join(dataDir, "gate", "runtime.env"))
+	envBytes, err := os.ReadFile(filepath.Join(dataDir, "airlock-runtime.env"))
 	if err != nil || !strings.Contains(string(envBytes), "AIRLOCK_ENABLED=false") {
-		t.Fatalf("unexpected runtime.env: err=%v content=%q", err, string(envBytes))
+		t.Fatalf("unexpected airlock-runtime.env: err=%v content=%q", err, string(envBytes))
 	}
 }

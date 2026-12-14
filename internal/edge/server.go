@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/caddyserver/certmagic"
@@ -128,7 +129,7 @@ func (s *Server) runAirlockUpstream(ctx context.Context) error {
 		})
 		lanSrv = &http.Server{
 			Addr:              addr,
-			Handler:           lanOnlyMiddleware(s.handler),
+			Handler:           lanOnlyMiddleware(s.handler, s.logger),
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       30 * time.Second,
 			IdleTimeout:       120 * time.Second,
@@ -261,21 +262,49 @@ func atomicWriteFile(dst string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-// lanOnlyMiddleware restricts the direct LAN listener to private/loopback/Tailscale peers
-// based strictly on r.RemoteAddr (never trusting X-Forwarded-For).
-func lanOnlyMiddleware(next http.Handler) http.Handler {
+// lanOnlyMiddleware restricts the direct LAN listener to direct private/loopback/Tailscale peers
+// based strictly on r.RemoteAddr AND rejects any request carrying reverse-proxy forwarding headers
+// so a reverse proxy still pointing at :5863 cannot bypass lune-gate (:5865).
+func lanOnlyMiddleware(next http.Handler, logger *slog.Logger) http.Handler {
+	var warnOnce sync.Once
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasForwardingHeaders(r.Header) {
+			warnOnce.Do(func() {
+				if logger != nil {
+					logger.Warn("direct LAN listener rejected proxied request; point your reverse proxy at :5865 (lune-gate) instead of :5863",
+						"remote_addr", r.RemoteAddr)
+				}
+			})
+			http.NotFound(w, r)
+			return
+		}
 		host := r.RemoteAddr
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
 		addr, err := netip.ParseAddr(strings.TrimSpace(host))
 		if err != nil || !security.IsPrivateOrLocalIP(addr.Unmap()) {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			http.NotFound(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func hasForwardingHeaders(h http.Header) bool {
+	for _, k := range []string{
+		"X-Forwarded-For",
+		"Forwarded",
+		"X-Real-IP",
+		"CF-Connecting-IP",
+		"True-Client-IP",
+		"Fly-Client-IP",
+	} {
+		if strings.TrimSpace(h.Get(k)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) runHTTP(ctx context.Context) error {

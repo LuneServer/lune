@@ -512,7 +512,9 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		}
 
 		if baseCfg.DataDir != "" {
-			_ = writeGateRuntimeEnv(baseCfg.DataDir, toStore, parsedTrusted)
+			if err := writeGateRuntimeEnv(baseCfg.DataDir, toStore, parsedTrusted); err != nil {
+				return nil, huma.Error500InternalServerError("failed to persist Airlock runtime configuration", err)
+			}
 		}
 		if gateCtrl != nil {
 			_ = gateCtrl.UpdateConfig(ctx, gate.RuntimeConfig{
@@ -670,8 +672,7 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 }
 
 func writeGateRuntimeEnv(dataDir string, cfg config.NetworkConfig, explicitTrusted []netip.Prefix) error {
-	dir := filepath.Join(dataDir, "gate")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return err
 	}
 	proxyIP := ""
@@ -687,7 +688,7 @@ func writeGateRuntimeEnv(dataDir string, cfg config.NetworkConfig, explicitTrust
 		fmt.Sprintf("MAX_DEVICES=%d", cfg.AirlockMaxDevicesPerUser),
 		"PROXY_IP=" + sanitizeEnvVal(proxyIP),
 	}
-	dst := filepath.Join(dir, "runtime.env")
+	dst := filepath.Join(dataDir, "airlock-runtime.env")
 	tmp := dst + ".tmp"
 	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		return err

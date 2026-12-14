@@ -78,6 +78,9 @@ func main() {
 			log.Info("gate.event", "kind", ev.Kind, "device_id", ev.DeviceID, "user_id", ev.UserID, "ip", ev.ClientIP)
 			postGateEvent(evCli, secret, ev)
 		},
+		OnPersistError: func(err error) {
+			log.Error("failed to persist Airlock gate state", "error", err)
+		},
 	})
 	if err != nil {
 		log.Error("engine init failed", "error", err)
@@ -138,6 +141,8 @@ func main() {
 		}
 		pubSrv.TLSConfig = tlsCfg
 		pubLn = tls.NewListener(pubLn, tlsCfg)
+	} else if proxyPrefix == nil {
+		log.Warn("lune-gate running in proxy mode without LUNE_GATE_PROXY_IP; all clients share one IP for rate limits, 64-conn cap, and device alerts — set Trusted Proxies to your reverse proxy's single IP/CIDR")
 	}
 	log.Info("lune-gate listening", "addr", *listenAddr, "tls", *tlsCert != "", "domain", *domain)
 	go serve(pubSrv, pubLn, errCh)

@@ -290,9 +290,14 @@ func totpEnrollmentGateMiddleware() func(http.Handler) http.Handler {
 
 // adminAllowedFrom reports whether administrator privileges may be used for r: always, unless
 // AdminLANOnly is on and the client is neither on the local network nor allowlisted.
+// Requests arriving through lune-gate are never treated as direct LAN traffic, regardless of
+// stamped client IP (protects against hairpin NAT and a compromised gate stamping a LAN IP).
 func adminAllowedFrom(runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard, r *http.Request) bool {
 	if runtimeNet == nil || !runtimeNet.AdminLANOnly() {
 		return true
+	}
+	if gateDeviceFromContext(r.Context()) != "" {
+		return false
 	}
 	addr := resolver.Resolve(r)
 	return security.IsPrivateOrLocalIP(addr) || (guard != nil && guard.IsAllowlisted(addr))

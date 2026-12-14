@@ -28,7 +28,9 @@ jobs:
       - name: Test (race)
         run: go test -race -count=1 ./...
       - name: Build
-        run: CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune
+          CGO_ENABLED=0 go build -trimpath -o /tmp/lune-gate ./cmd/lune-gate
 
   web:
     name: Web (Typecheck & Build)
@@ -45,3 +47,13 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  airlock-container:
+    name: Airlock v2 Container E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t lune-airlock-e2e:test .
+      - name: Run container E2E & security suite
+        run: bash scripts/test-airlock-container.sh lune-airlock-e2e:test

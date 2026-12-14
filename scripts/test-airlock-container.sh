@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# End-to-end real Docker container + security attack test suite for Lune Airlock v2.
+# Usage: ./scripts/test-airlock-container.sh [IMAGE_TAG]
+IMAGE="${1:-lune-airlock-e2e:test}"
+NET="lune-airlock-e2e-net"
+WORK="$(mktemp -d /tmp/lune-airlock-e2e.XXXXXX)"
+PASSED=0
+
+pass() { PASSED=$((PASSED + 1)); echo "  [PASS] $1"; }
+fail() { echo "  [FAIL] $1" >&2; exit 1; }
+assert_eq() {
+  local got="$1" want="$2" msg="$3"
+  if [ "$got" != "$want" ]; then
+    fail "$msg (got=$got want=$want)"
+  fi
+  pass "$msg"
+}
+
+cleanup() {
+  docker rm -f lune-e2e-puid0 lune-e2e-proxy lune-e2e-caddy lune-e2e-acme >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+wait_http() {
+  local url="$1" want="$2"
+  for _ in $(seq 1 60); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)"
+    if [ "$code" = "$want" ]; then return 0; fi
+    sleep 0.5
+  done
+  fail "timed out waiting for $url to return $want (last=$code)"
+}
+
+echo "=== 1. PUID=0 with Airlock enabled must fail closed ==="
+mkdir -p "$WORK/puid0-data"
+set +e
+OUT="$(docker run --name lune-e2e-puid0 \
+  -e PUID=0 -e PGID=0 \
+  -e LUNE_EDGE_MODE=proxy -e LUNE_AIRLOCK_ENABLED=true \
+  -v "$WORK/puid0-data:/data" \
+  "$IMAGE" 2>&1)"
+RC=$?
+set -e
+docker rm -f lune-e2e-puid0 >/dev/null 2>&1 || true
+if [ "$RC" -eq 0 ]; then
+  fail "PUID=0 with Airlock enabled should exit non-zero (output: $OUT)"
+fi
+pass "PUID=0 with Airlock enabled exited non-zero ($RC)"
+
+echo "=== 2. Proxy mode with real Caddy reverse proxy ==="
+docker network create --subnet=172.30.99.0/24 "$NET" >/dev/null
+mkdir -p "$WORK/proxy-data" "$WORK/proxy-media"
+printf 'fake-mp4-bytes-airlock-e2e' > "$WORK/proxy-media/sample.mp4"
+
+cat > "$WORK/Caddyfile" <<'EOF'
+:8080 {
+  reverse_proxy 172.30.99.20:5865 {
+    header_up X-Forwarded-Proto https
+  }
+}
+:8081 {
+  reverse_proxy 172.30.99.20:5863
+}
+EOF
+
+docker run -d --name lune-e2e-proxy --network "$NET" --ip 172.30.99.20 \
+  -p 127.0.0.1:15863:5863 -p 127.0.0.1:15865:5865 \
+  -e PUID=1000 -e PGID=1000 \
+  -e LUNE_HW_ACCEL=software \
+  -e LUNE_EDGE_MODE=proxy \
+  -e LUNE_AIRLOCK_ENABLED=true \
+  -e LUNE_GATE_PROXY_IP=172.30.99.10/32 \
+  -e LUNE_TRUSTED_PROXIES=172.30.99.10/32 \
+  -e LUNE_PUBLIC_URL=https://lune.test.local \
+  -e LUNE_SETUP_TOKEN=E2E-SETUP-9999 \
+  -v "$WORK/proxy-data:/data" \
+  -v "$WORK/proxy-media:/media:ro" \
+  "$IMAGE" >/dev/null
+
+docker run -d --name lune-e2e-caddy --network "$NET" --ip 172.30.99.10 \
+  -p 127.0.0.1:18080:8080 -p 127.0.0.1:18081:8081 \
+  -v "$WORK/Caddyfile:/etc/caddy/Caddyfile:ro" \
+  caddy:2-alpine >/dev/null
+
+wait_http "http://127.0.0.1:15863/api/v1/system/info" "200"
+wait_http "http://127.0.0.1:18080/api/v1/system/info" "404"
+
+# Check Unix socket group inheritance (lunegate-ipc).
+SOCK_GROUPS="$(docker exec lune-e2e-proxy stat -c '%G' /run/lune/app.sock /run/lune/gate-ctrl.sock | tr '\n' ' ')"
+assert_eq "$SOCK_GROUPS" "lunegate-ipc lunegate-ipc " "Unix sockets inherit lunegate-ipc group"
+
+# Verify misconfigured reverse proxy pointing at :5863 is rejected with 404.
+for p in "/" "/api/v1/system/info" "/api/v1/auth/login"; do
+  c="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18081${p}")"
+  assert_eq "$c" "404" "proxied traffic to :5863 ($p) rejected with 404"
+done
+
+# Verify unadmitted traffic to :5865 returns stealth 404.
+for p in "/" "/api/v1/system/info" "/api/v1/auth/login" "/stream/direct/abc" "/_internal/gate-event"; do
+  c="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080${p}")"
+  assert_eq "$c" "404" "unadmitted $p via gate returns 404"
+done
+
+# Forged gate headers rejected.
+c="$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Lune-Gate-Stamp: v2|9999999999|dev|127.0.0.1|https|forged' "http://127.0.0.1:18080/api/v1/system/info")"
+assert_eq "$c" "404" "forged X-Lune-Gate-Stamp rejected with 404"
+
+# Setup admin over direct LAN :5863 (no forwarding headers).
+ADMIN_JAR="$WORK/admin.cookies"
+SETUP_CODE="$(curl -s -o /dev/null -w '%{http_code}' -c "$ADMIN_JAR" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"Password123!","display_name":"Admin","setup_token":"E2E-SETUP-9999"}' \
+  "http://127.0.0.1:15863/api/v1/setup")"
+assert_eq "$SETUP_CODE" "201" "admin created over direct LAN :5863"
+
+# Verify Lune <-> lune-gate control socket reports active=true.
+GATE_ACTIVE="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/gate/status" | python3 -c 'import sys,json; print(json.load(sys.stdin)["active"])')"
+assert_eq "$GATE_ACTIVE" "True" "Lune control socket reports Airlock active=True"
+
+# Mint invite knock link over LAN.
+INV_JSON="$(curl -s -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
+  -d '{"label":"Alice Browser","role":"member","all_libraries":true}' \
+  "http://127.0.0.1:15863/api/v1/admin/invites")"
+KNOCK_PATH="$(echo "$INV_JSON" | python3 -c 'import sys,json; print(json.load(sys.stdin)["knock_path"])')"
+INV_TOK="$(echo "$INV_JSON" | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
+[[ "$KNOCK_PATH" == /_gate/knock/* ]] && pass "invite minted knock_path" || fail "missing knock_path: $INV_JSON"
+
+# Preview GET does not burn token; cross-site POST rejected without burning.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080${KNOCK_PATH}")" "200" "knock preview GET #1 returns 200"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080${KNOCK_PATH}")" "200" "knock preview GET #2 does not burn"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:18080${KNOCK_PATH}")" "404" "cross-site knock POST rejected"
+
+# Legitimate POST admits browser through Caddy (Note: X-Forwarded-Proto https sets __Host-lune_gate Secure cookie; use direct :15865 HTTP for plain cookie curl test or parse cookie value).
+KNOCK_HDRS="$WORK/knock.hdrs"
+KNOCK_POST_CODE="$(curl -s -D "$KNOCK_HDRS" -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.77' "http://127.0.0.1:18080${KNOCK_PATH}")"
+assert_eq "$KNOCK_POST_CODE" "303" "knock POST returns 303"
+GATE_COOKIE_HDR="$(grep -i '^Set-Cookie:' "$KNOCK_HDRS" | head -n 1 | sed -E 's/^[Ss]et-[Cc]ookie:[[:space:]]*([^;]+).*/\1/')"
+[ -n "$GATE_COOKIE_HDR" ] && pass "knock POST issued gate cookie" || fail "missing Set-Cookie header"
+
+# Replayed knock POST must fail 404.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:18080${KNOCK_PATH}")" "404" "replayed knock POST returns 404"
+
+# Admitted browser reaches Lune via gate (200), cannot access /api/v1/users/me without login (401), cannot access admin routes (403) or /_internal (404).
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info")" "200" "admitted browser reaches Lune through gate (200)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/users/me")" "401" "gate stamp never authenticates user (401)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/admin/users")" "403" "admin route blocked at gate (403)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" --path-as-is "http://127.0.0.1:18080/api/v1/items/../admin/users")" "403" "admin path traversal blocked at gate (403)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/_internal/gate-event")" "404" "/_internal/gate-event blocked at gate (404)"
+
+# Accept invite through gate -> verify device assigned to alice and real client IP survived (not Caddy's 172.30.99.10).
+ACC_JSON="$(curl -s -H "Cookie: $GATE_COOKIE_HDR" -H 'Content-Type: application/json' \
+  -d '{"username":"alice","password":"Password123!","client_kind":"app"}' \
+  "http://127.0.0.1:18080/api/v1/invites/${INV_TOK}/accept")"
+ALICE_TOK="$(echo "$ACC_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("access_token") or d.get("token") or "")')"
+[ -n "$ALICE_TOK" ] && pass "accepted invite through gate" || fail "accept invite failed: $ACC_JSON"
+
+DEVS_JSON="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/devices")"
+DEV_ID="$(echo "$DEVS_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"][0]; assert d["username"]=="alice"; assert d.get("last_ip") and d["last_ip"]!="172.30.99.10"; print(d["id"])')"
+[ -n "$DEV_ID" ] && pass "invite device assigned to alice with client IP preserved ($DEV_ID)" || fail "device check failed: $DEVS_JSON"
+
+# Pairing check: GET /_gate/pair returns 200 (no oracle); attacker junk does not burn open code; TV pairs via JSON.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair")" "200" "GET /_gate/pair returns 200 without revealing window state"
+PAIR_CODE="$(curl -s -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
+  -d '{"label":"Test TV","ttl_minutes":5}' \
+  "http://127.0.0.1:15863/api/v1/admin/gate/pair" | python3 -c 'import sys,json; print(json.load(sys.stdin)["code"])')"
+[ -n "$PAIR_CODE" ] && pass "admin opened pairing window ($PAIR_CODE)" || fail "failed to open pairing window"
+TV_JSON="$(curl -s -H 'Content-Type: application/json' -d "{\"code\":\"${PAIR_CODE}\",\"device_name\":\"Samsung TV\"}" "http://127.0.0.1:18080/_gate/pair")"
+TV_TOK="$(echo "$TV_JSON" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("device_token",""))')"
+[ -n "$TV_TOK" ] && pass "TV paired via JSON POST /_gate/pair" || fail "TV pair failed: $TV_JSON"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info")" "200" "paired TV reaches Lune via X-Lune-Gate-Token"
+
+# Revoke device -> immediately blocked (404), and persists across container restart!
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/devices/${DEV_ID}")" "200" "admin revoked gate device"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info")" "404" "revoked device immediately returns 404"
+
+docker restart lune-e2e-proxy >/dev/null
+wait_http "http://127.0.0.1:15863/api/v1/system/info" "200"
+wait_http "http://127.0.0.1:18080/api/v1/system/info" "404"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info")" "404" "revocation survives container restart"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:18080${KNOCK_PATH}")" "404" "used knock link still burned after restart"
+
+# Console toggle: disable Airlock via API -> persists to /data/airlock-runtime.env -> survives restart.
+TOGGLE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X PUT -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
+  -d '{"edge_mode":"proxy","public_url":"https://lune.test.local","trusted_proxies":"172.30.99.10/32","airlock_enabled":false}' \
+  "http://127.0.0.1:15863/api/v1/admin/network/config")"
+assert_eq "$TOGGLE_CODE" "200" "Console network config saved airlock_enabled=false"
+grep -q "AIRLOCK_ENABLED=false" "$WORK/proxy-data/airlock-runtime.env" && pass "airlock-runtime.env written cleanly" || fail "airlock-runtime.env missing AIRLOCK_ENABLED=false"
+
+docker restart lune-e2e-proxy >/dev/null
+wait_http "http://127.0.0.1:15863/api/v1/system/info" "200"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18081/api/v1/system/info")" "200" "Airlock stayed off after restart (:5863 serves proxy directly)"
+
+docker rm -f lune-e2e-proxy lune-e2e-caddy >/dev/null
+
+echo "=== 3. ACME mode: SNI guard, Host guard, :80 ACME-only, and fail-closed gate death ==="
+mkdir -p "$WORK/acme-data/gate/tls"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout "$WORK/acme-data/gate/tls/key.pem" \
+  -out "$WORK/acme-data/gate/tls/cert.pem" \
+  -days 1 -subj "/CN=lune.test.local" \
+  -addext "subjectAltName=DNS:lune.test.local" >/dev/null 2>&1
+
+docker run -d --name lune-e2e-acme \
+  -p 127.0.0.1:18443:443 -p 127.0.0.1:18088:80 -p 127.0.0.1:15864:5863 \
+  -e PUID=1000 -e PGID=1000 \
+  -e LUNE_HW_ACCEL=software \
+  -e LUNE_EDGE_MODE=acme \
+  -e LUNE_AIRLOCK_ENABLED=true \
+  -e LUNE_DOMAIN=lune.test.local \
+  -v "$WORK/acme-data:/data" \
+  "$IMAGE" >/dev/null
+
+wait_http "http://127.0.0.1:15864/api/v1/system/info" "200"
+sleep 1
+
+# Bare-IP (no SNI) and wrong SNI must fail TLS handshake without presenting cert.
+if echo | openssl s_client -connect 127.0.0.1:18443 -noservername 2>/dev/null | grep -q "BEGIN CERTIFICATE"; then
+  fail "bare-IP TLS handshake leaked certificate"
+fi
+pass "bare-IP TLS handshake rejected without leaking cert"
+
+if echo | openssl s_client -connect 127.0.0.1:18443 -servername evil.test.local 2>/dev/null | grep -q "BEGIN CERTIFICATE"; then
+  fail "wrong-SNI TLS handshake leaked certificate"
+fi
+pass "wrong-SNI TLS handshake rejected without leaking cert"
+
+# Valid SNI returns stealth 404 when unadmitted.
+TLS_CODE="$(curl -sk -o /dev/null -w '%{http_code}' --resolve lune.test.local:18443:127.0.0.1 "https://lune.test.local:18443/api/v1/system/info")"
+assert_eq "$TLS_CODE" "404" "valid SNI unadmitted request returns stealth 404"
+
+# Port :80 redirects non-ACME and traversal to HTTPS; passes valid ACME challenge to Lune.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18088/")" "308" "port :80 / redirects 308 to HTTPS"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' --path-as-is "http://127.0.0.1:18088/.well-known/acme-challenge/../secret")" "308" "port :80 traversal redirects 308"
+ACME_CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18088/.well-known/acme-challenge/testtoken123")"
+if [ "$ACME_CODE" = "308" ]; then
+  fail "port :80 valid ACME path should pass through, not redirect 308"
+fi
+pass "port :80 valid ACME challenge passed through (status=$ACME_CODE)"
+
+# Fail-closed check: killing lune-gate must make the container exit non-zero!
+docker exec -u 0 lune-e2e-acme sh -c 'for p in /proc/[0-9]*/comm; do [ "$(cat "$p" 2>/dev/null)" = "lune-gate" ] || continue; pid="${p#/proc/}"; kill -9 "${pid%/comm}" 2>/dev/null || true; done'
+EXIT_CODE="$(docker wait lune-e2e-acme)"
+if [ "$EXIT_CODE" -eq 0 ]; then
+  fail "container exited 0 after lune-gate died (must fail closed non-zero)"
+fi
+pass "killing lune-gate caused container to exit non-zero ($EXIT_CODE)"
+
+echo "=== All $PASSED container E2E + security checks passed! ==="

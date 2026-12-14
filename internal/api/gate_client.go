@@ -21,7 +21,9 @@ type GateController interface {
 	Status(ctx context.Context) (gate.Status, error)
 	ListDevices(ctx context.Context, userID string) ([]gate.Device, error)
 	ApproveDevice(ctx context.Context, id string) error
+	AssignDevice(ctx context.Context, id, userID, username string) error
 	RevokeDevice(ctx context.Context, id, reason string) error
+	RevokeUserDevices(ctx context.Context, userID, reason string) (int, error)
 	OpenPair(ctx context.Context, req gate.OpenPairRequest) (gate.OpenPairResponse, error)
 	UpdateConfig(ctx context.Context, cfg gate.RuntimeConfig) error
 }
@@ -120,12 +122,31 @@ func (c *unixGateClient) ApproveDevice(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/_gate_ctrl/devices/%s/approve", url.PathEscape(id)), nil, nil)
 }
 
+func (c *unixGateClient) AssignDevice(ctx context.Context, id, userID, username string) error {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/_gate_ctrl/devices/%s/assign", url.PathEscape(id)), map[string]string{
+		"user_id":  userID,
+		"username": username,
+	}, nil)
+}
+
 func (c *unixGateClient) RevokeDevice(ctx context.Context, id, reason string) error {
 	p := fmt.Sprintf("/_gate_ctrl/devices/%s", url.PathEscape(id))
 	if reason != "" {
 		p += "?reason=" + url.QueryEscape(reason)
 	}
 	return c.do(ctx, http.MethodDelete, p, nil, nil)
+}
+
+func (c *unixGateClient) RevokeUserDevices(ctx context.Context, userID, reason string) (int, error) {
+	p := fmt.Sprintf("/_gate_ctrl/users/%s/devices", url.PathEscape(userID))
+	if reason != "" {
+		p += "?reason=" + url.QueryEscape(reason)
+	}
+	var resp struct {
+		Revoked int `json:"revoked"`
+	}
+	err := c.do(ctx, http.MethodDelete, p, nil, &resp)
+	return resp.Revoked, err
 }
 
 func (c *unixGateClient) OpenPair(ctx context.Context, req gate.OpenPairRequest) (gate.OpenPairResponse, error) {

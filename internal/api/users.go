@@ -601,7 +601,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 	})
 }
 
-func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
+func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateController) {
 	huma.Register(api, huma.Operation{
 		OperationID: "admin-list-users",
 		Method:      http.MethodGet,
@@ -716,6 +716,9 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
 		if err != nil {
 			return nil, mapAuthError(err)
 		}
+		if gateCtrl != nil && in.Body.Disabled != nil && *in.Body.Disabled {
+			_, _ = gateCtrl.RevokeUserDevices(ctx, in.ID, "user disabled")
+		}
 		return &AdminUserResponse{Body: toAdminUserDTO(detail)}, nil
 	})
 
@@ -736,6 +739,9 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
 		}
 		if err := authSvc.DeleteUser(ctx, actor, in.ID, clientIPFromContext(ctx)); err != nil {
 			return nil, mapAuthError(err)
+		}
+		if gateCtrl != nil {
+			_, _ = gateCtrl.RevokeUserDevices(ctx, in.ID, "user deleted")
 		}
 		return nil, nil
 	})

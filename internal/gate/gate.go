@@ -24,19 +24,20 @@ const (
 )
 
 type Device struct {
-	ID           string     `json:"id"`
-	Label        string     `json:"label"`
-	UserID       string     `json:"user_id,omitempty"`
-	Username     string     `json:"username,omitempty"`
-	Kind         string     `json:"kind"` // "browser" | "app"
-	TokenHash    string     `json:"token_hash,omitempty"`
-	Pending      bool       `json:"pending,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	LastSeenAt   time.Time  `json:"last_seen_at"`
-	LastIP       string     `json:"last_ip,omitempty"`
-	UserAgent    string     `json:"user_agent,omitempty"`
-	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
-	RevokeReason string     `json:"revoke_reason,omitempty"`
+	ID             string     `json:"id"`
+	Label          string     `json:"label"`
+	UserID         string     `json:"user_id,omitempty"`
+	Username       string     `json:"username,omitempty"`
+	Kind           string     `json:"kind"` // "browser" | "app"
+	TokenHash      string     `json:"token_hash,omitempty"`
+	Pending        bool       `json:"pending,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	LastSeenAt     time.Time  `json:"last_seen_at"`
+	CookieIssuedAt time.Time  `json:"cookie_issued_at,omitempty"`
+	LastIP         string     `json:"last_ip,omitempty"`
+	UserAgent      string     `json:"user_agent,omitempty"`
+	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+	RevokeReason   string     `json:"revoke_reason,omitempty"`
 }
 
 func (d Device) Active() bool { return d.RevokedAt == nil && !d.Pending }
@@ -93,6 +94,7 @@ type Options struct {
 	MaxDevicesPerUser    int
 	Now                  func() time.Time
 	OnEvent              func(Event)
+	OnPersistError       func(error)
 }
 
 type knockUse struct {
@@ -118,12 +120,18 @@ type rlState struct {
 	last   time.Time
 }
 
+type pairFail struct {
+	count int
+	until time.Time
+}
+
 type Engine struct {
-	secret      []byte
-	statePath   string
-	proxyPrefix *netip.Prefix
-	now         func() time.Time
-	onEvent     func(Event)
+	secret         []byte
+	statePath      string
+	proxyPrefix    *netip.Prefix
+	now            func() time.Time
+	onEvent        func(Event)
+	onPersistError func(error)
 
 	mu          sync.Mutex
 	blockAdmin  bool
@@ -133,6 +141,7 @@ type Engine struct {
 	byTokenHash map[string]string
 	knockUses   map[string]*knockUse
 	pairings    map[string]*pairWindow
+	pairFails   map[string]*pairFail
 	rl          map[string]*rlState
 }
 
@@ -150,12 +159,16 @@ func NewEngine(opts Options) (*Engine, error) {
 	}
 	e := &Engine{
 		secret: append([]byte(nil), opts.Secret...), statePath: opts.StatePath, proxyPrefix: opts.ProxyPrefix,
-		now: nowFn, onEvent: opts.OnEvent, blockAdmin: opts.BlockAdminRoutes, requireAppr: opts.RequireAdminApproval, maxDevices: maxD,
-		devices: map[string]*Device{}, byTokenHash: map[string]string{}, knockUses: map[string]*knockUse{}, pairings: map[string]*pairWindow{}, rl: map[string]*rlState{},
+		now: nowFn, onEvent: opts.OnEvent, onPersistError: opts.OnPersistError,
+		blockAdmin: opts.BlockAdminRoutes, requireAppr: opts.RequireAdminApproval, maxDevices: maxD,
+		devices: map[string]*Device{}, byTokenHash: map[string]string{}, knockUses: map[string]*knockUse{},
+		pairings: map[string]*pairWindow{}, pairFails: map[string]*pairFail{}, rl: map[string]*rlState{},
 	}
 	if opts.StatePath != "" {
-		raw, err := os.ReadFile(opts.StatePath)
-		if err == nil {
+		if err := verifyWritableDir(filepath.Dir(opts.StatePath)); err != nil {
+			return nil, fmt.Errorf("state directory not writable: %w", err)
+		}
+		if raw, err := os.ReadFile(opts.StatePath); err == nil {
 			var pf persistedFile
 			if err := json.Unmarshal(raw, &pf); err != nil {
 				return nil, err
@@ -176,22 +189,44 @@ func NewEngine(opts Options) (*Engine, error) {
 	return e, nil
 }
 
-func (e *Engine) persistLocked(now time.Time) {
+func verifyWritableDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".gate-writecheck-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
+}
+
+func (e *Engine) persistLocked(now time.Time) error {
 	if e.statePath == "" {
-		return
+		return nil
 	}
 	for k, v := range e.knockUses {
 		if !now.Before(v.ExpiresAt) {
 			delete(e.knockUses, k)
 		}
 	}
-	_ = os.MkdirAll(filepath.Dir(e.statePath), 0o750)
-	if raw, err := json.MarshalIndent(persistedFile{Version: 2, Devices: e.devices, KnockUses: e.knockUses}, "", "  "); err == nil {
-		tmp := e.statePath + ".tmp"
-		if os.WriteFile(tmp, raw, 0o600) == nil {
-			_ = os.Rename(tmp, e.statePath)
-		}
+	if err := os.MkdirAll(filepath.Dir(e.statePath), 0o750); err != nil {
+		return err
 	}
+	raw, err := json.MarshalIndent(persistedFile{Version: 2, Devices: e.devices, KnockUses: e.knockUses}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := e.statePath + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, e.statePath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func (e *Engine) emit(ev Event) {
@@ -242,14 +277,17 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 			writeStealth404(w)
 			return
 		}
-		rawTok := tokenHdr
+		rawTok, fromCookie := tokenHdr, false
 		if rawTok == "" {
-			rawTok = readGateCookie(r)
+			rawTok, fromCookie = readGateCookie(r), true
 		}
-		devID := e.authToken(rawTok, clientIP)
+		devID, refreshCookie := e.authToken(rawTok, clientIP, fromCookie)
 		if devID == "" {
 			writeStealth404(w)
 			return
+		}
+		if refreshCookie {
+			setGateCookie(w, proto == "https", rawTok)
 		}
 
 		e.mu.Lock()
@@ -303,12 +341,25 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 		writeStealth404(w)
 		return
 	}
-	if ku == nil {
+	createdKU := ku == nil
+	if createdKU {
 		ku = &knockUse{ExpiresAt: claims.ExpiresAt}
 		e.knockUses[claims.Nonce] = ku
 	}
 	ku.Uses++
-	_, ev := e.admitLocked(devID, rawTok, fallbackStr(trimStr(claims.Label, 64), "Admitted Browser"), claims.UserID, claims.Username, "browser", claims.RequireApproval, clientIP, r.UserAgent(), "knock", now)
+	dev, ev := e.stageDeviceLocked(devID, rawTok, fallbackStr(trimStr(claims.Label, 64), "Admitted Browser"), claims.UserID, claims.Username, "browser", claims.RequireApproval, clientIP, r.UserAgent(), "knock", now)
+	if err := e.persistLocked(now); err != nil {
+		delete(e.devices, dev.ID)
+		delete(e.byTokenHash, dev.TokenHash)
+		ku.Uses--
+		if createdKU {
+			delete(e.knockUses, claims.Nonce)
+		}
+		e.mu.Unlock()
+		e.reportPersistErr(err)
+		http.Error(w, "state storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	e.mu.Unlock()
 
 	e.emit(ev)
@@ -317,15 +368,7 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 }
 
 func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, proto string) {
-	now := e.now().UTC()
-	e.mu.Lock()
-	e.prunePairingsLocked(now)
-	open := len(e.pairings) > 0
-	e.mu.Unlock()
-	if !open {
-		writeStealth404(w)
-		return
-	}
+	// Always serve the pairing form on GET/HEAD so strangers cannot probe whether a window is open.
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		writeGateHTML(w, pairHTML, r.Method == http.MethodHead)
 		return
@@ -335,6 +378,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 		return
 	}
 
+	now := e.now().UTC()
 	isJSON := strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "application/json")
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	var codeRaw, devName string
@@ -362,50 +406,46 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 		return
 	}
 	norm := NormalizePairingCode(codeRaw)
-	var locked []Event
-	var admitted *Device
-	var ev Event
-	var limitHit bool
+	ipKey := fallbackStr(clientIP, "unknown")
 
 	e.mu.Lock()
 	e.prunePairingsLocked(now)
+	if pf := e.pairFails[ipKey]; pf != nil && now.Before(pf.until) {
+		e.mu.Unlock()
+		writePairDenied(w, isJSON)
+		return
+	}
 	win, ok := e.pairings[norm]
 	if !ok {
-		for k, wnd := range e.pairings {
-			wnd.Attempts++
-			if wnd.Attempts >= DefaultPairingMaxAttempts {
-				delete(e.pairings, k)
-				locked = append(locked, Event{Kind: "gate.pair_locked", UserID: wnd.UserID, Username: wnd.Username, ClientIP: clientIP, Detail: "pairing code burned after 5 failed attempts", Timestamp: now})
-			}
-		}
+		e.recordPairFailLocked(ipKey, now)
 		e.mu.Unlock()
-		for _, le := range locked {
-			e.emit(le)
-		}
-		if isJSON {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid or expired code"})
-		} else {
-			writeStealth404(w)
-		}
+		writePairDenied(w, isJSON)
 		return
 	}
 	delete(e.pairings, norm)
+	delete(e.pairFails, ipKey)
 	if win.MaxDevices > 0 && e.activeCountLocked(win.UserID) >= win.MaxDevices {
-		limitHit = true
-	} else {
-		kind := "browser"
-		if isJSON {
-			kind = "app"
-		}
-		label := fallbackStr(trimStr(devName, 64), fallbackStr(win.Label, "Paired Device"))
-		admitted, ev = e.admitLocked(devID, rawTok, label, win.UserID, win.Username, kind, e.requireAppr && !win.AdminApproved, clientIP, r.UserAgent(), "pairing code", now)
-	}
-	e.mu.Unlock()
-
-	if limitHit {
+		e.mu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "maximum admitted devices reached"})
 		return
 	}
+	kind := "browser"
+	if isJSON {
+		kind = "app"
+	}
+	label := fallbackStr(trimStr(devName, 64), fallbackStr(win.Label, "Paired Device"))
+	admitted, ev := e.stageDeviceLocked(devID, rawTok, label, win.UserID, win.Username, kind, e.requireAppr && !win.AdminApproved, clientIP, r.UserAgent(), "pairing code", now)
+	if err := e.persistLocked(now); err != nil {
+		delete(e.devices, admitted.ID)
+		delete(e.byTokenHash, admitted.TokenHash)
+		e.pairings[norm] = win
+		e.mu.Unlock()
+		e.reportPersistErr(err)
+		http.Error(w, "state storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	e.mu.Unlock()
+
 	e.emit(ev)
 	if isJSON {
 		writeJSON(w, http.StatusCreated, map[string]any{"device_id": admitted.ID, "device_token": rawTok, "label": admitted.Label, "pending": admitted.Pending})
@@ -415,14 +455,43 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func (e *Engine) admitLocked(id, rawTok, label, userID, username, kind string, pending bool, clientIP, ua, via string, now time.Time) (*Device, Event) {
+func writePairDenied(w http.ResponseWriter, isJSON bool) {
+	if isJSON {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid or expired code"})
+		return
+	}
+	writeStealth404(w)
+}
+
+func (e *Engine) recordPairFailLocked(ipKey string, now time.Time) {
+	if len(e.pairFails) > 4096 {
+		for k, v := range e.pairFails {
+			if !now.Before(v.until) && v.count < 10 {
+				delete(e.pairFails, k)
+			}
+		}
+	}
+	pf := e.pairFails[ipKey]
+	if pf == nil || !now.Before(pf.until) && pf.count >= 10 {
+		pf = &pairFail{}
+		e.pairFails[ipKey] = pf
+	}
+	pf.count++
+	if pf.count >= 10 {
+		pf.until = now.Add(10 * time.Minute)
+	}
+}
+
+func (e *Engine) stageDeviceLocked(id, rawTok, label, userID, username, kind string, pending bool, clientIP, ua, via string, now time.Time) (*Device, Event) {
 	dev := &Device{
 		ID: id, Label: label, UserID: userID, Username: username, Kind: kind,
 		TokenHash: HashToken(rawTok), Pending: pending, CreatedAt: now, LastSeenAt: now,
 		LastIP: clientIP, UserAgent: trimStr(ua, 180),
 	}
+	if kind == "browser" {
+		dev.CookieIssuedAt = now
+	}
 	e.devices[id], e.byTokenHash[dev.TokenHash] = dev, id
-	e.persistLocked(now)
 	evKind := "gate.device_admitted"
 	if pending {
 		evKind = "gate.device_pending"
@@ -430,40 +499,59 @@ func (e *Engine) admitLocked(id, rawTok, label, userID, username, kind string, p
 	return dev, Event{Kind: evKind, DeviceID: id, Label: label, UserID: userID, Username: username, ClientIP: clientIP, Detail: fmt.Sprintf("admitted %s %q via %s", kind, label, via), Timestamp: now}
 }
 
-func (e *Engine) authToken(rawTok, clientIP string) string {
+func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bool) {
 	if rawTok == "" {
-		return ""
+		return "", false
 	}
+	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	id, ok := e.byTokenHash[HashToken(rawTok)]
-	if !ok || !e.touchLocked(id, clientIP) {
-		return ""
+	if !ok {
+		return "", false
 	}
-	return id
+	dev := e.devices[id]
+	if dev == nil || !dev.Active() {
+		return "", false
+	}
+	refresh := false
+	if fromCookie && (dev.CookieIssuedAt.IsZero() || now.Sub(dev.CookieIssuedAt) >= 24*time.Hour) {
+		dev.CookieIssuedAt = now
+		refresh = true
+	}
+	e.touchLocked(dev, clientIP, now, refresh)
+	return id, refresh
 }
 
 func (e *Engine) touchDevice(devID, clientIP string) bool {
+	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.touchLocked(devID, clientIP)
-}
-
-func (e *Engine) touchLocked(devID, clientIP string) bool {
 	dev := e.devices[devID]
 	if dev == nil || !dev.Active() {
 		return false
 	}
-	now := e.now().UTC()
-	dirty := now.Sub(dev.LastSeenAt) > 5*time.Minute || (clientIP != "" && dev.LastIP != clientIP)
+	e.touchLocked(dev, clientIP, now, false)
+	return true
+}
+
+func (e *Engine) touchLocked(dev *Device, clientIP string, now time.Time, forcePersist bool) {
+	dirty := forcePersist || now.Sub(dev.LastSeenAt) > 5*time.Minute || (clientIP != "" && dev.LastIP != clientIP)
 	dev.LastSeenAt = now
 	if clientIP != "" {
 		dev.LastIP = clientIP
 	}
 	if dirty {
-		e.persistLocked(now)
+		if err := e.persistLocked(now); err != nil {
+			e.reportPersistErr(err)
+		}
 	}
-	return true
+}
+
+func (e *Engine) reportPersistErr(err error) {
+	if e.onPersistError != nil && err != nil {
+		e.onPersistError(err)
+	}
 }
 
 func (e *Engine) ControlHandler() http.Handler {
@@ -481,17 +569,28 @@ func (e *Engine) ControlHandler() http.Handler {
 			writeJSON(w, http.StatusOK, map[string]any{"devices": e.ListDevices(r.URL.Query().Get("user_id"))})
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/_gate_ctrl/devices/") && strings.HasSuffix(p, "/approve"):
 			id := strings.TrimSuffix(strings.TrimPrefix(p, "/_gate_ctrl/devices/"), "/approve")
-			if err := e.ApproveDevice(id); err != nil {
-				writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+			writeCtrlErr(w, e.ApproveDevice(id))
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/_gate_ctrl/devices/") && strings.HasSuffix(p, "/assign"):
+			id := strings.TrimSuffix(strings.TrimPrefix(p, "/_gate_ctrl/devices/"), "/assign")
+			var in struct {
+				UserID   string `json:"user_id"`
+				Username string `json:"username"`
+			}
+			if json.Unmarshal(body, &in) != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			writeCtrlErr(w, e.AssignDevice(id, in.UserID, in.Username))
 		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/_gate_ctrl/devices/"):
-			if err := e.RevokeDevice(strings.TrimPrefix(p, "/_gate_ctrl/devices/"), r.URL.Query().Get("reason")); err != nil {
-				writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+			writeCtrlErr(w, e.RevokeDevice(strings.TrimPrefix(p, "/_gate_ctrl/devices/"), r.URL.Query().Get("reason")))
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/_gate_ctrl/users/") && strings.HasSuffix(p, "/devices"):
+			uid := strings.TrimSuffix(strings.TrimPrefix(p, "/_gate_ctrl/users/"), "/devices")
+			n, err := e.RevokeUserDevices(uid, r.URL.Query().Get("reason"))
+			if err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
 		case r.Method == http.MethodPost && p == "/_gate_ctrl/pair":
 			var req OpenPairRequest
 			if json.Unmarshal(body, &req) != nil {
@@ -520,6 +619,18 @@ func (e *Engine) ControlHandler() http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		}
 	})
+}
+
+func writeCtrlErr(w http.ResponseWriter, err error) {
+	if err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	code := http.StatusServiceUnavailable
+	if errors.Is(err, ErrDeviceNotFound) {
+		code = http.StatusNotFound
+	}
+	writeJSON(w, code, map[string]any{"error": err.Error()})
 }
 
 func (e *Engine) Status() Status {
@@ -569,11 +680,35 @@ func (e *Engine) ApproveDevice(id string) error {
 		e.mu.Unlock()
 		return ErrDeviceNotFound
 	}
+	prev := dev.Pending
 	dev.Pending = false
-	e.persistLocked(now)
+	if err := e.persistLocked(now); err != nil {
+		dev.Pending = prev
+		e.mu.Unlock()
+		return err
+	}
 	cp := *dev
 	e.mu.Unlock()
 	e.emit(Event{Kind: "gate.device_approved", DeviceID: cp.ID, Label: cp.Label, UserID: cp.UserID, Username: cp.Username, ClientIP: cp.LastIP, Detail: fmt.Sprintf("approved device %q", cp.Label), Timestamp: now})
+	return nil
+}
+
+func (e *Engine) AssignDevice(id, userID, username string) error {
+	now := e.now().UTC()
+	e.mu.Lock()
+	dev, ok := e.devices[strings.TrimSpace(id)]
+	if !ok || dev.RevokedAt != nil {
+		e.mu.Unlock()
+		return ErrDeviceNotFound
+	}
+	prevUID, prevName := dev.UserID, dev.Username
+	dev.UserID, dev.Username = strings.TrimSpace(userID), strings.TrimSpace(username)
+	if err := e.persistLocked(now); err != nil {
+		dev.UserID, dev.Username = prevUID, prevName
+		e.mu.Unlock()
+		return err
+	}
+	e.mu.Unlock()
 	return nil
 }
 
@@ -587,14 +722,61 @@ func (e *Engine) RevokeDevice(id, reason string) error {
 		return ErrDeviceNotFound
 	}
 	if dev.RevokedAt == nil {
+		prevPending, prevReason := dev.Pending, dev.RevokeReason
 		t := now
 		dev.RevokedAt, dev.RevokeReason, dev.Pending = &t, reason, false
-		e.persistLocked(now)
+		if err := e.persistLocked(now); err != nil {
+			dev.RevokedAt, dev.RevokeReason, dev.Pending = nil, prevReason, prevPending
+			e.mu.Unlock()
+			return err
+		}
 	}
 	cp := *dev
 	e.mu.Unlock()
 	e.emit(Event{Kind: "gate.device_revoked", DeviceID: cp.ID, Label: cp.Label, UserID: cp.UserID, Username: cp.Username, ClientIP: cp.LastIP, Detail: reason, Timestamp: now})
 	return nil
+}
+
+func (e *Engine) RevokeUserDevices(userID, reason string) (int, error) {
+	uid := strings.TrimSpace(userID)
+	if uid == "" {
+		return 0, nil
+	}
+	reason = fallbackStr(reason, "user removed or disabled")
+	now := e.now().UTC()
+	e.mu.Lock()
+	type snap struct {
+		dev     *Device
+		pending bool
+		reason  string
+	}
+	var changed []snap
+	for _, d := range e.devices {
+		if d.UserID == uid && d.RevokedAt == nil {
+			changed = append(changed, snap{dev: d, pending: d.Pending, reason: d.RevokeReason})
+			t := now
+			d.RevokedAt, d.RevokeReason, d.Pending = &t, reason, false
+		}
+	}
+	if len(changed) > 0 {
+		if err := e.persistLocked(now); err != nil {
+			for _, s := range changed {
+				s.dev.RevokedAt, s.dev.RevokeReason, s.dev.Pending = nil, s.reason, s.pending
+			}
+			e.mu.Unlock()
+			return 0, err
+		}
+	}
+	events := make([]Event, 0, len(changed))
+	for _, s := range changed {
+		d := s.dev
+		events = append(events, Event{Kind: "gate.device_revoked", DeviceID: d.ID, Label: d.Label, UserID: d.UserID, Username: d.Username, ClientIP: d.LastIP, Detail: reason, Timestamp: now})
+	}
+	e.mu.Unlock()
+	for _, ev := range events {
+		e.emit(ev)
+	}
+	return len(changed), nil
 }
 
 func (e *Engine) OpenPair(req OpenPairRequest) (OpenPairResponse, error) {

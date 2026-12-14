@@ -35,8 +35,54 @@ case "$PGID" in
   ''|*[!0-9]*) echo "lune entrypoint: invalid PGID '$PGID'" >&2; exit 1 ;;
 esac
 
-# If explicitly configured to run as root (PUID=0), execute directly.
+# Only activate Airlock v2 supervision when executing the main lune binary (not --version, etc.).
+IS_MAIN_LUNE=0
+if [ "$1" = "/usr/local/bin/lune" ] && [ "$#" -eq 1 ]; then
+  IS_MAIN_LUNE=1
+fi
+
+# Read sanitized Airlock runtime settings (saved by Console -> Network) if present.
+EDGE_MODE="${LUNE_EDGE_MODE:-local}"
+AIRLOCK_ENABLED="${LUNE_AIRLOCK_ENABLED:-false}"
+GATE_DOMAIN="${LUNE_DOMAIN:-}"
+GATE_BLOCK_ADMIN="${LUNE_AIRLOCK_BLOCK_ADMIN:-true}"
+GATE_REQUIRE_APPROVAL="${LUNE_AIRLOCK_REQUIRE_APPROVAL:-false}"
+GATE_MAX_DEVICES="${LUNE_AIRLOCK_MAX_DEVICES_PER_USER:-8}"
+GATE_PROXY_IP="${LUNE_GATE_PROXY_IP:-}"
+
+RUNTIME_ENV="$DATA_DIR/airlock-runtime.env"
+if [ -f "$RUNTIME_ENV" ]; then
+  while IFS='=' read -r k v; do
+    case "$k" in
+      EDGE_MODE) [ -n "$v" ] && EDGE_MODE="$v" ;;
+      AIRLOCK_ENABLED) [ -n "$v" ] && AIRLOCK_ENABLED="$v" ;;
+      DOMAIN) GATE_DOMAIN="$v" ;;
+      BLOCK_ADMIN) [ -n "$v" ] && GATE_BLOCK_ADMIN="$v" ;;
+      REQUIRE_APPROVAL) [ -n "$v" ] && GATE_REQUIRE_APPROVAL="$v" ;;
+      MAX_DEVICES) [ -n "$v" ] && GATE_MAX_DEVICES="$v" ;;
+      PROXY_IP) [ -z "$GATE_PROXY_IP" ] && GATE_PROXY_IP="$v" ;;
+    esac
+  done < "$RUNTIME_ENV"
+fi
+
+# Airlock is strictly off for local/dev/tailscale modes.
+RUN_AIRLOCK=0
+if [ "$IS_MAIN_LUNE" -eq 1 ]; then
+  case "$AIRLOCK_ENABLED" in
+    true|TRUE|1|yes|YES)
+      case "$EDGE_MODE" in
+        acme|ACME|proxy|PROXY) RUN_AIRLOCK=1 ;;
+      esac
+      ;;
+  esac
+fi
+
+# Fail closed if PUID=0 is combined with Airlock enabled (lune and lune-gate must use separate UIDs).
 if [ "$PUID" -eq 0 ]; then
+  if [ "$RUN_AIRLOCK" -eq 1 ]; then
+    echo "lune entrypoint: refusing to start with PUID=0 while Airlock is enabled; use a non-zero PUID so lune and lune-gate run under separate UIDs" >&2
+    exit 1
+  fi
   mkdir -p "$DATA_DIR"
   exec "$@"
 fi
@@ -84,48 +130,6 @@ find "$DATA_DIR" -path "$DATA_DIR/gate" -prune -o \( ! -uid "$PUID" -o ! -gid "$
 
 export HOME="$DATA_DIR"
 
-# Only activate Airlock v2 supervision when executing the main lune binary (not --version, etc.).
-IS_MAIN_LUNE=0
-if [ "$1" = "/usr/local/bin/lune" ] && [ "$#" -eq 1 ]; then
-  IS_MAIN_LUNE=1
-fi
-
-# Read sanitized Airlock runtime settings (saved by Console -> Network) if present.
-EDGE_MODE="${LUNE_EDGE_MODE:-local}"
-AIRLOCK_ENABLED="${LUNE_AIRLOCK_ENABLED:-false}"
-GATE_DOMAIN="${LUNE_DOMAIN:-}"
-GATE_BLOCK_ADMIN="${LUNE_AIRLOCK_BLOCK_ADMIN:-true}"
-GATE_REQUIRE_APPROVAL="${LUNE_AIRLOCK_REQUIRE_APPROVAL:-false}"
-GATE_MAX_DEVICES="${LUNE_AIRLOCK_MAX_DEVICES_PER_USER:-8}"
-GATE_PROXY_IP="${LUNE_GATE_PROXY_IP:-}"
-
-RUNTIME_ENV="$DATA_DIR/gate/runtime.env"
-if [ -f "$RUNTIME_ENV" ]; then
-  while IFS='=' read -r k v; do
-    case "$k" in
-      EDGE_MODE) [ -n "$v" ] && EDGE_MODE="$v" ;;
-      AIRLOCK_ENABLED) [ -n "$v" ] && AIRLOCK_ENABLED="$v" ;;
-      DOMAIN) GATE_DOMAIN="$v" ;;
-      BLOCK_ADMIN) [ -n "$v" ] && GATE_BLOCK_ADMIN="$v" ;;
-      REQUIRE_APPROVAL) [ -n "$v" ] && GATE_REQUIRE_APPROVAL="$v" ;;
-      MAX_DEVICES) [ -n "$v" ] && GATE_MAX_DEVICES="$v" ;;
-      PROXY_IP) [ -z "$GATE_PROXY_IP" ] && GATE_PROXY_IP="$v" ;;
-    esac
-  done < "$RUNTIME_ENV"
-fi
-
-# Airlock is strictly off for local/dev/tailscale modes.
-RUN_AIRLOCK=0
-if [ "$IS_MAIN_LUNE" -eq 1 ]; then
-  case "$AIRLOCK_ENABLED" in
-    true|TRUE|1|yes|YES)
-      case "$EDGE_MODE" in
-        acme|ACME|proxy|PROXY) RUN_AIRLOCK=1 ;;
-      esac
-      ;;
-  esac
-fi
-
 if [ "$RUN_AIRLOCK" -ne 1 ]; then
   exec gosu lune "$@"
 fi
@@ -144,12 +148,19 @@ chmod 0751 "$DATA_DIR" || true
 [ -f "$DATA_DIR/lune.db" ] && chmod 0600 "$DATA_DIR/lune.db" || true
 [ -d "$DATA_DIR/certs" ] && chmod 0700 "$DATA_DIR/certs" || true
 
+# Setgid (2770 / 2750) ensures unix sockets created by lune or lunegate in $RUN_DIR
+# and PEM certs exported by lune in $TLS_DIR inherit group lunegate-ipc automatically.
 mkdir -p "$RUN_DIR" "$GATE_DIR" "$TLS_DIR"
 chown lune:lunegate-ipc "$RUN_DIR" "$TLS_DIR"
-chmod 0770 "$RUN_DIR"
-chmod 0750 "$TLS_DIR"
+chmod 2770 "$RUN_DIR"
+chmod 2750 "$TLS_DIR"
 chown lunegate:lunegate-ipc "$GATE_DIR"
 chmod 0750 "$GATE_DIR"
+for pem in "$TLS_DIR"/cert.pem "$TLS_DIR"/key.pem; do
+  [ -f "$pem" ] || continue
+  chown lune:lunegate-ipc "$pem"
+  chmod 0640 "$pem"
+done
 
 if [ ! -f "$SECRET_FILE" ]; then
   od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "${SECRET_FILE}.tmp"

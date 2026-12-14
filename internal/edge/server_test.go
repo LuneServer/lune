@@ -153,3 +153,39 @@ func TestConnLimitListenerDropsPreTLSBlockedPeer(t *testing.T) {
 	default:
 	}
 }
+
+func TestLANOnlyMiddlewareRejectsForwardingHeaders(t *testing.T) {
+	h := lanOnlyMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), nil)
+
+	// Direct LAN peer without forwarding headers passes.
+	okReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+	okReq.RemoteAddr = "192.168.1.25:54321"
+	okRec := httptest.NewRecorder()
+	h.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("direct LAN peer expected 200, got %d", okRec.Code)
+	}
+
+	// Private peer carrying any forwarding header (reverse proxy still pointed at :5863) gets 404.
+	for _, hdr := range []string{"X-Forwarded-For", "Forwarded", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "Fly-Client-IP"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+		req.RemoteAddr = "172.18.0.2:54321"
+		req.Header.Set(hdr, "203.0.113.9")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("LAN listener with %s expected 404, got %d", hdr, rec.Code)
+		}
+	}
+
+	// Direct public IP gets 404.
+	pubReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+	pubReq.RemoteAddr = "203.0.113.9:54321"
+	pubRec := httptest.NewRecorder()
+	h.ServeHTTP(pubRec, pubReq)
+	if pubRec.Code != http.StatusNotFound {
+		t.Fatalf("public peer on LAN listener expected 404, got %d", pubRec.Code)
+	}
+}

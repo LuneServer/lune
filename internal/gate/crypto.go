@@ -27,7 +27,7 @@ const (
 	CookieNameSecure          = "__Host-lune_gate"
 	CookieNamePlain           = "lune_gate"
 	DefaultPairingTTL         = 2 * time.Minute
-	DefaultPairingMaxAttempts = 5
+	DefaultPairingMaxAttempts = 500
 	DefaultMaxDevicesPerUser  = 8
 	DefaultCookieMaxAge       = 30 * 24 * time.Hour
 	StampTimestampSkew        = 60 * time.Second

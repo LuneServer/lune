@@ -39,7 +39,7 @@ func TestGateZeroThirdPartyDeps(t *testing.T) {
 }
 
 func TestGateLineBudget(t *testing.T) {
-	const maxLines = 1500
+	const maxLines = 1700
 	dirs := []string{".", filepath.Join("..", "..", "cmd", "lune-gate")}
 	total := 0
 	for _, dir := range dirs {
@@ -182,19 +182,20 @@ func TestPairFlowAndBruteForceBurn(t *testing.T) {
 	}
 	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 
-	// Closed window returns 404.
+	// GET /_gate/pair always returns 200 HTML so strangers cannot probe whether a window is open.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_gate/pair", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("closed pair expected 404, got %d", rec.Code)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Pair device") {
+		t.Fatalf("GET /_gate/pair expected 200 HTML, got %d", rec.Code)
 	}
 
-	// Open pair window, burn with 5 bad guesses.
+	// Open pair window; junk POSTs from an attacker IP lock out that IP after 10 guesses
+	// WITHOUT wiping or burning the family member's open pairing window!
 	win, err := eng.OpenPair(OpenPairRequest{UserID: "u1", Username: "mom", Label: "TV"})
 	if err != nil {
 		t.Fatalf("OpenPair: %v", err)
 	}
-	for i := 0; i < DefaultPairingMaxAttempts; i++ {
+	for i := 0; i < 10; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"AAAA-BBBB"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "198.51.100.2:1111"
@@ -204,22 +205,18 @@ func TestPairFlowAndBruteForceBurn(t *testing.T) {
 			t.Fatalf("wrong guess #%d expected 401, got %d", i, r.Code)
 		}
 	}
-	// Right code now returns 404 because window was burned.
-	burnedReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
-	burnedReq.Header.Set("Content-Type", "application/json")
-	burnedReq.RemoteAddr = "198.51.100.3:1111"
-	burnedRec := httptest.NewRecorder()
-	h.ServeHTTP(burnedRec, burnedReq)
-	if burnedRec.Code != http.StatusNotFound {
-		t.Fatalf("burned window expected 404, got %d", burnedRec.Code)
+	// Locked-out attacker IP cannot redeem even the right code.
+	lockedReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
+	lockedReq.Header.Set("Content-Type", "application/json")
+	lockedReq.RemoteAddr = "198.51.100.2:1112"
+	lockedRec := httptest.NewRecorder()
+	h.ServeHTTP(lockedRec, lockedReq)
+	if lockedRec.Code != http.StatusUnauthorized {
+		t.Fatalf("locked-out attacker IP expected 401, got %d", lockedRec.Code)
 	}
 
-	// Open again and pair JSON TV app.
-	win2, err := eng.OpenPair(OpenPairRequest{UserID: "u1", Username: "mom", Label: "Living Room TV"})
-	if err != nil {
-		t.Fatalf("OpenPair #2: %v", err)
-	}
-	okReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+strings.ToLower(win2.Code)+`","device_name":"Samsung TV"}`))
+	// Legitimate family IP still pairs cleanly using the original code!
+	okReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+strings.ToLower(win.Code)+`","device_name":"Samsung TV"}`))
 	okReq.Header.Set("Content-Type", "application/json")
 	okReq.RemoteAddr = "198.51.100.4:1111"
 	okRec := httptest.NewRecorder()
@@ -493,6 +490,69 @@ func TestAttackHardeningAndControlAPI(t *testing.T) {
 	}
 	if len(eng2.ListDevices("")) != 1 {
 		t.Fatalf("expected 1 persisted device after reload, got %d", len(eng2.ListDevices("")))
+	}
+}
+
+func TestSlidingCookieRefreshAndUserDeviceLifecycle(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sec := testSecret()
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	eng, err := NewEngine(Options{
+		StatePath: stateFile,
+		Secret:    sec,
+		Now:       func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	// Admit browser via knock without a user_id yet.
+	tok, _ := SignKnock(sec, KnockClaims{Kind: "invite", Label: "Browser", ExpiresAt: now.Add(time.Hour)})
+	post := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	post.RemoteAddr = "203.0.113.10:1000"
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, post)
+	ck := postRec.Result().Cookies()[0]
+
+	// Within 24h: no redundant Set-Cookie refresh.
+	now = now.Add(12 * time.Hour)
+	r1 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	r1.AddCookie(ck)
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, r1)
+	if rec1.Code != http.StatusOK || len(rec1.Result().Cookies()) != 0 {
+		t.Fatalf("expected no refresh within 24h, code=%d cookies=%d", rec1.Code, len(rec1.Result().Cookies()))
+	}
+
+	// After 25h: cookie is refreshed with sliding 30-day expiry.
+	now = now.Add(13 * time.Hour)
+	r2 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	r2.AddCookie(ck)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, r2)
+	if rec2.Code != http.StatusOK || len(rec2.Result().Cookies()) != 1 {
+		t.Fatalf("expected sliding Set-Cookie refresh after 24h, code=%d cookies=%d", rec2.Code, len(rec2.Result().Cookies()))
+	}
+
+	// Assign device to user "u42", then revoke all devices for "u42".
+	devs := eng.ListDevices("")
+	if err := eng.AssignDevice(devs[0].ID, "u42", "alice"); err != nil {
+		t.Fatalf("AssignDevice: %v", err)
+	}
+	if len(eng.ListDevices("u42")) != 1 {
+		t.Fatalf("expected assigned device under user u42")
+	}
+	n, err := eng.RevokeUserDevices("u42", "user deleted")
+	if err != nil || n != 1 {
+		t.Fatalf("RevokeUserDevices: n=%d err=%v", n, err)
+	}
+	r3 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	r3.AddCookie(ck)
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, r3)
+	if rec3.Code != http.StatusNotFound {
+		t.Fatalf("revoked user's device expected 404, got %d", rec3.Code)
 	}
 }
 

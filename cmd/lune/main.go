@@ -99,6 +99,14 @@ func main() {
 		logger.Warn("failed to load stored network configuration; falling back to environment", "error", err)
 	}
 
+	// Fail closed: if Airlock is enabled in ACME or Proxy mode, Lune must NEVER expose itself
+	// directly without lune-gate in front (LUNE_UNIX_LISTEN_PATH must be set by the supervisor).
+	if cfg.AirlockEnabled && (cfg.EdgeMode == config.EdgeModeACME || cfg.EdgeMode == config.EdgeModeProxy) && strings.TrimSpace(cfg.UnixListenPath) == "" {
+		logger.Error("Airlock is enabled but no lune-gate upstream Unix socket (LUNE_UNIX_LISTEN_PATH) is configured; refusing to start unprotected",
+			"edge_mode", cfg.EdgeMode)
+		os.Exit(1)
+	}
+
 	if cfg.EdgeMode == config.EdgeModeProxy && config.UsesDefaultTrustedProxies(cfg) {
 		// Every private range is trusted by default so a proxy in another container works out of
 		// the box, but then any device on the LAN can also set X-Forwarded-For and appear to

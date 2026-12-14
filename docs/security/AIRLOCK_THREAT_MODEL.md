@@ -5,7 +5,7 @@
 ```
 Internet ──► :443 / :80 (ACME)   ┌───────────────────────────────┐
          ──► :5865 (Proxy)   ──► │  lune-gate (uid: lunegate)    │
-                                 │  Go stdlib only, <1500 lines  │
+                                 │  Go stdlib only, <1700 lines  │
                                  └──────────────┬────────────────┘
                                                 │ Unix socket (/run/lune/app.sock)
                                                 │ + HMAC signed X-Lune-Gate-Stamp
@@ -18,12 +18,12 @@ LAN ───────► :5863 (LAN-only) ──►┌───────�
 
 - **One container, two processes, two UIDs.** `lune-gate` runs under `lunegate` (distinct UID, zero read access to `/data/lune.db`, `/data/certs`, or media files).
 - **Fail-closed supervision.** If `lune-gate` fails to bind or exits, `docker-entrypoint.sh` immediately stops `lune` and exits non-zero.
-- **Minimal auditable trust anchor.** `cmd/lune-gate` + `internal/gate` are CI-enforced to import **Go stdlib only** and stay under a strict non-test line budget (`<= 1,500` lines).
+- **Minimal auditable trust anchor.** `cmd/lune-gate` + `internal/gate` are CI-enforced to import **Go stdlib only** and stay under a strict non-test line budget (`<= 1,700` lines).
 - **Gate owns every router-forwarded port.** In `acme` mode, `lune-gate` owns `:443` (with an SNI guard that rejects bare-IP and wrong-hostname handshakes before presenting any certificate) and `:80` (forwarding *only* `GET /.well-known/acme-challenge/[A-Za-z0-9_-]{1,128}` to Lune and redirecting everything else `308` to HTTPS). In `proxy` mode, `lune-gate` listens on `:5865` and honors `X-Forwarded-For` / `X-Forwarded-Proto` only from a single explicitly configured proxy IP/CIDR (`LUNE_GATE_PROXY_IP`).
 
 ## Trust Invariants
 
-1. **The gate stamp identifies a device, client IP, and protocol — never a user login.** Compromising `lune-gate` degrades exposure to "no gate" (Lune's own authentication, RBAC, TOTP, and EdgeGuard rate limits still apply).
+1. **The gate stamp identifies a device, client IP, and protocol — never a user login.** Compromising `lune-gate` degrades exposure to "no gate" (Lune's own authentication, RBAC, TOTP, and EdgeGuard rate limits still apply). Additionally, Lune always treats gate-stamped requests as non-LAN for `admin_lan_only`, so neither hairpin NAT nor a compromised gate stamping `127.0.0.1` can bypass LAN-only admin enforcement.
 2. **Every unadmitted internet request receives a stealth `404`.** Scanners cannot reach `/api/v1/auth/login`, `/api/v1/system/info`, `/stream/*`, or the web UI.
 3. **Stream passes are device-bound and revocable.** Playback URLs issued through `lune-gate` are wrapped in `/_gate/s/{device_id}.{exp}.{mac}/stream/...` (bound to Lune's signed stream token). Players that cannot send custom headers (AVPlayer, ExoPlayer, Tizen AVPlay, webOS `<video>`, HLS segment fetches) work transparently; revoking the device kills active stream passes immediately. Responses carry `Referrer-Policy: no-referrer`.
 4. **Admin routes are stripped at the gate by default.** `/api/v1/admin/*`, `/api/v1/setup`, and `/console` return `403` from the public gate. Manage Lune from LAN (`:5863`) or Tailscale.
@@ -39,7 +39,7 @@ LAN ───────► :5863 (LAN-only) ──►┌───────�
 | Stolen or compromised admitted device | Device token can be copied until revoked (no per-request Ed25519 hardware proof in v2). Revoking the device immediately invalidates both API access and active stream passes. |
 | Malicious media file exploiting FFmpeg / ffprobe | **Bypasses the gate entirely** (triggered during library scan or playback). Mitigate via read-only media mounts, `no-new-privileges`, dropped capabilities, and container network egress restrictions. |
 | Volumetric DDoS | Home IP is exposed via DNS / CT logs; Airlock limits connections and rate-limits `/_gate/*`, but cannot stop upstream bandwidth exhaustion without a remote VPS relay. |
-| Compromise of `lune-gate` | Attacker gains `lunegate` UID and Unix socket access to Lune — equivalent to "no gate" (still needs valid Lune credentials; cannot read `/data/lune.db` or mint signed stream tokens). |
+| Compromise of `lune-gate` | Attacker gains `lunegate` UID, shared secret, and Unix socket access to Lune — roughly "no gate" exposure. The attacker can stamp arbitrary client IPs (which could affect per-IP rate limiting or IP allowlists), so Lune treats all gate-stamped requests as non-LAN for `admin_lan_only`, and still requires valid Lune credentials. The attacker cannot read `/data/lune.db` or mint signed stream tokens. |
 
 ## Recommended Container Hardening
 

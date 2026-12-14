@@ -106,7 +106,7 @@ const MODE_CARDS: {
     title: 'Reverse Proxy',
     badge: 'proxy',
     description:
-      'Behind Nginx Proxy Manager, SWAG, Traefik, or Caddy on port 5863. Trusts X-Forwarded headers automatically.',
+      'Behind Nginx Proxy Manager, SWAG, Traefik, or Caddy (port 5865 with Airlock Gate enabled, or 5863 directly).',
     icon: Globe,
   },
   {
@@ -590,11 +590,41 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             <div>
               <h3 className="text-base font-semibold text-ink">Reverse Proxy Configuration</h3>
               <p className="text-sm text-ink-secondary mt-0.5">
-                Lune listens on HTTP port <span className="font-mono text-ink">5863</span> and
-                honors <span className="font-mono text-ink">X-Forwarded-For</span> /{' '}
-                <span className="font-mono text-ink">X-Forwarded-Proto</span> from trusted proxies.
+                {cfg.airlock_enabled ? (
+                  <>
+                    With Airlock Gate enabled, point your reverse proxy at HTTP port{' '}
+                    <span className="font-mono text-ink">5865</span> (
+                    <span className="font-mono text-ink">lune-gate</span>). Port{' '}
+                    <span className="font-mono text-ink">5863</span> rejects proxied requests so
+                    internet traffic cannot bypass the gate.
+                  </>
+                ) : (
+                  <>
+                    Lune listens on HTTP port <span className="font-mono text-ink">5863</span> and
+                    honors <span className="font-mono text-ink">X-Forwarded-For</span> /{' '}
+                    <span className="font-mono text-ink">X-Forwarded-Proto</span> from trusted
+                    proxies.
+                  </>
+                )}
               </p>
             </div>
+
+            {cfg.airlock_enabled &&
+              cfg.trusted_proxies
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean).length !== 1 && (
+                <div className="rounded-lg bg-warning/10 border border-warning/30 px-3.5 py-2.5 text-xs text-warning flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Set <span className="font-semibold">Trusted Proxies</span> below to your
+                    reverse proxy&apos;s single IP or CIDR (for example{' '}
+                    <span className="font-mono">172.18.0.2/32</span>). Without it, all internet
+                    clients share the proxy&apos;s IP for rate limits, the 64-connection cap, and
+                    device admission alerts.
+                  </span>
+                </div>
+              )}
 
             <div className="space-y-4">
               <div>
