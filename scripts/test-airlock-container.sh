@@ -197,7 +197,16 @@ assert_eq "$TV_ME_CODE" "200" "TV session authenticates /api/v1/users/me"
 REPLAY_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" -H 'Content-Type: application/json' \
   -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\"}" \
   "http://127.0.0.1:18080/api/v1/auth/pair/redeem" || true)"
-assert_eq "$REPLAY_CODE" "401" "replayed one-code sign-in ticket rejected (401)"
+assert_eq "$REPLAY_CODE" "400" "replayed one-code sign-in ticket rejected (400 pair_ticket_invalid)"
+
+# The TV forgets itself with only its device token; afterwards that token gets a distinct device_revoked.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/_gate/device" || true)" "204" "TV self-forget via DELETE /_gate/device (204)"
+FORGOT_BODY="$(curl -s -w ' %{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info" || true)"
+case "$FORGOT_BODY" in
+  *device_revoked*" 401") pass "forgotten TV token returns 401 device_revoked" ;;
+  *) fail "forgotten TV token expected 401 device_revoked, got: $FORGOT_BODY" ;;
+esac
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: not-a-real-token" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "unknown device token still gets stealth 404"
 
 # Revoke device -> immediately blocked (404), and persists across container restart!
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/devices/${DEV_ID}" || true)" "200" "admin revoked gate device"
@@ -229,6 +238,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_p
   -out "$WORK/acme-data/gate/tls/cert.pem" \
   -days 1 -subj "/CN=*.test.local" \
   -addext "subjectAltName=DNS:*.test.local" >/dev/null 2>&1
+# Keep a runner-readable copy: once the container starts, the entrypoint takes ownership of gate/tls.
+cp "$WORK/acme-data/gate/tls/cert.pem" "$WORK/wildcard-ca.pem"
 
 docker run -d --name lune-e2e-acme \
   -p 127.0.0.1:18443:443 -p 127.0.0.1:18088:80 -p 127.0.0.1:15864:5863 \
@@ -255,7 +266,7 @@ fi
 pass "sibling-subdomain SNI rejected without leaking wildcard cert"
 
 # Valid SNI validates against the wildcard cert (*.test.local) and returns stealth 404 when unadmitted.
-TLS_CODE="$(curl -s --cacert "$WORK/acme-data/gate/tls/cert.pem" -o /dev/null -w '%{http_code}' --resolve lune.test.local:18443:127.0.0.1 "https://lune.test.local:18443/api/v1/system/info" || true)"
+TLS_CODE="$(curl -s --cacert "$WORK/wildcard-ca.pem" -o /dev/null -w '%{http_code}' --resolve lune.test.local:18443:127.0.0.1 "https://lune.test.local:18443/api/v1/system/info" || true)"
 assert_eq "$TLS_CODE" "404" "valid SNI verified against *.test.local wildcard cert and returned stealth 404"
 
 # Port :80: bare-IP/wrong Host returns 404 (no domain leak); matching Host redirects non-ACME to HTTPS and passes valid ACME challenges to Lune.
@@ -297,7 +308,7 @@ EOF
 
 docker run -d --name lune-e2e-challtestsrv --network "$NET" --ip 172.30.99.31 \
   ghcr.io/letsencrypt/pebble-challtestsrv:latest \
-  -defaultIPv4 172.30.99.22 -dns01 :8053 -http01 "" -https01 "" -tlsalpn01 "" -management :8055 >/dev/null
+  -defaultIPv4 172.30.99.22 -defaultIPv6 "" -dnsserver :8053 -http01 "" -https01 "" -tlsalpn01 "" -management :8055 >/dev/null
 
 docker run -d --name lune-e2e-pebble --network "$NET" --network-alias pebble --ip 172.30.99.30 \
   -p 127.0.0.1:15000:15000 \
@@ -334,8 +345,9 @@ docker run -d --name lune-e2e-acme-pebble --network "$NET" --ip 172.30.99.22 \
 wait_http "http://127.0.0.1:15866/api/v1/system/info" "200"
 
 # Poll until lune-gate serves HTTPS on :443 with a real certificate signed by Pebble's root CA!
+# Allow ~2 minutes: if the first attempt fails, CertMagic retries with backoff.
 PEBBLE_TLS_CODE=""
-for _ in $(seq 1 60); do
+for _ in $(seq 1 240); do
   PEBBLE_TLS_CODE="$(curl -s --cacert "$WORK/pebble-issued-root.pem" -o /dev/null -w '%{http_code}' \
     --resolve lune.pebble.test:18444:127.0.0.1 "https://lune.pebble.test:18444/api/v1/system/info" 2>/dev/null || true)"
   if [ "$PEBBLE_TLS_CODE" = "404" ]; then
