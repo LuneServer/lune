@@ -288,29 +288,37 @@ func totpEnrollmentGateMiddleware() func(http.Handler) http.Handler {
 	}
 }
 
-// adminAllowedFrom reports whether administrator privileges may be used for r: always, unless
-// AdminLANOnly is on and the client is neither on the local network nor allowlisted.
-// Requests arriving through lune-airlock are never treated as direct LAN traffic, regardless of
-// stamped client IP (protects against hairpin NAT and a compromised Airlock stamping a LAN IP).
+// adminAllowedFrom reports whether administrator privileges may be used for r.
+//
+// Requests arriving through lune-airlock are governed solely by AirlockBlockAdmin (never treated
+// as direct LAN traffic regardless of stamped client IP, protecting against hairpin NAT and a
+// compromised Airlock stamping a LAN IP). Requests without Airlock are governed by AdminLANOnly.
 func adminAllowedFrom(runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard, r *http.Request) bool {
-	if runtimeNet == nil || !runtimeNet.AdminLANOnly() {
+	if runtimeNet == nil {
 		return true
 	}
 	if airlockDeviceFromContext(r.Context()) != "" {
-		return false
+		return !runtimeNet.AirlockBlockAdmin()
+	}
+	if !runtimeNet.AdminLANOnly() {
+		return true
 	}
 	addr := resolver.Resolve(r)
 	return security.IsPrivateOrLocalIP(addr) || (guard != nil && guard.IsAllowlisted(addr))
 }
 
-// adminLANOnlyMiddleware restricts /api/v1/admin/* endpoints to loopback, LAN/RFC1918,
-// Tailscale CGNAT, or explicitly allowlisted IPs when AdminLANOnly is enabled. Admin-only
+// adminLANOnlyMiddleware restricts /api/v1/admin/* endpoints when AdminLANOnly is enabled
+// (non-Airlock traffic) or when AirlockBlockAdmin is enabled (Airlock traffic). Admin-only
 // routes elsewhere are covered by optionalAuthMiddleware dropping the admin role.
 func adminLANOnlyMiddleware(runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") && !adminAllowedFrom(runtimeNet, resolver, guard, r) {
-				writeJSONError(w, http.StatusForbidden, "admin console is restricted to local network or allowlisted IPs")
+				if airlockDeviceFromContext(r.Context()) != "" {
+					writeJSONError(w, http.StatusForbidden, "admin routes are disabled through Airlock")
+				} else {
+					writeJSONError(w, http.StatusForbidden, "admin console is restricted to local network or allowlisted IPs")
+				}
 				return
 			}
 			next.ServeHTTP(w, r)

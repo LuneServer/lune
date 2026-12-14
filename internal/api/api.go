@@ -177,13 +177,13 @@ func NewHandler(deps Dependencies) http.Handler {
 	if crowdsec == nil {
 		crowdsec = security.NewCrowdSecBouncer(context.Background(), version.Version, deps.Logger)
 	}
+	edgeGuard.SetExternalBlocker(crowdsec)
+	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard, crowdsec)
 	crowdsec.Configure(security.CrowdSecConfig{
-		Enabled: deps.Config.CrowdSecEnabled,
+		Enabled: deps.Config.CrowdSecEnabled && !runtimeNet.AirlockEnabled(),
 		URL:     deps.Config.CrowdSecURL,
 		APIKey:  deps.Config.CrowdSecAPIKey,
 	})
-	edgeGuard.SetExternalBlocker(crowdsec)
-	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard, crowdsec)
 	deps.Library.SetScanCompletedHook(func(libraryID string, status library.ScanStatus) {
 		if status.Added > 0 || status.Updated > 0 || status.Removed > 0 {
 			deps.Events.Publish(events.Event{
