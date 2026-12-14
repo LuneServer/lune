@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -14,24 +15,29 @@ const NetworkConfigSettingKey = "network_config"
 // NetworkConfig holds runtime-configurable Network / Access Mode settings
 // persisted in server_settings["network_config"].
 type NetworkConfig struct {
-	EdgeMode          EdgeMode `json:"edge_mode"`
-	ActiveEdgeMode    EdgeMode `json:"active_edge_mode,omitempty"`
-	RestartRequired   bool     `json:"restart_required"`
-	PublicURL         string   `json:"public_url"`
-	TrustedProxies    string   `json:"trusted_proxies"`
-	Domain            string   `json:"domain"`
-	ACMEEmail         string   `json:"acme_email"`
-	ACMEStaging       bool     `json:"acme_staging"`
-	ACMEDNSProvider   string   `json:"acme_dns_provider"`
-	CFAPIToken        string   `json:"cf_api_token,omitempty"`
-	HasCFAPIToken     bool     `json:"has_cf_api_token"`
-	AdminLANOnly      bool     `json:"admin_lan_only"`
-	IPAllowlist       string   `json:"ip_allowlist"`
-	IPBlocklist       string   `json:"ip_blocklist"`
-	CrowdSecEnabled   bool     `json:"crowdsec_enabled"`
-	CrowdSecURL       string   `json:"crowdsec_url"`
-	CrowdSecAPIKey    string   `json:"crowdsec_api_key,omitempty"`
-	HasCrowdSecAPIKey bool     `json:"has_crowdsec_api_key"`
+	EdgeMode                 EdgeMode `json:"edge_mode"`
+	ActiveEdgeMode           EdgeMode `json:"active_edge_mode,omitempty"`
+	RestartRequired          bool     `json:"restart_required"`
+	PublicURL                string   `json:"public_url"`
+	TrustedProxies           string   `json:"trusted_proxies"`
+	Domain                   string   `json:"domain"`
+	ACMEEmail                string   `json:"acme_email"`
+	ACMEStaging              bool     `json:"acme_staging"`
+	ACMEWildcard             bool     `json:"acme_wildcard"`
+	ACMEDNSProvider          string   `json:"acme_dns_provider"`
+	CFAPIToken               string   `json:"cf_api_token,omitempty"`
+	HasCFAPIToken            bool     `json:"has_cf_api_token"`
+	AdminLANOnly             bool     `json:"admin_lan_only"`
+	IPAllowlist              string   `json:"ip_allowlist"`
+	IPBlocklist              string   `json:"ip_blocklist"`
+	CrowdSecEnabled          bool     `json:"crowdsec_enabled"`
+	CrowdSecURL              string   `json:"crowdsec_url"`
+	CrowdSecAPIKey           string   `json:"crowdsec_api_key,omitempty"`
+	HasCrowdSecAPIKey        bool     `json:"has_crowdsec_api_key"`
+	AirlockEnabled           bool     `json:"airlock_enabled"`
+	AirlockBlockAdmin        bool     `json:"airlock_block_admin"`
+	AirlockRequireApproval   bool     `json:"airlock_require_approval"`
+	AirlockMaxDevicesPerUser int      `json:"airlock_max_devices_per_user"`
 }
 
 // NormalizeEdgeMode trims, lowercases, and normalizes legacy/empty values ("", "dev") to "local".
@@ -114,22 +120,27 @@ func NetworkConfigFromConfig(cfg Config) NetworkConfig {
 		trustedStr = FormatCIDRs(cfg.TrustedProxies)
 	}
 	return NetworkConfig{
-		EdgeMode:          mode,
-		PublicURL:         strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"),
-		TrustedProxies:    trustedStr,
-		Domain:            strings.TrimSpace(cfg.Domain),
-		ACMEEmail:         strings.TrimSpace(cfg.ACMEEmail),
-		ACMEStaging:       cfg.ACMEStaging,
-		ACMEDNSProvider:   strings.ToLower(strings.TrimSpace(cfg.ACMEDNSProvider)),
-		CFAPIToken:        strings.TrimSpace(cfg.CloudflareAPIToken),
-		HasCFAPIToken:     strings.TrimSpace(cfg.CloudflareAPIToken) != "",
-		AdminLANOnly:      cfg.AdminLANOnly,
-		IPAllowlist:       FormatCIDRs(cfg.IPAllowlist),
-		IPBlocklist:       FormatCIDRs(cfg.IPBlocklist),
-		CrowdSecEnabled:   cfg.CrowdSecEnabled,
-		CrowdSecURL:       strings.TrimRight(strings.TrimSpace(cfg.CrowdSecURL), "/"),
-		CrowdSecAPIKey:    strings.TrimSpace(cfg.CrowdSecAPIKey),
-		HasCrowdSecAPIKey: strings.TrimSpace(cfg.CrowdSecAPIKey) != "",
+		EdgeMode:                 mode,
+		PublicURL:                strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"),
+		TrustedProxies:           trustedStr,
+		Domain:                   strings.TrimSpace(cfg.Domain),
+		ACMEEmail:                strings.TrimSpace(cfg.ACMEEmail),
+		ACMEStaging:              cfg.ACMEStaging,
+		ACMEWildcard:             cfg.ACMEWildcard,
+		ACMEDNSProvider:          strings.ToLower(strings.TrimSpace(cfg.ACMEDNSProvider)),
+		CFAPIToken:               strings.TrimSpace(cfg.CloudflareAPIToken),
+		HasCFAPIToken:            strings.TrimSpace(cfg.CloudflareAPIToken) != "",
+		AdminLANOnly:             cfg.AdminLANOnly,
+		IPAllowlist:              FormatCIDRs(cfg.IPAllowlist),
+		IPBlocklist:              FormatCIDRs(cfg.IPBlocklist),
+		CrowdSecEnabled:          cfg.CrowdSecEnabled,
+		CrowdSecURL:              strings.TrimRight(strings.TrimSpace(cfg.CrowdSecURL), "/"),
+		CrowdSecAPIKey:           strings.TrimSpace(cfg.CrowdSecAPIKey),
+		HasCrowdSecAPIKey:        strings.TrimSpace(cfg.CrowdSecAPIKey) != "",
+		AirlockEnabled:           cfg.AirlockEnabled,
+		AirlockBlockAdmin:        cfg.AirlockBlockAdmin,
+		AirlockRequireApproval:   cfg.AirlockRequireApproval,
+		AirlockMaxDevicesPerUser: max(cfg.AirlockMaxDevices, 8),
 	}
 }
 
@@ -180,8 +191,22 @@ func ApplyStoredNetworkConfig(cfg Config, stored NetworkConfig) (Config, error) 
 	out.Domain = strings.TrimSpace(stored.Domain)
 	out.ACMEEmail = strings.TrimSpace(stored.ACMEEmail)
 	out.ACMEStaging = stored.ACMEStaging
+	out.ACMEWildcard = stored.ACMEWildcard
 	out.ACMEDNSProvider = strings.ToLower(strings.TrimSpace(stored.ACMEDNSProvider))
 	out.CloudflareAPIToken = strings.TrimSpace(stored.CFAPIToken)
+
+	if mode == EdgeModeLocal || mode == EdgeModeTailscale {
+		out.AirlockEnabled = false
+	} else {
+		out.AirlockEnabled = stored.AirlockEnabled
+	}
+	out.AirlockBlockAdmin = stored.AirlockBlockAdmin
+	out.AirlockRequireApproval = stored.AirlockRequireApproval
+	if stored.AirlockMaxDevicesPerUser >= 1 && stored.AirlockMaxDevicesPerUser <= 100 {
+		out.AirlockMaxDevices = stored.AirlockMaxDevicesPerUser
+	} else if out.AirlockMaxDevices <= 0 {
+		out.AirlockMaxDevices = 8
+	}
 
 	// Adjust ListenAddr automatically for ACME unless explicitly overridden via LUNE_LISTEN_ADDR.
 	if strings.TrimSpace(os.Getenv("LUNE_LISTEN_ADDR")) == "" {
@@ -208,4 +233,48 @@ func prefixesEqual(a, b []netip.Prefix) bool {
 		}
 	}
 	return true
+}
+
+// WriteAirlockRuntimeEnv atomically writes sanitized Airlock supervisor settings to
+// <dataDir>/airlock-runtime.env so docker-entrypoint.sh boots with the saved mode.
+func WriteAirlockRuntimeEnv(dataDir string, cfg NetworkConfig, explicitTrusted []netip.Prefix) error {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return err
+	}
+	proxyIP := ""
+	if len(explicitTrusted) == 1 {
+		proxyIP = explicitTrusted[0].String()
+	}
+	maxDev := cfg.AirlockMaxDevicesPerUser
+	if maxDev < 1 || maxDev > 100 {
+		maxDev = 8
+	}
+	lines := []string{
+		"EDGE_MODE=" + sanitizeEnvVal(string(NormalizeEdgeMode(cfg.EdgeMode))),
+		fmt.Sprintf("AIRLOCK_ENABLED=%t", cfg.AirlockEnabled),
+		"DOMAIN=" + sanitizeEnvVal(cfg.Domain),
+		fmt.Sprintf("BLOCK_ADMIN=%t", cfg.AirlockBlockAdmin),
+		fmt.Sprintf("REQUIRE_APPROVAL=%t", cfg.AirlockRequireApproval),
+		fmt.Sprintf("MAX_DEVICES=%d", maxDev),
+		"PROXY_IP=" + sanitizeEnvVal(proxyIP),
+	}
+	dst := filepath.Join(dataDir, "airlock-runtime.env")
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func sanitizeEnvVal(v string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(v) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == ':' || r == '/' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

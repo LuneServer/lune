@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
@@ -135,7 +136,7 @@ type UpdateStreamingConfigInput struct {
 	}
 }
 
-func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamSvc *stream.Service, hub *events.Hub) {
+func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamSvc *stream.Service, hub *events.Hub, airlockSecret []byte) {
 	huma.Register(api, huma.Operation{
 		OperationID: "negotiate-playback",
 		Method:      http.MethodPost,
@@ -169,6 +170,16 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if err != nil {
 			return nil, mapStreamError(err)
 		}
+		if devID := airlockDeviceFromContext(ctx); devID != "" && len(airlockSecret) >= 16 {
+			exp := plan.ExpiresAt
+			if exp.IsZero() {
+				exp = time.Now().UTC().Add(6 * time.Hour)
+			}
+			plan.StreamURL = airlock.WrapStreamURL(airlockSecret, devID, plan.StreamURL, exp)
+			for i := range plan.Subtitles {
+				plan.Subtitles[i].URL = airlock.WrapStreamURL(airlockSecret, devID, plan.Subtitles[i].URL, exp)
+			}
+		}
 		return &PlaybackPlanResponse{Body: plan}, nil
 	})
 
@@ -186,6 +197,14 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		link, err := streamSvc.CreateDirectLink(stream.WithAuthSession(ctx, sess.ID), user, in.ID)
 		if err != nil {
 			return nil, mapStreamError(err)
+		}
+		if devID := airlockDeviceFromContext(ctx); devID != "" && len(airlockSecret) >= 16 {
+			exp := link.ExpiresAt
+			if exp.IsZero() {
+				exp = time.Now().UTC().Add(6 * time.Hour)
+			}
+			link.StreamURL = airlock.WrapStreamURL(airlockSecret, devID, link.StreamURL, exp)
+			link.DownloadURL = airlock.WrapStreamURL(airlockSecret, devID, link.DownloadURL, exp)
 		}
 		return &DirectLinkResponse{Body: link}, nil
 	})

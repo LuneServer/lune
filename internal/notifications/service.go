@@ -854,3 +854,41 @@ func BuildSecurityIPBannedEvent(ip, reason string, dur time.Duration, permanent 
 		},
 	}
 }
+
+// BuildAirlockDeviceEvent builds a security alert when Airlock admits, queues, or locks a device.
+func BuildAirlockDeviceEvent(kind, label, username, clientIP, detail, publicURL string) Event {
+	title := fmt.Sprintf("Airlock: New Device Admitted (%s)", label)
+	sev := SeverityInfo
+	switch kind {
+	case "airlock.device_pending":
+		title = fmt.Sprintf("Airlock: Approval Required (%s)", label)
+		sev = SeverityWarning
+	case "airlock.pair_locked":
+		title = "Airlock: Pairing Code Locked Out"
+		sev = SeverityWarning
+	case "airlock.device_revoked":
+		title = fmt.Sprintf("Airlock: Device Revoked (%s)", label)
+	}
+	who := username
+	if who == "" {
+		who = "unassigned"
+	}
+	return Event{
+		Type:     EventSecurityAirlockDevice,
+		Title:    title,
+		Message:  fmt.Sprintf("%s (user: %s, IP: %s)", detail, who, clientIP),
+		Severity: sev,
+		URL:      joinPublicURL(publicURL, "/console/network"),
+		Fields: []EventField{
+			{Name: "Device", Value: label},
+			{Name: "User", Value: who},
+			{Name: "IP Address", Value: clientIP},
+		},
+		Data: map[string]any{
+			"event_kind": kind,
+			"label":      label,
+			"username":   username,
+			"client_ip":  clientIP,
+		},
+	}
+}

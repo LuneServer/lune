@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -601,7 +602,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 	})
 }
 
-func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
+func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, airlockCtrl AirlockController, logger *slog.Logger) {
 	huma.Register(api, huma.Operation{
 		OperationID: "admin-list-users",
 		Method:      http.MethodGet,
@@ -697,6 +698,14 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
+		if airlockCtrl != nil && in.Body.Disabled != nil && *in.Body.Disabled {
+			if err := authSvc.CanDisableUser(ctx, actor, in.ID); err != nil {
+				return nil, mapAuthError(err)
+			}
+			if err := revokeAirlockUserWithRetry(ctx, airlockCtrl, in.ID, "user disabled", logger); err != nil {
+				return nil, huma.Error503ServiceUnavailable("Airlock is unreachable; could not revoke user's admitted devices before disabling")
+			}
+		}
 		detail, err := authSvc.UpdateUserDetailed(ctx, actor, in.ID, auth.UpdateUserRequest{
 			DisplayName:         in.Body.DisplayName,
 			AvatarIcon:          in.Body.AvatarIcon,
@@ -733,6 +742,14 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service) {
 		}
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		if airlockCtrl != nil {
+			if err := authSvc.CanDeleteUser(ctx, actor, in.ID); err != nil {
+				return nil, mapAuthError(err)
+			}
+			if err := revokeAirlockUserWithRetry(ctx, airlockCtrl, in.ID, "user deleted", logger); err != nil {
+				return nil, huma.Error503ServiceUnavailable("Airlock is unreachable; could not revoke user's admitted devices before deleting")
+			}
 		}
 		if err := authSvc.DeleteUser(ctx, actor, in.ID, clientIPFromContext(ctx)); err != nil {
 			return nil, mapAuthError(err)

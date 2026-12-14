@@ -379,6 +379,7 @@ export function AdminConsole({
               currentUserId={currentUserId}
               users={users}
               libraries={libraries}
+              publicUrl={publicUrl}
               onChanged={refreshTelemetry}
             />
           )}

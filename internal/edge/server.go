@@ -1,8 +1,11 @@
 package edge
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,14 +13,17 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/caddyserver/certmagic"
 	"github.com/libdns/cloudflare"
 
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/security"
 )
 
 // PeerHooks supplies optional live peer checks for the edge listener.
@@ -53,6 +59,9 @@ func NewWithPeers(cfg config.Config, handler http.Handler, logger *slog.Logger, 
 
 // Run starts the edge server and shuts it down gracefully when ctx is canceled.
 func (s *Server) Run(ctx context.Context) error {
+	if strings.TrimSpace(s.cfg.UnixListenPath) != "" {
+		return s.runAirlockUpstream(ctx)
+	}
 	switch s.cfg.EdgeMode {
 	case config.EdgeModeLocal, config.EdgeModeDev, config.EdgeModeProxy, config.EdgeModeTailscale:
 		return s.runHTTP(ctx)
@@ -61,6 +70,244 @@ func (s *Server) Run(ctx context.Context) error {
 	default:
 		return fmt.Errorf("unsupported edge mode: %s", s.cfg.EdgeMode)
 	}
+}
+
+// runAirlockUpstream runs Lune behind the separate-process lune-airlock binary:
+//   - Unix domain socket for Airlock-forwarded traffic (and ACME HTTP-01 challenges when exporting certs),
+//   - optional LAN-only TCP listener (never trusting X-Forwarded-For),
+//   - optional CertMagic PEM exporter so lune-airlock terminates TLS on :443 and owns :80.
+func (s *Server) runAirlockUpstream(ctx context.Context) error {
+	sockPath := strings.TrimSpace(s.cfg.UnixListenPath)
+	if err := os.MkdirAll(filepath.Dir(sockPath), 0o755); err != nil {
+		return fmt.Errorf("create unix socket dir: %w", err)
+	}
+	_ = os.Remove(sockPath)
+	unixLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return fmt.Errorf("listen unix %s: %w", sockPath, err)
+	}
+	_ = os.Chmod(sockPath, 0o660)
+	defer func() {
+		_ = unixLn.Close()
+		_ = os.Remove(sockPath)
+	}()
+
+	unixHandler := s.handler
+	var magic *certmagic.Config
+	var cache *certmagic.Cache
+	if s.cfg.EdgeMode == config.EdgeModeACME && strings.TrimSpace(s.cfg.ACMECertExportDir) != "" && s.cfg.Domain != "" {
+		if err := os.MkdirAll(s.cfg.CertDir(), 0o700); err != nil {
+			return fmt.Errorf("create cert directory: %w", err)
+		}
+		var issuer *certmagic.ACMEIssuer
+		magic, issuer, cache = newACMEConfig(s.cfg, s.logger)
+		defer cache.Stop()
+		if s.cfg.ACMEDNSProvider == "" && issuer != nil {
+			// lune-airlock owns :80 and forwards ONLY GET /.well-known/acme-challenge/* here.
+			unixHandler = issuer.HTTPChallengeHandler(unixHandler)
+		}
+	}
+
+	unixSrv := &http.Server{
+		Handler:           unixHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+
+	var lanSrv *http.Server
+	var lanLn net.Listener
+	if addr := strings.TrimSpace(s.cfg.LANListenAddr); addr != "" {
+		rawLAN, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("listen LAN %s: %w", addr, err)
+		}
+		lanLn = newConnLimitListenerWithOptions(rawLAN, connLimitOptions{
+			maxGlobal: defaultMaxConnsGlobal,
+			maxPerIP:  defaultMaxConnsPerIP,
+		})
+		lanSrv = &http.Server{
+			Addr:              addr,
+			Handler:           lanOnlyMiddleware(s.handler, s.logger),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    64 << 10,
+		}
+	}
+
+	errCh := make(chan error, 2)
+	go func() {
+		s.logger.Info("lune listening on Airlock Unix socket", "path", sockPath, "mode", s.cfg.EdgeMode)
+		if err := unixSrv.Serve(unixLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+	if lanSrv != nil && lanLn != nil {
+		go func() {
+			s.logger.Info("lune listening on LAN-only port", "addr", s.cfg.LANListenAddr)
+			if err := lanSrv.Serve(lanLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
+
+	if magic != nil {
+		go s.runACMECertExporter(ctx, magic, s.cfg.Domain, s.cfg.ACMECertDomain(), strings.TrimSpace(s.cfg.ACMECertExportDir))
+	}
+
+	select {
+	case err := <-errCh:
+		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if lanSrv != nil {
+			_ = lanSrv.Shutdown(shCtx)
+		}
+		_ = unixSrv.Shutdown(shCtx)
+		return err
+	case <-ctx.Done():
+		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if lanSrv != nil {
+			_ = lanSrv.Shutdown(shCtx)
+		}
+		return unixSrv.Shutdown(shCtx)
+	}
+}
+
+func (s *Server) runACMECertExporter(ctx context.Context, magic *certmagic.Config, domain, certDomain, exportDir string) {
+	if strings.TrimSpace(certDomain) == "" {
+		certDomain = domain
+	}
+	syncOnce := func() bool {
+		if err := magic.ManageSync(ctx, []string{certDomain}); err != nil {
+			if ctx.Err() == nil {
+				s.logger.Warn("ACME certificate sync failed; will retry", "domain", domain, "cert_domain", certDomain, "error", err)
+			}
+			return false
+		}
+		if err := exportCertMagicPEM(magic, domain, exportDir); err != nil {
+			s.logger.Error("failed to export ACME cert for lune-airlock", "domain", domain, "cert_domain", certDomain, "error", err)
+			return false
+		}
+		s.logger.Info("exported ACME certificate for lune-airlock", "domain", domain, "cert_domain", certDomain, "dir", exportDir)
+		return true
+	}
+
+	// Retry quickly on initial boot until cert is obtained, then sync every 6h for renewals.
+	if !syncOnce() {
+		retry := time.NewTicker(15 * time.Second)
+		for !syncOnce() {
+			select {
+			case <-ctx.Done():
+				retry.Stop()
+				return
+			case <-retry.C:
+			}
+		}
+		retry.Stop()
+	}
+
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := exportCertMagicPEM(magic, domain, exportDir); err != nil && ctx.Err() == nil {
+				s.logger.Warn("periodic ACME cert export failed", "domain", domain, "cert_domain", certDomain, "error", err)
+			}
+		}
+	}
+}
+
+func exportCertMagicPEM(magic *certmagic.Config, domain, exportDir string) error {
+	tlsCert, err := magic.GetCertificate(&tls.ClientHelloInfo{ServerName: domain})
+	if err != nil || tlsCert == nil || len(tlsCert.Certificate) == 0 || tlsCert.PrivateKey == nil {
+		return fmt.Errorf("load managed cert: %w", err)
+	}
+	var certBuf bytes.Buffer
+	for _, der := range tlsCert.Certificate {
+		if err := pem.Encode(&certBuf, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
+			return err
+		}
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(tlsCert.PrivateKey)
+	if err != nil {
+		return fmt.Errorf("marshal private key: %w", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+
+	if err := os.MkdirAll(exportDir, 0o750); err != nil {
+		return err
+	}
+	if err := atomicWriteFile(filepath.Join(exportDir, "cert.pem"), certBuf.Bytes(), 0o640); err != nil {
+		return err
+	}
+	return atomicWriteFile(filepath.Join(exportDir, "key.pem"), keyPEM, 0o640)
+}
+
+func atomicWriteFile(dst string, data []byte, mode os.FileMode) error {
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// lanOnlyMiddleware restricts the direct LAN listener to direct private/loopback/Tailscale peers
+// based strictly on r.RemoteAddr AND rejects any request carrying reverse-proxy forwarding headers
+// so a reverse proxy still pointing at :5863 cannot bypass lune-airlock (:5865).
+func lanOnlyMiddleware(next http.Handler, logger *slog.Logger) http.Handler {
+	var warnOnce sync.Once
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasForwardingHeaders(r.Header) {
+			warnOnce.Do(func() {
+				if logger != nil {
+					logger.Warn("direct LAN listener rejected proxied request; point your reverse proxy at :5865 (lune-airlock) instead of :5863",
+						"remote_addr", r.RemoteAddr)
+				}
+			})
+			http.NotFound(w, r)
+			return
+		}
+		host := r.RemoteAddr
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		addr, err := netip.ParseAddr(strings.TrimSpace(host))
+		if err != nil || !security.IsPrivateOrLocalIP(addr.Unmap()) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func hasForwardingHeaders(h http.Header) bool {
+	for _, k := range []string{
+		"X-Forwarded-For",
+		"Forwarded",
+		"X-Real-IP",
+		"CF-Connecting-IP",
+		"True-Client-IP",
+		"Fly-Client-IP",
+	} {
+		if strings.TrimSpace(h.Get(k)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) runHTTP(ctx context.Context) error {
@@ -142,6 +389,31 @@ func newACMEConfig(cfg config.Config, logger *slog.Logger) (*certmagic.Config, *
 	if cfg.ACMEStaging {
 		acmeTemplate.CA = certmagic.LetsEncryptStagingCA
 	}
+	if customCA := strings.TrimSpace(cfg.ACMECA); customCA != "" {
+		acmeTemplate.CA = customCA
+	}
+	if caRootPath := strings.TrimSpace(cfg.ACMECARoot); caRootPath != "" {
+		if pemBytes, err := os.ReadFile(caRootPath); err == nil {
+			pool, _ := x509.SystemCertPool()
+			if pool == nil {
+				pool = x509.NewCertPool()
+			}
+			if pool.AppendCertsFromPEM(pemBytes) {
+				acmeTemplate.TrustedRoots = pool
+			} else if logger != nil {
+				logger.Warn("failed to parse LUNE_ACME_CA_ROOT PEM", "path", caRootPath)
+			}
+		} else if logger != nil {
+			logger.Warn("failed to read LUNE_ACME_CA_ROOT", "path", caRootPath, "error", err)
+		}
+	}
+	if strings.TrimSpace(cfg.ACMECertExportDir) != "" {
+		// In Airlock mode, lune-airlock owns public :80 and :443 and forwards /.well-known/acme-challenge/*
+		// over the Unix socket to issuer.HTTPChallengeHandler. Keep CertMagic off public :80/:443.
+		acmeTemplate.ListenHost = "127.0.0.1"
+		acmeTemplate.AltHTTPPort = 5880
+		acmeTemplate.DisableTLSALPNChallenge = true
+	}
 	if cfg.ACMEDNSProvider == "cloudflare" {
 		acmeTemplate.DNS01Solver = &certmagic.DNS01Solver{
 			DNSManager: certmagic.DNSManager{
@@ -171,6 +443,18 @@ func (s *Server) newACMERedirectHandler(issuer *certmagic.ACMEIssuer) http.Handl
 	return redirectHandler
 }
 
+// strictSNIGetCertificate refuses TLS handshakes for any SNI other than domain,
+// ensuring bare-IP probes and sibling subdomains cannot retrieve a wildcard certificate.
+func strictSNIGetCertificate(domain string, next func(*tls.ClientHelloInfo) (*tls.Certificate, error)) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	expected := strings.ToLower(strings.TrimSpace(domain))
+	return func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if expected != "" && !strings.EqualFold(strings.TrimSpace(hello.ServerName), expected) {
+			return nil, errors.New("unrecognized server name")
+		}
+		return next(hello)
+	}
+}
+
 func (s *Server) runACME(ctx context.Context) error {
 	if err := os.MkdirAll(s.cfg.CertDir(), 0o700); err != nil {
 		return fmt.Errorf("create cert directory: %w", err)
@@ -178,11 +462,13 @@ func (s *Server) runACME(ctx context.Context) error {
 
 	magic, issuer, cache := newACMEConfig(s.cfg, s.logger)
 	defer cache.Stop()
-	if err := magic.ManageSync(ctx, []string{s.cfg.Domain}); err != nil {
-		return fmt.Errorf("manage ACME certificate for %s: %w", s.cfg.Domain, err)
+	certDomain := s.cfg.ACMECertDomain()
+	if err := magic.ManageSync(ctx, []string{certDomain}); err != nil {
+		return fmt.Errorf("manage ACME certificate for %s: %w", certDomain, err)
 	}
 
 	tlsCfg := magic.TLSConfig()
+	tlsCfg.GetCertificate = strictSNIGetCertificate(s.cfg.Domain, tlsCfg.GetCertificate)
 	tlsCfg.MinVersion = tls.VersionTLS12
 	// Pin AEAD-only cipher suites for TLS 1.2 (TLS 1.3 suites are always AEAD and managed by Go).
 	tlsCfg.CipherSuites = []uint16{
@@ -257,7 +543,7 @@ func (s *Server) runACME(ctx context.Context) error {
 		}()
 	}
 	go func() {
-		s.logger.Info("lune edge listening (ACME HTTPS)", "addr", s.cfg.ListenAddr, "domain", s.cfg.Domain, "staging", s.cfg.ACMEStaging)
+		s.logger.Info("lune edge listening (ACME HTTPS)", "addr", s.cfg.ListenAddr, "domain", s.cfg.Domain, "cert_domain", certDomain, "staging", s.cfg.ACMEStaging)
 		if err := httpsSrv.Serve(httpsLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

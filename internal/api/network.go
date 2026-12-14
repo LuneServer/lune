@@ -13,6 +13,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
@@ -25,6 +26,7 @@ type acmeSnapshot struct {
 	domain          string
 	acmeEmail       string
 	acmeStaging     bool
+	acmeWildcard    bool
 	acmeDNSProvider string
 	cfAPIToken      string
 }
@@ -32,15 +34,17 @@ type acmeSnapshot struct {
 // runtimeNetwork holds thread-safe live network state and coordinates hot-reloading
 // of trusted proxies, effective access mode, and public URL.
 type runtimeNetwork struct {
-	mu            sync.RWMutex
-	activeMode    config.EdgeMode
-	effectiveMode config.EdgeMode
-	publicURL     string
-	adminLANOnly  bool
-	acmeSettings  acmeSnapshot
-	ipResolver    *security.ClientIPResolver
-	edgeGuard     *security.EdgeGuard
-	crowdsec      *security.CrowdSecBouncer
+	mu             sync.RWMutex
+	activeMode     config.EdgeMode
+	effectiveMode  config.EdgeMode
+	publicURL      string
+	adminLANOnly   bool
+	bootAirlock    bool
+	airlockEnabled bool
+	acmeSettings   acmeSnapshot
+	ipResolver     *security.ClientIPResolver
+	edgeGuard      *security.EdgeGuard
+	crowdsec       *security.CrowdSecBouncer
 }
 
 func effectivePublicURLForMode(mode config.EdgeMode, publicURL, domain string) string {
@@ -62,15 +66,19 @@ func effectivePublicURLForMode(mode config.EdgeMode, publicURL, domain string) s
 
 func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, guard *security.EdgeGuard, crowdsec *security.CrowdSecBouncer) *runtimeNetwork {
 	mode := config.NormalizeEdgeMode(cfg.EdgeMode)
+	airlockOn := cfg.AirlockEnabled && mode != config.EdgeModeLocal && mode != config.EdgeModeTailscale
 	return &runtimeNetwork{
-		activeMode:    mode,
-		effectiveMode: mode,
-		publicURL:     effectivePublicURLForMode(mode, cfg.PublicURL, cfg.Domain),
-		adminLANOnly:  cfg.AdminLANOnly,
+		activeMode:     mode,
+		effectiveMode:  mode,
+		publicURL:      effectivePublicURLForMode(mode, cfg.PublicURL, cfg.Domain),
+		adminLANOnly:   cfg.AdminLANOnly,
+		bootAirlock:    airlockOn,
+		airlockEnabled: airlockOn,
 		acmeSettings: acmeSnapshot{
 			domain:          strings.TrimSpace(cfg.Domain),
 			acmeEmail:       strings.TrimSpace(cfg.ACMEEmail),
 			acmeStaging:     cfg.ACMEStaging,
+			acmeWildcard:    cfg.ACMEWildcard,
 			acmeDNSProvider: strings.ToLower(strings.TrimSpace(cfg.ACMEDNSProvider)),
 			cfAPIToken:      strings.TrimSpace(cfg.CloudflareAPIToken),
 		},
@@ -87,6 +95,15 @@ func (r *runtimeNetwork) AdminLANOnly() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.adminLANOnly
+}
+
+func (r *runtimeNetwork) AirlockEnabled() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.airlockEnabled
 }
 
 func (r *runtimeNetwork) ActiveMode() config.EdgeMode {
@@ -123,10 +140,17 @@ func (r *runtimeNetwork) RestartRequiredFor(saved config.NetworkConfig) bool {
 	r.mu.RLock()
 	activeMode := r.activeMode
 	bootACME := r.acmeSettings
+	bootAirlock := r.bootAirlock
 	r.mu.RUnlock()
 
+	savedMode := config.NormalizeEdgeMode(saved.EdgeMode)
+	savedAirlock := saved.AirlockEnabled && savedMode != config.EdgeModeLocal && savedMode != config.EdgeModeTailscale
+	if savedAirlock != bootAirlock {
+		return true
+	}
+
 	activeIsACME := activeMode == config.EdgeModeACME
-	savedIsACME := config.NormalizeEdgeMode(saved.EdgeMode) == config.EdgeModeACME
+	savedIsACME := savedMode == config.EdgeModeACME
 	if activeIsACME != savedIsACME {
 		return true
 	}
@@ -134,6 +158,7 @@ func (r *runtimeNetwork) RestartRequiredFor(saved config.NetworkConfig) bool {
 		return strings.TrimSpace(saved.Domain) != bootACME.domain ||
 			strings.TrimSpace(saved.ACMEEmail) != bootACME.acmeEmail ||
 			saved.ACMEStaging != bootACME.acmeStaging ||
+			saved.ACMEWildcard != bootACME.acmeWildcard ||
 			strings.ToLower(strings.TrimSpace(saved.ACMEDNSProvider)) != bootACME.acmeDNSProvider ||
 			strings.TrimSpace(saved.CFAPIToken) != bootACME.cfAPIToken
 	}
@@ -148,6 +173,7 @@ func (r *runtimeNetwork) ApplyLive(saved config.NetworkConfig, trusted, allowlis
 	r.adminLANOnly = saved.AdminLANOnly
 	if !restartRequired {
 		r.effectiveMode = config.NormalizeEdgeMode(saved.EdgeMode)
+		r.airlockEnabled = saved.AirlockEnabled && r.effectiveMode != config.EdgeModeLocal && r.effectiveMode != config.EdgeModeTailscale
 	}
 	r.publicURL = effectivePublicURLForMode(r.effectiveMode, saved.PublicURL, saved.Domain)
 	resolver := r.ipResolver
@@ -176,20 +202,25 @@ type NetworkConfigResponse struct {
 
 type UpdateNetworkConfigInput struct {
 	Body struct {
-		EdgeMode        string `json:"edge_mode"`
-		PublicURL       string `json:"public_url,omitempty"`
-		TrustedProxies  string `json:"trusted_proxies,omitempty"`
-		Domain          string `json:"domain,omitempty"`
-		ACMEEmail       string `json:"acme_email,omitempty"`
-		ACMEStaging     bool   `json:"acme_staging,omitempty"`
-		ACMEDNSProvider string `json:"acme_dns_provider,omitempty"`
-		CFAPIToken      string `json:"cf_api_token,omitempty"`
-		AdminLANOnly    bool   `json:"admin_lan_only,omitempty"`
-		IPAllowlist     string `json:"ip_allowlist,omitempty"`
-		IPBlocklist     string `json:"ip_blocklist,omitempty"`
-		CrowdSecEnabled bool   `json:"crowdsec_enabled,omitempty"`
-		CrowdSecURL     string `json:"crowdsec_url,omitempty"`
-		CrowdSecAPIKey  string `json:"crowdsec_api_key,omitempty"`
+		EdgeMode                 string `json:"edge_mode"`
+		PublicURL                string `json:"public_url,omitempty"`
+		TrustedProxies           string `json:"trusted_proxies,omitempty"`
+		Domain                   string `json:"domain,omitempty"`
+		ACMEEmail                string `json:"acme_email,omitempty"`
+		ACMEStaging              bool   `json:"acme_staging,omitempty"`
+		ACMEWildcard             bool   `json:"acme_wildcard,omitempty"`
+		ACMEDNSProvider          string `json:"acme_dns_provider,omitempty"`
+		CFAPIToken               string `json:"cf_api_token,omitempty"`
+		AdminLANOnly             bool   `json:"admin_lan_only,omitempty"`
+		IPAllowlist              string `json:"ip_allowlist,omitempty"`
+		IPBlocklist              string `json:"ip_blocklist,omitempty"`
+		CrowdSecEnabled          bool   `json:"crowdsec_enabled,omitempty"`
+		CrowdSecURL              string `json:"crowdsec_url,omitempty"`
+		CrowdSecAPIKey           string `json:"crowdsec_api_key,omitempty"`
+		AirlockEnabled           *bool  `json:"airlock_enabled,omitempty" required:"false"`
+		AirlockBlockAdmin        *bool  `json:"airlock_block_admin,omitempty" required:"false"`
+		AirlockRequireApproval   *bool  `json:"airlock_require_approval,omitempty" required:"false"`
+		AirlockMaxDevicesPerUser *int   `json:"airlock_max_devices_per_user,omitempty" minimum:"1" maximum:"100" required:"false"`
 	}
 }
 
@@ -267,7 +298,7 @@ func maskNetworkConfig(cfg config.NetworkConfig, runtimeNet *runtimeNetwork, res
 	return out
 }
 
-func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.Store, runtimeNet *runtimeNetwork) {
+func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.Store, runtimeNet *runtimeNetwork, airlockCtrl AirlockController) {
 	huma.Register(api, huma.Operation{
 		OperationID: "admin-get-network-config",
 		Method:      http.MethodGet,
@@ -371,8 +402,13 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		}
 
 		domain := strings.TrimSpace(in.Body.Domain)
-		if mode == config.EdgeModeACME && domain == "" {
-			return nil, huma.Error422UnprocessableEntity("domain is required when edge_mode is acme")
+		if mode == config.EdgeModeACME {
+			if domain == "" {
+				return nil, huma.Error422UnprocessableEntity("domain is required when edge_mode is acme")
+			}
+			if strings.Contains(domain, "*") {
+				return nil, huma.Error422UnprocessableEntity("domain must be a concrete hostname (e.g. lune.example.com); enable acme_wildcard to issue a wildcard certificate")
+			}
 		}
 
 		acmeEmail := strings.TrimSpace(in.Body.ACMEEmail)
@@ -389,6 +425,16 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		}
 		if dnsProvider == "cloudflare" && cfToken == "" {
 			return nil, huma.Error422UnprocessableEntity("cf_api_token is required when acme_dns_provider is cloudflare")
+		}
+
+		acmeWildcard := in.Body.ACMEWildcard
+		if mode == config.EdgeModeACME && acmeWildcard {
+			if dnsProvider == "" {
+				return nil, huma.Error422UnprocessableEntity("acme_wildcard requires DNS-01 validation (select Cloudflare DNS-01)")
+			}
+			if _, err := config.WildcardDomainFor(domain); err != nil {
+				return nil, huma.Error422UnprocessableEntity(err.Error())
+			}
 		}
 
 		crowdsecURL := strings.TrimRight(strings.TrimSpace(in.Body.CrowdSecURL), "/")
@@ -413,31 +459,88 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			crowdsecURL = validURL
 		}
 
+		airlockEnabled := existing.AirlockEnabled
+		if in.Body.AirlockEnabled != nil {
+			airlockEnabled = *in.Body.AirlockEnabled
+		}
+		if mode == config.EdgeModeLocal || mode == config.EdgeModeTailscale {
+			airlockEnabled = false
+		}
+		airlockBlockAdmin := existing.AirlockBlockAdmin
+		if !existing.AirlockEnabled && in.Body.AirlockBlockAdmin == nil {
+			airlockBlockAdmin = true
+		}
+		if in.Body.AirlockBlockAdmin != nil {
+			airlockBlockAdmin = *in.Body.AirlockBlockAdmin
+		}
+		airlockRequireApproval := existing.AirlockRequireApproval
+		if in.Body.AirlockRequireApproval != nil {
+			airlockRequireApproval = *in.Body.AirlockRequireApproval
+		}
+		airlockMaxDevices := existing.AirlockMaxDevicesPerUser
+		if airlockMaxDevices <= 0 {
+			airlockMaxDevices = airlock.DefaultMaxDevicesPerUser
+		}
+		if in.Body.AirlockMaxDevicesPerUser != nil {
+			airlockMaxDevices = *in.Body.AirlockMaxDevicesPerUser
+		}
+
+		// Prevent admin lockout when enabling Airlock with admin blocking from a public IP.
+		if airlockEnabled && airlockBlockAdmin {
+			if callerIP, err := netip.ParseAddr(strings.TrimSpace(clientIPFromContext(ctx))); err == nil {
+				callerIP = callerIP.Unmap()
+				if !security.IsPrivateOrLocalIP(callerIP) {
+					return nil, huma.Error422UnprocessableEntity(
+						fmt.Sprintf("cannot enable Airlock with admin routes blocked from public IP %s — connect via LAN or disable 'Block admin routes through Airlock'", callerIP.String()),
+					)
+				}
+			}
+		}
+
 		toStore := config.NetworkConfig{
-			EdgeMode:          mode,
-			PublicURL:         publicURL,
-			TrustedProxies:    trustedRaw,
-			Domain:            domain,
-			ACMEEmail:         acmeEmail,
-			ACMEStaging:       in.Body.ACMEStaging,
-			ACMEDNSProvider:   dnsProvider,
-			CFAPIToken:        cfToken,
-			HasCFAPIToken:     cfToken != "",
-			AdminLANOnly:      in.Body.AdminLANOnly,
-			IPAllowlist:       allowlistRaw,
-			IPBlocklist:       blocklistRaw,
-			CrowdSecEnabled:   in.Body.CrowdSecEnabled,
-			CrowdSecURL:       crowdsecURL,
-			CrowdSecAPIKey:    crowdsecAPIKey,
-			HasCrowdSecAPIKey: crowdsecAPIKey != "",
+			EdgeMode:                 mode,
+			PublicURL:                publicURL,
+			TrustedProxies:           trustedRaw,
+			Domain:                   domain,
+			ACMEEmail:                acmeEmail,
+			ACMEStaging:              in.Body.ACMEStaging,
+			ACMEWildcard:             acmeWildcard,
+			ACMEDNSProvider:          dnsProvider,
+			CFAPIToken:               cfToken,
+			HasCFAPIToken:            cfToken != "",
+			AdminLANOnly:             in.Body.AdminLANOnly,
+			IPAllowlist:              allowlistRaw,
+			IPBlocklist:              blocklistRaw,
+			CrowdSecEnabled:          in.Body.CrowdSecEnabled,
+			CrowdSecURL:              crowdsecURL,
+			CrowdSecAPIKey:           crowdsecAPIKey,
+			HasCrowdSecAPIKey:        crowdsecAPIKey != "",
+			AirlockEnabled:           airlockEnabled,
+			AirlockBlockAdmin:        airlockBlockAdmin,
+			AirlockRequireApproval:   airlockRequireApproval,
+			AirlockMaxDevicesPerUser: airlockMaxDevices,
 		}
 
 		raw, err := json.Marshal(toStore)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to encode network configuration", err)
 		}
+		// Write airlock-runtime.env BEFORE updating SQLite so a disk error can never leave
+		// the database claiming Airlock is on while the supervisor file says off.
+		if baseCfg.DataDir != "" {
+			if err := config.WriteAirlockRuntimeEnv(baseCfg.DataDir, toStore, parsedTrusted); err != nil {
+				return nil, huma.Error500InternalServerError("failed to persist Airlock runtime configuration", err)
+			}
+		}
 		if err := st.SetSetting(ctx, config.NetworkConfigSettingKey, string(raw)); err != nil {
 			return nil, huma.Error500InternalServerError("failed to save network configuration", err)
+		}
+		if airlockCtrl != nil {
+			_ = airlockCtrl.UpdateConfig(ctx, airlock.RuntimeConfig{
+				BlockAdminRoutes:     toStore.AirlockBlockAdmin,
+				RequireAdminApproval: toStore.AirlockRequireApproval,
+				MaxDevicesPerUser:    toStore.AirlockMaxDevicesPerUser,
+			})
 		}
 
 		restartRequired := runtimeNet.RestartRequiredFor(toStore)
@@ -447,7 +550,7 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			EventType: "admin.network_config_updated",
 			ActorID:   actor.ID,
 			ClientIP:  clientIPFromContext(ctx),
-			Detail:    fmt.Sprintf("edge_mode=%s admin_lan_only=%t crowdsec=%t restart_required=%t", toStore.EdgeMode, toStore.AdminLANOnly, toStore.CrowdSecEnabled, restartRequired),
+			Detail:    fmt.Sprintf("edge_mode=%s airlock=%t admin_lan_only=%t crowdsec=%t restart_required=%t", toStore.EdgeMode, toStore.AirlockEnabled, toStore.AdminLANOnly, toStore.CrowdSecEnabled, restartRequired),
 		})
 
 		return &NetworkConfigResponse{

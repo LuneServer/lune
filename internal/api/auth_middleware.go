@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/security"
@@ -17,25 +20,46 @@ const sessionCookieName = "lune_session"
 type contextKey string
 
 const (
-	ctxKeyClientIP  contextKey = "client_ip"
-	ctxKeyUserAgent contextKey = "user_agent"
-	ctxKeyIsHTTPS   contextKey = "is_https"
-	ctxKeyUser      contextKey = "auth_user"
-	ctxKeySession   contextKey = "auth_session"
-	ctxKeyAPIKey    contextKey = "auth_api_key"
+	ctxKeyClientIP      contextKey = "client_ip"
+	ctxKeyUserAgent     contextKey = "user_agent"
+	ctxKeyIsHTTPS       contextKey = "is_https"
+	ctxKeyAirlockDevice contextKey = "airlock_device"
+	ctxKeyUser          contextKey = "auth_user"
+	ctxKeySession       contextKey = "auth_session"
+	ctxKeyAPIKey        contextKey = "auth_api_key"
 )
 
 // requestMetaMiddleware resolves authentic client IP, TLS/proxy scheme, and User-Agent into request context.
-func requestMetaMiddleware(resolver *security.ClientIPResolver) func(http.Handler) http.Handler {
+// When a cryptographically valid X-Lune-Airlock-Stamp from lune-airlock is present, it is stripped and its
+// verified client IP, protocol, and device ID are attached (never granting user authentication).
+func requestMetaMiddleware(resolver *security.ClientIPResolver, airlockSecret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			stampHdr := r.Header.Get(airlock.HeaderAirlockStamp)
+			r.Header.Del(airlock.HeaderAirlockStamp)
+
+			ctx := r.Context()
 			ip := ""
-			if addr := resolver.Resolve(r); addr.IsValid() {
-				ip = addr.String()
+			isHTTPS := false
+			if len(airlockSecret) >= 16 && stampHdr != "" {
+				if st, ok := airlock.VerifyForwardStamp(airlockSecret, r.Method, r.URL.Path, stampHdr, time.Now().UTC()); ok {
+					ip = st.ClientIP
+					isHTTPS = st.Proto == "https"
+					ctx = context.WithValue(ctx, ctxKeyAirlockDevice, st.DeviceID)
+					if addr, err := netip.ParseAddr(strings.TrimSpace(ip)); err == nil {
+						ctx = security.WithVerifiedClient(ctx, addr, isHTTPS)
+					}
+				}
 			}
-			ctx := context.WithValue(r.Context(), ctxKeyClientIP, ip)
+			if ip == "" {
+				if addr := resolver.Resolve(r); addr.IsValid() {
+					ip = addr.String()
+				}
+				isHTTPS = resolver.IsHTTPS(r)
+			}
+			ctx = context.WithValue(ctx, ctxKeyClientIP, ip)
 			ctx = context.WithValue(ctx, ctxKeyUserAgent, r.UserAgent())
-			ctx = context.WithValue(ctx, ctxKeyIsHTTPS, resolver.IsHTTPS(r))
+			ctx = context.WithValue(ctx, ctxKeyIsHTTPS, isHTTPS)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -266,9 +290,14 @@ func totpEnrollmentGateMiddleware() func(http.Handler) http.Handler {
 
 // adminAllowedFrom reports whether administrator privileges may be used for r: always, unless
 // AdminLANOnly is on and the client is neither on the local network nor allowlisted.
+// Requests arriving through lune-airlock are never treated as direct LAN traffic, regardless of
+// stamped client IP (protects against hairpin NAT and a compromised Airlock stamping a LAN IP).
 func adminAllowedFrom(runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard, r *http.Request) bool {
 	if runtimeNet == nil || !runtimeNet.AdminLANOnly() {
 		return true
+	}
+	if airlockDeviceFromContext(r.Context()) != "" {
+		return false
 	}
 	addr := resolver.Resolve(r)
 	return security.IsPrivateOrLocalIP(addr) || (guard != nil && guard.IsAllowlisted(addr))
@@ -378,6 +407,11 @@ func clientIPFromContext(ctx context.Context) string {
 
 func userAgentFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyUserAgent).(string)
+	return v
+}
+
+func airlockDeviceFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(ctxKeyAirlockDevice).(string)
 	return v
 }
 

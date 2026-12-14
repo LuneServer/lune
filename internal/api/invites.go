@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/store"
 )
@@ -45,6 +47,7 @@ type CreateInviteResponse struct {
 		Invite     InviteDTO `json:"invite"`
 		Token      string    `json:"token"`
 		InvitePath string    `json:"invite_path"`
+		KnockPath  string    `json:"knock_path,omitempty"`
 	}
 }
 
@@ -85,7 +88,7 @@ type AcceptInviteInput struct {
 	}
 }
 
-func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service) {
+func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service, airlockCtrl AirlockController, airlockSecret []byte, logger *slog.Logger) {
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "admin-create-invite",
@@ -118,6 +121,17 @@ func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *aut
 		out.Body.Invite = toInviteDTO(created.Invite, authSvc.Now())
 		out.Body.Token = created.Token
 		out.Body.InvitePath = "/invite/" + created.Token
+		if runtimeNet != nil && runtimeNet.AirlockEnabled() && len(airlockSecret) >= 16 {
+			if tok, err := airlock.SignKnock(airlockSecret, airlock.KnockClaims{
+				Kind:      "invite",
+				Label:     created.Invite.Label,
+				Redirect:  "/invite/" + created.Token,
+				MaxUses:   created.Invite.MaxUses,
+				ExpiresAt: created.Invite.ExpiresAt,
+			}); err == nil {
+				out.Body.KnockPath = "/_airlock/knock/" + tok
+			}
+		}
 		return out, nil
 	})
 
@@ -251,6 +265,11 @@ func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *aut
 		)
 		if err != nil {
 			return nil, mapAuthError(err)
+		}
+		if airlockCtrl != nil {
+			if devID := airlockDeviceFromContext(ctx); devID != "" {
+				assignAirlockDeviceWithRetry(ctx, airlockCtrl, devID, res.User.ID, res.User.Username, logger)
+			}
 		}
 		return buildAuthResponse(res, kind == "web", useSecureCookie(ctx, runtimeNet)), nil
 	})

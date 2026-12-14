@@ -206,7 +206,7 @@ func defaultNtfyTags(eventType string) string {
 		return "clapper"
 	case EventScanError:
 		return "warning"
-	case EventSecurityIPBanned:
+	case EventSecurityIPBanned, EventSecurityAirlockDevice:
 		return "shield"
 	default:
 		return "bell"

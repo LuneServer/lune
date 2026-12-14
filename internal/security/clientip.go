@@ -1,12 +1,26 @@
 package security
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
 )
+
+type verifiedClientKey struct{}
+
+type verifiedClient struct {
+	addr    netip.Addr
+	isHTTPS bool
+}
+
+// WithVerifiedClient attaches a cryptographically verified client IP and TLS state
+// (for example, from lune-airlock's signed forwarding stamp over a Unix domain socket).
+func WithVerifiedClient(ctx context.Context, addr netip.Addr, isHTTPS bool) context.Context {
+	return context.WithValue(ctx, verifiedClientKey{}, verifiedClient{addr: addr.Unmap(), isHTTPS: isHTTPS})
+}
 
 // ClientIPResolver extracts the authentic client IP address.
 // By default (no trusted proxies), X-Forwarded-For is ignored to prevent spoofing.
@@ -37,6 +51,9 @@ func (r *ClientIPResolver) UpdateTrusted(trusted []netip.Prefix) {
 
 // Resolve returns the client's IP address for the request.
 func (r *ClientIPResolver) Resolve(req *http.Request) netip.Addr {
+	if vc, ok := req.Context().Value(verifiedClientKey{}).(verifiedClient); ok && vc.addr.IsValid() {
+		return vc.addr
+	}
 	peer := parseRemoteAddr(req.RemoteAddr)
 	if !peer.IsValid() {
 		return peer
@@ -72,6 +89,9 @@ func (r *ClientIPResolver) Resolve(req *http.Request) netip.Addr {
 // IsHTTPS reports whether the client connected over TLS directly or via a trusted
 // reverse proxy / Tailscale serve terminating TLS (X-Forwarded-Proto: https).
 func (r *ClientIPResolver) IsHTTPS(req *http.Request) bool {
+	if vc, ok := req.Context().Value(verifiedClientKey{}).(verifiedClient); ok {
+		return vc.isHTTPS
+	}
 	if req.TLS != nil {
 		return true
 	}

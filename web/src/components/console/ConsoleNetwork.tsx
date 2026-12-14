@@ -4,9 +4,12 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  Copy,
   Globe,
   Home,
   Info,
+  KeyRound,
+  Link2,
   Loader2,
   Lock,
   Network,
@@ -21,9 +24,12 @@ import {
   ApiError,
   type CrowdSecStatus,
   type EdgeMode,
+  type AirlockDevice,
+  type AirlockStatus,
   type IPBan,
   type NetworkConfig,
 } from '../../lib/api';
+import { copyText } from '../../lib/clipboard';
 
 interface Props {
   onNetworkConfigChange?: (cfg: NetworkConfig) => void;
@@ -44,6 +50,24 @@ function normalizeEdgeMode(mode?: string | null): EdgeMode {
   }
 }
 
+function wildcardPreview(domain: string): string | null {
+  const d = domain.trim().toLowerCase().replace(/\.$/, '');
+  if (!d || d.includes('*') || d.includes('/') || d.includes(':') || /\s/.test(d)) return null;
+  const labels = d.split('.');
+  if (labels.length < 3 || labels.some((l) => !l)) return null;
+  if (labels.every((l) => /^\d+$/.test(l))) return null;
+  return `*.${labels.slice(1).join('.')}`;
+}
+
+/** Parent zone when the admin typed a wildcard like "*.lune.com" into the Domain field. */
+function wildcardParentFromInput(domain: string): string | null {
+  const d = domain.trim().toLowerCase().replace(/\.$/, '');
+  if (!d.startsWith('*.')) return null;
+  const parent = d.slice(2);
+  if (!parent || parent.includes('*') || !parent.includes('.') || /[\s/:]/.test(parent)) return null;
+  return parent;
+}
+
 function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkConfig {
   return {
     edge_mode: normalizeEdgeMode(raw?.edge_mode),
@@ -54,6 +78,7 @@ function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkCon
     domain: raw?.domain ?? '',
     acme_email: raw?.acme_email ?? '',
     acme_staging: Boolean(raw?.acme_staging),
+    acme_wildcard: Boolean(raw?.acme_wildcard),
     acme_dns_provider: raw?.acme_dns_provider === 'cloudflare' ? 'cloudflare' : '',
     cf_api_token: raw?.cf_api_token ?? '',
     has_cf_api_token: Boolean(raw?.has_cf_api_token),
@@ -64,6 +89,10 @@ function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkCon
     crowdsec_url: raw?.crowdsec_url ?? '',
     crowdsec_api_key: raw?.crowdsec_api_key ?? '',
     has_crowdsec_api_key: Boolean(raw?.has_crowdsec_api_key),
+    airlock_enabled: Boolean(raw?.airlock_enabled),
+    airlock_block_admin: raw?.airlock_block_admin !== false,
+    airlock_require_approval: Boolean(raw?.airlock_require_approval),
+    airlock_max_devices_per_user: raw?.airlock_max_devices_per_user ?? 8,
   };
 }
 
@@ -96,7 +125,7 @@ const MODE_CARDS: {
     title: 'Reverse Proxy',
     badge: 'proxy',
     description:
-      'Behind Nginx Proxy Manager, SWAG, Traefik, or Caddy on port 5863. Trusts X-Forwarded headers automatically.',
+      'Behind Nginx Proxy Manager, SWAG, Traefik, or Caddy (port 5865 with Airlock enabled, or 5863 directly).',
     icon: Globe,
   },
   {
@@ -111,6 +140,7 @@ const MODE_CARDS: {
 
 export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [cfg, setCfg] = useState<NetworkConfig>(DEFAULT_CONFIG);
+  const wildcardParent = cfg.edge_mode === 'acme' ? wildcardParentFromInput(cfg.domain) : null;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -125,6 +155,26 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [csTesting, setCsTesting] = useState(false);
   const [csTestResult, setCsTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [csRefreshing, setCsRefreshing] = useState(false);
+  const [airlockStatus, setAirlockStatus] = useState<AirlockStatus | null>(null);
+  const [airlockDevices, setAirlockDevices] = useState<AirlockDevice[]>([]);
+  const [airlockBusy, setAirlockBusy] = useState(false);
+  const [airlockErr, setAirlockErr] = useState('');
+  const [knockLabel, setKnockLabel] = useState('');
+  const [knockLink, setKnockLink] = useState('');
+  const [knockCopied, setKnockCopied] = useState(false);
+
+  async function loadAirlockState() {
+    try {
+      const [st, devRes] = await Promise.all([
+        api.getAirlockStatus().catch(() => null),
+        api.adminListAirlockDevices().catch(() => ({ devices: [] })),
+      ]);
+      setAirlockStatus(st);
+      setAirlockDevices(devRes.devices ?? []);
+    } catch {
+      // Non-fatal
+    }
+  }
 
   async function loadCrowdSecStatus() {
     setCsRefreshing(true);
@@ -174,12 +224,16 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       api.adminGetNetworkConfig(),
       api.adminListIPBans().catch(() => ({ bans: [] })),
       api.adminGetCrowdSecStatus().catch(() => null),
+      api.getAirlockStatus().catch(() => null),
+      api.adminListAirlockDevices().catch(() => ({ devices: [] })),
     ])
-      .then(([res, banRes, crowdsecRes]) => {
+      .then(([res, banRes, crowdsecRes, aSt, aDevs]) => {
         if (!cancelled) {
           setCfg(normalizeNetworkConfig(res));
           setBans(banRes.bans ?? []);
           setCsStatus(crowdsecRes);
+          setAirlockStatus(aSt);
+          setAirlockDevices(aDevs.devices ?? []);
         }
       })
       .catch((error) => {
@@ -228,9 +282,67 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   }
 
   function updateField<K extends keyof NetworkConfig>(key: K, value: NetworkConfig[K]) {
-    setCfg((prev) => ({ ...prev, [key]: value }));
+    setCfg((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === 'edge_mode') {
+        const prevPublic = prev.edge_mode === 'acme' || prev.edge_mode === 'proxy';
+        const nextPublic = value === 'acme' || value === 'proxy';
+        if (!prevPublic && nextPublic) {
+          next.airlock_enabled = true;
+        } else if (!nextPublic) {
+          next.airlock_enabled = false;
+        }
+      }
+      if (key === 'acme_dns_provider' && value !== 'cloudflare') {
+        next.acme_wildcard = false;
+      }
+      return next;
+    });
     if (saveState !== 'none') setSaveState('none');
     if (err) setErr('');
+  }
+
+  async function handleCreateKnock() {
+    setAirlockErr('');
+    setAirlockBusy(true);
+    try {
+      const res = await api.adminCreateAirlockKnock({
+        label: knockLabel.trim() || 'Direct Admission',
+        expires_in_hours: 24,
+        max_uses: 1,
+      });
+      const base =
+        cfg.edge_mode === 'acme' && cfg.domain.trim()
+          ? `https://${cfg.domain.trim()}`
+          : (cfg.public_url.trim() || window.location.origin).replace(/\/+$/, '');
+      setKnockLink(`${base}${res.knock_path}`);
+      setKnockLabel('');
+      setKnockCopied(false);
+    } catch (error) {
+      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to create knock link');
+    } finally {
+      setAirlockBusy(false);
+    }
+  }
+
+  async function handleApproveDevice(id: string) {
+    setAirlockErr('');
+    try {
+      await api.adminApproveAirlockDevice(id);
+      await loadAirlockState();
+    } catch (error) {
+      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to approve device');
+    }
+  }
+
+  async function handleRevokeDevice(id: string) {
+    setAirlockErr('');
+    try {
+      await api.adminRevokeAirlockDevice(id);
+      await loadAirlockState();
+    } catch (error) {
+      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to revoke device');
+    }
   }
 
   async function handleSave(e: FormEvent) {
@@ -242,6 +354,23 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       setErr('A domain name is required for Lune Built-in HTTPS.');
       return;
     }
+    if (cfg.edge_mode === 'acme' && cfg.domain.includes('*')) {
+      const parent = wildcardParentFromInput(cfg.domain) ?? 'example.com';
+      setErr(
+        `Lune answers on one exact address. Enter it as e.g. watch.${parent} and turn on the wildcard certificate; Lune will request *.${parent}.`,
+      );
+      return;
+    }
+    if (cfg.edge_mode === 'acme' && cfg.acme_wildcard) {
+      if (cfg.acme_dns_provider !== 'cloudflare') {
+        setErr('Wildcard certificates require Cloudflare DNS-01 validation.');
+        return;
+      }
+      if (!wildcardPreview(cfg.domain)) {
+        setErr('Wildcard certificates require a subdomain such as lune.example.com.');
+        return;
+      }
+    }
 
     setSaving(true);
     try {
@@ -252,6 +381,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         domain: cfg.domain.trim(),
         acme_email: cfg.acme_email.trim(),
         acme_staging: Boolean(cfg.acme_staging),
+        acme_wildcard: Boolean(cfg.acme_wildcard && cfg.acme_dns_provider === 'cloudflare'),
         acme_dns_provider: cfg.acme_dns_provider,
         cf_api_token: cfg.cf_api_token.trim(),
         admin_lan_only: Boolean(cfg.admin_lan_only),
@@ -260,12 +390,23 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         crowdsec_enabled: Boolean(cfg.crowdsec_enabled),
         crowdsec_url: (cfg.crowdsec_url ?? '').trim(),
         crowdsec_api_key: (cfg.crowdsec_api_key ?? '').trim(),
+        airlock_enabled:
+          cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy'
+            ? Boolean(cfg.airlock_enabled)
+            : false,
+        airlock_block_admin: cfg.airlock_block_admin !== false,
+        airlock_require_approval: Boolean(cfg.airlock_require_approval),
+        airlock_max_devices_per_user: Math.min(
+          100,
+          Math.max(1, Number(cfg.airlock_max_devices_per_user) || 8),
+        ),
       };
       const saved = normalizeNetworkConfig(await api.adminSaveNetworkConfig(payload));
       setCfg(saved);
       setSaveState(saved.restart_required ? 'restart' : 'live');
       onNetworkConfigChange?.(saved);
       void loadCrowdSecStatus();
+      void loadAirlockState();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
     } finally {
@@ -396,6 +537,33 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   placeholder="lune.example.com"
                   className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                 />
+                {wildcardParent && (
+                  <div className="text-[13px] text-ink-muted mt-1.5 space-y-1.5">
+                    <p>
+                      Enter the exact address people will use (e.g.{' '}
+                      <span className="font-mono text-ink">lune.{wildcardParent}</span>). The
+                      certificate can still be{' '}
+                      <span className="font-mono text-ink">*.{wildcardParent}</span>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCfg((prev) => ({
+                          ...prev,
+                          domain: `lune.${wildcardParent}`,
+                          acme_dns_provider: 'cloudflare',
+                          acme_wildcard: true,
+                        }));
+                        if (saveState !== 'none') setSaveState('none');
+                        if (err) setErr('');
+                      }}
+                      className="rounded-lg border border-hairline px-2.5 h-8 text-[13px] text-ink hover:border-tone/50"
+                    >
+                      Use <span className="font-mono">lune.{wildcardParent}</span> with a wildcard
+                      certificate
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -436,7 +604,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                 >
                   <option value="">HTTP-01 / ALPN-01 (default)</option>
-                  <option value="cloudflare">Cloudflare DNS-01 (no port 80 needed)</option>
+                  <option value="cloudflare">
+                    Cloudflare DNS-01 (no port 80 needed, supports wildcard)
+                  </option>
                 </select>
               </div>
 
@@ -459,20 +629,66 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                     }
                     className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                   />
+                  <p className="text-[13px] text-ink-muted mt-1">
+                    Create a token with <span className="text-ink">Zone → DNS → Edit</span>, limited
+                    to this one zone. Lune can change any DNS record the token allows.
+                  </p>
                 </div>
               )}
             </div>
 
-            <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={cfg.acme_staging}
-                onChange={(e) => updateField('acme_staging', e.target.checked)}
-                className="accent-accent cursor-pointer"
-              />
-              Use Let&apos;s Encrypt Staging CA{' '}
-              <span className="text-ink-muted">(for testing without rate limits)</span>
-            </label>
+            <div className="space-y-2.5">
+              <label
+                className={`flex items-start gap-2.5 text-sm select-none ${
+                  cfg.acme_dns_provider === 'cloudflare'
+                    ? 'text-ink cursor-pointer'
+                    : 'text-ink-muted cursor-not-allowed'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={cfg.acme_dns_provider !== 'cloudflare'}
+                  checked={Boolean(cfg.acme_wildcard && cfg.acme_dns_provider === 'cloudflare')}
+                  onChange={(e) => updateField('acme_wildcard', e.target.checked)}
+                  className="accent-accent mt-0.5 cursor-pointer disabled:cursor-not-allowed"
+                />
+                <span>
+                  <span className="font-medium">Use a wildcard certificate</span>
+                  <span className="block text-[13px] text-ink-muted mt-0.5">
+                    {cfg.acme_dns_provider !== 'cloudflare' ? (
+                      'Requires Cloudflare DNS-01 validation.'
+                    ) : cfg.acme_wildcard && wildcardPreview(cfg.domain) ? (
+                      <>
+                        Certificate:{' '}
+                        <span className="font-mono text-ink">{wildcardPreview(cfg.domain)}</span> ·
+                        Lune answers only on{' '}
+                        <span className="font-mono text-ink">{cfg.domain.trim()}</span>. This keeps
+                        your exact address out of public certificate logs, which cuts down scanner
+                        traffic.
+                      </>
+                    ) : (
+                      <>
+                        Requests a parent wildcard certificate (e.g.{' '}
+                        <span className="font-mono">*.example.com</span>) so your exact address
+                        isn&apos;t listed in public certificate logs. Lune still answers only on the
+                        address above.
+                      </>
+                    )}
+                  </span>
+                </span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={cfg.acme_staging}
+                  onChange={(e) => updateField('acme_staging', e.target.checked)}
+                  className="accent-accent cursor-pointer"
+                />
+                Use Let&apos;s Encrypt Staging CA{' '}
+                <span className="text-ink-muted">(for testing without rate limits)</span>
+              </label>
+            </div>
 
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
               <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
@@ -490,11 +706,40 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             <div>
               <h3 className="text-base font-semibold text-ink">Reverse Proxy Configuration</h3>
               <p className="text-sm text-ink-secondary mt-0.5">
-                Lune listens on HTTP port <span className="font-mono text-ink">5863</span> and
-                honors <span className="font-mono text-ink">X-Forwarded-For</span> /{' '}
-                <span className="font-mono text-ink">X-Forwarded-Proto</span> from trusted proxies.
+                {cfg.airlock_enabled ? (
+                  <>
+                    With Airlock enabled, point your reverse proxy at HTTP port{' '}
+                    <span className="font-mono text-ink">5865</span>. Port{' '}
+                    <span className="font-mono text-ink">5863</span> rejects proxied requests so
+                    internet traffic cannot bypass Airlock.
+                  </>
+                ) : (
+                  <>
+                    Lune listens on HTTP port <span className="font-mono text-ink">5863</span> and
+                    honors <span className="font-mono text-ink">X-Forwarded-For</span> /{' '}
+                    <span className="font-mono text-ink">X-Forwarded-Proto</span> from trusted
+                    proxies.
+                  </>
+                )}
               </p>
             </div>
+
+            {cfg.airlock_enabled &&
+              cfg.trusted_proxies
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean).length !== 1 && (
+                <div className="rounded-lg bg-warning/10 border border-warning/30 px-3.5 py-2.5 text-xs text-warning flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Set <span className="font-semibold">Trusted Proxies</span> below to your
+                    reverse proxy&apos;s single IP or CIDR (for example{' '}
+                    <span className="font-mono">172.18.0.2/32</span>). Without it, all internet
+                    clients share the proxy&apos;s IP for rate limits, the 64-connection cap, and
+                    device admission alerts.
+                  </span>
+                </div>
+              )}
 
             <div className="space-y-4">
               <div>
@@ -846,6 +1091,255 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Airlock (Separate-Process Public Front Door) */}
+      {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') && (
+        <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div>
+              <h3 className="text-base font-semibold text-ink flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-telemetry" />
+                Airlock (Recommended for Public Access)
+              </h3>
+              <p className="text-sm text-ink-secondary mt-0.5">
+                Places a minimal, zero-dependency front-door process in front of Lune. Unadmitted
+                internet traffic receives a 404 before ever reaching Lune&apos;s API or login page.
+              </p>
+            </div>
+            {airlockStatus?.active && (
+              <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-healthy text-xs font-medium">
+                Active · {airlockStatus.active_device_count} admitted
+                {airlockStatus.pending_device_count > 0
+                  ? ` · ${airlockStatus.pending_device_count} pending`
+                  : ''}
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-3 rounded-lg bg-canvas/60 border border-tone/[0.08] p-3.5 text-sm">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.airlock_enabled)}
+                onChange={(e) => updateField('airlock_enabled', e.target.checked)}
+                className="accent-accent mt-0.5"
+              />
+              <div>
+                <div className="font-medium text-ink">Enable Airlock</div>
+                <div className="text-xs text-ink-secondary">
+                  {cfg.edge_mode === 'acme'
+                    ? 'Airlock owns ports 443 and 80 (ACME HTTP-01 pass-through). LAN traffic continues hitting port 5863 directly.'
+                    : 'Point your reverse proxy to port 5865 (Airlock) instead of 5863. LAN traffic continues hitting port 5863 directly.'}
+                </div>
+              </div>
+            </label>
+
+            {cfg.airlock_enabled && (
+              <div className="pl-6 space-y-2.5 pt-1 border-t border-tone/[0.06]">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cfg.airlock_block_admin !== false}
+                    onChange={(e) => updateField('airlock_block_admin', e.target.checked)}
+                    className="accent-accent mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium text-ink">Block admin routes through Airlock</div>
+                    <div className="text-xs text-ink-secondary">
+                      Strips <code>/api/v1/admin/*</code>, <code>/api/v1/setup</code>, and{' '}
+                      <code>/console</code> at Airlock. Manage Lune from LAN (:5863) or Tailscale.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg.airlock_require_approval)}
+                    onChange={(e) => updateField('airlock_require_approval', e.target.checked)}
+                    className="accent-accent mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium text-ink">
+                      Require admin approval for newly paired devices
+                    </div>
+                    <div className="text-xs text-ink-secondary">
+                      Devices paired by members start pending (held at Airlock) until you click
+                      Approve below.
+                    </div>
+                  </div>
+                </label>
+
+                <div className="flex items-center gap-3 pt-1">
+                  <label
+                    htmlFor="lune-airlock-max-devices"
+                    className="text-xs font-medium text-ink-secondary"
+                  >
+                    Max admitted devices per user
+                  </label>
+                  <input
+                    id="lune-airlock-max-devices"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={cfg.airlock_max_devices_per_user ?? 8}
+                    onChange={(e) =>
+                      updateField('airlock_max_devices_per_user', Number(e.target.value) || 8)
+                    }
+                    className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {airlockStatus?.active && (
+            <div className="space-y-4 pt-1">
+              <div className="space-y-2">
+                <div className="text-sm font-medium text-ink">Direct One-Time Knock Link</div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={knockLabel}
+                    onChange={(e) => setKnockLabel(e.target.value)}
+                    placeholder="Device label (e.g. Mom's iPad)"
+                    className="flex-1 min-w-[200px] rounded-lg bg-canvas border border-hairline h-9 px-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  />
+                  <button
+                    type="button"
+                    disabled={airlockBusy}
+                    onClick={handleCreateKnock}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline border border-tone/[0.08] text-sm font-medium text-ink h-9 px-3 cursor-pointer disabled:opacity-50"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    Generate Knock Link
+                  </button>
+                </div>
+                {knockLink && (
+                  <div className="flex items-center gap-2 rounded-lg bg-healthy/10 border border-healthy/30 p-2.5">
+                    <input
+                      type="text"
+                      readOnly
+                      value={knockLink}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="flex-1 bg-transparent font-mono text-xs text-ink focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (await copyText(knockLink)) {
+                          setKnockCopied(true);
+                          setTimeout(() => setKnockCopied(false), 2000);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-elevated hover:bg-hairline px-2.5 py-1 text-xs font-medium text-ink cursor-pointer"
+                    >
+                      {knockCopied ? (
+                        <Check className="w-3.5 h-3.5 text-healthy" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {knockCopied ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-medium text-ink">
+                    Admitted &amp; Pending Devices ({airlockDevices.length})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAirlockState()}
+                    className="inline-flex items-center gap-1 text-xs text-ink-secondary hover:text-ink cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Refresh
+                  </button>
+                </div>
+
+                {airlockErr && (
+                  <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger">
+                    {airlockErr}
+                  </div>
+                )}
+
+                {airlockDevices.length === 0 ? (
+                  <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-4 text-center text-xs text-ink-muted">
+                    No devices admitted yet. Share an invite link or open a pairing code to admit a
+                    device.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-tone/[0.06] rounded-lg border border-tone/[0.08] overflow-hidden">
+                    {airlockDevices.map((d) => {
+                      const revoked = Boolean(d.revoked_at);
+                      return (
+                        <div
+                          key={d.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-canvas/60 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-medium text-ink">{d.label}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-elevated text-xs text-ink-secondary">
+                                {d.kind}
+                              </span>
+                              {d.username && (
+                                <span className="text-xs text-ink-secondary">@{d.username}</span>
+                              )}
+                              {revoked ? (
+                                <span className="px-1.5 py-0.5 rounded bg-danger/15 text-danger text-xs font-medium">
+                                  Revoked
+                                </span>
+                              ) : d.pending ? (
+                                <span className="px-1.5 py-0.5 rounded bg-warning/15 text-warning text-xs font-medium">
+                                  Pending approval
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded bg-healthy/15 text-healthy text-xs font-medium">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-ink-muted mt-0.5 tabular-nums">
+                              {d.last_ip || 'unknown IP'} · last seen{' '}
+                              {new Date(d.last_seen_at).toLocaleString()}
+                            </div>
+                          </div>
+                          {!revoked && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {d.pending && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleApproveDevice(d.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-healthy/15 hover:bg-healthy/25 border border-healthy/30 text-xs font-medium text-healthy cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  Approve
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeDevice(d.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-elevated hover:bg-danger/15 hover:text-danger text-xs text-ink-secondary cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Revoke
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

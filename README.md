@@ -9,7 +9,7 @@
   <h3>Your universe. Your media.</h3>
 
   <p>A fast, beautiful, self-hosted media server for your movies, TV shows and anime.<br />
-  One container. Automatic HTTPS. Hardware transcoding. Nothing else to set up.</p>
+  One container. Safe remote access. Hardware transcoding. Nothing else to set up.</p>
 
   <p>
     <a href="https://github.com/LuneServer/lune/releases"><img src="https://img.shields.io/github/v/release/LuneServer/lune?include_prereleases&style=flat-square&color=141417&labelColor=09090B" alt="Release" height="20" /></a>
@@ -21,6 +21,7 @@
 
   <p>
     <a href="#quick-start"><strong>Quick Start</strong></a> ·
+    <a href="#remote-access-with-airlock"><strong>Airlock</strong></a> ·
     <a href="#features"><strong>Features</strong></a> ·
     <a href="#apps"><strong>Apps</strong></a> ·
     <a href="#configuration"><strong>Configuration</strong></a> ·
@@ -101,8 +102,8 @@
       Watch Together keeps everyone in sync. Built-in Requests let people ask for what they want to watch next.
     </td>
     <td width="33%" valign="top">
-      <h4>Secure by default</h4>
-      Automatic HTTPS, 2FA, signed stream URLs, rate limiting and a native CrowdSec bouncer, all built in.
+      <h4>Invisible to strangers</h4>
+      <a href="#remote-access-with-airlock">Airlock</a> hides Lune from the internet until you approve a device. No VPN, no cloud account, and it works on TVs.
     </td>
   </tr>
 </table>
@@ -154,6 +155,29 @@ Install **Lune** from **Community Applications** ([template](https://github.com/
 | `latest` | The most recent tagged release. Recommended. |
 | `vX.Y.Z` | A specific release, if you'd rather upgrade by hand. |
 | `edge` | Built from every push to `main`. Newest features, roughest edges. |
+
+<br />
+
+## Remote access with Airlock
+
+Putting a media server on the internet usually means anyone can reach its login page and API, so every bug in it is exposed. Airlock changes that: **nothing on Lune is reachable from the internet until you approve a device.**
+
+- **Strangers see nothing.** Every address returns a plain `404`, including the login page, the API and the web app. Scanners can't tell a Lune server is there.
+- **Family get in once, then forget about it.** Send someone a link, or type one code on a TV and it's let in *and* signed in. Phones, browsers and TVs stay approved for as long as they're used.
+- **No VPN, no cloud account.** Nothing to install on anyone's devices and no third-party service in the middle. Video plays on any player, including TVs that can't send custom headers.
+- **You stay in control.** Every new device triggers a notification. Optionally require your approval for each one, and revoke any device instantly from the Console, which also stops anything it's playing.
+
+**How it works.** Airlock is a small, separate gatekeeper that runs in the same container as Lune, under its own user account, and it's the only thing facing the internet. It checks each request for an approved device and passes only those through to Lune. Lune itself is never directly reachable from outside. It's deliberately tiny and uses only Go's standard library, so it's easy to read and audit.
+
+**Turn it on.** Choose **Built-in HTTPS** (`acme`) or **Reverse proxy** (`proxy`) in **Console → Network** and Airlock is switched on for you.
+
+- **Built-in HTTPS:** forward ports `80` and `443` to Lune. Airlock owns both, and Let's Encrypt certificates are handled automatically. With Cloudflare DNS-01 you can optionally use a wildcard certificate (`*.example.com`), so your exact address doesn't appear in public certificate logs.
+- **Reverse proxy:** point your proxy at port `5865`, which is Airlock, not `5863`.
+
+Either way, never forward `5863`: that's the local-network port, and it bypasses Airlock by design.
+
+> [!NOTE]
+> Read the [threat model](docs/security/AIRLOCK_THREAT_MODEL.md) for exactly what it does and doesn't protect against; for example, an approved device that gets compromised can still reach Lune's login. App developers can find the integration details in the [client contract](docs/security/AIRLOCK_CLIENT_CONTRACT.md).
 
 <br />
 
@@ -215,7 +239,8 @@ Lune Direct Plays whenever it can, repackages the file on the fly when only the 
 
 ### Security & operations
 
-- **Four ways in:** LAN, built-in Let's Encrypt HTTPS (including Cloudflare DNS-01), behind your own reverse proxy, or over Tailscale. Switching between LAN, proxy and Tailscale takes effect without a restart.
+- **Four ways in:** LAN, built-in Let's Encrypt HTTPS (including Cloudflare DNS-01 and optional wildcard certificates), behind your own reverse proxy, or over Tailscale. Switching between LAN, proxy and Tailscale takes effect without a restart.
+- **[Airlock](#remote-access-with-airlock)** in front of every internet-facing mode: unapproved visitors get a `404` everywhere, and approved devices can be revoked instantly.
 - **Account security.** Two-factor authentication with recovery codes, session management and an audit log.
 - **Edge protection.** Rate limiting with automatic bans, IP allow and block lists, and an admin-on-LAN-only mode.
 - **[CrowdSec](deploy/crowdsec/README.md)** blocklists enforced directly at Lune's edge, no reverse proxy needed.
@@ -232,7 +257,7 @@ Lune Direct Plays whenever it can, repackages the file on the fly when only the 
 | **Web** | Any modern browser, desktop or phone | Included with the server |
 | **[Lune for Apple](https://github.com/LuneServer/lune-apple)** | Apple TV, iPhone and iPad (tvOS / iOS 26+) | In development |
 
-TVs and phones sign in by **pairing**: the device shows a code, and you approve it from a signed-in browser.
+TVs and phones sign in by **pairing**. On your local network the device shows a code that you approve from a signed-in browser. Through [Airlock](#remote-access-with-airlock), you open a code on your phone instead, and typing it on the TV both lets the TV in and signs it in.
 
 <br />
 
@@ -250,6 +275,9 @@ Almost everything (networking, transcoding, Radarr and Sonarr, notifications, ba
 | `LUNE_VAAPI_DEVICE` | auto | Choose a GPU render node (e.g. `/dev/dri/renderD129`) on multi-GPU systems |
 | `LUNE_TRUSTED_PROXIES` | | IPs or CIDRs allowed to set `X-Forwarded-For` in `proxy` mode |
 | `LUNE_ADMIN_LAN_ONLY` | `false` | Only allow admin actions from your local network or Tailscale |
+| `LUNE_AIRLOCK_ENABLED` | `false` | Put [Airlock](#remote-access-with-airlock) in front of `acme` or `proxy` mode (the Console turns this on for you) |
+| `LUNE_AIRLOCK_REQUIRE_APPROVAL` | `false` | Require an admin to approve every new device |
+| `LUNE_ACME_WILDCARD` | `false` | Request a wildcard certificate for the parent domain (needs Cloudflare DNS-01) |
 | `PUID` · `PGID` · `UMASK` | `1000` · `1000` · `002` | File ownership inside `/data` (use `99` · `100` on Unraid) |
 
 <details>

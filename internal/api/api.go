@@ -49,6 +49,8 @@ type Dependencies struct {
 	IPResolver    *security.ClientIPResolver
 	EdgeGuard     *security.EdgeGuard
 	CrowdSec      *security.CrowdSecBouncer
+	AirlockCtrl   AirlockController
+	AirlockSecret []byte
 	Logger        *slog.Logger
 	StartedAt     time.Time
 }
@@ -367,8 +369,10 @@ func NewHandler(deps Dependencies) http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
 	r.Use(security.BodyLimitMiddleware)
+	// Resolve verified client IP & HTTPS state (including lune-airlock signed stamps over Unix socket)
+	// before security headers, IP ban enforcement, and EdgeGuard rate limiting.
+	r.Use(requestMetaMiddleware(ipResolver, deps.AirlockSecret))
 	r.Use(security.HeadersMiddleware(ipResolver))
-	r.Use(requestMetaMiddleware(ipResolver))
 	// Banned IPs are turned away before their session is looked up. The rate limiter runs after
 	// it, so only requests with a valid session get the authenticated allowance.
 	r.Use(security.EdgeBanMiddleware(edgeGuard, ipResolver))
@@ -458,9 +462,10 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerAuthRoutes(api, runtimeNet, deps.Auth)
 	registerEventRoutes(r, deps.Events, deps.Auth)
 	registerUserRoutes(r, api, deps.Store, deps.Auth, deps.Events)
-	registerUserAdminRoutes(api, deps.Auth)
-	registerInviteRoutes(api, runtimeNet, deps.Auth)
-	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet)
+	registerUserAdminRoutes(api, deps.Auth, deps.AirlockCtrl, deps.Logger)
+	registerInviteRoutes(api, runtimeNet, deps.Auth, deps.AirlockCtrl, deps.AirlockSecret, deps.Logger)
+	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet, deps.AirlockCtrl)
+	registerAirlockRoutes(r, api, runtimeNet, deps.Store, deps.Auth, deps.Notifications, deps.Events, deps.AirlockCtrl, deps.AirlockSecret)
 	registerMaintenanceAdminRoutes(r, api, deps.Maintenance, deps.Store)
 	registerRatingsAdminRoutes(api, deps.Ratings, deps.Store)
 	registerNotificationAdminRoutes(api, deps.Notifications, runtimeNet)
@@ -474,7 +479,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerImporterRoutes(api, deps.Importer, deps.Store)
 	registerImportServerRoutes(api, deps.Store)
 	if deps.Stream != nil {
-		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events)
+		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events, deps.AirlockSecret)
 		registerPlaybackHistoryRoutes(api, deps.Store)
 	}
 	registerSubtitleAndTrackRoutes(r, api, deps.Library, deps.Stream, deps.Events)
