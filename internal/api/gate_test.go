@@ -413,6 +413,33 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 		t.Fatalf("other user's device redeeming mom's code expected 403, got %d %s", wrongDevRec.Code, wrongDevRec.Body.String())
 	}
 
+	// Mom's OTHER admitted device (paired with a different code) cannot use the TV's code either,
+	// even before any bind event has arrived: only the device that used this exact code may redeem.
+	momWin2, _ := eng.OpenPair(gate.OpenPairRequest{UserID: momUser.ID, Username: "mom", AdminApproved: true})
+	momPair2 := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+momWin2.Code+`","device_name":"Mom Phone"}`))
+	momPair2.Header.Set("Content-Type", "application/json")
+	momPair2Rec := httptest.NewRecorder()
+	gateH.ServeHTTP(momPair2Rec, momPair2)
+	var momDev2 struct {
+		DeviceToken string `json:"device_token"`
+	}
+	_ = json.Unmarshal(momPair2Rec.Body.Bytes(), &momDev2)
+	sibRedeem := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app"}`))
+	sibRedeem.Header.Set("Content-Type", "application/json")
+	sibRedeem.Header.Set(gate.HeaderGateToken, momDev2.DeviceToken)
+	sibRec := httptest.NewRecorder()
+	gateH.ServeHTTP(sibRec, sibRedeem)
+	if sibRec.Code != http.StatusForbidden || !strings.Contains(sibRec.Body.String(), "pair_ticket_wrong_device") {
+		t.Fatalf("mom's other device redeeming the TV's code expected 403 pair_ticket_wrong_device, got %d %s", sibRec.Code, sibRec.Body.String())
+	}
+
+	// The label mom typed on her phone ("Mom TV") wins over the TV's own name ("LG OLED").
+	for _, d := range eng.ListDevices(momUser.ID) {
+		if d.ID == paired.DeviceID && d.Label != "Mom TV" {
+			t.Fatalf("paired TV label = %q, want phone label %q", d.Label, "Mom TV")
+		}
+	}
+
 	// Now TV reaches Lune and signs in as mom with the SAME code (one-code TV sign-in)!
 	okReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
 	okReq.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
@@ -449,8 +476,8 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	replayAuth.RemoteAddr = "198.51.100.20:3336"
 	replayAuthRec := httptest.NewRecorder()
 	gateH.ServeHTTP(replayAuthRec, replayAuth)
-	if replayAuthRec.Code != http.StatusUnauthorized {
-		t.Fatalf("replayed pair ticket expected 401, got %d", replayAuthRec.Code)
+	if replayAuthRec.Code != http.StatusBadRequest || !strings.Contains(replayAuthRec.Body.String(), "pair_ticket_invalid") {
+		t.Fatalf("replayed pair ticket expected 400 pair_ticket_invalid, got %d %s", replayAuthRec.Code, replayAuthRec.Body.String())
 	}
 
 	// Disabling user "mom" automatically revokes mom's gate devices!
@@ -467,8 +494,8 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	afterDis.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
 	afterDisRec := httptest.NewRecorder()
 	gateH.ServeHTTP(afterDisRec, afterDis)
-	if afterDisRec.Code != http.StatusNotFound {
-		t.Fatalf("disabled user's TV expected 404 at gate, got %d", afterDisRec.Code)
+	if afterDisRec.Code != http.StatusUnauthorized || !strings.Contains(afterDisRec.Body.String(), "device_revoked") {
+		t.Fatalf("disabled user's TV expected 401 device_revoked at gate, got %d %s", afterDisRec.Code, afterDisRec.Body.String())
 	}
 
 	// Switching edge_mode to local auto-disables airlock_enabled and updates airlock-runtime.env.

@@ -40,6 +40,9 @@ type Device struct {
 	UserAgent      string     `json:"user_agent,omitempty"`
 	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
 	RevokeReason   string     `json:"revoke_reason,omitempty"`
+	// PairCodeHash is HashPairCode of the one-time pairing code that admitted this device.
+	// Lune uses it to bind the matching one-code sign-in ticket to exactly this device.
+	PairCodeHash string `json:"pair_code_hash,omitempty"`
 }
 
 func (d Device) Active() bool { return d.RevokedAt == nil && !d.Pending }
@@ -269,6 +272,8 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 				e.handlePair(w, r, code, clientIP, proto)
 			} else if reqPath == "/_gate/pair" {
 				e.handlePair(w, r, "", clientIP, proto)
+			} else if reqPath == "/_gate/device" && r.Method == http.MethodDelete && tokenHdr != "" {
+				e.handleForgetDevice(w, tokenHdr, clientIP)
 			} else {
 				writeStealth404(w)
 			}
@@ -285,7 +290,12 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 		if rawTok == "" {
 			rawTok, fromCookie = readGateCookie(r), true
 		}
-		devID, pending, refreshCookie := e.authToken(rawTok, clientIP, fromCookie)
+		devID, pending, revoked, refreshCookie := e.authToken(rawTok, clientIP, fromCookie)
+		if revoked && !fromCookie {
+			// Only a holder of a once-valid app token can see this; strangers still get the stealth 404.
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "device_revoked", "detail": "this device was removed from the server; pair it again"})
+			return
+		}
 		if pending {
 			if fromCookie {
 				writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, r.Method == http.MethodHead)
@@ -472,20 +482,23 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 		writeStealth404(w)
 		return
 	}
-	delete(e.pairings, norm)
 	delete(e.pairFails, ipKey)
+	// Check the device limit before consuming the code, so a full account can free a slot and retry.
 	if win.MaxDevices > 0 && e.activeCountLocked(win.UserID) >= win.MaxDevices {
 		e.mu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "maximum admitted devices reached"})
 		return
 	}
+	delete(e.pairings, norm)
 	kind := "browser"
 	if isJSON {
 		kind = "app"
 	}
-	label := fallbackStr(trimStr(devName, 64), fallbackStr(win.Label, "Paired Device"))
+	// A label typed by the user when opening the code ("Living Room") wins over the device's own name.
+	label := fallbackStr(win.Label, fallbackStr(trimStr(devName, 64), "Paired Device"))
 	admitted, ev := e.stageDeviceLocked(devID, rawTok, label, win.UserID, win.Username, kind, e.requireAppr && !win.AdminApproved, clientIP, r.UserAgent(), "pairing code", now)
-	ev.PairCodeHash = HashPairCode(norm)
+	admitted.PairCodeHash = HashPairCode(norm)
+	ev.PairCodeHash = admitted.PairCodeHash
 	if err := e.persistLocked(now); err != nil {
 		delete(e.devices, admitted.ID)
 		delete(e.byTokenHash, admitted.TokenHash)
@@ -550,9 +563,11 @@ func (e *Engine) stageDeviceLocked(id, rawTok, label, userID, username, kind str
 	return dev, Event{Kind: evKind, DeviceID: id, Label: label, UserID: userID, Username: username, ClientIP: clientIP, Detail: fmt.Sprintf("admitted %s %q via %s", kind, label, via), Timestamp: now}
 }
 
-func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bool, bool) {
+// authToken resolves a device token. It returns the active device ID, or pending=true for a
+// device awaiting approval, or revoked=true for a token that belonged to a revoked/expired device.
+func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (devID string, pending, revoked, refresh bool) {
 	if rawTok == "" {
-		return "", false, false
+		return "", false, false, false
 	}
 	now := e.now().UTC()
 	e.mu.Lock()
@@ -560,22 +575,44 @@ func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bo
 	e.expireStaleDevicesLocked(now)
 	id, ok := e.byTokenHash[HashToken(rawTok)]
 	if !ok {
-		return "", false, false
+		return "", false, false, false
 	}
 	dev := e.devices[id]
-	if dev == nil || dev.RevokedAt != nil {
-		return "", false, false
+	if dev == nil {
+		return "", false, false, false
+	}
+	if dev.RevokedAt != nil {
+		return "", false, true, false
 	}
 	if dev.Pending {
-		return "", true, false
+		return "", true, false, false
 	}
-	refresh := false
 	if fromCookie && (dev.CookieIssuedAt.IsZero() || now.Sub(dev.CookieIssuedAt) >= 24*time.Hour) {
 		dev.CookieIssuedAt = now
 		refresh = true
 	}
 	e.touchLocked(dev, clientIP, now, refresh)
-	return id, false, refresh
+	return id, false, false, refresh
+}
+
+// handleForgetDevice lets an app remove its own device ("Forget this server") using only its
+// device token, so it does not need a Lune session and does not keep counting toward the
+// per-user device limit. Unknown or already-revoked tokens get the stealth 404.
+func (e *Engine) handleForgetDevice(w http.ResponseWriter, rawTok, clientIP string) {
+	e.mu.Lock()
+	id, ok := e.byTokenHash[HashToken(rawTok)]
+	dev := e.devices[id]
+	e.mu.Unlock()
+	if !ok || dev == nil || dev.RevokedAt != nil {
+		writeStealth404(w)
+		return
+	}
+	if err := e.RevokeDevice(id, "forgotten by device"); err != nil {
+		e.reportPersistErr(err)
+		http.Error(w, "state storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (e *Engine) touchDevice(devID, clientIP string) bool {
@@ -863,10 +900,23 @@ func (e *Engine) OpenPair(req OpenPairRequest) (OpenPairResponse, error) {
 		e.mu.Unlock()
 		return OpenPairResponse{}, ErrDeviceLimitReached
 	}
+	// Several codes may be open at once (e.g. pairing two TVs back to back); cap per user and
+	// drop the oldest so one account cannot pile up windows.
+	var mine []string
 	for k, w := range e.pairings {
 		if w.UserID == uid {
-			delete(e.pairings, k)
+			mine = append(mine, k)
 		}
+	}
+	for len(mine) >= maxOpenPairingsPerUser {
+		oldest := 0
+		for i, k := range mine {
+			if e.pairings[k].ExpiresAt.Before(e.pairings[mine[oldest]].ExpiresAt) {
+				oldest = i
+			}
+		}
+		delete(e.pairings, mine[oldest])
+		mine = append(mine[:oldest], mine[oldest+1:]...)
 	}
 	exp := now.Add(ttl)
 	e.pairings[NormalizePairingCode(code)] = &pairWindow{UserID: uid, Username: strings.TrimSpace(req.Username), Label: trimStr(req.Label, 64), MaxDevices: maxD, AdminApproved: req.AdminApproved, ExpiresAt: exp}

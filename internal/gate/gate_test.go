@@ -662,8 +662,8 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	deadReq.Header.Set(HeaderGateToken, tv.DeviceToken)
 	deadRec := httptest.NewRecorder()
 	h.ServeHTTP(deadRec, deadReq)
-	if deadRec.Code != http.StatusNotFound {
-		t.Fatalf("idle 401-day TV expected 404, got %d", deadRec.Code)
+	if deadRec.Code != http.StatusUnauthorized || !strings.Contains(deadRec.Body.String(), "device_revoked") {
+		t.Fatalf("idle 401-day TV expected 401 device_revoked, got %d %s", deadRec.Code, deadRec.Body.String())
 	}
 	if _, err := eng.OpenPair(OpenPairRequest{UserID: "u2", Username: "carol"}); err != nil {
 		t.Fatalf("expected u2 device slot freed after TV auto-expiry, got %v", err)
@@ -701,4 +701,131 @@ func FuzzVerifyForwardStamp(f *testing.F) {
 	f.Fuzz(func(t *testing.T, method, reqPath, hdr string) {
 		_, _ = VerifyForwardStamp(sec, method, reqPath, hdr, now)
 	})
+}
+
+func TestPairContractForNativeApps(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	eng, err := NewEngine(Options{Secret: testSecret(), MaxDevicesPerUser: 2, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	do := func(method, target, body, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set(HeaderGateToken, token)
+		}
+		req.RemoteAddr = "198.51.100.9:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	type pairResp struct {
+		DeviceID    string `json:"device_id"`
+		DeviceToken string `json:"device_token"`
+		Label       string `json:"label"`
+	}
+	pair := func(code, name string) (pairResp, *httptest.ResponseRecorder) {
+		rec := do(http.MethodPost, "/_gate/pair", `{"code":"`+code+`","device_name":"`+name+`"}`, "")
+		var out pairResp
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out, rec
+	}
+
+	// Default user-opened code lasts 10 minutes, and opening a second code keeps the first.
+	w1, err := eng.OpenPair(OpenPairRequest{UserID: "u1", Label: "Living Room"})
+	if err != nil {
+		t.Fatalf("OpenPair: %v", err)
+	}
+	if got := w1.ExpiresAt.Sub(now); got != 10*time.Minute {
+		t.Fatalf("default pairing TTL = %v, want 10m", got)
+	}
+	w2, err := eng.OpenPair(OpenPairRequest{UserID: "u1"})
+	if err != nil {
+		t.Fatalf("OpenPair #2: %v", err)
+	}
+
+	// The label typed on the phone wins over the TV's own name; without one the TV name is used.
+	tv1, rec := pair(w1.Code, "Samsung TV")
+	if rec.Code != http.StatusCreated || tv1.Label != "Living Room" {
+		t.Fatalf("pair #1: %d label=%q body=%s", rec.Code, tv1.Label, rec.Body.String())
+	}
+	tv2, rec := pair(w2.Code, "LG TV")
+	if rec.Code != http.StatusCreated || tv2.Label != "LG TV" {
+		t.Fatalf("pair #2 (first code must survive a second OpenPair): %d label=%q", rec.Code, tv2.Label)
+	}
+	devs := eng.ListDevices("u1")
+	for _, d := range devs {
+		if d.ID == tv1.DeviceID && d.PairCodeHash != HashPairCode(w1.Code) {
+			t.Fatalf("device not bound to its pairing code hash")
+		}
+	}
+
+	// At the device limit a code is rejected but NOT consumed, so it works once a slot frees up.
+	eng.mu.Lock()
+	eng.pairings[NormalizePairingCode("ZZZZ-9999")] = &pairWindow{UserID: "u1", MaxDevices: 2, ExpiresAt: now.Add(time.Minute)}
+	eng.mu.Unlock()
+	if _, rec := pair("ZZZZ-9999", "Phone"); rec.Code != http.StatusForbidden {
+		t.Fatalf("limit reached expected 403, got %d", rec.Code)
+	}
+
+	// A device can forget itself with only its token; that frees the slot.
+	if rec := do(http.MethodDelete, "/_gate/device", "", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("tokenless forget expected 404, got %d", rec.Code)
+	}
+	if rec := do(http.MethodDelete, "/_gate/device", "", "not-a-real-token"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown-token forget expected 404, got %d", rec.Code)
+	}
+	if rec := do(http.MethodDelete, "/_gate/device", "", tv2.DeviceToken); rec.Code != http.StatusNoContent {
+		t.Fatalf("self-forget expected 204, got %d %s", rec.Code, rec.Body.String())
+	}
+	if _, rec := pair("ZZZZ-9999", "Phone"); rec.Code != http.StatusCreated {
+		t.Fatalf("code should still work after a slot freed, got %d", rec.Code)
+	}
+
+	// A removed app token gets a distinct 401 device_revoked; strangers still get the stealth 404.
+	rec = do(http.MethodGet, "/api/v1/items", "", tv2.DeviceToken)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"device_revoked"`) {
+		t.Fatalf("revoked token expected 401 device_revoked, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodGet, "/api/v1/items", "", "made-up-token"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown token expected 404, got %d", rec.Code)
+	}
+	if rec := do(http.MethodDelete, "/_gate/device", "", tv2.DeviceToken); rec.Code != http.StatusNotFound {
+		t.Fatalf("forgetting twice expected 404, got %d", rec.Code)
+	}
+	// A revoked browser cookie still gets the plain 404 (no oracle for cookie jars).
+	creq := httptest.NewRequest(http.MethodGet, "/", nil)
+	creq.AddCookie(&http.Cookie{Name: CookieNamePlain, Value: tv2.DeviceToken})
+	crec := httptest.NewRecorder()
+	h.ServeHTTP(crec, creq)
+	if crec.Code != http.StatusNotFound {
+		t.Fatalf("revoked cookie expected 404, got %d", crec.Code)
+	}
+
+	// Open-code cap per user drops the oldest window.
+	var codes []string
+	for i := 0; i < maxOpenPairingsPerUser+2; i++ {
+		now = now.Add(time.Second)
+		w, err := eng.OpenPair(OpenPairRequest{UserID: "u9"})
+		if err != nil {
+			t.Fatalf("OpenPair u9: %v", err)
+		}
+		codes = append(codes, NormalizePairingCode(w.Code))
+	}
+	eng.mu.Lock()
+	n := 0
+	for _, w := range eng.pairings {
+		if w.UserID == "u9" {
+			n++
+		}
+	}
+	_, oldestKept := eng.pairings[codes[0]]
+	eng.mu.Unlock()
+	if n != maxOpenPairingsPerUser || oldestKept {
+		t.Fatalf("open windows for u9 = %d (oldest kept=%v), want %d with oldest dropped", n, oldestKept, maxOpenPairingsPerUser)
+	}
 }

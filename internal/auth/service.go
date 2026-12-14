@@ -62,6 +62,11 @@ var (
 	// present the one-time setup code printed in the server log.
 	ErrSetupTokenRequired = errors.New("setup code required")
 	ErrInvalidSetupToken  = errors.New("invalid setup code")
+
+	// ErrPairTicketInvalid means the one-code sign-in code is unknown, expired, or already used.
+	ErrPairTicketInvalid = errors.New("pairing code is invalid, expired, or already used")
+	// ErrPairTicketWrongDevice means the code was paired by a different device than the caller.
+	ErrPairTicketWrongDevice = errors.New("pairing code belongs to a different device")
 )
 
 // RateLimitError signals that the client is temporarily locked out.
@@ -95,16 +100,26 @@ type Service struct {
 
 	pairMu      sync.Mutex
 	pairTickets map[string]pairTicket
+	pairLoaded  bool
 }
 
+// pairTicket is persisted (as JSON in server_settings) so a TV waiting up to 24h for admin
+// approval can still finish its one-code sign-in after a Lune restart. Keys are code hashes.
 type pairTicket struct {
-	UserID           string
-	DeviceID         string
-	ClientName       string
-	IssuedByID       string
-	IssuedByUsername string
-	ExpiresAt        time.Time
+	UserID           string    `json:"user_id"`
+	DeviceID         string    `json:"device_id,omitempty"`
+	ClientName       string    `json:"client_name,omitempty"`
+	IssuedByID       string    `json:"issued_by_id,omitempty"`
+	IssuedByUsername string    `json:"issued_by_username,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	ExpiresAt        time.Time `json:"expires_at"`
 }
+
+const (
+	pairTicketsSettingKey  = "airlock_pair_tickets"
+	maxPairTicketsPerUser  = 5
+	pairTicketPersistLimit = 3 * time.Second
+)
 
 // PairTicketMeta reports who issued a redeemed one-code pairing ticket.
 type PairTicketMeta struct {
@@ -1114,9 +1129,63 @@ func normalizePairCode(code string) string {
 	return b.String()
 }
 
+// loadPairTicketsLocked lazily restores persisted tickets once. Caller holds pairMu.
+func (s *Service) loadPairTicketsLocked(now time.Time) {
+	if s.pairLoaded {
+		return
+	}
+	s.pairLoaded = true
+	if s.store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pairTicketPersistLimit)
+	defer cancel()
+	raw, err := s.store.GetSetting(ctx, pairTicketsSettingKey)
+	if err != nil || raw == "" {
+		return
+	}
+	var saved map[string]pairTicket
+	if json.Unmarshal([]byte(raw), &saved) != nil {
+		return
+	}
+	for k, t := range saved {
+		if _, exists := s.pairTickets[k]; !exists && now.Before(t.ExpiresAt) {
+			s.pairTickets[k] = t
+		}
+	}
+}
+
+// savePairTicketsLocked persists the current ticket set. Caller holds pairMu. Failures are
+// non-fatal: tickets still work until the next restart.
+func (s *Service) savePairTicketsLocked() {
+	if s.store == nil {
+		return
+	}
+	raw, err := json.Marshal(s.pairTickets)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pairTicketPersistLimit)
+	defer cancel()
+	_ = s.store.SetSetting(ctx, pairTicketsSettingKey, string(raw))
+}
+
+func (s *Service) prunePairTicketsLocked(now time.Time) bool {
+	changed := false
+	for k, t := range s.pairTickets {
+		if !now.Before(t.ExpiresAt) {
+			delete(s.pairTickets, k)
+			changed = true
+		}
+	}
+	return changed
+}
+
 // CreatePairTicket binds a short-lived, single-use Lune sign-in ticket to an Airlock pairing code
 // so a TV or native app can complete gate admission and Lune sign-in with one code.
 // When pendingApproval is true, the ticket stays valid up to 24 hours while awaiting admin approval.
+// Several tickets per user may be open at once (pairing two TVs back to back); the oldest beyond
+// maxPairTicketsPerUser is dropped.
 func (s *Service) CreatePairTicket(userID, rawCode, clientName, issuedByID, issuedByUsername string, expiresAt time.Time, pendingApproval bool) {
 	uid := strings.TrimSpace(userID)
 	norm := normalizePairCode(rawCode)
@@ -1134,51 +1203,60 @@ func (s *Service) CreatePairTicket(userID, rawCode, clientName, issuedByID, issu
 	h := hashToken("pair-ticket:" + norm)
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
-	for k, t := range s.pairTickets {
-		if !now.Before(t.ExpiresAt) || t.UserID == uid {
-			delete(s.pairTickets, k)
+	s.loadPairTicketsLocked(now)
+	s.prunePairTicketsLocked(now)
+	for {
+		oldestKey, n := "", 0
+		for k, t := range s.pairTickets {
+			if t.UserID != uid {
+				continue
+			}
+			n++
+			if oldestKey == "" || t.CreatedAt.Before(s.pairTickets[oldestKey].CreatedAt) {
+				oldestKey = k
+			}
 		}
+		if n < maxPairTicketsPerUser {
+			break
+		}
+		delete(s.pairTickets, oldestKey)
 	}
 	s.pairTickets[h] = pairTicket{
 		UserID:           uid,
 		ClientName:       strings.TrimSpace(clientName),
 		IssuedByID:       strings.TrimSpace(issuedByID),
 		IssuedByUsername: strings.TrimSpace(issuedByUsername),
+		CreatedAt:        now,
 		ExpiresAt:        expiresAt,
 	}
+	s.savePairTicketsLocked()
 }
 
-// BindPairTicketDevice pins an open pairing ticket to the exact gate deviceID that redeemed
-// its pairing code (matched by codeHash when available so a concurrent admission for the same
-// user cannot steal the ticket) and extends expiry up to 24h when pending admin approval.
+// BindPairTicketDevice pins the pairing ticket for codeHash to the gate deviceID that used that
+// code, and extends expiry up to 24h when the device is pending admin approval. Redeem does not
+// depend on this (the gate also records the code hash on the device), but binding early stops
+// any other device from using the ticket.
 func (s *Service) BindPairTicketDevice(userID, codeHash, deviceID string, pending bool) {
 	uid := strings.TrimSpace(userID)
 	devID := strings.TrimSpace(deviceID)
-	if uid == "" || devID == "" {
+	ch := strings.TrimSpace(codeHash)
+	if uid == "" || devID == "" || ch == "" {
 		return
 	}
 	now := s.now().UTC()
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
-	if ch := strings.TrimSpace(codeHash); ch != "" {
-		if t, ok := s.pairTickets[ch]; ok && t.UserID == uid && t.DeviceID == "" {
-			t.DeviceID = devID
-			if pending && t.ExpiresAt.Before(now.Add(24*time.Hour)) {
-				t.ExpiresAt = now.Add(24 * time.Hour)
-			}
-			s.pairTickets[ch] = t
-		}
+	s.loadPairTicketsLocked(now)
+	t, ok := s.pairTickets[ch]
+	if !ok || t.UserID != uid || t.DeviceID != "" {
 		return
 	}
-	for k, t := range s.pairTickets {
-		if t.UserID == uid && t.DeviceID == "" {
-			t.DeviceID = devID
-			if pending && t.ExpiresAt.Before(now.Add(24*time.Hour)) {
-				t.ExpiresAt = now.Add(24 * time.Hour)
-			}
-			s.pairTickets[k] = t
-		}
+	t.DeviceID = devID
+	if pending && t.ExpiresAt.Before(now.Add(24*time.Hour)) {
+		t.ExpiresAt = now.Add(24 * time.Hour)
 	}
+	s.pairTickets[ch] = t
+	s.savePairTicketsLocked()
 }
 
 // CancelPairTicketForDevice removes any pending pairing ticket bound to a revoked gate device.
@@ -1189,20 +1267,28 @@ func (s *Service) CancelPairTicketForDevice(deviceID string) {
 	}
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
+	s.loadPairTicketsLocked(s.now().UTC())
+	changed := false
 	for k, t := range s.pairTickets {
 		if t.DeviceID == devID {
 			delete(s.pairTickets, k)
+			changed = true
 		}
+	}
+	if changed {
+		s.savePairTicketsLocked()
 	}
 }
 
 // RedeemPairTicket exchanges a single-use pairing code for a Lune session after the device has
-// passed the Airlock gate. verifyDevice must confirm the requesting gate device belongs to
-// ticket.UserID (and matches boundDeviceID if set) before the ticket is consumed.
+// passed the Airlock gate. verifyDevice must confirm the requesting gate device is active, belongs
+// to userID, and is the device that used this code: either boundDeviceID, or (if the bind event
+// has not arrived yet) the device whose recorded pairing-code hash equals codeHash. It must return
+// ErrForbidden when the device does not match.
 func (s *Service) RedeemPairTicket(
 	ctx context.Context,
 	rawCode, clientKind, clientName, clientIP, userAgent string,
-	verifyDevice func(userID, boundDeviceID string) error,
+	verifyDevice func(userID, boundDeviceID, codeHash string) error,
 ) (AuthResult, PairTicketMeta, error) {
 	rlKey := "pair_ticket:" + clientIP
 	if allowed, retryAfter := s.limiter.Check(rlKey, ""); !allowed {
@@ -1211,28 +1297,30 @@ func (s *Service) RedeemPairTicket(
 	norm := normalizePairCode(rawCode)
 	if norm == "" {
 		s.limiter.RecordFailure(rlKey, "")
-		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
+		return AuthResult{}, PairTicketMeta{}, ErrPairTicketInvalid
 	}
 	now := s.now().UTC()
 	h := hashToken("pair-ticket:" + norm)
 
 	s.pairMu.Lock()
-	for k, t := range s.pairTickets {
-		if !now.Before(t.ExpiresAt) {
-			delete(s.pairTickets, k)
-		}
+	s.loadPairTicketsLocked(now)
+	if s.prunePairTicketsLocked(now) {
+		s.savePairTicketsLocked()
 	}
 	ticket, ok := s.pairTickets[h]
 	s.pairMu.Unlock()
 
-	if !ok || !now.Before(ticket.ExpiresAt) {
+	if !ok {
 		s.limiter.RecordFailure(rlKey, "")
-		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
+		return AuthResult{}, PairTicketMeta{}, ErrPairTicketInvalid
 	}
 
 	if verifyDevice != nil {
-		if err := verifyDevice(ticket.UserID, ticket.DeviceID); err != nil {
+		if err := verifyDevice(ticket.UserID, ticket.DeviceID, h); err != nil {
 			s.limiter.RecordFailure(rlKey, "")
+			if errors.Is(err, ErrForbidden) {
+				return AuthResult{}, PairTicketMeta{}, ErrPairTicketWrongDevice
+			}
 			return AuthResult{}, PairTicketMeta{}, err
 		}
 	}
@@ -1242,17 +1330,21 @@ func (s *Service) RedeemPairTicket(
 	ticket, ok = s.pairTickets[h]
 	if ok {
 		delete(s.pairTickets, h)
+		s.savePairTicketsLocked()
 	}
 	s.pairMu.Unlock()
 	if !ok || !now.Before(ticket.ExpiresAt) {
 		s.limiter.RecordFailure(rlKey, "")
-		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
+		return AuthResult{}, PairTicketMeta{}, ErrPairTicketInvalid
 	}
 
 	user, err := s.store.GetUserByID(ctx, ticket.UserID)
-	if err != nil || user.Disabled {
+	if err != nil {
 		s.limiter.RecordFailure(rlKey, "")
-		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
+		return AuthResult{}, PairTicketMeta{}, ErrPairTicketInvalid
+	}
+	if user.Disabled {
+		return AuthResult{}, PairTicketMeta{}, ErrAccountDisabled
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(clientKind))

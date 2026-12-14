@@ -199,7 +199,7 @@ func registerGateRoutes(
 			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
 		}
 		if devs != nil {
-			out.Body.Devices = devs
+			out.Body.Devices = publicGateDevices(devs)
 		}
 		return out, nil
 	})
@@ -272,23 +272,33 @@ func registerGateRoutes(
 			in.Body.ClientName,
 			clientIPFromContext(ctx),
 			userAgentFromContext(ctx),
-			func(userID, boundDeviceID string) error {
+			func(userID, boundDeviceID, codeHash string) error {
 				if boundDeviceID != "" && boundDeviceID != devID {
 					return auth.ErrForbidden
 				}
 				devs, err := gateCtrl.ListDevices(ctx, userID)
 				if err != nil {
-					return err
+					return huma.Error503ServiceUnavailable("Airlock gate is unavailable")
 				}
 				for _, d := range devs {
-					if d.ID == devID && d.Active() && d.UserID == userID {
-						return nil
+					if d.ID != devID || !d.Active() || d.UserID != userID {
+						continue
 					}
+					// Not bound yet (the gate's admission event may still be in flight): accept only
+					// the device the gate recorded as having used this exact code.
+					if boundDeviceID == "" && (d.PairCodeHash == "" || d.PairCodeHash != codeHash) {
+						return auth.ErrForbidden
+					}
+					return nil
 				}
 				return auth.ErrForbidden
 			},
 		)
 		if err != nil {
+			var se huma.StatusError
+			if errors.As(err, &se) {
+				return nil, se
+			}
 			return nil, mapAuthError(err)
 		}
 		if meta.IssuedByID != "" && meta.IssuedByID != res.User.ID {
@@ -367,7 +377,7 @@ func registerGateRoutes(
 			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
 		}
 		if devs != nil {
-			out.Body.Devices = devs
+			out.Body.Devices = publicGateDevices(devs)
 		}
 		return out, nil
 	})
@@ -473,7 +483,7 @@ func registerGateRoutes(
 			}
 			targetName = u.Username
 		}
-		ttlSec := 300
+		ttlSec := int(gate.DefaultPairingTTL / time.Second)
 		if in.Body.TTLMinutes > 0 {
 			ttlSec = in.Body.TTLMinutes * 60
 		}
@@ -558,4 +568,12 @@ func registerGateRoutes(
 		out.Body.ExpiresAt = exp
 		return out, nil
 	})
+}
+
+// publicGateDevices hides gate-internal fields (the pairing-code hash) from API responses.
+func publicGateDevices(devs []gate.Device) []gate.Device {
+	for i := range devs {
+		devs[i].PairCodeHash = ""
+	}
+	return devs
 }

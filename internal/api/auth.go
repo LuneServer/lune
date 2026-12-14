@@ -897,6 +897,11 @@ func mapAuthError(err error) error {
 		return huma.Error403Forbidden("invalid setup code")
 	case errors.Is(err, auth.ErrSetupCompleted):
 		return huma.Error409Conflict("initial setup has already been completed")
+	case errors.Is(err, auth.ErrPairTicketInvalid):
+		// Deliberately not 401: clients must not treat this as an expired session and try to refresh.
+		return huma.Error400BadRequest("pair_ticket_invalid")
+	case errors.Is(err, auth.ErrPairTicketWrongDevice):
+		return huma.Error403Forbidden("pair_ticket_wrong_device")
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		return huma.Error401Unauthorized("invalid username or password")
 	case errors.Is(err, auth.ErrTOTPRequired):

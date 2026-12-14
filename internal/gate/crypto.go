@@ -26,8 +26,9 @@ const (
 	HeaderGateCtrl           = "X-Lune-Gate-Ctrl"
 	CookieNameSecure         = "__Host-lune_gate"
 	CookieNamePlain          = "lune_gate"
-	DefaultPairingTTL        = 2 * time.Minute
+	DefaultPairingTTL        = 10 * time.Minute
 	DefaultMaxDevicesPerUser = 8
+	maxOpenPairingsPerUser   = 5
 	DefaultCookieMaxAge      = 400 * 24 * time.Hour
 	StampTimestampSkew       = 60 * time.Second
 	pairingAlphabet          = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
