@@ -113,6 +113,7 @@ export interface NetworkConfig {
   domain: string;
   acme_email: string;
   acme_staging: boolean;
+  acme_wildcard?: boolean;
   acme_dns_provider: '' | 'cloudflare';
   cf_api_token: string;
   has_cf_api_token?: boolean;

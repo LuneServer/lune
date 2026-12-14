@@ -23,6 +23,7 @@ type NetworkConfig struct {
 	Domain                   string   `json:"domain"`
 	ACMEEmail                string   `json:"acme_email"`
 	ACMEStaging              bool     `json:"acme_staging"`
+	ACMEWildcard             bool     `json:"acme_wildcard"`
 	ACMEDNSProvider          string   `json:"acme_dns_provider"`
 	CFAPIToken               string   `json:"cf_api_token,omitempty"`
 	HasCFAPIToken            bool     `json:"has_cf_api_token"`
@@ -125,6 +126,7 @@ func NetworkConfigFromConfig(cfg Config) NetworkConfig {
 		Domain:                   strings.TrimSpace(cfg.Domain),
 		ACMEEmail:                strings.TrimSpace(cfg.ACMEEmail),
 		ACMEStaging:              cfg.ACMEStaging,
+		ACMEWildcard:             cfg.ACMEWildcard,
 		ACMEDNSProvider:          strings.ToLower(strings.TrimSpace(cfg.ACMEDNSProvider)),
 		CFAPIToken:               strings.TrimSpace(cfg.CloudflareAPIToken),
 		HasCFAPIToken:            strings.TrimSpace(cfg.CloudflareAPIToken) != "",
@@ -189,6 +191,7 @@ func ApplyStoredNetworkConfig(cfg Config, stored NetworkConfig) (Config, error) 
 	out.Domain = strings.TrimSpace(stored.Domain)
 	out.ACMEEmail = strings.TrimSpace(stored.ACMEEmail)
 	out.ACMEStaging = stored.ACMEStaging
+	out.ACMEWildcard = stored.ACMEWildcard
 	out.ACMEDNSProvider = strings.ToLower(strings.TrimSpace(stored.ACMEDNSProvider))
 	out.CloudflareAPIToken = strings.TrimSpace(stored.CFAPIToken)
 

@@ -19,7 +19,7 @@ LAN ───────► :5863 (LAN-only) ──►┌───────�
 - **One container, two processes, two UIDs.** `lune-gate` runs under `lunegate` (distinct UID, zero read access to `/data/lune.db`, `/data/certs`, or media files).
 - **Fail-closed supervision.** If `lune-gate` fails to bind or exits, `docker-entrypoint.sh` immediately stops `lune` and exits non-zero.
 - **Minimal auditable trust anchor.** `cmd/lune-gate` + `internal/gate` are CI-enforced to import **Go stdlib only**.
-- **Gate owns every router-forwarded port.** In `acme` mode, `lune-gate` owns `:443` (with an SNI guard that rejects bare-IP and wrong-hostname handshakes before presenting any certificate) and `:80` (forwarding *only* `GET /.well-known/acme-challenge/[A-Za-z0-9_-]{1,128}` to Lune and redirecting everything else `308` to HTTPS). In `proxy` mode, `lune-gate` listens on `:5865` and honors `X-Forwarded-For` / `X-Forwarded-Proto` only from a single explicitly configured proxy IP/CIDR (`LUNE_GATE_PROXY_IP`).
+- **Gate owns every router-forwarded port.** In `acme` mode, `lune-gate` owns `:443` (with an SNI guard that rejects bare-IP and wrong-hostname handshakes before presenting any certificate) and `:80` (forwarding *only* `GET /.well-known/acme-challenge/[A-Za-z0-9_-]{1,128}` to Lune and redirecting everything else `308` to HTTPS). Enabling wildcard certificates (`LUNE_ACME_WILDCARD=true` with Cloudflare DNS-01) requests `*.parent-domain` so the real subdomain is omitted from Certificate Transparency logs while the SNI and Host guards still strictly accept only the exact configured subdomain. In `proxy` mode, `lune-gate` listens on `:5865` and honors `X-Forwarded-For` / `X-Forwarded-Proto` only from a single explicitly configured proxy IP/CIDR (`LUNE_AIRLOCK_PROXY_IP`).
 
 ## Trust Invariants
 

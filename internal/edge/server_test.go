@@ -1,10 +1,18 @@
 package edge
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -207,5 +215,72 @@ func TestACMEExportModeUsesLoopbackAltPortAndCustomCA(t *testing.T) {
 	if issuer.ListenHost != "127.0.0.1" || issuer.AltHTTPPort != 5880 || !issuer.DisableTLSALPNChallenge {
 		t.Fatalf("expected CertMagic off public :80/:443 in Airlock export mode, got host=%q altHTTP=%d disableALPN=%v",
 			issuer.ListenHost, issuer.AltHTTPPort, issuer.DisableTLSALPNChallenge)
+	}
+}
+
+func TestExportCertMagicPEMWithWildcardAndStrictSNI(t *testing.T) {
+	cfg := config.Config{
+		DataDir:            t.TempDir(),
+		EdgeMode:           config.EdgeModeACME,
+		Domain:             "k9x2m.example.com",
+		ACMEWildcard:       true,
+		ACMEDNSProvider:    "cloudflare",
+		CloudflareAPIToken: "test-token",
+	}
+	magic, _, cache := newACMEConfig(cfg, nil)
+	defer cache.Stop()
+
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "*.example.com"},
+		DNSNames:     []string{"*.example.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	tlsCert := tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  priv,
+	}
+	if _, err := magic.CacheUnmanagedTLSCertificate(t.Context(), tlsCert, nil); err != nil {
+		t.Fatalf("CacheUnmanagedTLSCertificate: %v", err)
+	}
+
+	// Exporting for the concrete subdomain must resolve and write the *.example.com PEM pair.
+	exportDir := filepath.Join(t.TempDir(), "tls")
+	if err := exportCertMagicPEM(magic, cfg.Domain, exportDir); err != nil {
+		t.Fatalf("exportCertMagicPEM(wildcard): %v", err)
+	}
+	loaded, err := tls.LoadX509KeyPair(filepath.Join(exportDir, "cert.pem"), filepath.Join(exportDir, "key.pem"))
+	if err != nil {
+		t.Fatalf("LoadX509KeyPair exported wildcard cert: %v", err)
+	}
+	parsed, err := x509.ParseCertificate(loaded.Certificate[0])
+	if err != nil {
+		t.Fatalf("ParseCertificate: %v", err)
+	}
+	if err := parsed.VerifyHostname("k9x2m.example.com"); err != nil {
+		t.Fatalf("exported wildcard cert does not match concrete domain: %v", err)
+	}
+
+	// strictSNIGetCertificate must accept ONLY the configured subdomain, rejecting bare IP and sibling subdomains.
+	strict := strictSNIGetCertificate(cfg.Domain, magic.GetCertificate)
+	if c, err := strict(&tls.ClientHelloInfo{ServerName: "k9x2m.example.com"}); err != nil || c == nil {
+		t.Fatalf("expected matching SNI to succeed, got cert=%v err=%v", c, err)
+	}
+	if c, err := strict(&tls.ClientHelloInfo{ServerName: "other.example.com"}); err == nil || c != nil {
+		t.Fatalf("expected sibling subdomain SNI to be rejected, got cert=%v err=%v", c, err)
+	}
+	if c, err := strict(&tls.ClientHelloInfo{ServerName: ""}); err == nil || c != nil {
+		t.Fatalf("expected bare-IP (empty SNI) to be rejected, got cert=%v err=%v", c, err)
 	}
 }

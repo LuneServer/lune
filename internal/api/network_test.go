@@ -178,6 +178,34 @@ func TestAdminNetworkConfigLifecycle(t *testing.T) {
 	}
 
 	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/network/config", map[string]any{
+		"edge_mode": "acme",
+		"domain":    "*.example.com",
+	}, adminCookie, "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("literal wildcard domain status = %d, want 422", rec.Code)
+	}
+
+	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/network/config", map[string]any{
+		"edge_mode":     "acme",
+		"domain":        "lune.example.com",
+		"acme_wildcard": true,
+	}, adminCookie, "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("acme_wildcard without DNS-01 status = %d, want 422", rec.Code)
+	}
+
+	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/network/config", map[string]any{
+		"edge_mode":         "acme",
+		"domain":            "example.com",
+		"acme_wildcard":     true,
+		"acme_dns_provider": "cloudflare",
+		"cf_api_token":      "cf-secret-token-xyz",
+	}, adminCookie, "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("acme_wildcard on apex domain status = %d, want 422", rec.Code)
+	}
+
+	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/network/config", map[string]any{
 		"edge_mode":  "proxy",
 		"public_url": "ftp://invalid.example.com",
 	}, adminCookie, "")
@@ -193,12 +221,13 @@ func TestAdminNetworkConfigLifecycle(t *testing.T) {
 		t.Fatalf("invalid trusted_proxies status = %d, want 422", rec.Code)
 	}
 
-	// 6. Switching to ACME with Cloudflare token succeeds, masks token, and signals restart_required=true.
+	// 6. Switching to ACME with Cloudflare token + wildcard succeeds, masks token, and signals restart_required=true.
 	rec = doJSON(t, h, http.MethodPut, "/api/v1/admin/network/config", map[string]any{
 		"edge_mode":         "acme",
 		"domain":            "lune.example.com",
 		"acme_email":        "ops@example.com",
 		"acme_staging":      true,
+		"acme_wildcard":     true,
 		"acme_dns_provider": "cloudflare",
 		"cf_api_token":      "cf-secret-token-xyz",
 	}, adminCookie, "")
@@ -208,8 +237,8 @@ func TestAdminNetworkConfigLifecycle(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &netCfg); err != nil {
 		t.Fatalf("decode acme response: %v", err)
 	}
-	if netCfg.EdgeMode != config.EdgeModeACME || netCfg.ActiveEdgeMode != config.EdgeModeLocal || !netCfg.RestartRequired {
-		t.Fatalf("expected acme with active=local and restart_required=true, got %+v", netCfg)
+	if netCfg.EdgeMode != config.EdgeModeACME || netCfg.ActiveEdgeMode != config.EdgeModeLocal || !netCfg.RestartRequired || !netCfg.ACMEWildcard {
+		t.Fatalf("expected acme wildcard with active=local and restart_required=true, got %+v", netCfg)
 	}
 	if netCfg.CFAPIToken != "" || !netCfg.HasCFAPIToken {
 		t.Fatalf("expected masked cf_api_token with has_cf_api_token=true, got %+v", netCfg)

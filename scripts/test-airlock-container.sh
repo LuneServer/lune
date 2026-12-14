@@ -76,7 +76,7 @@ docker run -d --name lune-e2e-proxy --network "$NET" --ip 172.30.99.20 \
   -e LUNE_HW_ACCEL=software \
   -e LUNE_EDGE_MODE=proxy \
   -e LUNE_AIRLOCK_ENABLED=true \
-  -e LUNE_GATE_PROXY_IP=172.30.99.10/32 \
+  -e LUNE_AIRLOCK_PROXY_IP=172.30.99.10/32 \
   -e LUNE_TRUSTED_PROXIES=172.30.99.10/32 \
   -e LUNE_PUBLIC_URL=https://lune.test.local \
   -e LUNE_SETUP_TOKEN=E2E-SETUP-9999 \
@@ -222,13 +222,13 @@ assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18081/api/
 
 docker rm -f lune-e2e-proxy lune-e2e-caddy >/dev/null
 
-echo "=== 3. ACME mode: SNI guard, Host guard, :80 ACME-only, and fail-closed gate death ==="
+echo "=== 3. ACME mode: wildcard cert + SNI guard, Host guard, :80 ACME-only, and fail-closed gate death ==="
 mkdir -p "$WORK/acme-data/gate/tls"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes \
   -keyout "$WORK/acme-data/gate/tls/key.pem" \
   -out "$WORK/acme-data/gate/tls/cert.pem" \
-  -days 1 -subj "/CN=lune.test.local" \
-  -addext "subjectAltName=DNS:lune.test.local" >/dev/null 2>&1
+  -days 1 -subj "/CN=*.test.local" \
+  -addext "subjectAltName=DNS:*.test.local" >/dev/null 2>&1
 
 docker run -d --name lune-e2e-acme \
   -p 127.0.0.1:18443:443 -p 127.0.0.1:18088:80 -p 127.0.0.1:15864:5863 \
@@ -243,20 +243,20 @@ docker run -d --name lune-e2e-acme \
 wait_http "http://127.0.0.1:15864/api/v1/system/info" "200"
 sleep 1
 
-# Bare-IP (no SNI) and wrong SNI must fail TLS handshake without presenting cert.
+# Bare-IP (no SNI) and wrong/sibling SNI (even matching *.test.local) must fail TLS handshake without presenting cert.
 if echo | openssl s_client -connect 127.0.0.1:18443 -noservername 2>/dev/null | grep -q "BEGIN CERTIFICATE"; then
   fail "bare-IP TLS handshake leaked certificate"
 fi
 pass "bare-IP TLS handshake rejected without leaking cert"
 
 if echo | openssl s_client -connect 127.0.0.1:18443 -servername evil.test.local 2>/dev/null | grep -q "BEGIN CERTIFICATE"; then
-  fail "wrong-SNI TLS handshake leaked certificate"
+  fail "sibling-subdomain SNI TLS handshake leaked wildcard certificate"
 fi
-pass "wrong-SNI TLS handshake rejected without leaking cert"
+pass "sibling-subdomain SNI rejected without leaking wildcard cert"
 
-# Valid SNI returns stealth 404 when unadmitted.
-TLS_CODE="$(curl -sk -o /dev/null -w '%{http_code}' --resolve lune.test.local:18443:127.0.0.1 "https://lune.test.local:18443/api/v1/system/info" || true)"
-assert_eq "$TLS_CODE" "404" "valid SNI unadmitted request returns stealth 404"
+# Valid SNI validates against the wildcard cert (*.test.local) and returns stealth 404 when unadmitted.
+TLS_CODE="$(curl -s --cacert "$WORK/acme-data/gate/tls/cert.pem" -o /dev/null -w '%{http_code}' --resolve lune.test.local:18443:127.0.0.1 "https://lune.test.local:18443/api/v1/system/info" || true)"
+assert_eq "$TLS_CODE" "404" "valid SNI verified against *.test.local wildcard cert and returned stealth 404"
 
 # Port :80: bare-IP/wrong Host returns 404 (no domain leak); matching Host redirects non-ACME to HTTPS and passes valid ACME challenges to Lune.
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18088/" || true)" "404" "port :80 bare-IP returns 404 without leaking domain"

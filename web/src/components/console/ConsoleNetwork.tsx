@@ -50,6 +50,15 @@ function normalizeEdgeMode(mode?: string | null): EdgeMode {
   }
 }
 
+function wildcardPreview(domain: string): string | null {
+  const d = domain.trim().toLowerCase().replace(/\.$/, '');
+  if (!d || d.includes('*') || d.includes('/') || d.includes(':') || /\s/.test(d)) return null;
+  const labels = d.split('.');
+  if (labels.length < 3 || labels.some((l) => !l)) return null;
+  if (labels.every((l) => /^\d+$/.test(l))) return null;
+  return `*.${labels.slice(1).join('.')}`;
+}
+
 function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkConfig {
   return {
     edge_mode: normalizeEdgeMode(raw?.edge_mode),
@@ -60,6 +69,7 @@ function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkCon
     domain: raw?.domain ?? '',
     acme_email: raw?.acme_email ?? '',
     acme_staging: Boolean(raw?.acme_staging),
+    acme_wildcard: Boolean(raw?.acme_wildcard),
     acme_dns_provider: raw?.acme_dns_provider === 'cloudflare' ? 'cloudflare' : '',
     cf_api_token: raw?.cf_api_token ?? '',
     has_cf_api_token: Boolean(raw?.has_cf_api_token),
@@ -273,6 +283,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
           next.airlock_enabled = false;
         }
       }
+      if (key === 'acme_dns_provider' && value !== 'cloudflare') {
+        next.acme_wildcard = false;
+      }
       return next;
     });
     if (saveState !== 'none') setSaveState('none');
@@ -331,6 +344,22 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       setErr('A domain name is required for Lune Built-in HTTPS.');
       return;
     }
+    if (cfg.edge_mode === 'acme' && cfg.domain.includes('*')) {
+      setErr(
+        'Enter your concrete subdomain (e.g. lune.example.com) and enable Wildcard Certificate to request a *.example.com cert.',
+      );
+      return;
+    }
+    if (cfg.edge_mode === 'acme' && cfg.acme_wildcard) {
+      if (cfg.acme_dns_provider !== 'cloudflare') {
+        setErr('Wildcard certificates require Cloudflare DNS-01 validation.');
+        return;
+      }
+      if (!wildcardPreview(cfg.domain)) {
+        setErr('Wildcard certificates require a subdomain such as lune.example.com.');
+        return;
+      }
+    }
 
     setSaving(true);
     try {
@@ -341,6 +370,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         domain: cfg.domain.trim(),
         acme_email: cfg.acme_email.trim(),
         acme_staging: Boolean(cfg.acme_staging),
+        acme_wildcard: Boolean(cfg.acme_wildcard && cfg.acme_dns_provider === 'cloudflare'),
         acme_dns_provider: cfg.acme_dns_provider,
         cf_api_token: cfg.cf_api_token.trim(),
         admin_lan_only: Boolean(cfg.admin_lan_only),
@@ -536,7 +566,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
                 >
                   <option value="">HTTP-01 / ALPN-01 (default)</option>
-                  <option value="cloudflare">Cloudflare DNS-01 (no port 80 needed)</option>
+                  <option value="cloudflare">
+                    Cloudflare DNS-01 (no port 80 needed, supports wildcard)
+                  </option>
                 </select>
               </div>
 
@@ -563,16 +595,58 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               )}
             </div>
 
-            <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={cfg.acme_staging}
-                onChange={(e) => updateField('acme_staging', e.target.checked)}
-                className="accent-accent cursor-pointer"
-              />
-              Use Let&apos;s Encrypt Staging CA{' '}
-              <span className="text-ink-muted">(for testing without rate limits)</span>
-            </label>
+            <div className="space-y-2.5">
+              <label
+                className={`flex items-start gap-2.5 text-sm select-none ${
+                  cfg.acme_dns_provider === 'cloudflare'
+                    ? 'text-ink cursor-pointer'
+                    : 'text-ink-muted cursor-not-allowed'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={cfg.acme_dns_provider !== 'cloudflare'}
+                  checked={Boolean(cfg.acme_wildcard && cfg.acme_dns_provider === 'cloudflare')}
+                  onChange={(e) => updateField('acme_wildcard', e.target.checked)}
+                  className="accent-accent mt-0.5 cursor-pointer disabled:cursor-not-allowed"
+                />
+                <span>
+                  <span className="font-medium">
+                    Use wildcard certificate for DNS / CT obfuscation
+                  </span>
+                  <span className="block text-[13px] text-ink-muted mt-0.5">
+                    {cfg.acme_dns_provider !== 'cloudflare' ? (
+                      'Requires Cloudflare DNS-01 validation.'
+                    ) : cfg.acme_wildcard && wildcardPreview(cfg.domain) ? (
+                      <>
+                        Lune will request{' '}
+                        <span className="font-mono text-ink">{wildcardPreview(cfg.domain)}</span>{' '}
+                        via DNS-01 while TLS &amp; Airlock strictly accept only{' '}
+                        <span className="font-mono text-ink">{cfg.domain.trim()}</span>, keeping
+                        your subdomain out of public Certificate Transparency logs.
+                      </>
+                    ) : (
+                      <>
+                        Requests a parent wildcard certificate (e.g.{' '}
+                        <span className="font-mono">*.example.com</span>) so your real subdomain is
+                        not published in public Certificate Transparency logs.
+                      </>
+                    )}
+                  </span>
+                </span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-sm text-ink cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={cfg.acme_staging}
+                  onChange={(e) => updateField('acme_staging', e.target.checked)}
+                  className="accent-accent cursor-pointer"
+                />
+                Use Let&apos;s Encrypt Staging CA{' '}
+                <span className="text-ink-muted">(for testing without rate limits)</span>
+              </label>
+            </div>
 
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
               <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />

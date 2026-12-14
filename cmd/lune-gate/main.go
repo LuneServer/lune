@@ -42,7 +42,7 @@ func main() {
 	tlsCert := flag.String("tls-cert", strings.TrimSpace(os.Getenv("LUNE_GATE_TLS_CERT")), "TLS cert PEM (ACME mode)")
 	tlsKey := flag.String("tls-key", strings.TrimSpace(os.Getenv("LUNE_GATE_TLS_KEY")), "TLS key PEM (ACME mode)")
 	domain := flag.String("domain", strings.TrimSpace(os.Getenv("LUNE_GATE_DOMAIN")), "Public hostname (SNI + Host guard)")
-	proxyIP := flag.String("proxy-ip", strings.TrimSpace(os.Getenv("LUNE_GATE_PROXY_IP")), "Single trusted proxy IP/CIDR")
+	proxyIP := flag.String("proxy-ip", strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_PROXY_IP")), "Single trusted proxy IP/CIDR")
 	blockAdmin := flag.Bool("block-admin", envBool("LUNE_GATE_BLOCK_ADMIN", true), "Block admin routes on public gate")
 	requireAppr := flag.Bool("require-approval", envBool("LUNE_GATE_REQUIRE_APPROVAL", false), "Require admin approval for new devices")
 	maxDevices := flag.Int("max-devices", envInt("LUNE_GATE_MAX_DEVICES_PER_USER", gate.DefaultMaxDevicesPerUser), "Max devices per user")
@@ -142,7 +142,7 @@ func main() {
 		pubSrv.TLSConfig = tlsCfg
 		pubLn = tls.NewListener(pubLn, tlsCfg)
 	} else if proxyPrefix == nil {
-		log.Warn("lune-gate running in proxy mode without LUNE_GATE_PROXY_IP; all clients share one IP for rate limits, 64-conn cap, and device alerts — set Trusted Proxies to your reverse proxy's single IP/CIDR")
+		log.Warn("lune-gate running in proxy mode without LUNE_AIRLOCK_PROXY_IP; all clients share one IP for rate limits, 64-conn cap, and device alerts — set Trusted Proxies to your reverse proxy's single IP/CIDR")
 	}
 	log.Info("lune-gate listening", "addr", *listenAddr, "tls", *tlsCert != "", "domain", *domain)
 	go serve(pubSrv, pubLn, errCh)

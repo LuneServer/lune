@@ -68,3 +68,79 @@ func TestDefaultTrustedProxiesForTailscale(t *testing.T) {
 		t.Fatalf("Tailscale default trusted proxies = %q, want %q", got, "127.0.0.0/8,::1/128")
 	}
 }
+
+func TestWildcardDomainForAndValidation(t *testing.T) {
+	valid := map[string]string{
+		"lune.example.com":       "*.example.com",
+		"K9X2M.Example.COM.":     "*.example.com",
+		"watch.home.example.com": "*.home.example.com",
+	}
+	for in, want := range valid {
+		got, err := WildcardDomainFor(in)
+		if err != nil {
+			t.Fatalf("WildcardDomainFor(%q) unexpected error: %v", in, err)
+		}
+		if got != want {
+			t.Fatalf("WildcardDomainFor(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	invalid := []string{"", "localhost", "example.com", "*.example.com", "192.168.1.10", "a..example.com", "https://lune.example.com"}
+	for _, in := range invalid {
+		if got, err := WildcardDomainFor(in); err == nil {
+			t.Fatalf("WildcardDomainFor(%q) = %q, want error", in, got)
+		}
+	}
+
+	// Wildcard without DNS-01 must fail validation.
+	noDNS := Config{
+		DataDir:      "/data",
+		EdgeMode:     EdgeModeACME,
+		Domain:       "k9x2m.example.com",
+		ACMEWildcard: true,
+	}
+	if err := noDNS.Validate(); err == nil {
+		t.Fatal("expected error when ACMEWildcard is enabled without DNS-01")
+	}
+
+	// Literal wildcard in Domain must fail validation.
+	starDomain := Config{
+		DataDir:            "/data",
+		EdgeMode:           EdgeModeACME,
+		Domain:             "*.example.com",
+		ACMEDNSProvider:    "cloudflare",
+		CloudflareAPIToken: "tok",
+	}
+	if err := starDomain.Validate(); err == nil {
+		t.Fatal("expected error when Domain contains '*'")
+	}
+
+	// Valid wildcard config with Cloudflare DNS-01.
+	okCfg := Config{
+		DataDir:            "/data",
+		EdgeMode:           EdgeModeACME,
+		Domain:             "k9x2m.example.com",
+		ACMEWildcard:       true,
+		ACMEDNSProvider:    "cloudflare",
+		CloudflareAPIToken: "tok",
+	}
+	if err := okCfg.Validate(); err != nil {
+		t.Fatalf("valid wildcard config failed Validate: %v", err)
+	}
+	if got := okCfg.ACMECertDomain(); got != "*.example.com" {
+		t.Fatalf("ACMECertDomain() = %q, want *.example.com", got)
+	}
+
+	// Round-trip via NetworkConfig.
+	nc := NetworkConfigFromConfig(okCfg)
+	if !nc.ACMEWildcard {
+		t.Fatal("NetworkConfigFromConfig did not preserve ACMEWildcard")
+	}
+	merged, err := ApplyStoredNetworkConfig(Config{DataDir: "/data", EdgeMode: EdgeModeLocal}, nc)
+	if err != nil {
+		t.Fatalf("ApplyStoredNetworkConfig(wildcard): %v", err)
+	}
+	if !merged.ACMEWildcard || merged.ACMECertDomain() != "*.example.com" {
+		t.Fatalf("unexpected merged wildcard config: %+v", merged)
+	}
+}

@@ -26,6 +26,7 @@ type acmeSnapshot struct {
 	domain          string
 	acmeEmail       string
 	acmeStaging     bool
+	acmeWildcard    bool
 	acmeDNSProvider string
 	cfAPIToken      string
 }
@@ -77,6 +78,7 @@ func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, g
 			domain:          strings.TrimSpace(cfg.Domain),
 			acmeEmail:       strings.TrimSpace(cfg.ACMEEmail),
 			acmeStaging:     cfg.ACMEStaging,
+			acmeWildcard:    cfg.ACMEWildcard,
 			acmeDNSProvider: strings.ToLower(strings.TrimSpace(cfg.ACMEDNSProvider)),
 			cfAPIToken:      strings.TrimSpace(cfg.CloudflareAPIToken),
 		},
@@ -156,6 +158,7 @@ func (r *runtimeNetwork) RestartRequiredFor(saved config.NetworkConfig) bool {
 		return strings.TrimSpace(saved.Domain) != bootACME.domain ||
 			strings.TrimSpace(saved.ACMEEmail) != bootACME.acmeEmail ||
 			saved.ACMEStaging != bootACME.acmeStaging ||
+			saved.ACMEWildcard != bootACME.acmeWildcard ||
 			strings.ToLower(strings.TrimSpace(saved.ACMEDNSProvider)) != bootACME.acmeDNSProvider ||
 			strings.TrimSpace(saved.CFAPIToken) != bootACME.cfAPIToken
 	}
@@ -205,6 +208,7 @@ type UpdateNetworkConfigInput struct {
 		Domain                   string `json:"domain,omitempty"`
 		ACMEEmail                string `json:"acme_email,omitempty"`
 		ACMEStaging              bool   `json:"acme_staging,omitempty"`
+		ACMEWildcard             bool   `json:"acme_wildcard,omitempty"`
 		ACMEDNSProvider          string `json:"acme_dns_provider,omitempty"`
 		CFAPIToken               string `json:"cf_api_token,omitempty"`
 		AdminLANOnly             bool   `json:"admin_lan_only,omitempty"`
@@ -398,8 +402,13 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		}
 
 		domain := strings.TrimSpace(in.Body.Domain)
-		if mode == config.EdgeModeACME && domain == "" {
-			return nil, huma.Error422UnprocessableEntity("domain is required when edge_mode is acme")
+		if mode == config.EdgeModeACME {
+			if domain == "" {
+				return nil, huma.Error422UnprocessableEntity("domain is required when edge_mode is acme")
+			}
+			if strings.Contains(domain, "*") {
+				return nil, huma.Error422UnprocessableEntity("domain must be a concrete hostname (e.g. lune.example.com); enable acme_wildcard to issue a wildcard certificate")
+			}
 		}
 
 		acmeEmail := strings.TrimSpace(in.Body.ACMEEmail)
@@ -416,6 +425,16 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		}
 		if dnsProvider == "cloudflare" && cfToken == "" {
 			return nil, huma.Error422UnprocessableEntity("cf_api_token is required when acme_dns_provider is cloudflare")
+		}
+
+		acmeWildcard := in.Body.ACMEWildcard
+		if mode == config.EdgeModeACME && acmeWildcard {
+			if dnsProvider == "" {
+				return nil, huma.Error422UnprocessableEntity("acme_wildcard requires DNS-01 validation (select Cloudflare DNS-01)")
+			}
+			if _, err := config.WildcardDomainFor(domain); err != nil {
+				return nil, huma.Error422UnprocessableEntity(err.Error())
+			}
 		}
 
 		crowdsecURL := strings.TrimRight(strings.TrimSpace(in.Body.CrowdSecURL), "/")
@@ -485,6 +504,7 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			Domain:                   domain,
 			ACMEEmail:                acmeEmail,
 			ACMEStaging:              in.Body.ACMEStaging,
+			ACMEWildcard:             acmeWildcard,
 			ACMEDNSProvider:          dnsProvider,
 			CFAPIToken:               cfToken,
 			HasCFAPIToken:            cfToken != "",
