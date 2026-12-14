@@ -92,6 +92,15 @@ type Service struct {
 
 	setupMu        sync.RWMutex
 	setupTokenHash string
+
+	pairMu      sync.Mutex
+	pairTickets map[string]pairTicket
+}
+
+type pairTicket struct {
+	UserID     string
+	ClientName string
+	ExpiresAt  time.Time
 }
 
 // NewService constructs an auth Service.
@@ -106,6 +115,7 @@ func NewService(s *store.Store, limiter *security.AuthRateLimiter) *Service {
 		now:            time.Now,
 		deviceLastPoll: make(map[string]time.Time),
 		totpLastStep:   make(map[string]int64),
+		pairTickets:    make(map[string]pairTicket),
 	}
 }
 
@@ -1048,6 +1058,107 @@ func (s *Service) issueSession(ctx context.Context, user store.User, clientKind,
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 	}, nil
+}
+
+func normalizePairCode(code string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(code)) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// CreatePairTicket binds a short-lived, single-use Lune sign-in ticket to an Airlock pairing code
+// so a TV or native app can complete gate admission and Lune sign-in with one code.
+func (s *Service) CreatePairTicket(userID, rawCode, clientName string, expiresAt time.Time) {
+	uid := strings.TrimSpace(userID)
+	norm := normalizePairCode(rawCode)
+	if uid == "" || norm == "" {
+		return
+	}
+	now := s.now().UTC()
+	if expiresAt.IsZero() || expiresAt.Sub(now) > 15*time.Minute {
+		expiresAt = now.Add(15 * time.Minute)
+	}
+	h := hashToken("pair-ticket:" + norm)
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	for k, t := range s.pairTickets {
+		if !now.Before(t.ExpiresAt) || t.UserID == uid {
+			delete(s.pairTickets, k)
+		}
+	}
+	s.pairTickets[h] = pairTicket{
+		UserID:     uid,
+		ClientName: strings.TrimSpace(clientName),
+		ExpiresAt:  expiresAt,
+	}
+}
+
+// RedeemPairTicket exchanges a single-use pairing code for a Lune session after the device has
+// passed the Airlock gate. The gate never grants user authentication; Lune validates this ticket.
+func (s *Service) RedeemPairTicket(ctx context.Context, rawCode, clientKind, clientName, clientIP, userAgent string) (AuthResult, error) {
+	rlKey := "pair_ticket:" + clientIP
+	if allowed, retryAfter := s.limiter.Check(rlKey, ""); !allowed {
+		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
+	}
+	norm := normalizePairCode(rawCode)
+	if norm == "" {
+		s.limiter.RecordFailure(rlKey, "")
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	now := s.now().UTC()
+	h := hashToken("pair-ticket:" + norm)
+
+	s.pairMu.Lock()
+	for k, t := range s.pairTickets {
+		if !now.Before(t.ExpiresAt) {
+			delete(s.pairTickets, k)
+		}
+	}
+	ticket, ok := s.pairTickets[h]
+	if ok {
+		delete(s.pairTickets, h)
+	}
+	s.pairMu.Unlock()
+
+	if !ok || !now.Before(ticket.ExpiresAt) {
+		s.limiter.RecordFailure(rlKey, "")
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
+	user, err := s.store.GetUserByID(ctx, ticket.UserID)
+	if err != nil || user.Disabled {
+		s.limiter.RecordFailure(rlKey, "")
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(clientKind))
+	if kind != "web" && kind != "app" {
+		kind = "app"
+	}
+	name := strings.TrimSpace(clientName)
+	if name == "" {
+		name = ticket.ClientName
+	}
+	if name == "" {
+		name = "Paired TV"
+	}
+
+	res, err := s.issueSession(ctx, user, kind, name, clientIP, userAgent)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	s.limiter.RecordSuccess(rlKey, "")
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "auth.pair_ticket_redeemed",
+		ActorID:   user.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("signed in %s %q via one-code pairing ticket", kind, name),
+	})
+	return res, nil
 }
 
 // ListHouseholdProfiles returns active profiles scoped strictly to caller's household.

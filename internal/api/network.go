@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -507,14 +505,15 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to encode network configuration", err)
 		}
-		if err := st.SetSetting(ctx, config.NetworkConfigSettingKey, string(raw)); err != nil {
-			return nil, huma.Error500InternalServerError("failed to save network configuration", err)
-		}
-
+		// Write airlock-runtime.env BEFORE updating SQLite so a disk error can never leave
+		// the database claiming Airlock is on while the supervisor file says off.
 		if baseCfg.DataDir != "" {
-			if err := writeGateRuntimeEnv(baseCfg.DataDir, toStore, parsedTrusted); err != nil {
+			if err := config.WriteAirlockRuntimeEnv(baseCfg.DataDir, toStore, parsedTrusted); err != nil {
 				return nil, huma.Error500InternalServerError("failed to persist Airlock runtime configuration", err)
 			}
+		}
+		if err := st.SetSetting(ctx, config.NetworkConfigSettingKey, string(raw)); err != nil {
+			return nil, huma.Error500InternalServerError("failed to save network configuration", err)
 		}
 		if gateCtrl != nil {
 			_ = gateCtrl.UpdateConfig(ctx, gate.RuntimeConfig{
@@ -669,39 +668,4 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		out.Body.OK = true
 		return out, nil
 	})
-}
-
-func writeGateRuntimeEnv(dataDir string, cfg config.NetworkConfig, explicitTrusted []netip.Prefix) error {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return err
-	}
-	proxyIP := ""
-	if len(explicitTrusted) == 1 {
-		proxyIP = explicitTrusted[0].String()
-	}
-	lines := []string{
-		"EDGE_MODE=" + sanitizeEnvVal(string(cfg.EdgeMode)),
-		fmt.Sprintf("AIRLOCK_ENABLED=%t", cfg.AirlockEnabled),
-		"DOMAIN=" + sanitizeEnvVal(cfg.Domain),
-		fmt.Sprintf("BLOCK_ADMIN=%t", cfg.AirlockBlockAdmin),
-		fmt.Sprintf("REQUIRE_APPROVAL=%t", cfg.AirlockRequireApproval),
-		fmt.Sprintf("MAX_DEVICES=%d", cfg.AirlockMaxDevicesPerUser),
-		"PROXY_IP=" + sanitizeEnvVal(proxyIP),
-	}
-	dst := filepath.Join(dataDir, "airlock-runtime.env")
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, dst)
-}
-
-func sanitizeEnvVal(v string) string {
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(v) {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == ':' || r == '/' {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }

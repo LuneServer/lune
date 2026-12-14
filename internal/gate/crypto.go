@@ -21,17 +21,16 @@ import (
 )
 
 const (
-	HeaderGateToken           = "X-Lune-Gate-Token"
-	HeaderGateStamp           = "X-Lune-Gate-Stamp"
-	HeaderGateCtrl            = "X-Lune-Gate-Ctrl"
-	CookieNameSecure          = "__Host-lune_gate"
-	CookieNamePlain           = "lune_gate"
-	DefaultPairingTTL         = 2 * time.Minute
-	DefaultPairingMaxAttempts = 500
-	DefaultMaxDevicesPerUser  = 8
-	DefaultCookieMaxAge       = 30 * 24 * time.Hour
-	StampTimestampSkew        = 60 * time.Second
-	pairingAlphabet           = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+	HeaderGateToken          = "X-Lune-Gate-Token"
+	HeaderGateStamp          = "X-Lune-Gate-Stamp"
+	HeaderGateCtrl           = "X-Lune-Gate-Ctrl"
+	CookieNameSecure         = "__Host-lune_gate"
+	CookieNamePlain          = "lune_gate"
+	DefaultPairingTTL        = 2 * time.Minute
+	DefaultMaxDevicesPerUser = 8
+	DefaultCookieMaxAge      = 400 * 24 * time.Hour
+	StampTimestampSkew       = 60 * time.Second
+	pairingAlphabet          = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 )
 
 var (

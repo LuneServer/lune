@@ -1951,7 +1951,7 @@ export function App() {
             )
           )}
 
-          {view.kind === 'pair' && <DevicePair />}
+          {view.kind === 'pair' && <DevicePair publicUrl={systemInfo.public_url} />}
 
           {view.kind === 'together' && (
             <div className="max-w-2xl mx-auto space-y-5">

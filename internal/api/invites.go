@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -87,7 +88,7 @@ type AcceptInviteInput struct {
 	}
 }
 
-func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service, gateCtrl GateController, gateSecret []byte) {
+func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service, gateCtrl GateController, gateSecret []byte, logger *slog.Logger) {
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "admin-create-invite",
@@ -267,7 +268,7 @@ func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *aut
 		}
 		if gateCtrl != nil {
 			if devID := gateDeviceFromContext(ctx); devID != "" {
-				_ = gateCtrl.AssignDevice(ctx, devID, res.User.ID, res.User.Username)
+				assignGateDeviceWithRetry(ctx, gateCtrl, devID, res.User.ID, res.User.Username, logger)
 			}
 		}
 		return buildAuthResponse(res, kind == "web", useSecureCookie(ctx, runtimeNet)), nil

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Tv, CheckCircle2, AlertTriangle, Shield, Trash2 } from 'lucide-react';
+import { Tv, Check, CheckCircle2, Copy, AlertTriangle, Shield, Trash2 } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -7,6 +7,11 @@ import {
   type GatePairWindow,
   type PendingDevice,
 } from '../lib/api';
+import { copyText } from '../lib/clipboard';
+
+interface DevicePairProps {
+  publicUrl?: string;
+}
 
 /**
  * Approves an app's sign-in code. The device behind the code is shown first, so a code someone
@@ -14,7 +19,7 @@ import {
  * account. When Airlock is active, also lets the user open a 2-minute Airlock pairing code for a
  * new TV/phone/browser and manage their own admitted Airlock devices.
  */
-export function DevicePair() {
+export function DevicePair({ publicUrl }: DevicePairProps) {
   const [code, setCode] = useState('');
   const [device, setDevice] = useState<PendingDevice | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,8 +31,10 @@ export function DevicePair() {
   const [gateDevices, setGateDevices] = useState<GateDevice[]>([]);
   const [pairLabel, setPairLabel] = useState('');
   const [pairWindow, setPairWindow] = useState<GatePairWindow | null>(null);
+  const [pairUrlCopied, setPairUrlCopied] = useState(false);
   const [gateBusy, setGateBusy] = useState(false);
   const [gateErr, setGateErr] = useState('');
+  const pairBaseOrigin = (publicUrl?.trim() || window.location.origin).replace(/\/+$/, '');
 
   async function refreshAirlock() {
     try {
@@ -209,9 +216,10 @@ export function DevicePair() {
               <Shield className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-ink">Admit a New Device (Airlock)</h2>
+              <h2 className="text-base font-semibold text-ink">Add a TV or Device (Airlock)</h2>
               <p className="text-xs text-ink-secondary">
-                Generate a 2-minute code to admit a new TV, phone, or browser through this server&apos;s gate.
+                Generate one 2-minute code to admit a new TV, phone, or browser through Airlock and
+                sign it in automatically.
               </p>
             </div>
           </div>
@@ -234,9 +242,31 @@ export function DevicePair() {
           </form>
 
           {pairWindow && (
-            <div className="rounded-xl bg-healthy/10 border border-healthy/30 p-4 text-center space-y-1">
+            <div className="rounded-xl bg-healthy/10 border border-healthy/30 p-4 text-center space-y-2">
               <div className="text-xs text-healthy font-medium">
-                Enter on your new device or visit {pairWindow.pair_path}
+                Enter this code in the Lune app or visit:
+              </div>
+              <div className="flex items-center justify-center gap-1.5 rounded-lg bg-canvas/80 border border-hairline px-2.5 py-1.5">
+                <span className="font-mono text-xs text-ink truncate">
+                  {`${pairBaseOrigin}${pairWindow.pair_path}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (await copyText(`${pairBaseOrigin}${pairWindow.pair_path}`)) {
+                      setPairUrlCopied(true);
+                      setTimeout(() => setPairUrlCopied(false), 2000);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded bg-elevated hover:bg-hairline px-2 py-0.5 text-[11px] font-medium text-ink cursor-pointer shrink-0"
+                >
+                  {pairUrlCopied ? (
+                    <Check className="w-3 h-3 text-healthy" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  {pairUrlCopied ? 'Copied' : 'Copy'}
+                </button>
               </div>
               <div className="font-mono text-2xl font-bold tracking-[0.25em] text-ink">
                 {pairWindow.code}

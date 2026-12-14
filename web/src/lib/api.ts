@@ -159,7 +159,6 @@ export interface GatePairWindow {
   code: string;
   pair_path: string;
   expires_at: string;
-  max_attempts: number;
 }
 
 export interface CrowdSecStatus {

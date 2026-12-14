@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/events"
 	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/notifications"
@@ -83,11 +84,20 @@ type GateActionResponse struct {
 	}
 }
 
+type RedeemPairTicketInput struct {
+	Body struct {
+		Code       string `json:"code" minLength:"4" maxLength:"32"`
+		ClientKind string `json:"client_kind,omitempty" enum:"web,app" default:"app"`
+		ClientName string `json:"client_name,omitempty" maxLength:"64"`
+	}
+}
+
 func registerGateRoutes(
 	r chi.Router,
 	api huma.API,
 	runtimeNet *runtimeNetwork,
 	st *store.Store,
+	authSvc *auth.Service,
 	notif *notifications.Service,
 	hub *events.Hub,
 	gateCtrl GateController,
@@ -202,10 +212,11 @@ func registerGateRoutes(
 		if gateCtrl == nil {
 			return nil, huma.Error400BadRequest("Airlock gate is not active")
 		}
+		label := strings.TrimSpace(in.Body.Label)
 		res, err := gateCtrl.OpenPair(ctx, gate.OpenPairRequest{
 			UserID:        actor.ID,
 			Username:      actor.Username,
-			Label:         strings.TrimSpace(in.Body.Label),
+			Label:         label,
 			AdminApproved: actor.Role == "admin",
 		})
 		if err != nil {
@@ -214,7 +225,31 @@ func registerGateRoutes(
 			}
 			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
 		}
+		if authSvc != nil {
+			authSvc.CreatePairTicket(actor.ID, res.Code, label, res.ExpiresAt)
+		}
 		return &GateOpenPairResponse{Body: res}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "redeem-pair-ticket",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/auth/pair/redeem",
+		Summary:     "Exchange a one-code Airlock pairing code for a Lune user session",
+		Tags:        []string{"Auth"},
+	}, func(ctx context.Context, in *RedeemPairTicketInput) (*AuthResponse, error) {
+		if authSvc == nil {
+			return nil, huma.Error500InternalServerError("auth service unavailable")
+		}
+		kind := in.Body.ClientKind
+		if kind == "" {
+			kind = "app"
+		}
+		res, err := authSvc.RedeemPairTicket(ctx, in.Body.Code, kind, in.Body.ClientName, clientIPFromContext(ctx), userAgentFromContext(ctx))
+		if err != nil {
+			return nil, mapAuthError(err)
+		}
+		return buildAuthResponse(res, kind == "web", useSecureCookie(ctx, runtimeNet)), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -390,10 +425,11 @@ func registerGateRoutes(
 		if in.Body.TTLMinutes > 0 {
 			ttlSec = in.Body.TTLMinutes * 60
 		}
+		label := strings.TrimSpace(in.Body.Label)
 		res, err := gateCtrl.OpenPair(ctx, gate.OpenPairRequest{
 			UserID:        targetID,
 			Username:      targetName,
-			Label:         strings.TrimSpace(in.Body.Label),
+			Label:         label,
 			TTLSeconds:    ttlSec,
 			AdminApproved: true,
 		})
@@ -402,6 +438,9 @@ func registerGateRoutes(
 				return nil, huma.Error403Forbidden(err.Error())
 			}
 			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
+		}
+		if authSvc != nil {
+			authSvc.CreatePairTicket(targetID, res.Code, label, res.ExpiresAt)
 		}
 		return &GateOpenPairResponse{Body: res}, nil
 	})

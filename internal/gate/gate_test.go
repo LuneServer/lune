@@ -525,7 +525,7 @@ func TestSlidingCookieRefreshAndUserDeviceLifecycle(t *testing.T) {
 		t.Fatalf("expected no refresh within 24h, code=%d cookies=%d", rec1.Code, len(rec1.Result().Cookies()))
 	}
 
-	// After 25h: cookie is refreshed with sliding 30-day expiry.
+	// After 25h: cookie is refreshed with sliding 400-day expiry.
 	now = now.Add(13 * time.Hour)
 	r2 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
 	r2.AddCookie(ck)
@@ -533,6 +533,9 @@ func TestSlidingCookieRefreshAndUserDeviceLifecycle(t *testing.T) {
 	h.ServeHTTP(rec2, r2)
 	if rec2.Code != http.StatusOK || len(rec2.Result().Cookies()) != 1 {
 		t.Fatalf("expected sliding Set-Cookie refresh after 24h, code=%d cookies=%d", rec2.Code, len(rec2.Result().Cookies()))
+	}
+	if rec2.Result().Cookies()[0].MaxAge != int(DefaultCookieMaxAge.Seconds()) {
+		t.Fatalf("expected 400-day cookie MaxAge, got %d", rec2.Result().Cookies()[0].MaxAge)
 	}
 
 	// Assign device to user "u42", then revoke all devices for "u42".
@@ -553,6 +556,63 @@ func TestSlidingCookieRefreshAndUserDeviceLifecycle(t *testing.T) {
 	h.ServeHTTP(rec3, r3)
 	if rec3.Code != http.StatusNotFound {
 		t.Fatalf("revoked user's device expected 404, got %d", rec3.Code)
+	}
+}
+
+func TestBrowserAutoExpiryAndKnockDeviceLimit(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sec := testSecret()
+	eng, err := NewEngine(Options{
+		Secret:            sec,
+		MaxDevicesPerUser: 1,
+		Now:               func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	// Knock #1 for u1 succeeds.
+	tok1, _ := SignKnock(sec, KnockClaims{Kind: "admit", UserID: "u1", Username: "bob", ExpiresAt: now.Add(time.Hour)})
+	p1 := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok1, nil)
+	p1.RemoteAddr = "203.0.113.10:1000"
+	r1 := httptest.NewRecorder()
+	h.ServeHTTP(r1, p1)
+	if r1.Code != http.StatusSeeOther {
+		t.Fatalf("knock #1 expected 303, got %d", r1.Code)
+	}
+	ck1 := r1.Result().Cookies()[0]
+
+	// Knock #2 for u1 hits per-user device limit (403) without burning token.
+	tok2, _ := SignKnock(sec, KnockClaims{Kind: "admit", UserID: "u1", Username: "bob", ExpiresAt: now.Add(500 * 24 * time.Hour)})
+	p2 := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok2, nil)
+	p2.RemoteAddr = "203.0.113.11:1000"
+	r2 := httptest.NewRecorder()
+	h.ServeHTTP(r2, p2)
+	if r2.Code != http.StatusForbidden {
+		t.Fatalf("knock #2 over device limit expected 403, got %d", r2.Code)
+	}
+
+	// Advance 401 idle days: browser #1 expires automatically on the server, freeing u1's slot!
+	now = now.Add(401 * 24 * time.Hour)
+	staleReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	staleReq.AddCookie(ck1)
+	staleRec := httptest.NewRecorder()
+	h.ServeHTTP(staleRec, staleReq)
+	if staleRec.Code != http.StatusNotFound {
+		t.Fatalf("idle 401-day browser expected 404, got %d", staleRec.Code)
+	}
+	if st := eng.Status(); st.ActiveDeviceCount != 0 {
+		t.Fatalf("expected 0 active devices after browser expiry, got %d", st.ActiveDeviceCount)
+	}
+
+	// Knock #2 now succeeds because expired browser no longer counts toward u1's limit.
+	p2Retry := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok2, nil)
+	p2Retry.RemoteAddr = "203.0.113.12:1000"
+	r2Retry := httptest.NewRecorder()
+	h.ServeHTTP(r2Retry, p2Retry)
+	if r2Retry.Code != http.StatusSeeOther {
+		t.Fatalf("knock #2 after auto-expiry expected 303, got %d", r2Retry.Code)
 	}
 }
 

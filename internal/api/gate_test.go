@@ -386,13 +386,44 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 		t.Fatalf("admin approve: %d %s", apprRec.Code, apprRec.Body.String())
 	}
 
-	// Now TV reaches Lune!
+	// Now TV reaches Lune and signs in as mom with the SAME code (one-code TV sign-in)!
 	okReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
 	okReq.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
 	okRec := httptest.NewRecorder()
 	gateH.ServeHTTP(okRec, okReq)
 	if okRec.Code != http.StatusOK {
 		t.Fatalf("approved TV expected 200, got %d", okRec.Code)
+	}
+
+	redeemAuth := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app","client_name":"LG OLED"}`))
+	redeemAuth.Header.Set("Content-Type", "application/json")
+	redeemAuth.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	redeemAuth.RemoteAddr = "198.51.100.20:3334"
+	redeemAuthRec := httptest.NewRecorder()
+	gateH.ServeHTTP(redeemAuthRec, redeemAuth)
+	if redeemAuthRec.Code != http.StatusOK {
+		t.Fatalf("one-code TV sign-in redeem failed: %d %s", redeemAuthRec.Code, redeemAuthRec.Body.String())
+	}
+	tvSessTok := extractSessionToken(t, redeemAuthRec)
+	meReq := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	meReq.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	meReq.Header.Set("Authorization", "Bearer "+tvSessTok)
+	meReq.RemoteAddr = "198.51.100.20:3335"
+	meRec := httptest.NewRecorder()
+	gateH.ServeHTTP(meRec, meReq)
+	if meRec.Code != http.StatusOK || !strings.Contains(meRec.Body.String(), `"username":"mom"`) {
+		t.Fatalf("TV signed-in /users/me expected mom, got %d %s", meRec.Code, meRec.Body.String())
+	}
+
+	// Replaying the same code on /api/v1/auth/pair/redeem must fail 401 (single-use ticket burned).
+	replayAuth := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app"}`))
+	replayAuth.Header.Set("Content-Type", "application/json")
+	replayAuth.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	replayAuth.RemoteAddr = "198.51.100.20:3336"
+	replayAuthRec := httptest.NewRecorder()
+	gateH.ServeHTTP(replayAuthRec, replayAuth)
+	if replayAuthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed pair ticket expected 401, got %d", replayAuthRec.Code)
 	}
 
 	// Disabling user "mom" automatically revokes mom's gate devices!

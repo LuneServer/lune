@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -157,4 +158,49 @@ func (c *unixGateClient) OpenPair(ctx context.Context, req gate.OpenPairRequest)
 
 func (c *unixGateClient) UpdateConfig(ctx context.Context, cfg gate.RuntimeConfig) error {
 	return c.do(ctx, http.MethodPut, "/_gate_ctrl/config", cfg, nil)
+}
+
+func revokeGateUserWithRetry(ctx context.Context, ctrl GateController, userID, reason string, logger *slog.Logger) error {
+	if ctrl == nil {
+		return nil
+	}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if _, err := ctrl.RevokeUserDevices(ctx, userID, reason); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	if logger != nil {
+		logger.Error("failed to revoke user's Airlock devices", "user_id", userID, "reason", reason, "error", lastErr)
+	}
+	return lastErr
+}
+
+func assignGateDeviceWithRetry(ctx context.Context, ctrl GateController, devID, userID, username string, logger *slog.Logger) {
+	if ctrl == nil || devID == "" {
+		return
+	}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctrl.AssignDevice(ctx, devID, userID, username); err == nil {
+			return
+		} else {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	if logger != nil {
+		logger.Error("failed to assign invite-admitted Airlock device to user", "device_id", devID, "user_id", userID, "username", username, "error", lastErr)
+	}
 }

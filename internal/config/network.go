@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -229,4 +230,48 @@ func prefixesEqual(a, b []netip.Prefix) bool {
 		}
 	}
 	return true
+}
+
+// WriteAirlockRuntimeEnv atomically writes sanitized Airlock supervisor settings to
+// <dataDir>/airlock-runtime.env so docker-entrypoint.sh boots with the saved mode.
+func WriteAirlockRuntimeEnv(dataDir string, cfg NetworkConfig, explicitTrusted []netip.Prefix) error {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return err
+	}
+	proxyIP := ""
+	if len(explicitTrusted) == 1 {
+		proxyIP = explicitTrusted[0].String()
+	}
+	maxDev := cfg.AirlockMaxDevicesPerUser
+	if maxDev < 1 || maxDev > 100 {
+		maxDev = 8
+	}
+	lines := []string{
+		"EDGE_MODE=" + sanitizeEnvVal(string(NormalizeEdgeMode(cfg.EdgeMode))),
+		fmt.Sprintf("AIRLOCK_ENABLED=%t", cfg.AirlockEnabled),
+		"DOMAIN=" + sanitizeEnvVal(cfg.Domain),
+		fmt.Sprintf("BLOCK_ADMIN=%t", cfg.AirlockBlockAdmin),
+		fmt.Sprintf("REQUIRE_APPROVAL=%t", cfg.AirlockRequireApproval),
+		fmt.Sprintf("MAX_DEVICES=%d", maxDev),
+		"PROXY_IP=" + sanitizeEnvVal(proxyIP),
+	}
+	dst := filepath.Join(dataDir, "airlock-runtime.env")
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func sanitizeEnvVal(v string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(v) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == ':' || r == '/' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

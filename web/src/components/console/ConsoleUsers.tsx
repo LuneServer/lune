@@ -907,21 +907,49 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                         Browser Knock Link
                       </button>
                     </div>
-                    {admitPair && (
-                      <div className="rounded-lg bg-healthy/10 border border-healthy/30 p-3 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="text-xs text-healthy font-medium">
-                            Enter this code on the TV or at {admitPair.pair_path}
+                    {admitPair && (() => {
+                      const pairURL = `${(publicUrl?.trim() || window.location.origin).replace(/\/+$/, '')}${admitPair.pair_path}`;
+                      return (
+                        <div className="rounded-lg bg-healthy/10 border border-healthy/30 p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="text-xs text-healthy font-medium">
+                                Enter this code once on the TV (admits &amp; signs in automatically)
+                                or open the pairing address below
+                              </div>
+                              <div className="font-mono text-xl font-bold tracking-[0.2em] text-ink mt-0.5">
+                                {admitPair.code}
+                              </div>
+                            </div>
+                            <div className="text-xs text-ink-secondary">
+                              Expires {new Date(admitPair.expires_at).toLocaleTimeString()}
+                            </div>
                           </div>
-                          <div className="font-mono text-xl font-bold tracking-[0.2em] text-ink mt-0.5">
-                            {admitPair.code}
+                          <div className="flex items-center gap-2 rounded-md bg-canvas/80 border border-hairline px-2.5 py-1.5">
+                            <span className="flex-1 font-mono text-xs text-ink truncate">
+                              {pairURL}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (await copyText(pairURL)) {
+                                  setAdmitCopied(true);
+                                  setTimeout(() => setAdmitCopied(false), 2000);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded bg-elevated hover:bg-hairline px-2 py-0.5 text-xs font-medium text-ink cursor-pointer shrink-0"
+                            >
+                              {admitCopied ? (
+                                <Check className="w-3 h-3 text-healthy" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              {admitCopied ? 'Copied' : 'Copy URL'}
+                            </button>
                           </div>
                         </div>
-                        <div className="text-xs text-ink-secondary">
-                          Expires {new Date(admitPair.expires_at).toLocaleTimeString()}
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                     {admitKnock && (
                       <div className="flex items-center gap-2 rounded-lg bg-healthy/10 border border-healthy/30 p-2.5">
                         <input

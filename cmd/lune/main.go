@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -99,10 +100,23 @@ func main() {
 		logger.Warn("failed to load stored network configuration; falling back to environment", "error", err)
 	}
 
+	// Keep airlock-runtime.env synchronized with saved configuration on startup so if the file
+	// was deleted or drifted out of sync with SQLite, the next restart self-heals automatically.
+	if cfg.DataDir != "" {
+		netView := config.NetworkConfigFromConfig(cfg)
+		var explicitTrusted []netip.Prefix
+		if !config.UsesDefaultTrustedProxies(cfg) {
+			explicitTrusted = cfg.TrustedProxies
+		}
+		if err := config.WriteAirlockRuntimeEnv(cfg.DataDir, netView, explicitTrusted); err != nil {
+			logger.Warn("failed to sync airlock-runtime.env on startup", "error", err)
+		}
+	}
+
 	// Fail closed: if Airlock is enabled in ACME or Proxy mode, Lune must NEVER expose itself
 	// directly without lune-gate in front (LUNE_UNIX_LISTEN_PATH must be set by the supervisor).
 	if cfg.AirlockEnabled && (cfg.EdgeMode == config.EdgeModeACME || cfg.EdgeMode == config.EdgeModeProxy) && strings.TrimSpace(cfg.UnixListenPath) == "" {
-		logger.Error("Airlock is enabled but no lune-gate upstream Unix socket (LUNE_UNIX_LISTEN_PATH) is configured; refusing to start unprotected",
+		logger.Error("Airlock is enabled but no lune-gate upstream Unix socket (LUNE_UNIX_LISTEN_PATH) is configured; regenerated airlock-runtime.env so restarting the container will start lune-gate",
 			"edge_mode", cfg.EdgeMode)
 		os.Exit(1)
 	}

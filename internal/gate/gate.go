@@ -79,10 +79,9 @@ type OpenPairRequest struct {
 }
 
 type OpenPairResponse struct {
-	Code        string    `json:"code"`
-	PairPath    string    `json:"pair_path"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	MaxAttempts int       `json:"max_attempts"`
+	Code      string    `json:"code"`
+	PairPath  string    `json:"pair_path"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type Options struct {
@@ -104,7 +103,7 @@ type knockUse struct {
 
 type pairWindow struct {
 	UserID, Username, Label string
-	MaxDevices, Attempts    int
+	MaxDevices              int
 	AdminApproved           bool
 	ExpiresAt               time.Time
 }
@@ -335,10 +334,16 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 		return
 	}
 	e.mu.Lock()
+	e.expireStaleBrowsersLocked(now)
 	ku := e.knockUses[claims.Nonce]
 	if ku != nil && ku.Uses >= claims.MaxUses {
 		e.mu.Unlock()
 		writeStealth404(w)
+		return
+	}
+	if claims.UserID != "" && e.maxDevices > 0 && e.activeCountLocked(claims.UserID) >= e.maxDevices {
+		e.mu.Unlock()
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "maximum admitted devices reached"})
 		return
 	}
 	createdKU := ku == nil
@@ -409,6 +414,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 	ipKey := fallbackStr(clientIP, "unknown")
 
 	e.mu.Lock()
+	e.expireStaleBrowsersLocked(now)
 	e.prunePairingsLocked(now)
 	if pf := e.pairFails[ipKey]; pf != nil && now.Before(pf.until) {
 		e.mu.Unlock()
@@ -506,6 +512,7 @@ func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bo
 	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.expireStaleBrowsersLocked(now)
 	id, ok := e.byTokenHash[HashToken(rawTok)]
 	if !ok {
 		return "", false
@@ -527,6 +534,7 @@ func (e *Engine) touchDevice(devID, clientIP string) bool {
 	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.expireStaleBrowsersLocked(now)
 	dev := e.devices[devID]
 	if dev == nil || !dev.Active() {
 		return false
@@ -637,6 +645,7 @@ func (e *Engine) Status() Status {
 	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.expireStaleBrowsersLocked(now)
 	e.prunePairingsLocked(now)
 	active, pending := 0, 0
 	for _, d := range e.devices {
@@ -652,8 +661,10 @@ func (e *Engine) Status() Status {
 }
 
 func (e *Engine) ListDevices(userID string) []Device {
+	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.expireStaleBrowsersLocked(now)
 	out := make([]Device, 0, len(e.devices))
 	for _, d := range e.devices {
 		if userID != "" && d.UserID != userID {
@@ -794,6 +805,7 @@ func (e *Engine) OpenPair(req OpenPairRequest) (OpenPairResponse, error) {
 		ttl = min(max(time.Duration(req.TTLSeconds)*time.Second, 30*time.Second), 15*time.Minute)
 	}
 	e.mu.Lock()
+	e.expireStaleBrowsersLocked(now)
 	e.prunePairingsLocked(now)
 	maxD := req.MaxDevices
 	if maxD <= 0 {
@@ -811,7 +823,7 @@ func (e *Engine) OpenPair(req OpenPairRequest) (OpenPairResponse, error) {
 	exp := now.Add(ttl)
 	e.pairings[NormalizePairingCode(code)] = &pairWindow{UserID: uid, Username: strings.TrimSpace(req.Username), Label: trimStr(req.Label, 64), MaxDevices: maxD, AdminApproved: req.AdminApproved, ExpiresAt: exp}
 	e.mu.Unlock()
-	return OpenPairResponse{Code: code, PairPath: "/_gate/pair", ExpiresAt: exp, MaxAttempts: DefaultPairingMaxAttempts}, nil
+	return OpenPairResponse{Code: code, PairPath: "/_gate/pair", ExpiresAt: exp}, nil
 }
 
 func (e *Engine) UpdateConfig(cfg RuntimeConfig) {
@@ -835,8 +847,34 @@ func (e *Engine) activeCountLocked(userID string) int {
 
 func (e *Engine) prunePairingsLocked(now time.Time) {
 	for k, w := range e.pairings {
-		if !now.Before(w.ExpiresAt) || w.Attempts >= DefaultPairingMaxAttempts {
+		if !now.Before(w.ExpiresAt) {
 			delete(e.pairings, k)
+		}
+	}
+}
+
+func (e *Engine) expireStaleBrowsersLocked(now time.Time) {
+	changed := false
+	for _, d := range e.devices {
+		if d.RevokedAt != nil || d.Kind != "browser" {
+			continue
+		}
+		ref := d.CookieIssuedAt
+		if ref.IsZero() {
+			ref = d.LastSeenAt
+		}
+		if ref.IsZero() {
+			ref = d.CreatedAt
+		}
+		if !ref.IsZero() && now.Sub(ref) > DefaultCookieMaxAge {
+			t := now
+			d.RevokedAt, d.RevokeReason, d.Pending = &t, "expired", false
+			changed = true
+		}
+	}
+	if changed {
+		if err := e.persistLocked(now); err != nil {
+			e.reportPersistErr(err)
 		}
 	}
 }

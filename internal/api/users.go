@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -601,7 +602,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 	})
 }
 
-func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateController) {
+func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateController, logger *slog.Logger) {
 	huma.Register(api, huma.Operation{
 		OperationID: "admin-list-users",
 		Method:      http.MethodGet,
@@ -697,6 +698,11 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateC
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
+		if gateCtrl != nil && in.Body.Disabled != nil && *in.Body.Disabled {
+			if err := revokeGateUserWithRetry(ctx, gateCtrl, in.ID, "user disabled", logger); err != nil {
+				return nil, huma.Error503ServiceUnavailable("Airlock gate is unreachable; could not revoke user's admitted devices before disabling")
+			}
+		}
 		detail, err := authSvc.UpdateUserDetailed(ctx, actor, in.ID, auth.UpdateUserRequest{
 			DisplayName:         in.Body.DisplayName,
 			AvatarIcon:          in.Body.AvatarIcon,
@@ -716,9 +722,6 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateC
 		if err != nil {
 			return nil, mapAuthError(err)
 		}
-		if gateCtrl != nil && in.Body.Disabled != nil && *in.Body.Disabled {
-			_, _ = gateCtrl.RevokeUserDevices(ctx, in.ID, "user disabled")
-		}
 		return &AdminUserResponse{Body: toAdminUserDTO(detail)}, nil
 	})
 
@@ -737,11 +740,13 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateC
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
+		if gateCtrl != nil {
+			if err := revokeGateUserWithRetry(ctx, gateCtrl, in.ID, "user deleted", logger); err != nil {
+				return nil, huma.Error503ServiceUnavailable("Airlock gate is unreachable; could not revoke user's admitted devices before deleting")
+			}
+		}
 		if err := authSvc.DeleteUser(ctx, actor, in.ID, clientIPFromContext(ctx)); err != nil {
 			return nil, mapAuthError(err)
-		}
-		if gateCtrl != nil {
-			_, _ = gateCtrl.RevokeUserDevices(ctx, in.ID, "user deleted")
 		}
 		return nil, nil
 	})
