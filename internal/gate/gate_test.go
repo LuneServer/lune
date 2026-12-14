@@ -1,0 +1,530 @@
+package gate
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func testSecret() []byte {
+	return []byte("0123456789abcdef0123456789abcdef")
+}
+
+func TestGateZeroThirdPartyDeps(t *testing.T) {
+	cmd := exec.Command("go", "list", "-f", "{{range .Deps}}{{.}}\n{{end}}", "github.com/LuneServer/lune/cmd/lune-gate")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list failed: %v\n%s", err, out)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		dep = strings.TrimSpace(dep)
+		if dep == "" || dep == "github.com/LuneServer/lune/internal/gate" {
+			continue
+		}
+		first, _, _ := strings.Cut(dep, "/")
+		if strings.Contains(first, ".") {
+			t.Fatalf("cmd/lune-gate imported non-stdlib dependency %q", dep)
+		}
+	}
+}
+
+func TestGateLineBudget(t *testing.T) {
+	const maxLines = 1500
+	dirs := []string{".", filepath.Join("..", "..", "cmd", "lune-gate")}
+	total := 0
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("readdir %s: %v", dir, err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				t.Fatalf("read %s: %v", e.Name(), err)
+			}
+			total += bytes.Count(raw, []byte("\n")) + 1
+		}
+	}
+	t.Logf("Airlock v2 total non-test lines: %d (budget <= %d)", total, maxLines)
+	if total > maxLines {
+		t.Fatalf("Airlock v2 line budget exceeded: %d > %d", total, maxLines)
+	}
+}
+
+func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sec := testSecret()
+	var mu sync.Mutex
+	var events []Event
+	eng, err := NewEngine(Options{
+		StatePath: filepath.Join(t.TempDir(), "state.json"),
+		Secret:    sec,
+		Now:       func() time.Time { return now },
+		OnEvent:   func(ev Event) { mu.Lock(); events = append(events, ev); mu.Unlock() },
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+
+	var gotStamp ForwardStamp
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st, ok := VerifyForwardStamp(sec, r.Method, r.URL.Path, r.Header.Get(HeaderGateStamp), now)
+		if !ok {
+			t.Errorf("upstream received invalid forward stamp")
+		}
+		gotStamp = st
+		w.WriteHeader(http.StatusOK)
+	})
+	h := eng.Handler(upstream)
+
+	tok, err := SignKnock(sec, KnockClaims{
+		Kind:      "invite",
+		Label:     "Alice Phone",
+		UserID:    "u1",
+		Username:  "alice",
+		Redirect:  "/invite/abc123",
+		MaxUses:   1,
+		ExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("SignKnock: %v", err)
+	}
+
+	// Link previewers (GET/HEAD) must not burn the token.
+	for i := 0; i < 4; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/_gate/knock/"+tok, nil)
+		req.RemoteAddr = "203.0.113.10:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Confirm access") {
+			t.Fatalf("GET #%d expected 200 confirm HTML, got %d", i, rec.Code)
+		}
+		if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("Content-Security-Policy") == "" {
+			t.Fatalf("missing security headers on knock HTML")
+		}
+	}
+
+	// Cross-site POST rejected without burning token.
+	csReq := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	csReq.RemoteAddr = "203.0.113.10:1234"
+	csReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	csRec := httptest.NewRecorder()
+	h.ServeHTTP(csRec, csReq)
+	if csRec.Code != http.StatusNotFound {
+		t.Fatalf("cross-site POST expected 404, got %d", csRec.Code)
+	}
+
+	// Legitimate POST admits browser and burns single-use token.
+	postReq := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	postReq.RemoteAddr = "203.0.113.10:1234"
+	postReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusSeeOther || postRec.Header().Get("Location") != "/invite/abc123" {
+		t.Fatalf("POST expected 303 /invite/abc123, got %d loc=%q", postRec.Code, postRec.Header().Get("Location"))
+	}
+	cookies := postRec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != CookieNamePlain || !cookies[0].HttpOnly {
+		t.Fatalf("unexpected cookies: %+v", cookies)
+	}
+
+	// Replay POST must fail 404.
+	replay := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	replay.RemoteAddr = "203.0.113.10:1234"
+	replayRec := httptest.NewRecorder()
+	h.ServeHTTP(replayRec, replay)
+	if replayRec.Code != http.StatusNotFound {
+		t.Fatalf("replayed knock expected 404, got %d", replayRec.Code)
+	}
+
+	// Admitted request succeeds with verified stamp.
+	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	apiReq.RemoteAddr = "203.0.113.10:4444"
+	apiReq.AddCookie(cookies[0])
+	apiRec := httptest.NewRecorder()
+	h.ServeHTTP(apiRec, apiReq)
+	if apiRec.Code != http.StatusOK {
+		t.Fatalf("admitted request expected 200, got %d", apiRec.Code)
+	}
+	if gotStamp.ClientIP != "203.0.113.10" || gotStamp.DeviceID == "" || gotStamp.Proto != "http" {
+		t.Fatalf("unexpected forward stamp: %+v", gotStamp)
+	}
+
+	// Open redirect sanitized to "/".
+	if SafeRedirectPath("//evil.com") != "/" || SafeRedirectPath("https://evil.com") != "/" || SafeRedirectPath("/ok?a=1") != "/ok?a=1" {
+		t.Fatalf("SafeRedirectPath failed")
+	}
+}
+
+func TestPairFlowAndBruteForceBurn(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sec := testSecret()
+	eng, err := NewEngine(Options{
+		Secret:            sec,
+		MaxDevicesPerUser: 1,
+		Now:               func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	// Closed window returns 404.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_gate/pair", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("closed pair expected 404, got %d", rec.Code)
+	}
+
+	// Open pair window, burn with 5 bad guesses.
+	win, err := eng.OpenPair(OpenPairRequest{UserID: "u1", Username: "mom", Label: "TV"})
+	if err != nil {
+		t.Fatalf("OpenPair: %v", err)
+	}
+	for i := 0; i < DefaultPairingMaxAttempts; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"AAAA-BBBB"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "198.51.100.2:1111"
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, req)
+		if r.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong guess #%d expected 401, got %d", i, r.Code)
+		}
+	}
+	// Right code now returns 404 because window was burned.
+	burnedReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
+	burnedReq.Header.Set("Content-Type", "application/json")
+	burnedReq.RemoteAddr = "198.51.100.3:1111"
+	burnedRec := httptest.NewRecorder()
+	h.ServeHTTP(burnedRec, burnedReq)
+	if burnedRec.Code != http.StatusNotFound {
+		t.Fatalf("burned window expected 404, got %d", burnedRec.Code)
+	}
+
+	// Open again and pair JSON TV app.
+	win2, err := eng.OpenPair(OpenPairRequest{UserID: "u1", Username: "mom", Label: "Living Room TV"})
+	if err != nil {
+		t.Fatalf("OpenPair #2: %v", err)
+	}
+	okReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+strings.ToLower(win2.Code)+`","device_name":"Samsung TV"}`))
+	okReq.Header.Set("Content-Type", "application/json")
+	okReq.RemoteAddr = "198.51.100.4:1111"
+	okRec := httptest.NewRecorder()
+	h.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusCreated {
+		t.Fatalf("JSON pair expected 201, got %d: %s", okRec.Code, okRec.Body.String())
+	}
+	var paired struct {
+		DeviceID    string `json:"device_id"`
+		DeviceToken string `json:"device_token"`
+		Pending     bool   `json:"pending"`
+	}
+	if err := json.Unmarshal(okRec.Body.Bytes(), &paired); err != nil || paired.DeviceToken == "" || paired.Pending {
+		t.Fatalf("unexpected pair payload: %s", okRec.Body.String())
+	}
+
+	// Token works via header.
+	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	apiReq.Header.Set(HeaderGateToken, paired.DeviceToken)
+	apiReq.RemoteAddr = "198.51.100.4:2222"
+	apiRec := httptest.NewRecorder()
+	h.ServeHTTP(apiRec, apiReq)
+	if apiRec.Code != http.StatusOK {
+		t.Fatalf("paired TV expected 200, got %d", apiRec.Code)
+	}
+
+	// Device cap enforced.
+	if _, err := eng.OpenPair(OpenPairRequest{UserID: "u1"}); err != ErrDeviceLimitReached {
+		t.Fatalf("expected ErrDeviceLimitReached, got %v", err)
+	}
+}
+
+func TestRequireAdminApprovalFlow(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	eng, err := NewEngine(Options{
+		Secret:               testSecret(),
+		RequireAdminApproval: true,
+		Now:                  func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	// Self-service pairing starts pending.
+	win, err := eng.OpenPair(OpenPairRequest{UserID: "u1", AdminApproved: false})
+	if err != nil {
+		t.Fatalf("OpenPair: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"iPad"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "198.51.100.9:1111"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var paired struct {
+		DeviceID    string `json:"device_id"`
+		DeviceToken string `json:"device_token"`
+		Pending     bool   `json:"pending"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &paired)
+	if !paired.Pending {
+		t.Fatalf("expected device to start pending")
+	}
+
+	// Pending device is blocked with 404.
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	req2.Header.Set(HeaderGateToken, paired.DeviceToken)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusNotFound {
+		t.Fatalf("pending device expected 404, got %d", rec2.Code)
+	}
+
+	// Admin approval unblocks immediately.
+	if err := eng.ApproveDevice(paired.DeviceID); err != nil {
+		t.Fatalf("ApproveDevice: %v", err)
+	}
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	req3.Header.Set(HeaderGateToken, paired.DeviceToken)
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("approved device expected 200, got %d", rec3.Code)
+	}
+}
+
+func TestStreamPassAndInstantRevocation(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sec := testSecret()
+	eng, err := NewEngine(Options{Secret: sec, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	var gotPath, gotQuery string
+	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Pair a device first.
+	win, _ := eng.OpenPair(OpenPairRequest{UserID: "u1"})
+	pr := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
+	pr.Header.Set("Content-Type", "application/json")
+	prRec := httptest.NewRecorder()
+	h.ServeHTTP(prRec, pr)
+	var paired struct {
+		DeviceID string `json:"device_id"`
+	}
+	_ = json.Unmarshal(prRec.Body.Bytes(), &paired)
+
+	wrapped := WrapStreamURL(sec, paired.DeviceID, "/stream/direct/tok_abc123?download=1", now.Add(time.Hour))
+	if !strings.HasPrefix(wrapped, "/_gate/s/") {
+		t.Fatalf("expected wrapped URL, got %q", wrapped)
+	}
+
+	// Stream pass works without cookie/header.
+	sReq := httptest.NewRequest(http.MethodGet, wrapped, nil)
+	sReq.RemoteAddr = "198.51.100.8:3333"
+	sRec := httptest.NewRecorder()
+	h.ServeHTTP(sRec, sReq)
+	if sRec.Code != http.StatusOK || gotPath != "/stream/direct/tok_abc123" || gotQuery != "download=1" {
+		t.Fatalf("stream pass failed: code=%d path=%q query=%q", sRec.Code, gotPath, gotQuery)
+	}
+	if sRec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("missing Referrer-Policy: no-referrer")
+	}
+
+	// HLS relative segment resolves under same stream token and passes.
+	hlsWrapped := WrapStreamURL(sec, paired.DeviceID, "/stream/hls/hls_tok999/master.m3u8", now.Add(time.Hour))
+	segURL := strings.Replace(hlsWrapped, "master.m3u8", "seg_0001.m4s", 1)
+	segRec := httptest.NewRecorder()
+	h.ServeHTTP(segRec, httptest.NewRequest(http.MethodGet, segURL, nil))
+	if segRec.Code != http.StatusOK || gotPath != "/stream/hls/hls_tok999/seg_0001.m4s" {
+		t.Fatalf("HLS segment stream pass failed: code=%d path=%q", segRec.Code, gotPath)
+	}
+
+	// Swapped stream token is rejected.
+	swapped := strings.Replace(hlsWrapped, "hls_tok999", "other_tok", 1)
+	swapRec := httptest.NewRecorder()
+	h.ServeHTTP(swapRec, httptest.NewRequest(http.MethodGet, swapped, nil))
+	if swapRec.Code != http.StatusNotFound {
+		t.Fatalf("swapped stream token expected 404, got %d", swapRec.Code)
+	}
+
+	// Revoking device immediately kills stream passes.
+	if err := eng.RevokeDevice(paired.DeviceID, "stolen"); err != nil {
+		t.Fatalf("RevokeDevice: %v", err)
+	}
+	revRec := httptest.NewRecorder()
+	h.ServeHTTP(revRec, httptest.NewRequest(http.MethodGet, wrapped, nil))
+	if revRec.Code != http.StatusNotFound {
+		t.Fatalf("revoked device stream pass expected 404, got %d", revRec.Code)
+	}
+}
+
+func TestAttackHardeningAndControlAPI(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	sec := testSecret()
+	proxyPfx := netip.MustParsePrefix("172.18.0.2/32")
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+
+	eng, err := NewEngine(Options{
+		StatePath:        stateFile,
+		Secret:           sec,
+		ProxyPrefix:      &proxyPfx,
+		BlockAdminRoutes: true,
+		Now:              func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+
+	var seenClientIP, seenProto string
+	var seenForged string
+	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st, _ := VerifyForwardStamp(sec, r.Method, r.URL.Path, r.Header.Get(HeaderGateStamp), now)
+		seenClientIP, seenProto = st.ClientIP, st.Proto
+		seenForged = r.Header.Get("X-Lune-Gate-Evil")
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Unadmitted paths return stealth 404.
+	for _, p := range []string{"/", "/api/v1/auth/login", "/api/v1/system/info", "/stream/direct/tok", "/_internal/gate-event"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("unadmitted %s expected 404, got %d", p, rec.Code)
+		}
+	}
+
+	// Admit via browser form POST on /_gate/pair.
+	win, _ := eng.OpenPair(OpenPairRequest{UserID: "u1"})
+	form := url.Values{"code": {win.Code}, "device_name": {"Laptop"}}
+	fReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(form.Encode()))
+	fReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	fReq.RemoteAddr = "172.18.0.2:4444"
+	fReq.Header.Set("X-Forwarded-For", "1.1.1.1, 198.51.100.55")
+	fReq.Header.Set("X-Forwarded-Proto", "https")
+	fRec := httptest.NewRecorder()
+	h.ServeHTTP(fRec, fReq)
+	if fRec.Code != http.StatusSeeOther {
+		t.Fatalf("browser pair expected 303, got %d", fRec.Code)
+	}
+	cookies := fRec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != CookieNameSecure || !cookies[0].Secure {
+		t.Fatalf("expected __Host-lune_gate Secure cookie, got %+v", cookies)
+	}
+
+	// Trusted proxy rightmost XFF honored; forged X-Lune-Gate-* stripped.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	req.AddCookie(cookies[0])
+	req.RemoteAddr = "172.18.0.2:5555"
+	req.Header.Set("X-Forwarded-For", "8.8.8.8, 203.0.113.77")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Lune-Gate-Evil", "pwned")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || seenClientIP != "203.0.113.77" || seenProto != "https" || seenForged != "" {
+		t.Fatalf("trusted proxy check failed: code=%d ip=%q proto=%q forged=%q", rec.Code, seenClientIP, seenProto, seenForged)
+	}
+
+	// Untrusted peer cannot spoof XFF/XFP.
+	spoof := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	spoof.AddCookie(cookies[0])
+	spoof.RemoteAddr = "198.51.100.99:5555"
+	spoof.Header.Set("X-Forwarded-For", "127.0.0.1")
+	spoof.Header.Set("X-Forwarded-Proto", "https")
+	spoofRec := httptest.NewRecorder()
+	h.ServeHTTP(spoofRec, spoof)
+	if seenClientIP != "198.51.100.99" || seenProto != "http" {
+		t.Fatalf("untrusted XFF spoofed: ip=%q proto=%q", seenClientIP, seenProto)
+	}
+
+	// Admin routes and /_internal blocked even when admitted.
+	for _, p := range []string{"/api/v1/admin/users", "/api/v1/setup", "/console", "/api/v1/items/../admin/users"} {
+		aReq := httptest.NewRequest(http.MethodGet, p, nil)
+		aReq.AddCookie(cookies[0])
+		aRec := httptest.NewRecorder()
+		h.ServeHTTP(aRec, aReq)
+		if aRec.Code != http.StatusForbidden {
+			t.Fatalf("admin path %s expected 403, got %d", p, aRec.Code)
+		}
+	}
+	intReq := httptest.NewRequest(http.MethodPost, "/_internal/gate-event", nil)
+	intReq.AddCookie(cookies[0])
+	intRec := httptest.NewRecorder()
+	h.ServeHTTP(intRec, intReq)
+	if intRec.Code != http.StatusNotFound {
+		t.Fatalf("/_internal expected 404, got %d", intRec.Code)
+	}
+
+	// Control API rejects unsigned and accepts signed.
+	ctrl := eng.ControlHandler()
+	unauth := httptest.NewRecorder()
+	ctrl.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/_gate_ctrl/status", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unsigned ctrl expected 401, got %d", unauth.Code)
+	}
+	signed := httptest.NewRequest(http.MethodGet, "/_gate_ctrl/status", nil)
+	signed.Header.Set(HeaderGateCtrl, SignControl(sec, http.MethodGet, "/_gate_ctrl/status", now.Unix(), nil))
+	sRec := httptest.NewRecorder()
+	ctrl.ServeHTTP(sRec, signed)
+	if sRec.Code != http.StatusOK {
+		t.Fatalf("signed ctrl expected 200, got %d", sRec.Code)
+	}
+
+	// State persists across restart.
+	eng2, err := NewEngine(Options{StatePath: stateFile, Secret: sec, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("reload NewEngine: %v", err)
+	}
+	if len(eng2.ListDevices("")) != 1 {
+		t.Fatalf("expected 1 persisted device after reload, got %d", len(eng2.ListDevices("")))
+	}
+}
+
+func FuzzVerifyKnock(f *testing.F) {
+	sec := testSecret()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	tok, _ := SignKnock(sec, KnockClaims{Kind: "invite", ExpiresAt: now.Add(time.Hour)})
+	f.Add(tok)
+	f.Add("not-a-token")
+	f.Add("a.b.c")
+	f.Fuzz(func(t *testing.T, in string) {
+		_, _ = VerifyKnock(sec, in, now)
+	})
+}
+
+func FuzzVerifyStreamPass(f *testing.F) {
+	sec := testSecret()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	f.Add(WrapStreamURL(sec, "dev1", "/stream/direct/tok1", now.Add(time.Hour)))
+	f.Add("/_gate/s/a.b.c/stream/direct/x")
+	f.Add("/_gate/s/dev1.9999999999.mac/stream/direct/../secret")
+	f.Fuzz(func(t *testing.T, in string) {
+		_, _, _ = VerifyStreamPass(sec, in, now)
+	})
+}
+
+func FuzzVerifyForwardStamp(f *testing.F) {
+	sec := testSecret()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	f.Add("GET", "/api/v1/items", SignForwardStamp(sec, "GET", "/api/v1/items", now.Unix(), "dev1", "1.2.3.4", "https"))
+	f.Add("POST", "/", "v2|0|a|b|c|d")
+	f.Fuzz(func(t *testing.T, method, reqPath, hdr string) {
+		_, _ = VerifyForwardStamp(sec, method, reqPath, hdr, now)
+	})
+}

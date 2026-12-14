@@ -1,10 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeftRight,
   Ban,
+  Check,
   CheckCircle,
+  Copy,
   KeyRound,
   Laptop,
+  Link2,
   Lock,
   LockOpen,
   Pencil,
@@ -12,15 +15,18 @@ import {
   ShieldCheck,
   ShieldOff,
   Trash2,
+  Tv,
   UserPlus,
 } from 'lucide-react';
 import {
   api,
   ApiError,
   type AdminUser,
+  type GatePairWindow,
   type Library,
   type SessionInfo,
 } from '../../lib/api';
+import { copyText } from '../../lib/clipboard';
 import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
 import { ImportServersCard } from './ImportServersCard';
@@ -38,10 +44,11 @@ interface Props {
   currentUserId: string;
   users: AdminUser[];
   libraries: Library[];
+  publicUrl?: string;
   onChanged: () => void;
 }
 
-export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Props) {
+export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onChanged }: Props) {
   // Create user form
   const [newUsername, setNewUsername] = useState('');
   const [newDisplay, setNewDisplay] = useState('');
@@ -76,6 +83,61 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
   const [sessionsUserId, setSessionsUserId] = useState('');
   const [userSessions, setUserSessions] = useState<SessionInfo[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
+
+  // Airlock per-user device admission panel
+  const [airlockActive, setAirlockActive] = useState(false);
+  const [admitUserId, setAdmitUserId] = useState('');
+  const [admitBusy, setAdmitBusy] = useState(false);
+  const [admitTTL, setAdmitTTL] = useState(5);
+  const [admitPair, setAdmitPair] = useState<GatePairWindow | null>(null);
+  const [admitKnock, setAdmitKnock] = useState('');
+  const [admitCopied, setAdmitCopied] = useState(false);
+
+  useEffect(() => {
+    api
+      .getGateStatus()
+      .then((st) => setAirlockActive(Boolean(st.active)))
+      .catch(() => setAirlockActive(false));
+  }, []);
+
+  async function handleAdminPairUser(u: AdminUser) {
+    setUserErr('');
+    setAdmitBusy(true);
+    setAdmitKnock('');
+    try {
+      const win = await api.adminOpenGatePair({
+        user_id: u.id,
+        label: `${u.display_name || u.username}'s TV`,
+        ttl_minutes: admitTTL,
+      });
+      setAdmitPair(win);
+    } catch (err) {
+      setUserErr(err instanceof ApiError ? err.message : 'Failed to open pairing code');
+    } finally {
+      setAdmitBusy(false);
+    }
+  }
+
+  async function handleAdminKnockUser(u: AdminUser) {
+    setUserErr('');
+    setAdmitBusy(true);
+    setAdmitPair(null);
+    setAdmitCopied(false);
+    try {
+      const res = await api.adminCreateGateKnock({
+        user_id: u.id,
+        label: `${u.display_name || u.username}'s Browser`,
+        expires_in_hours: 24,
+        max_uses: 1,
+      });
+      const base = (publicUrl?.trim() || window.location.origin).replace(/\/+$/, '');
+      setAdmitKnock(`${base}${res.knock_path}`);
+    } catch (err) {
+      setUserErr(err instanceof ApiError ? err.message : 'Failed to create knock link');
+    } finally {
+      setAdmitBusy(false);
+    }
+  }
 
   function toggleLib(list: string[], id: string): string[] {
     return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
@@ -507,6 +569,23 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                       <Laptop className="w-3.5 h-3.5" />
                       Sessions
                     </button>
+                    {airlockActive && !u.is_managed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditUserId('');
+                          setSessionsUserId('');
+                          setResetUserId('');
+                          setAdmitPair(null);
+                          setAdmitKnock('');
+                          setAdmitUserId(admitUserId === u.id ? '' : u.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                      >
+                        <Tv className="w-3.5 h-3.5" />
+                        Admit Device
+                      </button>
+                    )}
                     {!u.is_managed && (
                       <button
                         type="button"
@@ -788,6 +867,87 @@ export function ConsoleUsers({ currentUserId, users, libraries, onChanged }: Pro
                             </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Inline Airlock Device Admission */}
+                {admitUserId === u.id && (
+                  <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 space-y-3">
+                    <div className="text-sm font-medium text-ink">
+                      Admit a Device Through Airlock for @{u.username}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={admitTTL}
+                        onChange={(e) => setAdmitTTL(Number(e.target.value))}
+                        className="rounded-lg bg-canvas border border-hairline h-8 px-2 text-xs text-ink"
+                      >
+                        <option value={5}>5 min code</option>
+                        <option value={10}>10 min code</option>
+                        <option value={15}>15 min code</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={admitBusy}
+                        onClick={() => void handleAdminPairUser(u)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-xs font-semibold h-8 px-3 cursor-pointer disabled:opacity-50"
+                      >
+                        <Tv className="w-3.5 h-3.5" />
+                        Pair TV / App
+                      </button>
+                      <button
+                        type="button"
+                        disabled={admitBusy}
+                        onClick={() => void handleAdminKnockUser(u)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline border border-tone/[0.08] text-xs font-medium text-ink h-8 px-3 cursor-pointer disabled:opacity-50"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        Browser Knock Link
+                      </button>
+                    </div>
+                    {admitPair && (
+                      <div className="rounded-lg bg-healthy/10 border border-healthy/30 p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs text-healthy font-medium">
+                            Enter this code on the TV or at {admitPair.pair_path}
+                          </div>
+                          <div className="font-mono text-xl font-bold tracking-[0.2em] text-ink mt-0.5">
+                            {admitPair.code}
+                          </div>
+                        </div>
+                        <div className="text-xs text-ink-secondary">
+                          Expires {new Date(admitPair.expires_at).toLocaleTimeString()}
+                        </div>
+                      </div>
+                    )}
+                    {admitKnock && (
+                      <div className="flex items-center gap-2 rounded-lg bg-healthy/10 border border-healthy/30 p-2.5">
+                        <input
+                          type="text"
+                          readOnly
+                          value={admitKnock}
+                          onFocus={(e) => e.currentTarget.select()}
+                          className="flex-1 bg-transparent font-mono text-xs text-ink focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (await copyText(admitKnock)) {
+                              setAdmitCopied(true);
+                              setTimeout(() => setAdmitCopied(false), 2000);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md bg-elevated hover:bg-hairline px-2.5 py-1 text-xs font-medium text-ink cursor-pointer"
+                        >
+                          {admitCopied ? (
+                            <Check className="w-3.5 h-3.5 text-healthy" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {admitCopied ? 'Copied' : 'Copy'}
+                        </button>
                       </div>
                     )}
                   </div>

@@ -1,0 +1,48 @@
+# Lune Airlock v2 — Security & Threat Model
+
+## Architecture
+
+```
+Internet ──► :443 / :80 (ACME)   ┌───────────────────────────────┐
+         ──► :5865 (Proxy)   ──► │  lune-gate (uid: lunegate)    │
+                                 │  Go stdlib only, <1500 lines  │
+                                 └──────────────┬────────────────┘
+                                                │ Unix socket (/run/lune/app.sock)
+                                                │ + HMAC signed X-Lune-Gate-Stamp
+                                                ▼
+LAN ───────► :5863 (LAN-only) ──►┌───────────────────────────────┐
+                                 │  lune (uid: PUID)             │
+                                 │  SQLite DB, media, FFmpeg     │
+                                 └───────────────────────────────┘
+```
+
+- **One container, two processes, two UIDs.** `lune-gate` runs under `lunegate` (distinct UID, zero read access to `/data/lune.db`, `/data/certs`, or media files).
+- **Fail-closed supervision.** If `lune-gate` fails to bind or exits, `docker-entrypoint.sh` immediately stops `lune` and exits non-zero.
+- **Minimal auditable trust anchor.** `cmd/lune-gate` + `internal/gate` are CI-enforced to import **Go stdlib only** and stay under a strict non-test line budget (`<= 1,500` lines).
+- **Gate owns every router-forwarded port.** In `acme` mode, `lune-gate` owns `:443` (with an SNI guard that rejects bare-IP and wrong-hostname handshakes before presenting any certificate) and `:80` (forwarding *only* `GET /.well-known/acme-challenge/[A-Za-z0-9_-]{1,128}` to Lune and redirecting everything else `308` to HTTPS). In `proxy` mode, `lune-gate` listens on `:5865` and honors `X-Forwarded-For` / `X-Forwarded-Proto` only from a single explicitly configured proxy IP/CIDR (`LUNE_GATE_PROXY_IP`).
+
+## Trust Invariants
+
+1. **The gate stamp identifies a device, client IP, and protocol — never a user login.** Compromising `lune-gate` degrades exposure to "no gate" (Lune's own authentication, RBAC, TOTP, and EdgeGuard rate limits still apply).
+2. **Every unadmitted internet request receives a stealth `404`.** Scanners cannot reach `/api/v1/auth/login`, `/api/v1/system/info`, `/stream/*`, or the web UI.
+3. **Stream passes are device-bound and revocable.** Playback URLs issued through `lune-gate` are wrapped in `/_gate/s/{device_id}.{exp}.{mac}/stream/...` (bound to Lune's signed stream token). Players that cannot send custom headers (AVPlayer, ExoPlayer, Tizen AVPlay, webOS `<video>`, HLS segment fetches) work transparently; revoking the device kills active stream passes immediately. Responses carry `Referrer-Policy: no-referrer`.
+4. **Admin routes are stripped at the gate by default.** `/api/v1/admin/*`, `/api/v1/setup`, and `/console` return `403` from the public gate. Manage Lune from LAN (`:5863`) or Tailscale.
+5. **Every admission is audited and alerted.** `lune-gate` posts HMAC-signed events to Lune over `/run/lune/app.sock`, writing an audit entry and triggering admin notifications (Discord, ntfy, Pushover, SMTP, webhooks, in-app).
+
+## Threat Matrix
+
+| Attacker | Outcome with Airlock v2 |
+|---|---|
+| Internet scanner / stranger | Receives `404` on all routes. Bare-IP TLS handshakes fail before returning a certificate. Cannot spoof `X-Lune-Gate-*` or `X-Forwarded-*` headers. |
+| Password spraying / Argon2id CPU DoS / pre-auth Lune bug | Unreachable from the internet without an admitted device. |
+| Phishing a family member (forwarded invite or pairing code) | **Primary realistic threat.** Mitigated by preview-safe single-use knocks, 2-minute pairing codes with 5-attempt lockout, instant admission notifications, and optional `Require admin approval` mode. |
+| Stolen or compromised admitted device | Device token can be copied until revoked (no per-request Ed25519 hardware proof in v2). Revoking the device immediately invalidates both API access and active stream passes. |
+| Malicious media file exploiting FFmpeg / ffprobe | **Bypasses the gate entirely** (triggered during library scan or playback). Mitigate via read-only media mounts, `no-new-privileges`, dropped capabilities, and container network egress restrictions. |
+| Volumetric DDoS | Home IP is exposed via DNS / CT logs; Airlock limits connections and rate-limits `/_gate/*`, but cannot stop upstream bandwidth exhaustion without a remote VPS relay. |
+| Compromise of `lune-gate` | Attacker gains `lunegate` UID and Unix socket access to Lune — equivalent to "no gate" (still needs valid Lune credentials; cannot read `/data/lune.db` or mint signed stream tokens). |
+
+## Recommended Container Hardening
+
+- Mount media libraries read-only (`:ro`).
+- Avoid `--network host`; run Lune on an isolated Docker bridge network so a compromised container cannot pivot to arbitrary LAN devices (allowlist only required outbound integrations such as Radarr/Sonarr).
+- Do not forward `:5863` on your router; keep `:5863` LAN-only.

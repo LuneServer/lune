@@ -58,8 +58,20 @@ type Config struct {
 	CrowdSecEnabled    bool
 	CrowdSecURL        string
 	CrowdSecAPIKey     string
-	LogLevel           string
-	LogFormat          string
+
+	// Airlock v2 (separate-process lune-gate front door).
+	AirlockEnabled         bool
+	AirlockBlockAdmin      bool
+	AirlockRequireApproval bool
+	AirlockMaxDevices      int
+	AirlockControlSock     string
+	AirlockSecretFile      string
+	UnixListenPath         string
+	LANListenAddr          string
+	ACMECertExportDir      string
+
+	LogLevel  string
+	LogFormat string
 
 	// SetupToken presets the one-time first-run setup code (LUNE_SETUP_TOKEN). When empty, a
 	// random code is generated and logged while the server has no administrator.
@@ -141,38 +153,77 @@ func Load() (Config, error) {
 		tmdbKey = strings.TrimSpace(DefaultTMDBAPIKey)
 	}
 
+	airlockEnabled, err := envBool("LUNE_AIRLOCK_ENABLED", false)
+	if err != nil {
+		return Config{}, err
+	}
+	if mode == EdgeModeLocal || mode == EdgeModeDev || mode == EdgeModeTailscale {
+		airlockEnabled = false
+	}
+	airlockBlockAdmin, err := envBool("LUNE_AIRLOCK_BLOCK_ADMIN", true)
+	if err != nil {
+		return Config{}, err
+	}
+	airlockRequireApproval, err := envBool("LUNE_AIRLOCK_REQUIRE_APPROVAL", false)
+	if err != nil {
+		return Config{}, err
+	}
+	airlockMaxDevices := 8
+	if raw := strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_MAX_DEVICES_PER_USER")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			return Config{}, fmt.Errorf("invalid LUNE_AIRLOCK_MAX_DEVICES_PER_USER=%q: must be 1..100", raw)
+		}
+		airlockMaxDevices = n
+	}
+
+	dataDir := envOr("LUNE_DATA_DIR", "./data")
+	airlockSecretFile := strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_SECRET_FILE"))
+	if airlockSecretFile == "" {
+		airlockSecretFile = filepath.Join(dataDir, "gate", "secret")
+	}
+
 	cfg := Config{
-		DataDir:            envOr("LUNE_DATA_DIR", "./data"),
-		MediaDir:           envOr("LUNE_MEDIA_DIR", "/media"),
-		WebDir:             strings.TrimSpace(os.Getenv("LUNE_WEB_DIR")),
-		EdgeMode:           mode,
-		PublicURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("LUNE_PUBLIC_URL")), "/"),
-		ListenAddr:         envOr("LUNE_LISTEN_ADDR", defaultListen),
-		HTTPAddr:           envOr("LUNE_HTTP_ADDR", ":80"),
-		Domain:             strings.TrimSpace(os.Getenv("LUNE_DOMAIN")),
-		ACMEEmail:          strings.TrimSpace(os.Getenv("LUNE_ACME_EMAIL")),
-		ACMEStaging:        staging,
-		ACMEDNSProvider:    strings.ToLower(strings.TrimSpace(os.Getenv("LUNE_ACME_DNS_PROVIDER"))),
-		CloudflareAPIToken: strings.TrimSpace(os.Getenv("LUNE_CF_API_TOKEN")),
-		TMDBAPIKey:         tmdbKey,
-		TMDBBaseURL:        tmdbBaseURL,
-		MDBListAPIKey:      strings.TrimSpace(os.Getenv("LUNE_MDBLIST_API_KEY")),
-		SetupToken:         strings.TrimSpace(os.Getenv("LUNE_SETUP_TOKEN")),
-		RequestsEnabled:    requestsEnabled,
-		RadarrURL:          strings.TrimSpace(os.Getenv("LUNE_RADARR_URL")),
-		RadarrAPIKey:       strings.TrimSpace(os.Getenv("LUNE_RADARR_API_KEY")),
-		SonarrURL:          strings.TrimSpace(os.Getenv("LUNE_SONARR_URL")),
-		SonarrAPIKey:       strings.TrimSpace(os.Getenv("LUNE_SONARR_API_KEY")),
-		ScanInterval:       scanInterval,
-		TrustedProxies:     trusted,
-		AdminLANOnly:       adminLANOnly,
-		IPAllowlist:        ipAllowlist,
-		IPBlocklist:        ipBlocklist,
-		CrowdSecEnabled:    crowdsecEnabled,
-		CrowdSecURL:        crowdsecURL,
-		CrowdSecAPIKey:     crowdsecAPIKey,
-		LogLevel:           strings.ToLower(envOr("LUNE_LOG_LEVEL", "info")),
-		LogFormat:          strings.ToLower(envOr("LUNE_LOG_FORMAT", "text")),
+		DataDir:                dataDir,
+		MediaDir:               envOr("LUNE_MEDIA_DIR", "/media"),
+		WebDir:                 strings.TrimSpace(os.Getenv("LUNE_WEB_DIR")),
+		EdgeMode:               mode,
+		PublicURL:              strings.TrimRight(strings.TrimSpace(os.Getenv("LUNE_PUBLIC_URL")), "/"),
+		ListenAddr:             envOr("LUNE_LISTEN_ADDR", defaultListen),
+		HTTPAddr:               envOr("LUNE_HTTP_ADDR", ":80"),
+		Domain:                 strings.TrimSpace(os.Getenv("LUNE_DOMAIN")),
+		ACMEEmail:              strings.TrimSpace(os.Getenv("LUNE_ACME_EMAIL")),
+		ACMEStaging:            staging,
+		ACMEDNSProvider:        strings.ToLower(strings.TrimSpace(os.Getenv("LUNE_ACME_DNS_PROVIDER"))),
+		CloudflareAPIToken:     strings.TrimSpace(os.Getenv("LUNE_CF_API_TOKEN")),
+		TMDBAPIKey:             tmdbKey,
+		TMDBBaseURL:            tmdbBaseURL,
+		MDBListAPIKey:          strings.TrimSpace(os.Getenv("LUNE_MDBLIST_API_KEY")),
+		SetupToken:             strings.TrimSpace(os.Getenv("LUNE_SETUP_TOKEN")),
+		RequestsEnabled:        requestsEnabled,
+		RadarrURL:              strings.TrimSpace(os.Getenv("LUNE_RADARR_URL")),
+		RadarrAPIKey:           strings.TrimSpace(os.Getenv("LUNE_RADARR_API_KEY")),
+		SonarrURL:              strings.TrimSpace(os.Getenv("LUNE_SONARR_URL")),
+		SonarrAPIKey:           strings.TrimSpace(os.Getenv("LUNE_SONARR_API_KEY")),
+		ScanInterval:           scanInterval,
+		TrustedProxies:         trusted,
+		AdminLANOnly:           adminLANOnly,
+		IPAllowlist:            ipAllowlist,
+		IPBlocklist:            ipBlocklist,
+		CrowdSecEnabled:        crowdsecEnabled,
+		CrowdSecURL:            crowdsecURL,
+		CrowdSecAPIKey:         crowdsecAPIKey,
+		AirlockEnabled:         airlockEnabled,
+		AirlockBlockAdmin:      airlockBlockAdmin,
+		AirlockRequireApproval: airlockRequireApproval,
+		AirlockMaxDevices:      airlockMaxDevices,
+		AirlockControlSock:     strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_CONTROL_SOCK")),
+		AirlockSecretFile:      airlockSecretFile,
+		UnixListenPath:         strings.TrimSpace(os.Getenv("LUNE_UNIX_LISTEN_PATH")),
+		LANListenAddr:          strings.TrimSpace(os.Getenv("LUNE_LAN_LISTEN_ADDR")),
+		ACMECertExportDir:      strings.TrimSpace(os.Getenv("LUNE_ACME_CERT_EXPORT_DIR")),
+		LogLevel:               strings.ToLower(envOr("LUNE_LOG_LEVEL", "info")),
+		LogFormat:              strings.ToLower(envOr("LUNE_LOG_FORMAT", "text")),
 	}
 
 	if err := cfg.Validate(); err != nil {

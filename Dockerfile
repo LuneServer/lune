@@ -26,7 +26,10 @@ RUN --mount=type=secret,id=tmdb_api_key,required=false \
     TMDB_KEY="$(cat /run/secrets/tmdb_api_key 2>/dev/null | tr -d '\r\n' || true)" && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags="-s -w -X github.com/LuneServer/lune/internal/version.Version=${VERSION} -X github.com/LuneServer/lune/internal/version.Commit=${COMMIT} -X github.com/LuneServer/lune/internal/version.BuildDate=${BUILD_DATE} -X github.com/LuneServer/lune/internal/config.DefaultTMDBAPIKey=${TMDB_KEY}" \
-      -o /out/lune ./cmd/lune
+      -o /out/lune ./cmd/lune && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
+      -ldflags="-s -w" \
+      -o /out/lune-gate ./cmd/lune-gate
 
 FROM debian:trixie-slim
 RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
@@ -50,17 +53,22 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
         libmfx-gen1.2; \
     fi \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -r -u 1000 -m -d /data lune
+    && groupadd -r -g 1002 lunegate-ipc \
+    && useradd -r -u 1000 -m -d /data lune \
+    && useradd -r -u 1001 -M -d /nonexistent -s /usr/sbin/nologin -G lunegate-ipc lunegate \
+    && usermod -aG lunegate-ipc lune
 
 COPY --from=builder /out/lune /usr/local/bin/lune
+COPY --from=builder /out/lune-gate /usr/local/bin/lune-gate
 COPY --from=web-builder /web/dist /web
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN setcap cap_net_bind_service=+ep /usr/local/bin/lune \
+    && setcap cap_net_bind_service=+ep /usr/local/bin/lune-gate \
     && chmod +x /usr/local/bin/docker-entrypoint.sh \
     && chmod -R a+rX /web
 
 VOLUME ["/data", "/media"]
-EXPOSE 80 443 5863
+EXPOSE 80 443 5863 5865
 
 ENV PUID=1000 \
     PGID=1000 \

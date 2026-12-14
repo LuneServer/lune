@@ -1,8 +1,11 @@
 package edge
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +22,7 @@ import (
 	"github.com/libdns/cloudflare"
 
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/security"
 )
 
 // PeerHooks supplies optional live peer checks for the edge listener.
@@ -53,6 +58,9 @@ func NewWithPeers(cfg config.Config, handler http.Handler, logger *slog.Logger, 
 
 // Run starts the edge server and shuts it down gracefully when ctx is canceled.
 func (s *Server) Run(ctx context.Context) error {
+	if strings.TrimSpace(s.cfg.UnixListenPath) != "" {
+		return s.runAirlockUpstream(ctx)
+	}
 	switch s.cfg.EdgeMode {
 	case config.EdgeModeLocal, config.EdgeModeDev, config.EdgeModeProxy, config.EdgeModeTailscale:
 		return s.runHTTP(ctx)
@@ -61,6 +69,213 @@ func (s *Server) Run(ctx context.Context) error {
 	default:
 		return fmt.Errorf("unsupported edge mode: %s", s.cfg.EdgeMode)
 	}
+}
+
+// runAirlockUpstream runs Lune behind the separate-process lune-gate binary:
+//   - Unix domain socket for gate-forwarded traffic (and ACME HTTP-01 challenges when exporting certs),
+//   - optional LAN-only TCP listener (never trusting X-Forwarded-For),
+//   - optional CertMagic PEM exporter so lune-gate terminates TLS on :443 and owns :80.
+func (s *Server) runAirlockUpstream(ctx context.Context) error {
+	sockPath := strings.TrimSpace(s.cfg.UnixListenPath)
+	if err := os.MkdirAll(filepath.Dir(sockPath), 0o755); err != nil {
+		return fmt.Errorf("create unix socket dir: %w", err)
+	}
+	_ = os.Remove(sockPath)
+	unixLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return fmt.Errorf("listen unix %s: %w", sockPath, err)
+	}
+	_ = os.Chmod(sockPath, 0o660)
+	defer func() {
+		_ = unixLn.Close()
+		_ = os.Remove(sockPath)
+	}()
+
+	unixHandler := s.handler
+	var magic *certmagic.Config
+	var cache *certmagic.Cache
+	if s.cfg.EdgeMode == config.EdgeModeACME && strings.TrimSpace(s.cfg.ACMECertExportDir) != "" && s.cfg.Domain != "" {
+		if err := os.MkdirAll(s.cfg.CertDir(), 0o700); err != nil {
+			return fmt.Errorf("create cert directory: %w", err)
+		}
+		var issuer *certmagic.ACMEIssuer
+		magic, issuer, cache = newACMEConfig(s.cfg, s.logger)
+		defer cache.Stop()
+		if s.cfg.ACMEDNSProvider == "" && issuer != nil {
+			// lune-gate owns :80 and forwards ONLY GET /.well-known/acme-challenge/* here.
+			unixHandler = issuer.HTTPChallengeHandler(unixHandler)
+		}
+	}
+
+	unixSrv := &http.Server{
+		Handler:           unixHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+
+	var lanSrv *http.Server
+	var lanLn net.Listener
+	if addr := strings.TrimSpace(s.cfg.LANListenAddr); addr != "" {
+		rawLAN, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("listen LAN %s: %w", addr, err)
+		}
+		lanLn = newConnLimitListenerWithOptions(rawLAN, connLimitOptions{
+			maxGlobal: defaultMaxConnsGlobal,
+			maxPerIP:  defaultMaxConnsPerIP,
+		})
+		lanSrv = &http.Server{
+			Addr:              addr,
+			Handler:           lanOnlyMiddleware(s.handler),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    64 << 10,
+		}
+	}
+
+	errCh := make(chan error, 2)
+	go func() {
+		s.logger.Info("lune listening on Airlock Unix socket", "path", sockPath, "mode", s.cfg.EdgeMode)
+		if err := unixSrv.Serve(unixLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+	if lanSrv != nil && lanLn != nil {
+		go func() {
+			s.logger.Info("lune listening on LAN-only port", "addr", s.cfg.LANListenAddr)
+			if err := lanSrv.Serve(lanLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
+
+	if magic != nil {
+		go s.runACMECertExporter(ctx, magic, s.cfg.Domain, strings.TrimSpace(s.cfg.ACMECertExportDir))
+	}
+
+	select {
+	case err := <-errCh:
+		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if lanSrv != nil {
+			_ = lanSrv.Shutdown(shCtx)
+		}
+		_ = unixSrv.Shutdown(shCtx)
+		return err
+	case <-ctx.Done():
+		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if lanSrv != nil {
+			_ = lanSrv.Shutdown(shCtx)
+		}
+		return unixSrv.Shutdown(shCtx)
+	}
+}
+
+func (s *Server) runACMECertExporter(ctx context.Context, magic *certmagic.Config, domain, exportDir string) {
+	syncOnce := func() bool {
+		if err := magic.ManageSync(ctx, []string{domain}); err != nil {
+			if ctx.Err() == nil {
+				s.logger.Warn("ACME certificate sync failed; will retry", "domain", domain, "error", err)
+			}
+			return false
+		}
+		if err := exportCertMagicPEM(magic, domain, exportDir); err != nil {
+			s.logger.Error("failed to export ACME cert for lune-gate", "domain", domain, "error", err)
+			return false
+		}
+		s.logger.Info("exported ACME certificate for lune-gate", "domain", domain, "dir", exportDir)
+		return true
+	}
+
+	// Retry quickly on initial boot until cert is obtained, then sync every 6h for renewals.
+	if !syncOnce() {
+		retry := time.NewTicker(15 * time.Second)
+		for !syncOnce() {
+			select {
+			case <-ctx.Done():
+				retry.Stop()
+				return
+			case <-retry.C:
+			}
+		}
+		retry.Stop()
+	}
+
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := exportCertMagicPEM(magic, domain, exportDir); err != nil && ctx.Err() == nil {
+				s.logger.Warn("periodic ACME cert export failed", "domain", domain, "error", err)
+			}
+		}
+	}
+}
+
+func exportCertMagicPEM(magic *certmagic.Config, domain, exportDir string) error {
+	tlsCert, err := magic.GetCertificate(&tls.ClientHelloInfo{ServerName: domain})
+	if err != nil || tlsCert == nil || len(tlsCert.Certificate) == 0 || tlsCert.PrivateKey == nil {
+		return fmt.Errorf("load managed cert: %w", err)
+	}
+	var certBuf bytes.Buffer
+	for _, der := range tlsCert.Certificate {
+		if err := pem.Encode(&certBuf, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
+			return err
+		}
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(tlsCert.PrivateKey)
+	if err != nil {
+		return fmt.Errorf("marshal private key: %w", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+
+	if err := os.MkdirAll(exportDir, 0o750); err != nil {
+		return err
+	}
+	if err := atomicWriteFile(filepath.Join(exportDir, "cert.pem"), certBuf.Bytes(), 0o640); err != nil {
+		return err
+	}
+	return atomicWriteFile(filepath.Join(exportDir, "key.pem"), keyPEM, 0o640)
+}
+
+func atomicWriteFile(dst string, data []byte, mode os.FileMode) error {
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// lanOnlyMiddleware restricts the direct LAN listener to private/loopback/Tailscale peers
+// based strictly on r.RemoteAddr (never trusting X-Forwarded-For).
+func lanOnlyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.RemoteAddr
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		addr, err := netip.ParseAddr(strings.TrimSpace(host))
+		if err != nil || !security.IsPrivateOrLocalIP(addr.Unmap()) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) runHTTP(ctx context.Context) error {

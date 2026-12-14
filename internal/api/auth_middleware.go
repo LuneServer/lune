@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 )
@@ -17,25 +20,46 @@ const sessionCookieName = "lune_session"
 type contextKey string
 
 const (
-	ctxKeyClientIP  contextKey = "client_ip"
-	ctxKeyUserAgent contextKey = "user_agent"
-	ctxKeyIsHTTPS   contextKey = "is_https"
-	ctxKeyUser      contextKey = "auth_user"
-	ctxKeySession   contextKey = "auth_session"
-	ctxKeyAPIKey    contextKey = "auth_api_key"
+	ctxKeyClientIP   contextKey = "client_ip"
+	ctxKeyUserAgent  contextKey = "user_agent"
+	ctxKeyIsHTTPS    contextKey = "is_https"
+	ctxKeyGateDevice contextKey = "gate_device"
+	ctxKeyUser       contextKey = "auth_user"
+	ctxKeySession    contextKey = "auth_session"
+	ctxKeyAPIKey     contextKey = "auth_api_key"
 )
 
 // requestMetaMiddleware resolves authentic client IP, TLS/proxy scheme, and User-Agent into request context.
-func requestMetaMiddleware(resolver *security.ClientIPResolver) func(http.Handler) http.Handler {
+// When a cryptographically valid X-Lune-Gate-Stamp from lune-gate is present, it is stripped and its
+// verified client IP, protocol, and device ID are attached (never granting user authentication).
+func requestMetaMiddleware(resolver *security.ClientIPResolver, gateSecret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			stampHdr := r.Header.Get(gate.HeaderGateStamp)
+			r.Header.Del(gate.HeaderGateStamp)
+
+			ctx := r.Context()
 			ip := ""
-			if addr := resolver.Resolve(r); addr.IsValid() {
-				ip = addr.String()
+			isHTTPS := false
+			if len(gateSecret) >= 16 && stampHdr != "" {
+				if st, ok := gate.VerifyForwardStamp(gateSecret, r.Method, r.URL.Path, stampHdr, time.Now().UTC()); ok {
+					ip = st.ClientIP
+					isHTTPS = st.Proto == "https"
+					ctx = context.WithValue(ctx, ctxKeyGateDevice, st.DeviceID)
+					if addr, err := netip.ParseAddr(strings.TrimSpace(ip)); err == nil {
+						ctx = security.WithVerifiedClient(ctx, addr, isHTTPS)
+					}
+				}
 			}
-			ctx := context.WithValue(r.Context(), ctxKeyClientIP, ip)
+			if ip == "" {
+				if addr := resolver.Resolve(r); addr.IsValid() {
+					ip = addr.String()
+				}
+				isHTTPS = resolver.IsHTTPS(r)
+			}
+			ctx = context.WithValue(ctx, ctxKeyClientIP, ip)
 			ctx = context.WithValue(ctx, ctxKeyUserAgent, r.UserAgent())
-			ctx = context.WithValue(ctx, ctxKeyIsHTTPS, resolver.IsHTTPS(r))
+			ctx = context.WithValue(ctx, ctxKeyIsHTTPS, isHTTPS)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -378,6 +402,11 @@ func clientIPFromContext(ctx context.Context) string {
 
 func userAgentFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyUserAgent).(string)
+	return v
+}
+
+func gateDeviceFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(ctxKeyGateDevice).(string)
 	return v
 }
 

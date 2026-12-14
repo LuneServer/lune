@@ -19,6 +19,7 @@ import (
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/edge"
 	"github.com/LuneServer/lune/internal/events"
+	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
@@ -221,6 +222,21 @@ func main() {
 	crowdsecBouncer := security.NewCrowdSecBouncer(ctx, version.Version, logger)
 	defer crowdsecBouncer.Close()
 
+	var gateSecret []byte
+	var gateCtrl api.GateController
+	if cfg.AirlockEnabled || cfg.AirlockControlSock != "" || cfg.UnixListenPath != "" {
+		var err error
+		gateSecret, err = gate.LoadOrGenerateSecret(cfg.AirlockSecretFile)
+		if err != nil {
+			logger.Error("failed to load Airlock shared secret", "path", cfg.AirlockSecretFile, "error", err)
+			os.Exit(1)
+		}
+		if cfg.AirlockControlSock != "" {
+			gateCtrl = api.NewUnixGateClient(cfg.AirlockControlSock, gateSecret)
+			logger.Info("Airlock v2 control client configured", "socket", cfg.AirlockControlSock)
+		}
+	}
+
 	handler := api.NewHandler(api.Dependencies{
 		Config:        cfg,
 		Store:         db,
@@ -237,6 +253,8 @@ func main() {
 		IPResolver:    ipResolver,
 		EdgeGuard:     edgeGuard,
 		CrowdSec:      crowdsecBouncer,
+		GateCtrl:      gateCtrl,
+		GateSecret:    gateSecret,
 		Logger:        logger,
 		StartedAt:     time.Now(),
 	})

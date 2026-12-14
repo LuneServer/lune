@@ -41,10 +41,18 @@ if [ "$PUID" -eq 0 ]; then
   exec "$@"
 fi
 
+# Ensure lune and lunegate always run under distinct UIDs.
+if [ "$PUID" -eq 1001 ] && id -u lunegate >/dev/null 2>&1; then
+  usermod -o -u 65530 lunegate 2>/dev/null || true
+fi
+
 # Remap the built-in lune group/user to the requested PGID/PUID.
 # -o permits matching pre-existing Debian IDs (e.g. GID 100 'users' on Unraid).
 groupmod -o -g "$PGID" lune
 usermod -o -u "$PUID" -g "$PGID" -d "$DATA_DIR" lune
+if getent group lunegate-ipc >/dev/null 2>&1; then
+  usermod -aG lunegate-ipc lune
+fi
 
 # If /dev/dri is passed through for VAAPI/QuickSync hardware transcoding,
 # grant the lune user supplementary group access to the host GPU device nodes.
@@ -54,8 +62,6 @@ if [ -d /dev/dri ]; then
     dev_gid="$(stat -c '%g' "$dev" 2>/dev/null || true)"
     [ -n "$dev_gid" ] || continue
     if [ "$dev_gid" = "0" ]; then
-      # On Unraid and some NAS hosts, /dev/dri/renderD* may be owned by root:root (0660).
-      # Ensure the container-local device node is accessible to the unprivileged lune user.
       if ! gosu lune test -r "$dev" || ! gosu lune test -w "$dev"; then
         chmod a+rw "$dev" 2>/dev/null || echo "lune entrypoint: warning: '$dev' is owned by gid 0 and could not be made accessible to PUID=${PUID}; hardware transcoding may fall back to software" >&2
       fi
@@ -70,11 +76,183 @@ if [ -d /dev/dri ]; then
   done
 fi
 
-# Ensure the persistent data directory exists and is owned by PUID:PGID.
-# Only chown entries whose ownership differs so restarts with large artwork caches stay fast.
+# Ensure the persistent data directory exists and is owned by PUID:PGID,
+# skipping $DATA_DIR/gate which belongs to the unprivileged lunegate process.
 mkdir -p "$DATA_DIR"
-find "$DATA_DIR" \( ! -uid "$PUID" -o ! -gid "$PGID" \) -exec chown -h "${PUID}:${PGID}" {} + \
+find "$DATA_DIR" -path "$DATA_DIR/gate" -prune -o \( ! -uid "$PUID" -o ! -gid "$PGID" \) -exec chown -h "${PUID}:${PGID}" {} + \
   || echo "lune entrypoint: warning: could not update ownership on '$DATA_DIR' to ${PUID}:${PGID}" >&2
 
 export HOME="$DATA_DIR"
-exec gosu lune "$@"
+
+# Only activate Airlock v2 supervision when executing the main lune binary (not --version, etc.).
+IS_MAIN_LUNE=0
+if [ "$1" = "/usr/local/bin/lune" ] && [ "$#" -eq 1 ]; then
+  IS_MAIN_LUNE=1
+fi
+
+# Read sanitized Airlock runtime settings (saved by Console -> Network) if present.
+EDGE_MODE="${LUNE_EDGE_MODE:-local}"
+AIRLOCK_ENABLED="${LUNE_AIRLOCK_ENABLED:-false}"
+GATE_DOMAIN="${LUNE_DOMAIN:-}"
+GATE_BLOCK_ADMIN="${LUNE_AIRLOCK_BLOCK_ADMIN:-true}"
+GATE_REQUIRE_APPROVAL="${LUNE_AIRLOCK_REQUIRE_APPROVAL:-false}"
+GATE_MAX_DEVICES="${LUNE_AIRLOCK_MAX_DEVICES_PER_USER:-8}"
+GATE_PROXY_IP="${LUNE_GATE_PROXY_IP:-}"
+
+RUNTIME_ENV="$DATA_DIR/gate/runtime.env"
+if [ -f "$RUNTIME_ENV" ]; then
+  while IFS='=' read -r k v; do
+    case "$k" in
+      EDGE_MODE) [ -n "$v" ] && EDGE_MODE="$v" ;;
+      AIRLOCK_ENABLED) [ -n "$v" ] && AIRLOCK_ENABLED="$v" ;;
+      DOMAIN) GATE_DOMAIN="$v" ;;
+      BLOCK_ADMIN) [ -n "$v" ] && GATE_BLOCK_ADMIN="$v" ;;
+      REQUIRE_APPROVAL) [ -n "$v" ] && GATE_REQUIRE_APPROVAL="$v" ;;
+      MAX_DEVICES) [ -n "$v" ] && GATE_MAX_DEVICES="$v" ;;
+      PROXY_IP) [ -z "$GATE_PROXY_IP" ] && GATE_PROXY_IP="$v" ;;
+    esac
+  done < "$RUNTIME_ENV"
+fi
+
+# Airlock is strictly off for local/dev/tailscale modes.
+RUN_AIRLOCK=0
+if [ "$IS_MAIN_LUNE" -eq 1 ]; then
+  case "$AIRLOCK_ENABLED" in
+    true|TRUE|1|yes|YES)
+      case "$EDGE_MODE" in
+        acme|ACME|proxy|PROXY) RUN_AIRLOCK=1 ;;
+      esac
+      ;;
+  esac
+fi
+
+if [ "$RUN_AIRLOCK" -ne 1 ]; then
+  exec gosu lune "$@"
+fi
+
+# --- Airlock v2: one container, two processes, two UIDs, fail-closed ---
+RUN_DIR="/run/lune"
+GATE_DIR="$DATA_DIR/gate"
+TLS_DIR="$GATE_DIR/tls"
+SECRET_FILE="${LUNE_AIRLOCK_SECRET_FILE:-$GATE_DIR/secret}"
+APP_SOCK="$RUN_DIR/app.sock"
+CTRL_SOCK="$RUN_DIR/gate-ctrl.sock"
+
+# Allow lunegate to traverse $DATA_DIR to reach $DATA_DIR/gate without listing $DATA_DIR
+# or reading $DATA_DIR/lune.db (0600) or $DATA_DIR/certs (0700).
+chmod 0751 "$DATA_DIR" || true
+[ -f "$DATA_DIR/lune.db" ] && chmod 0600 "$DATA_DIR/lune.db" || true
+[ -d "$DATA_DIR/certs" ] && chmod 0700 "$DATA_DIR/certs" || true
+
+mkdir -p "$RUN_DIR" "$GATE_DIR" "$TLS_DIR"
+chown lune:lunegate-ipc "$RUN_DIR" "$TLS_DIR"
+chmod 0770 "$RUN_DIR"
+chmod 0750 "$TLS_DIR"
+chown lunegate:lunegate-ipc "$GATE_DIR"
+chmod 0750 "$GATE_DIR"
+
+if [ ! -f "$SECRET_FILE" ]; then
+  od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "${SECRET_FILE}.tmp"
+  printf '\n' >> "${SECRET_FILE}.tmp"
+  mv "${SECRET_FILE}.tmp" "$SECRET_FILE"
+fi
+chown lunegate:lunegate-ipc "$SECRET_FILE"
+chmod 0640 "$SECRET_FILE"
+
+if [ -f "$GATE_DIR/state.json" ]; then
+  chown lunegate:lunegate-ipc "$GATE_DIR/state.json"
+  chmod 0600 "$GATE_DIR/state.json"
+fi
+
+# Configure Lune as upstream behind lune-gate: Unix socket + LAN-only :5863.
+export LUNE_UNIX_LISTEN_PATH="$APP_SOCK"
+export LUNE_LAN_LISTEN_ADDR="${LUNE_LAN_LISTEN_ADDR:-:5863}"
+export LUNE_AIRLOCK_CONTROL_SOCK="$CTRL_SOCK"
+export LUNE_AIRLOCK_SECRET_FILE="$SECRET_FILE"
+
+GATE_LISTEN_ADDR="${LUNE_GATE_LISTEN_ADDR:-:5865}"
+GATE_HTTP_ADDR=""
+GATE_TLS_CERT=""
+GATE_TLS_KEY=""
+case "$EDGE_MODE" in
+  acme|ACME)
+    export LUNE_ACME_CERT_EXPORT_DIR="$TLS_DIR"
+    GATE_LISTEN_ADDR="${LUNE_GATE_LISTEN_ADDR:-:443}"
+    GATE_HTTP_ADDR="${LUNE_GATE_HTTP_ADDR:-:80}"
+    GATE_TLS_CERT="$TLS_DIR/cert.pem"
+    GATE_TLS_KEY="$TLS_DIR/key.pem"
+    ;;
+esac
+
+LUNE_PID=""
+GATE_PID=""
+SHUTTING_DOWN=0
+
+shutdown_both() {
+  SHUTTING_DOWN=1
+  [ -n "$GATE_PID" ] && kill -TERM "$GATE_PID" 2>/dev/null || true
+  [ -n "$LUNE_PID" ] && kill -TERM "$LUNE_PID" 2>/dev/null || true
+}
+trap shutdown_both INT TERM
+
+gosu lune "$@" &
+LUNE_PID=$!
+
+# Wait for Lune's Unix socket (fail closed if Lune exits early).
+WAIT_TRIES=0
+while [ ! -S "$APP_SOCK" ]; do
+  if ! kill -0 "$LUNE_PID" 2>/dev/null; then
+    echo "lune entrypoint: lune exited before opening $APP_SOCK" >&2
+    exit 1
+  fi
+  WAIT_TRIES=$((WAIT_TRIES + 1))
+  if [ "$WAIT_TRIES" -ge 150 ]; then
+    echo "lune entrypoint: timed out waiting for $APP_SOCK" >&2
+    shutdown_both
+    exit 1
+  fi
+  sleep 0.1
+done
+
+LUNE_GATE_LISTEN_ADDR="$GATE_LISTEN_ADDR" \
+LUNE_GATE_HTTP_ADDR="$GATE_HTTP_ADDR" \
+LUNE_GATE_UPSTREAM_SOCK="$APP_SOCK" \
+LUNE_GATE_CONTROL_SOCK="$CTRL_SOCK" \
+LUNE_GATE_STATE_FILE="$GATE_DIR/state.json" \
+LUNE_GATE_SECRET_FILE="$SECRET_FILE" \
+LUNE_GATE_TLS_CERT="$GATE_TLS_CERT" \
+LUNE_GATE_TLS_KEY="$GATE_TLS_KEY" \
+LUNE_GATE_DOMAIN="$GATE_DOMAIN" \
+LUNE_GATE_PROXY_IP="$GATE_PROXY_IP" \
+LUNE_GATE_BLOCK_ADMIN="$GATE_BLOCK_ADMIN" \
+LUNE_GATE_REQUIRE_APPROVAL="$GATE_REQUIRE_APPROVAL" \
+LUNE_GATE_MAX_DEVICES_PER_USER="$GATE_MAX_DEVICES" \
+gosu lunegate /usr/local/bin/lune-gate &
+GATE_PID=$!
+
+# Fail-closed supervision loop: if either lune-gate or lune exits, stop the other immediately.
+EXIT_CODE=0
+while true; do
+  if ! kill -0 "$GATE_PID" 2>/dev/null; then
+    if [ "$SHUTTING_DOWN" -eq 0 ]; then
+      echo "lune entrypoint: lune-gate exited unexpectedly — failing closed and stopping lune" >&2
+      EXIT_CODE=1
+      shutdown_both
+    fi
+    break
+  fi
+  if ! kill -0 "$LUNE_PID" 2>/dev/null; then
+    if [ "$SHUTTING_DOWN" -eq 0 ]; then
+      echo "lune entrypoint: lune exited — stopping lune-gate" >&2
+      wait "$LUNE_PID" || EXIT_CODE=$?
+      shutdown_both
+    fi
+    break
+  fi
+  sleep 1 &
+  wait $! || true
+done
+
+wait "$GATE_PID" 2>/dev/null || true
+wait "$LUNE_PID" 2>/dev/null || true
+exit "$EXIT_CODE"

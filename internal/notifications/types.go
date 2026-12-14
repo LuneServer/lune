@@ -18,14 +18,15 @@ const (
 	ProviderSMTP     = "smtp"
 	ProviderWebhook  = "webhook"
 
-	EventRequestSubmitted = "request.submitted"
-	EventRequestApproved  = "request.approved"
-	EventRequestDeclined  = "request.declined"
-	EventRequestAvailable = "request.available"
-	EventMediaAdded       = "media.added"
-	EventScanError        = "scan.error"
-	EventSecurityIPBanned = "security.ip_banned"
-	EventTest             = "test"
+	EventRequestSubmitted      = "request.submitted"
+	EventRequestApproved       = "request.approved"
+	EventRequestDeclined       = "request.declined"
+	EventRequestAvailable      = "request.available"
+	EventMediaAdded            = "media.added"
+	EventScanError             = "scan.error"
+	EventSecurityIPBanned      = "security.ip_banned"
+	EventSecurityAirlockDevice = "security.airlock_device"
+	EventTest                  = "test"
 
 	SeverityInfo    = "info"
 	SeveritySuccess = "success"
@@ -93,6 +94,12 @@ func AvailableEvents() []EventDefinition {
 			Category:    "security",
 			Label:       "IP Banned",
 			Description: "An IP address was banned by EdgeGuard or an administrator.",
+		},
+		{
+			Type:        EventSecurityAirlockDevice,
+			Category:    "security",
+			Label:       "Airlock Device Admission",
+			Description: "A device was admitted, queued for approval, or locked out at the Airlock gate.",
 		},
 	}
 }

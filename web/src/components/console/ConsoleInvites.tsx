@@ -43,7 +43,7 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
         expires_in_hours: expiresHours,
       });
       const baseOrigin = (publicUrl?.trim() || window.location.origin).replace(/\/+$/, '');
-      const invitePath = res.invite_path || `/invite/${res.token}`;
+      const invitePath = res.knock_path || res.invite_path || `/invite/${res.token}`;
       setCreatedLink(`${baseOrigin}${invitePath.startsWith('/') ? invitePath : `/${invitePath}`}`);
       setCopied(false);
       setCopyFailed(false);

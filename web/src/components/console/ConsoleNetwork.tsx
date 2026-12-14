@@ -4,9 +4,12 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  Copy,
   Globe,
   Home,
   Info,
+  KeyRound,
+  Link2,
   Loader2,
   Lock,
   Network,
@@ -21,9 +24,12 @@ import {
   ApiError,
   type CrowdSecStatus,
   type EdgeMode,
+  type GateDevice,
+  type GateStatus,
   type IPBan,
   type NetworkConfig,
 } from '../../lib/api';
+import { copyText } from '../../lib/clipboard';
 
 interface Props {
   onNetworkConfigChange?: (cfg: NetworkConfig) => void;
@@ -64,6 +70,10 @@ function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkCon
     crowdsec_url: raw?.crowdsec_url ?? '',
     crowdsec_api_key: raw?.crowdsec_api_key ?? '',
     has_crowdsec_api_key: Boolean(raw?.has_crowdsec_api_key),
+    airlock_enabled: Boolean(raw?.airlock_enabled),
+    airlock_block_admin: raw?.airlock_block_admin !== false,
+    airlock_require_approval: Boolean(raw?.airlock_require_approval),
+    airlock_max_devices_per_user: raw?.airlock_max_devices_per_user ?? 8,
   };
 }
 
@@ -125,6 +135,26 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [csTesting, setCsTesting] = useState(false);
   const [csTestResult, setCsTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [csRefreshing, setCsRefreshing] = useState(false);
+  const [gateStatus, setGateStatus] = useState<GateStatus | null>(null);
+  const [gateDevices, setGateDevices] = useState<GateDevice[]>([]);
+  const [gateBusy, setGateBusy] = useState(false);
+  const [gateErr, setGateErr] = useState('');
+  const [knockLabel, setKnockLabel] = useState('');
+  const [knockLink, setKnockLink] = useState('');
+  const [knockCopied, setKnockCopied] = useState(false);
+
+  async function loadGateState() {
+    try {
+      const [st, devRes] = await Promise.all([
+        api.getGateStatus().catch(() => null),
+        api.adminListGateDevices().catch(() => ({ devices: [] })),
+      ]);
+      setGateStatus(st);
+      setGateDevices(devRes.devices ?? []);
+    } catch {
+      // Non-fatal
+    }
+  }
 
   async function loadCrowdSecStatus() {
     setCsRefreshing(true);
@@ -174,12 +204,16 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       api.adminGetNetworkConfig(),
       api.adminListIPBans().catch(() => ({ bans: [] })),
       api.adminGetCrowdSecStatus().catch(() => null),
+      api.getGateStatus().catch(() => null),
+      api.adminListGateDevices().catch(() => ({ devices: [] })),
     ])
-      .then(([res, banRes, crowdsecRes]) => {
+      .then(([res, banRes, crowdsecRes, gSt, gDevs]) => {
         if (!cancelled) {
           setCfg(normalizeNetworkConfig(res));
           setBans(banRes.bans ?? []);
           setCsStatus(crowdsecRes);
+          setGateStatus(gSt);
+          setGateDevices(gDevs.devices ?? []);
         }
       })
       .catch((error) => {
@@ -228,9 +262,64 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   }
 
   function updateField<K extends keyof NetworkConfig>(key: K, value: NetworkConfig[K]) {
-    setCfg((prev) => ({ ...prev, [key]: value }));
+    setCfg((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === 'edge_mode') {
+        const prevPublic = prev.edge_mode === 'acme' || prev.edge_mode === 'proxy';
+        const nextPublic = value === 'acme' || value === 'proxy';
+        if (!prevPublic && nextPublic) {
+          next.airlock_enabled = true;
+        } else if (!nextPublic) {
+          next.airlock_enabled = false;
+        }
+      }
+      return next;
+    });
     if (saveState !== 'none') setSaveState('none');
     if (err) setErr('');
+  }
+
+  async function handleCreateKnock() {
+    setGateErr('');
+    setGateBusy(true);
+    try {
+      const res = await api.adminCreateGateKnock({
+        label: knockLabel.trim() || 'Direct Admission',
+        expires_in_hours: 24,
+        max_uses: 1,
+      });
+      const base =
+        cfg.edge_mode === 'acme' && cfg.domain.trim()
+          ? `https://${cfg.domain.trim()}`
+          : (cfg.public_url.trim() || window.location.origin).replace(/\/+$/, '');
+      setKnockLink(`${base}${res.knock_path}`);
+      setKnockLabel('');
+      setKnockCopied(false);
+    } catch (error) {
+      setGateErr(error instanceof ApiError ? error.message : 'Failed to create knock link');
+    } finally {
+      setGateBusy(false);
+    }
+  }
+
+  async function handleApproveDevice(id: string) {
+    setGateErr('');
+    try {
+      await api.adminApproveGateDevice(id);
+      await loadGateState();
+    } catch (error) {
+      setGateErr(error instanceof ApiError ? error.message : 'Failed to approve device');
+    }
+  }
+
+  async function handleRevokeDevice(id: string) {
+    setGateErr('');
+    try {
+      await api.adminRevokeGateDevice(id);
+      await loadGateState();
+    } catch (error) {
+      setGateErr(error instanceof ApiError ? error.message : 'Failed to revoke device');
+    }
   }
 
   async function handleSave(e: FormEvent) {
@@ -260,12 +349,23 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         crowdsec_enabled: Boolean(cfg.crowdsec_enabled),
         crowdsec_url: (cfg.crowdsec_url ?? '').trim(),
         crowdsec_api_key: (cfg.crowdsec_api_key ?? '').trim(),
+        airlock_enabled:
+          cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy'
+            ? Boolean(cfg.airlock_enabled)
+            : false,
+        airlock_block_admin: cfg.airlock_block_admin !== false,
+        airlock_require_approval: Boolean(cfg.airlock_require_approval),
+        airlock_max_devices_per_user: Math.min(
+          100,
+          Math.max(1, Number(cfg.airlock_max_devices_per_user) || 8),
+        ),
       };
       const saved = normalizeNetworkConfig(await api.adminSaveNetworkConfig(payload));
       setCfg(saved);
       setSaveState(saved.restart_required ? 'restart' : 'live');
       onNetworkConfigChange?.(saved);
       void loadCrowdSecStatus();
+      void loadGateState();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
     } finally {
@@ -846,6 +946,256 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Airlock Gate (Separate-Process Public Front Door) */}
+      {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') && (
+        <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div>
+              <h3 className="text-base font-semibold text-ink flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-telemetry" />
+                Airlock Gate (Recommended for Public Access)
+              </h3>
+              <p className="text-sm text-ink-secondary mt-0.5">
+                Places a minimal, zero-dependency front-door process (<code>lune-gate</code>) in
+                front of Lune. Unadmitted internet traffic receives a stealth 404 before ever
+                reaching Lune&apos;s API or login page.
+              </p>
+            </div>
+            {gateStatus?.active && (
+              <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-healthy text-xs font-medium">
+                Active · {gateStatus.active_device_count} admitted
+                {gateStatus.pending_device_count > 0
+                  ? ` · ${gateStatus.pending_device_count} pending`
+                  : ''}
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-3 rounded-lg bg-canvas/60 border border-tone/[0.08] p-3.5 text-sm">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.airlock_enabled)}
+                onChange={(e) => updateField('airlock_enabled', e.target.checked)}
+                className="accent-accent mt-0.5"
+              />
+              <div>
+                <div className="font-medium text-ink">Enable Airlock Gate</div>
+                <div className="text-xs text-ink-secondary">
+                  {cfg.edge_mode === 'acme'
+                    ? 'lune-gate owns ports 443 and 80 (ACME HTTP-01 pass-through). LAN traffic continues hitting port 5863 directly.'
+                    : 'Point your reverse proxy to port 5865 (lune-gate) instead of 5863. LAN traffic continues hitting port 5863 directly.'}
+                </div>
+              </div>
+            </label>
+
+            {cfg.airlock_enabled && (
+              <div className="pl-6 space-y-2.5 pt-1 border-t border-tone/[0.06]">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cfg.airlock_block_admin !== false}
+                    onChange={(e) => updateField('airlock_block_admin', e.target.checked)}
+                    className="accent-accent mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium text-ink">Block admin routes on public gate</div>
+                    <div className="text-xs text-ink-secondary">
+                      Strips <code>/api/v1/admin/*</code>, <code>/api/v1/setup</code>, and{' '}
+                      <code>/console</code> at the gate. Manage Lune from LAN (:5863) or Tailscale.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg.airlock_require_approval)}
+                    onChange={(e) => updateField('airlock_require_approval', e.target.checked)}
+                    className="accent-accent mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium text-ink">
+                      Require admin approval for newly paired devices
+                    </div>
+                    <div className="text-xs text-ink-secondary">
+                      Devices paired by members start pending (blocked at the gate) until you click
+                      Approve below.
+                    </div>
+                  </div>
+                </label>
+
+                <div className="flex items-center gap-3 pt-1">
+                  <label
+                    htmlFor="lune-airlock-max-devices"
+                    className="text-xs font-medium text-ink-secondary"
+                  >
+                    Max admitted devices per user
+                  </label>
+                  <input
+                    id="lune-airlock-max-devices"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={cfg.airlock_max_devices_per_user ?? 8}
+                    onChange={(e) =>
+                      updateField('airlock_max_devices_per_user', Number(e.target.value) || 8)
+                    }
+                    className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {gateStatus?.active && (
+            <div className="space-y-4 pt-1">
+              <div className="space-y-2">
+                <div className="text-sm font-medium text-ink">Direct One-Time Knock Link</div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={knockLabel}
+                    onChange={(e) => setKnockLabel(e.target.value)}
+                    placeholder="Device label (e.g. Mom's iPad)"
+                    className="flex-1 min-w-[200px] rounded-lg bg-canvas border border-hairline h-9 px-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  />
+                  <button
+                    type="button"
+                    disabled={gateBusy}
+                    onClick={handleCreateKnock}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline border border-tone/[0.08] text-sm font-medium text-ink h-9 px-3 cursor-pointer disabled:opacity-50"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    Generate Knock Link
+                  </button>
+                </div>
+                {knockLink && (
+                  <div className="flex items-center gap-2 rounded-lg bg-healthy/10 border border-healthy/30 p-2.5">
+                    <input
+                      type="text"
+                      readOnly
+                      value={knockLink}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="flex-1 bg-transparent font-mono text-xs text-ink focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (await copyText(knockLink)) {
+                          setKnockCopied(true);
+                          setTimeout(() => setKnockCopied(false), 2000);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-elevated hover:bg-hairline px-2.5 py-1 text-xs font-medium text-ink cursor-pointer"
+                    >
+                      {knockCopied ? (
+                        <Check className="w-3.5 h-3.5 text-healthy" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {knockCopied ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-medium text-ink">
+                    Admitted &amp; Pending Devices ({gateDevices.length})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadGateState()}
+                    className="inline-flex items-center gap-1 text-xs text-ink-secondary hover:text-ink cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Refresh
+                  </button>
+                </div>
+
+                {gateErr && (
+                  <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger">
+                    {gateErr}
+                  </div>
+                )}
+
+                {gateDevices.length === 0 ? (
+                  <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-4 text-center text-xs text-ink-muted">
+                    No devices admitted yet. Share an invite link or open a pairing code to admit a
+                    device.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-tone/[0.06] rounded-lg border border-tone/[0.08] overflow-hidden">
+                    {gateDevices.map((d) => {
+                      const revoked = Boolean(d.revoked_at);
+                      return (
+                        <div
+                          key={d.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-canvas/60 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-medium text-ink">{d.label}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-elevated text-xs text-ink-secondary">
+                                {d.kind}
+                              </span>
+                              {d.username && (
+                                <span className="text-xs text-ink-secondary">@{d.username}</span>
+                              )}
+                              {revoked ? (
+                                <span className="px-1.5 py-0.5 rounded bg-danger/15 text-danger text-xs font-medium">
+                                  Revoked
+                                </span>
+                              ) : d.pending ? (
+                                <span className="px-1.5 py-0.5 rounded bg-warning/15 text-warning text-xs font-medium">
+                                  Pending approval
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded bg-healthy/15 text-healthy text-xs font-medium">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-ink-muted mt-0.5 tabular-nums">
+                              {d.last_ip || 'unknown IP'} · last seen{' '}
+                              {new Date(d.last_seen_at).toLocaleString()}
+                            </div>
+                          </div>
+                          {!revoked && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {d.pending && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleApproveDevice(d.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-healthy/15 hover:bg-healthy/25 border border-healthy/30 text-xs font-medium text-healthy cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  Approve
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeDevice(d.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-elevated hover:bg-danger/15 hover:text-danger text-xs text-ink-secondary cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Revoke
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -8,6 +8,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/LuneServer/lune/internal/auth"
+	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -45,6 +46,7 @@ type CreateInviteResponse struct {
 		Invite     InviteDTO `json:"invite"`
 		Token      string    `json:"token"`
 		InvitePath string    `json:"invite_path"`
+		KnockPath  string    `json:"knock_path,omitempty"`
 	}
 }
 
@@ -85,7 +87,7 @@ type AcceptInviteInput struct {
 	}
 }
 
-func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service) {
+func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service, gateSecret []byte) {
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "admin-create-invite",
@@ -118,6 +120,17 @@ func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *aut
 		out.Body.Invite = toInviteDTO(created.Invite, authSvc.Now())
 		out.Body.Token = created.Token
 		out.Body.InvitePath = "/invite/" + created.Token
+		if runtimeNet != nil && runtimeNet.AirlockEnabled() && len(gateSecret) >= 16 {
+			if tok, err := gate.SignKnock(gateSecret, gate.KnockClaims{
+				Kind:      "invite",
+				Label:     created.Invite.Label,
+				Redirect:  "/invite/" + created.Token,
+				MaxUses:   created.Invite.MaxUses,
+				ExpiresAt: created.Invite.ExpiresAt,
+			}); err == nil {
+				out.Body.KnockPath = "/_gate/knock/" + tok
+			}
+		}
 		return out, nil
 	})
 

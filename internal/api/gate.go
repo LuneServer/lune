@@ -1,0 +1,462 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
+
+	"github.com/LuneServer/lune/internal/events"
+	"github.com/LuneServer/lune/internal/gate"
+	"github.com/LuneServer/lune/internal/notifications"
+	"github.com/LuneServer/lune/internal/store"
+)
+
+type GateStatusResponse struct {
+	Body struct {
+		Enabled              bool `json:"enabled"`
+		Active               bool `json:"active"`
+		BlockAdminRoutes     bool `json:"block_admin_routes"`
+		RequireAdminApproval bool `json:"require_admin_approval"`
+		MaxDevicesPerUser    int  `json:"max_devices_per_user"`
+		ActiveDeviceCount    int  `json:"active_device_count"`
+		PendingDeviceCount   int  `json:"pending_device_count"`
+		ActivePairingWindows int  `json:"active_pairing_windows"`
+	}
+}
+
+type GateDevicesResponse struct {
+	Body struct {
+		Devices []gate.Device `json:"devices"`
+	}
+}
+
+type GateDeviceIDInput struct {
+	ID string `path:"id"`
+}
+
+type GateOpenPairInput struct {
+	Body struct {
+		Label string `json:"label,omitempty" maxLength:"64"`
+	}
+}
+
+type AdminGateOpenPairInput struct {
+	Body struct {
+		UserID     string `json:"user_id,omitempty"`
+		Label      string `json:"label,omitempty" maxLength:"64"`
+		TTLMinutes int    `json:"ttl_minutes,omitempty" minimum:"1" maximum:"15"`
+	}
+}
+
+type GateOpenPairResponse struct {
+	Body gate.OpenPairResponse
+}
+
+type AdminCreateKnockInput struct {
+	Body struct {
+		Label          string `json:"label,omitempty" maxLength:"64"`
+		UserID         string `json:"user_id,omitempty"`
+		ExpiresInHours int    `json:"expires_in_hours,omitempty" default:"24" minimum:"1" maximum:"720"`
+		MaxUses        int    `json:"max_uses,omitempty" default:"1" minimum:"1" maximum:"25"`
+		Redirect       string `json:"redirect,omitempty" maxLength:"256"`
+	}
+}
+
+type AdminCreateKnockResponse struct {
+	Body struct {
+		KnockPath string    `json:"knock_path"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+}
+
+type GateActionResponse struct {
+	Body struct {
+		OK bool `json:"ok"`
+	}
+}
+
+func registerGateRoutes(
+	r chi.Router,
+	api huma.API,
+	runtimeNet *runtimeNetwork,
+	st *store.Store,
+	notif *notifications.Service,
+	hub *events.Hub,
+	gateCtrl GateController,
+	gateSecret []byte,
+) {
+	// Internal signed event hook called exclusively by lune-gate over the Unix socket.
+	r.Post("/_internal/gate-event", func(w http.ResponseWriter, req *http.Request) {
+		if len(gateSecret) < 16 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(req.Body, 32<<10))
+		if err != nil || !gate.VerifyControl(gateSecret, http.MethodPost, "/_internal/gate-event", req.Header.Get(gate.HeaderGateCtrl), body, time.Now().UTC()) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var ev gate.Event
+		if json.Unmarshal(body, &ev) != nil || ev.Kind == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		ctx := req.Context()
+		if st != nil {
+			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
+				EventType: ev.Kind,
+				ActorID:   ev.UserID,
+				ClientIP:  ev.ClientIP,
+				Detail:    ev.Detail,
+			})
+		}
+		switch ev.Kind {
+		case "gate.device_admitted", "gate.device_pending", "gate.pair_locked":
+			nEv := notifications.BuildAirlockDeviceEvent(ev.Kind, ev.Label, ev.Username, ev.ClientIP, ev.Detail, runtimeNet.PublicURL())
+			if notif != nil {
+				notif.Notify(nEv)
+			}
+			pushAdminNotifications(ctx, st, hub, "", store.UserNotification{
+				Kind:       notifications.EventSecurityAirlockDevice,
+				Title:      nEv.Title,
+				Body:       nEv.Message,
+				Severity:   nEv.Severity,
+				ActionPath: "/console/network",
+			})
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-gate-status",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/gate/status",
+		Summary:     "Get Airlock gate status",
+		Tags:        []string{"Airlock"},
+	}, func(ctx context.Context, _ *struct{}) (*GateStatusResponse, error) {
+		if _, _, ok := currentPrincipal(ctx); !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		out := &GateStatusResponse{}
+		out.Body.Enabled = runtimeNet != nil && runtimeNet.AirlockEnabled()
+		if gateCtrl != nil {
+			if st, err := gateCtrl.Status(ctx); err == nil {
+				out.Body.Active = st.Active
+				out.Body.BlockAdminRoutes = st.BlockAdminRoutes
+				out.Body.RequireAdminApproval = st.RequireAdminApproval
+				out.Body.MaxDevicesPerUser = st.MaxDevicesPerUser
+				out.Body.ActiveDeviceCount = st.ActiveDeviceCount
+				out.Body.PendingDeviceCount = st.PendingDeviceCount
+				out.Body.ActivePairingWindows = st.ActivePairingWindows
+			}
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-my-gate-devices",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/gate/devices",
+		Summary:     "List the current user's Airlock admitted devices",
+		Tags:        []string{"Airlock"},
+	}, func(ctx context.Context, _ *struct{}) (*GateDevicesResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		out := &GateDevicesResponse{}
+		out.Body.Devices = []gate.Device{}
+		if gateCtrl == nil {
+			return out, nil
+		}
+		devs, err := gateCtrl.ListDevices(ctx, actor.ID)
+		if err != nil {
+			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+		}
+		if devs != nil {
+			out.Body.Devices = devs
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "open-gate-pair",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/gate/pair",
+		Summary:       "Open a short-lived Airlock pairing code to admit a new TV, phone, or browser",
+		DefaultStatus: http.StatusCreated,
+		Tags:          []string{"Airlock"},
+	}, func(ctx context.Context, in *GateOpenPairInput) (*GateOpenPairResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if gateCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		}
+		res, err := gateCtrl.OpenPair(ctx, gate.OpenPairRequest{
+			UserID:        actor.ID,
+			Username:      actor.Username,
+			Label:         strings.TrimSpace(in.Body.Label),
+			AdminApproved: actor.Role == "admin",
+		})
+		if err != nil {
+			if errors.Is(err, gate.ErrDeviceLimitReached) {
+				return nil, huma.Error403Forbidden(err.Error())
+			}
+			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
+		}
+		return &GateOpenPairResponse{Body: res}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "revoke-my-gate-device",
+		Method:      http.MethodDelete,
+		Path:        "/api/v1/gate/devices/{id}",
+		Summary:     "Revoke one of the current user's Airlock devices",
+		Tags:        []string{"Airlock"},
+	}, func(ctx context.Context, in *GateDeviceIDInput) (*GateActionResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if gateCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		}
+		devs, err := gateCtrl.ListDevices(ctx, actor.ID)
+		if err != nil {
+			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+		}
+		owned := false
+		for _, d := range devs {
+			if d.ID == in.ID {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			return nil, huma.Error404NotFound("device not found")
+		}
+		if err := gateCtrl.RevokeDevice(ctx, in.ID, "revoked by user"); err != nil {
+			if errors.Is(err, gate.ErrDeviceNotFound) {
+				return nil, huma.Error404NotFound("device not found")
+			}
+			return nil, huma.Error503ServiceUnavailable("failed to revoke device")
+		}
+		out := &GateActionResponse{}
+		out.Body.OK = true
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-list-gate-devices",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/admin/gate/devices",
+		Summary:     "List all Airlock admitted and pending devices (admin only)",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*GateDevicesResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		out := &GateDevicesResponse{}
+		out.Body.Devices = []gate.Device{}
+		if gateCtrl == nil {
+			return out, nil
+		}
+		devs, err := gateCtrl.ListDevices(ctx, "")
+		if err != nil {
+			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+		}
+		if devs != nil {
+			out.Body.Devices = devs
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-approve-gate-device",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/admin/gate/devices/{id}/approve",
+		Summary:     "Approve a pending Airlock device (admin only)",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, in *GateDeviceIDInput) (*GateActionResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		if gateCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		}
+		if err := gateCtrl.ApproveDevice(ctx, in.ID); err != nil {
+			if errors.Is(err, gate.ErrDeviceNotFound) {
+				return nil, huma.Error404NotFound("device not found")
+			}
+			return nil, huma.Error503ServiceUnavailable("failed to approve device")
+		}
+		if st != nil {
+			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
+				EventType: "admin.gate_device_approved",
+				ActorID:   actor.ID,
+				ClientIP:  clientIPFromContext(ctx),
+				Detail:    fmt.Sprintf("approved Airlock device %s", in.ID),
+			})
+		}
+		out := &GateActionResponse{}
+		out.Body.OK = true
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-revoke-gate-device",
+		Method:      http.MethodDelete,
+		Path:        "/api/v1/admin/gate/devices/{id}",
+		Summary:     "Revoke any Airlock device and immediately invalidate its stream passes (admin only)",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, in *GateDeviceIDInput) (*GateActionResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		if gateCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		}
+		if err := gateCtrl.RevokeDevice(ctx, in.ID, "revoked by admin"); err != nil {
+			if errors.Is(err, gate.ErrDeviceNotFound) {
+				return nil, huma.Error404NotFound("device not found")
+			}
+			return nil, huma.Error503ServiceUnavailable("failed to revoke device")
+		}
+		if st != nil {
+			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
+				EventType: "admin.gate_device_revoked",
+				ActorID:   actor.ID,
+				ClientIP:  clientIPFromContext(ctx),
+				Detail:    fmt.Sprintf("revoked Airlock device %s", in.ID),
+			})
+		}
+		out := &GateActionResponse{}
+		out.Body.OK = true
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "admin-open-gate-pair",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/admin/gate/pair",
+		Summary:       "Open an admin-approved Airlock pairing code for a user's TV or device (admin only)",
+		DefaultStatus: http.StatusCreated,
+		Tags:          []string{"Admin"},
+	}, func(ctx context.Context, in *AdminGateOpenPairInput) (*GateOpenPairResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		if gateCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		}
+		targetID := strings.TrimSpace(in.Body.UserID)
+		targetName := actor.Username
+		if targetID == "" {
+			targetID = actor.ID
+		} else if st != nil {
+			u, err := st.GetUserByID(ctx, targetID)
+			if err != nil {
+				return nil, huma.Error404NotFound("user not found")
+			}
+			targetName = u.Username
+		}
+		ttlSec := 300
+		if in.Body.TTLMinutes > 0 {
+			ttlSec = in.Body.TTLMinutes * 60
+		}
+		res, err := gateCtrl.OpenPair(ctx, gate.OpenPairRequest{
+			UserID:        targetID,
+			Username:      targetName,
+			Label:         strings.TrimSpace(in.Body.Label),
+			TTLSeconds:    ttlSec,
+			AdminApproved: true,
+		})
+		if err != nil {
+			if errors.Is(err, gate.ErrDeviceLimitReached) {
+				return nil, huma.Error403Forbidden(err.Error())
+			}
+			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
+		}
+		return &GateOpenPairResponse{Body: res}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "admin-create-gate-knock",
+		Method:        http.MethodPost,
+		Path:          "/api/v1/admin/gate/knock",
+		Summary:       "Create a one-time preview-safe Airlock knock link to admit a browser (admin only)",
+		DefaultStatus: http.StatusCreated,
+		Tags:          []string{"Admin"},
+	}, func(ctx context.Context, in *AdminCreateKnockInput) (*AdminCreateKnockResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		if len(gateSecret) < 16 {
+			return nil, huma.Error400BadRequest("Airlock gate secret is not configured")
+		}
+		targetID := strings.TrimSpace(in.Body.UserID)
+		targetName := ""
+		if targetID != "" && st != nil {
+			u, err := st.GetUserByID(ctx, targetID)
+			if err != nil {
+				return nil, huma.Error404NotFound("user not found")
+			}
+			targetName = u.Username
+		}
+		hours := in.Body.ExpiresInHours
+		if hours <= 0 {
+			hours = 24
+		}
+		maxUses := in.Body.MaxUses
+		if maxUses <= 0 {
+			maxUses = 1
+		}
+		exp := time.Now().UTC().Add(time.Duration(hours) * time.Hour)
+		tok, err := gate.SignKnock(gateSecret, gate.KnockClaims{
+			Kind:      "admit",
+			Label:     strings.TrimSpace(in.Body.Label),
+			UserID:    targetID,
+			Username:  targetName,
+			Redirect:  gate.SafeRedirectPath(in.Body.Redirect),
+			MaxUses:   maxUses,
+			ExpiresAt: exp,
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to sign knock link", err)
+		}
+		out := &AdminCreateKnockResponse{}
+		out.Body.KnockPath = "/_gate/knock/" + tok
+		out.Body.ExpiresAt = exp
+		return out, nil
+	})
+}

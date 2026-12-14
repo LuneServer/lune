@@ -123,6 +123,43 @@ export interface NetworkConfig {
   crowdsec_url?: string;
   crowdsec_api_key?: string;
   has_crowdsec_api_key?: boolean;
+  airlock_enabled?: boolean;
+  airlock_block_admin?: boolean;
+  airlock_require_approval?: boolean;
+  airlock_max_devices_per_user?: number;
+}
+
+export interface GateStatus {
+  enabled: boolean;
+  active: boolean;
+  block_admin_routes: boolean;
+  require_admin_approval: boolean;
+  max_devices_per_user: number;
+  active_device_count: number;
+  pending_device_count: number;
+  active_pairing_windows: number;
+}
+
+export interface GateDevice {
+  id: string;
+  label: string;
+  user_id?: string;
+  username?: string;
+  kind: 'browser' | 'app' | string;
+  pending?: boolean;
+  created_at: string;
+  last_seen_at: string;
+  last_ip?: string;
+  user_agent?: string;
+  revoked_at?: string | null;
+  revoke_reason?: string;
+}
+
+export interface GatePairWindow {
+  code: string;
+  pair_path: string;
+  expires_at: string;
+  max_attempts: number;
 }
 
 export interface CrowdSecStatus {
@@ -1297,6 +1334,7 @@ export interface CreateInviteResponse {
   invite: Invite;
   token: string;
   invite_path: string;
+  knock_path?: string;
 }
 
 export interface InviteInspect {
@@ -2626,6 +2664,44 @@ export const api = {
   adminUnbanIP: (ip: string) =>
     request<{ ok: boolean }>(`/api/v1/admin/security/bans/${encodeURIComponent(ip)}`, {
       method: 'DELETE',
+    }),
+
+  // Airlock v2 Gate
+  getGateStatus: () => request<GateStatus>('/api/v1/gate/status'),
+  listMyGateDevices: () => request<{ devices: GateDevice[] }>('/api/v1/gate/devices'),
+  openGatePair: (body?: { label?: string }) =>
+    request<GatePairWindow>('/api/v1/gate/pair', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  revokeMyGateDevice: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/gate/devices/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  adminListGateDevices: () => request<{ devices: GateDevice[] }>('/api/v1/admin/gate/devices'),
+  adminApproveGateDevice: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/admin/gate/devices/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+    }),
+  adminRevokeGateDevice: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/admin/gate/devices/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  adminOpenGatePair: (body: { user_id?: string; label?: string; ttl_minutes?: number }) =>
+    request<GatePairWindow>('/api/v1/admin/gate/pair', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminCreateGateKnock: (body: {
+    label?: string;
+    user_id?: string;
+    expires_in_hours?: number;
+    max_uses?: number;
+    redirect?: string;
+  }) =>
+    request<{ knock_path: string; expires_at: string }>('/api/v1/admin/gate/knock', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   adminResetUserTOTP: (userId: string) =>
     request<{ enabled: boolean }>(`/api/v1/admin/users/${encodeURIComponent(userId)}/totp`, {
