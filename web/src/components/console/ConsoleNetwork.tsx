@@ -59,6 +59,34 @@ function wildcardPreview(domain: string): string | null {
   return `*.${labels.slice(1).join('.')}`;
 }
 
+/** Parent zone when the admin typed a wildcard like "*.lune.com" into the Domain field. */
+function wildcardParentFromInput(domain: string): string | null {
+  const d = domain.trim().toLowerCase().replace(/\.$/, '');
+  if (!d.startsWith('*.')) return null;
+  const parent = d.slice(2);
+  if (!parent || parent.includes('*') || !parent.includes('.') || /[\s/:]/.test(parent)) return null;
+  return parent;
+}
+
+const ADDRESS_WORDS = [
+  'amber', 'aspen', 'birch', 'cedar', 'comet', 'coral', 'delta', 'ember', 'fable', 'fern',
+  'harbor', 'hazel', 'indigo', 'juniper', 'lagoon', 'lantern', 'maple', 'meadow', 'otter', 'pebble',
+  'quartz', 'raven', 'river', 'saffron', 'sparrow', 'tundra', 'velvet', 'willow', 'zephyr', 'orchid',
+];
+
+/** A readable but non-obvious host label (e.g. "otter-lantern") that scanner wordlists won't guess. */
+function suggestAddressLabel(): string {
+  const pick = () => {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return ADDRESS_WORDS[buf[0] % ADDRESS_WORDS.length];
+  };
+  let a = pick();
+  let b = pick();
+  while (b === a) b = pick();
+  return `${a}-${b}`;
+}
+
 function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkConfig {
   return {
     edge_mode: normalizeEdgeMode(raw?.edge_mode),
@@ -131,6 +159,8 @@ const MODE_CARDS: {
 
 export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [cfg, setCfg] = useState<NetworkConfig>(DEFAULT_CONFIG);
+  const [suggestedLabel] = useState(suggestAddressLabel);
+  const wildcardParent = cfg.edge_mode === 'acme' ? wildcardParentFromInput(cfg.domain) : null;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -345,8 +375,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       return;
     }
     if (cfg.edge_mode === 'acme' && cfg.domain.includes('*')) {
+      const parent = wildcardParentFromInput(cfg.domain) ?? 'example.com';
       setErr(
-        'Enter your concrete subdomain (e.g. lune.example.com) and enable Wildcard Certificate to request a *.example.com cert.',
+        `Lune answers on one exact address. Enter it as e.g. watch.${parent} and turn on the wildcard certificate; Lune will request *.${parent}.`,
       );
       return;
     }
@@ -526,6 +557,33 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   placeholder="lune.example.com"
                   className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                 />
+                {wildcardParent && (
+                  <div className="text-[13px] text-ink-muted mt-1.5 space-y-1.5">
+                    <p>
+                      Lune answers on one exact address under{' '}
+                      <span className="font-mono text-ink">{wildcardParent}</span>, and the
+                      certificate can still be{' '}
+                      <span className="font-mono text-ink">*.{wildcardParent}</span>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCfg((prev) => ({
+                          ...prev,
+                          domain: `${suggestedLabel}.${wildcardParent}`,
+                          acme_dns_provider: 'cloudflare',
+                          acme_wildcard: true,
+                        }));
+                        if (saveState !== 'none') setSaveState('none');
+                        if (err) setErr('');
+                      }}
+                      className="rounded-lg border border-hairline px-2.5 h-8 text-[13px] text-ink hover:border-tone/50"
+                    >
+                      Use <span className="font-mono">{suggestedLabel}.{wildcardParent}</span> with a
+                      wildcard certificate
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -591,6 +649,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                     }
                     className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
                   />
+                  <p className="text-[13px] text-ink-muted mt-1">
+                    Create a token with <span className="text-ink">Zone → DNS → Edit</span>, limited
+                    to this one zone. Lune can change any DNS record the token allows.
+                  </p>
                 </div>
               )}
             </div>
@@ -611,25 +673,25 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   className="accent-accent mt-0.5 cursor-pointer disabled:cursor-not-allowed"
                 />
                 <span>
-                  <span className="font-medium">
-                    Use wildcard certificate for DNS / CT obfuscation
-                  </span>
+                  <span className="font-medium">Use a wildcard certificate</span>
                   <span className="block text-[13px] text-ink-muted mt-0.5">
                     {cfg.acme_dns_provider !== 'cloudflare' ? (
                       'Requires Cloudflare DNS-01 validation.'
                     ) : cfg.acme_wildcard && wildcardPreview(cfg.domain) ? (
                       <>
-                        Lune will request{' '}
-                        <span className="font-mono text-ink">{wildcardPreview(cfg.domain)}</span>{' '}
-                        via DNS-01 while TLS &amp; Airlock strictly accept only{' '}
-                        <span className="font-mono text-ink">{cfg.domain.trim()}</span>, keeping
-                        your subdomain out of public Certificate Transparency logs.
+                        Certificate:{' '}
+                        <span className="font-mono text-ink">{wildcardPreview(cfg.domain)}</span> ·
+                        Lune answers only on{' '}
+                        <span className="font-mono text-ink">{cfg.domain.trim()}</span>. This keeps
+                        your exact address out of public certificate logs, which cuts down scanner
+                        traffic. Pick an address that isn&apos;t easy to guess (not lune. or media.).
                       </>
                     ) : (
                       <>
                         Requests a parent wildcard certificate (e.g.{' '}
-                        <span className="font-mono">*.example.com</span>) so your real subdomain is
-                        not published in public Certificate Transparency logs.
+                        <span className="font-mono">*.example.com</span>) so your exact address
+                        isn&apos;t listed in public certificate logs. Lune still answers only on the
+                        address above.
                       </>
                     )}
                   </span>

@@ -16,7 +16,7 @@ interface DevicePairProps {
 /**
  * Approves an app's sign-in code. The device behind the code is shown first, so a code someone
  * sent you ("enter this to claim your prize") cannot quietly sign their own device into your
- * account. When Airlock is active, also lets the user open a 2-minute Airlock pairing code for a
+ * account. When Airlock is active, also lets the user open a 10-minute Airlock pairing code for a
  * new TV/phone/browser and manage their own admitted Airlock devices.
  */
 export function DevicePair({ publicUrl }: DevicePairProps) {
@@ -218,7 +218,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
             <div>
               <h2 className="text-base font-semibold text-ink">Add a TV or Device (Airlock)</h2>
               <p className="text-xs text-ink-secondary">
-                Generate a 2-minute code. In a TV or mobile app, one code passes Airlock and signs
+                Generate a 10-minute code. In a TV or mobile app, one code passes Airlock and signs
                 in automatically; in a web browser, it admits the browser through Airlock (then
                 sign in to Lune as usual).
               </p>
