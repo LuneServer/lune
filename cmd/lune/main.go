@@ -255,7 +255,7 @@ func main() {
 		}
 		if cfg.AirlockControlSock != "" {
 			gateCtrl = api.NewUnixGateClient(cfg.AirlockControlSock, gateSecret)
-			logger.Info("Airlock v2 control client configured", "socket", cfg.AirlockControlSock)
+			logger.Info("Airlock control client configured", "socket", cfg.AirlockControlSock)
 		}
 	}
 

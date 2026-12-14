@@ -1,4 +1,4 @@
-// Command lune-gate is the minimal, zero-dependency Go stdlib Airlock v2 front
+// Command lune-gate is the minimal, zero-dependency Go stdlib Airlock front
 // door for Lune Server. It owns all router-forwarded ports (:443 and :80 in ACME
 // mode, or :5865 in proxy mode) under an unprivileged UID with zero access to
 // Lune's database or media files.
@@ -186,7 +186,7 @@ func hostGuard(domain string, next http.Handler) http.Handler {
 			h = host
 		}
 		if !strings.EqualFold(strings.TrimSpace(h), domain) {
-			w.WriteHeader(http.StatusNotFound)
+			http.NotFound(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)

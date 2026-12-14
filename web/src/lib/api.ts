@@ -2665,7 +2665,7 @@ export const api = {
       method: 'DELETE',
     }),
 
-  // Airlock v2 Gate
+  // Airlock Gate
   getGateStatus: () => request<GateStatus>('/api/v1/gate/status'),
   listMyGateDevices: () => request<{ devices: GateDevice[] }>('/api/v1/gate/devices'),
   openGatePair: (body?: { label?: string }) =>

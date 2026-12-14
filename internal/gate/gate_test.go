@@ -58,9 +58,9 @@ func TestGateLineBudget(t *testing.T) {
 			total += bytes.Count(raw, []byte("\n")) + 1
 		}
 	}
-	t.Logf("Airlock v2 total non-test lines: %d (budget <= %d)", total, maxLines)
+	t.Logf("Airlock total non-test lines: %d (budget <= %d)", total, maxLines)
 	if total > maxLines {
-		t.Fatalf("Airlock v2 line budget exceeded: %d > %d", total, maxLines)
+		t.Fatalf("Airlock line budget exceeded: %d > %d", total, maxLines)
 	}
 }
 
@@ -228,18 +228,18 @@ func TestPairFlowAndBruteForceBurn(t *testing.T) {
 		req.RemoteAddr = "198.51.100.2:1111"
 		r := httptest.NewRecorder()
 		h.ServeHTTP(r, req)
-		if r.Code != http.StatusUnauthorized {
-			t.Fatalf("wrong guess #%d expected 401, got %d", i, r.Code)
+		if r.Code != http.StatusNotFound {
+			t.Fatalf("wrong guess #%d expected 404, got %d", i, r.Code)
 		}
 	}
-	// Locked-out attacker IP cannot redeem even the right code.
+	// Locked-out attacker IP cannot redeem even the right code (uniform 404).
 	lockedReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
 	lockedReq.Header.Set("Content-Type", "application/json")
 	lockedReq.RemoteAddr = "198.51.100.2:1112"
 	lockedRec := httptest.NewRecorder()
 	h.ServeHTTP(lockedRec, lockedReq)
-	if lockedRec.Code != http.StatusUnauthorized {
-		t.Fatalf("locked-out attacker IP expected 401, got %d", lockedRec.Code)
+	if lockedRec.Code != http.StatusNotFound {
+		t.Fatalf("locked-out attacker IP expected 404, got %d", lockedRec.Code)
 	}
 
 	// Legitimate family IP still pairs cleanly using the original code!
@@ -688,7 +688,7 @@ func FuzzVerifyForwardStamp(f *testing.F) {
 	sec := testSecret()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	f.Add("GET", "/api/v1/items", SignForwardStamp(sec, "GET", "/api/v1/items", now.Unix(), "dev1", "1.2.3.4", "https"))
-	f.Add("POST", "/", "v2|0|a|b|c|d")
+	f.Add("POST", "/", "v1|0|a|b|c|d")
 	f.Fuzz(func(t *testing.T, method, reqPath, hdr string) {
 		_, _ = VerifyForwardStamp(sec, method, reqPath, hdr, now)
 	})

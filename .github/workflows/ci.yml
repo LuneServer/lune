@@ -49,7 +49,7 @@ jobs:
       - run: npm run build
 
   airlock-container:
-    name: Airlock v2 Container E2E
+    name: Airlock Container E2E
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

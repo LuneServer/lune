@@ -130,8 +130,8 @@ func registerGateRoutes(
 		}
 		switch ev.Kind {
 		case "gate.device_admitted", "gate.device_pending", "gate.pair_locked":
-			if authSvc != nil && ev.DeviceID != "" && ev.UserID != "" && (ev.Kind == "gate.device_pending" || ev.Kind == "gate.device_admitted") {
-				authSvc.BindPairTicketDevice(ev.UserID, ev.DeviceID, ev.Kind == "gate.device_pending")
+			if authSvc != nil && ev.DeviceID != "" && ev.UserID != "" && ev.PairCodeHash != "" && (ev.Kind == "gate.device_pending" || ev.Kind == "gate.device_admitted") {
+				authSvc.BindPairTicketDevice(ev.UserID, ev.PairCodeHash, ev.DeviceID, ev.Kind == "gate.device_pending")
 			}
 			nEv := notifications.BuildAirlockDeviceEvent(ev.Kind, ev.Label, ev.Username, ev.ClientIP, ev.Detail, runtimeNet.PublicURL())
 			if notif != nil {

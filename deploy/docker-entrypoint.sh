@@ -35,7 +35,7 @@ case "$PGID" in
   ''|*[!0-9]*) echo "lune entrypoint: invalid PGID '$PGID'" >&2; exit 1 ;;
 esac
 
-# Only activate Airlock v2 supervision when executing the main lune binary (not --version, etc.).
+# Only activate Airlock supervision when executing the main lune binary (not --version, etc.).
 IS_MAIN_LUNE=0
 if [ "$1" = "/usr/local/bin/lune" ] && [ "$#" -eq 1 ]; then
   IS_MAIN_LUNE=1
@@ -134,7 +134,7 @@ if [ "$RUN_AIRLOCK" -ne 1 ]; then
   exec gosu lune "$@"
 fi
 
-# --- Airlock v2: one container, two processes, two UIDs, fail-closed ---
+# --- Airlock: one container, two processes, two UIDs, fail-closed ---
 RUN_DIR="/run/lune"
 GATE_DIR="$DATA_DIR/gate"
 TLS_DIR="$GATE_DIR/tls"

@@ -1,4 +1,4 @@
-// Package gate implements Lune Airlock v2 ("lune-gate"), a minimal, auditable,
+// Package gate implements Lune Airlock ("lune-gate"), a minimal, auditable,
 // zero-dependency Go stdlib admission gate that owns all public-facing ports.
 package gate
 
@@ -103,7 +103,12 @@ func randomHex(n int) (string, error) {
 }
 
 func HashToken(raw string) string {
-	sum := sha256.Sum256([]byte("lune-gate:tok:v2:" + raw))
+	sum := sha256.Sum256([]byte("lune-gate:tok:v1:" + raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func HashPairCode(code string) string {
+	sum := sha256.Sum256([]byte("pair-ticket:" + NormalizePairingCode(code)))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -158,13 +163,13 @@ func SignKnock(secret []byte, c KnockClaims) (string, error) {
 		return "", err
 	}
 	enc := base64.RawURLEncoding.EncodeToString(raw)
-	return enc + "." + signB64(secret, "lune-gate:knock:v2:"+enc), nil
+	return enc + "." + signB64(secret, "lune-gate:knock:v1:"+enc), nil
 }
 
 func VerifyKnock(secret []byte, token string, now time.Time) (KnockClaims, error) {
 	var c KnockClaims
 	enc, sig, ok := strings.Cut(token, ".")
-	if len(secret) < 16 || !ok || enc == "" || sig == "" || strings.Contains(sig, ".") || !verifyB64(secret, "lune-gate:knock:v2:"+enc, sig) {
+	if len(secret) < 16 || !ok || enc == "" || sig == "" || strings.Contains(sig, ".") || !verifyB64(secret, "lune-gate:knock:v1:"+enc, sig) {
 		return c, ErrInvalidToken
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(enc)
@@ -192,7 +197,7 @@ func WrapStreamURL(secret []byte, deviceID, streamURL string, expiresAt time.Tim
 		return streamURL
 	}
 	exp := expiresAt.UTC().Unix()
-	mac := signB64(secret, fmt.Sprintf("lune-gate:stream:v2:%s:%d:%s", deviceID, exp, tok))
+	mac := signB64(secret, fmt.Sprintf("lune-gate:stream:v1:%s:%d:%s", deviceID, exp, tok))
 	if hasQ {
 		return fmt.Sprintf("/_gate/s/%s.%d.%s%s?%s", deviceID, exp, mac, p, q)
 	}
@@ -215,7 +220,7 @@ func VerifyStreamPass(secret []byte, reqPath string, now time.Time) (string, str
 		return "", "", false
 	}
 	exp, err := strconv.ParseInt(f[1], 10, 64)
-	if err != nil || now.UTC().Unix() >= exp || !verifyB64(secret, fmt.Sprintf("lune-gate:stream:v2:%s:%d:%s", f[0], exp, tok), f[2]) {
+	if err != nil || now.UTC().Unix() >= exp || !verifyB64(secret, fmt.Sprintf("lune-gate:stream:v1:%s:%d:%s", f[0], exp, tok), f[2]) {
 		return "", "", false
 	}
 	return f[0], streamPath, true
@@ -230,8 +235,8 @@ func extractStreamToken(p string) string {
 }
 
 func SignForwardStamp(secret []byte, method, reqPath string, ts int64, deviceID, clientIP, proto string) string {
-	payload := fmt.Sprintf("v2|%d|%s|%s|%s", ts, deviceID, clientIP, proto)
-	return payload + "|" + signB64(secret, fmt.Sprintf("lune-gate:stamp:v2:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload))
+	payload := fmt.Sprintf("v1|%d|%s|%s|%s", ts, deviceID, clientIP, proto)
+	return payload + "|" + signB64(secret, fmt.Sprintf("lune-gate:stamp:v1:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload))
 }
 
 func VerifyForwardStamp(secret []byte, method, reqPath, hdr string, now time.Time) (ForwardStamp, bool) {
@@ -240,11 +245,11 @@ func VerifyForwardStamp(secret []byte, method, reqPath, hdr string, now time.Tim
 		return ForwardStamp{}, false
 	}
 	payload, sig := hdr[:idx], hdr[idx+1:]
-	if !verifyB64(secret, fmt.Sprintf("lune-gate:stamp:v2:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload), sig) {
+	if !verifyB64(secret, fmt.Sprintf("lune-gate:stamp:v1:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload), sig) {
 		return ForwardStamp{}, false
 	}
 	p := strings.Split(payload, "|")
-	if len(p) != 5 || p[0] != "v2" {
+	if len(p) != 5 || p[0] != "v1" {
 		return ForwardStamp{}, false
 	}
 	ts, err := strconv.ParseInt(p[1], 10, 64)
@@ -256,7 +261,7 @@ func VerifyForwardStamp(secret []byte, method, reqPath, hdr string, now time.Tim
 
 func SignControl(secret []byte, method, reqPath string, ts int64, body []byte) string {
 	sum := sha256.Sum256(body)
-	return fmt.Sprintf("%d.%s", ts, signB64(secret, fmt.Sprintf("lune-gate:ctrl:v2:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum)))
+	return fmt.Sprintf("%d.%s", ts, signB64(secret, fmt.Sprintf("lune-gate:ctrl:v1:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum)))
 }
 
 func VerifyControl(secret []byte, method, reqPath, hdr string, body []byte, now time.Time) bool {
@@ -269,7 +274,7 @@ func VerifyControl(secret []byte, method, reqPath, hdr string, body []byte, now 
 		return false
 	}
 	sum := sha256.Sum256(body)
-	return verifyB64(secret, fmt.Sprintf("lune-gate:ctrl:v2:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum), sig)
+	return verifyB64(secret, fmt.Sprintf("lune-gate:ctrl:v1:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum), sig)
 }
 
 func signB64(secret []byte, msg string) string {

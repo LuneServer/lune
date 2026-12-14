@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end real Docker container + security attack test suite for Lune Airlock v2.
+# End-to-end real Docker container + security attack test suite for Lune Airlock.
 # Usage: ./scripts/test-airlock-container.sh [IMAGE_TAG]
 IMAGE="${1:-lune-airlock-e2e:test}"
 NET="lune-airlock-e2e-net"
@@ -21,7 +21,10 @@ assert_eq() {
 cleanup() {
   docker rm -f lune-e2e-puid0 lune-e2e-proxy lune-e2e-caddy lune-e2e-acme >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  rm -rf "$WORK"
+  if [ -d "$WORK" ]; then
+    docker run --rm -v "$WORK:/w" alpine sh -c 'rm -rf /w/*' >/dev/null 2>&1 || true
+    rm -rf "$WORK" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -106,7 +109,7 @@ for p in "/" "/api/v1/system/info" "/api/v1/auth/login" "/stream/direct/abc" "/_
 done
 
 # Forged gate headers rejected.
-c="$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Lune-Gate-Stamp: v2|9999999999|dev|127.0.0.1|https|forged' "http://127.0.0.1:18080/api/v1/system/info" || true)"
+c="$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Lune-Gate-Stamp: v1|9999999999|dev|127.0.0.1|https|forged' "http://127.0.0.1:18080/api/v1/system/info" || true)"
 assert_eq "$c" "404" "forged X-Lune-Gate-Stamp rejected with 404"
 
 # Setup admin over direct LAN :5863 (no forwarding headers).
@@ -162,9 +165,11 @@ DEVS_JSON="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/d
 DEV_ID="$(echo "$DEVS_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"][0]; assert d["username"]=="alice"; assert d.get("last_ip") and d["last_ip"]!="172.30.99.10"; print(d["id"])')"
 [ -n "$DEV_ID" ] && pass "invite device assigned to alice with client IP preserved ($DEV_ID)" || fail "device check failed: $DEVS_JSON"
 
-# Pairing check: bare GET /_gate/pair and invalid /_gate/pair/{code} return stealth 404; valid /_gate/pair/{code} returns 200; TV pairs via JSON POST /_gate/pair.
+# Pairing check: bare GET /_gate/pair, invalid /_gate/pair/{code}, and invalid JSON POST /_gate/pair all return stealth 404.
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair" || true)" "404" "bare GET /_gate/pair returns stealth 404"
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair/ZZZZ-9999" || true)" "404" "invalid GET /_gate/pair/{code} returns stealth 404"
+BAD_JSON_PAIR="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"code":"ZZZZ-9999"}' "http://127.0.0.1:18080/_gate/pair" || true)"
+assert_eq "$BAD_JSON_PAIR" "404" "invalid JSON POST /_gate/pair returns stealth 404"
 PAIR_CODE="$(curl -s -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
   -d '{"label":"Test TV","ttl_minutes":5}' \
   "http://127.0.0.1:15863/api/v1/admin/gate/pair" | python3 -c 'import sys,json; print(json.load(sys.stdin)["code"])')"

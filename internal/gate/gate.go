@@ -45,14 +45,15 @@ type Device struct {
 func (d Device) Active() bool { return d.RevokedAt == nil && !d.Pending }
 
 type Event struct {
-	Kind      string    `json:"kind"`
-	DeviceID  string    `json:"device_id,omitempty"`
-	Label     string    `json:"label,omitempty"`
-	UserID    string    `json:"user_id,omitempty"`
-	Username  string    `json:"username,omitempty"`
-	ClientIP  string    `json:"client_ip,omitempty"`
-	Detail    string    `json:"detail,omitempty"`
-	Timestamp time.Time `json:"timestamp"`
+	Kind         string    `json:"kind"`
+	DeviceID     string    `json:"device_id,omitempty"`
+	PairCodeHash string    `json:"pair_code_hash,omitempty"`
+	Label        string    `json:"label,omitempty"`
+	UserID       string    `json:"user_id,omitempty"`
+	Username     string    `json:"username,omitempty"`
+	ClientIP     string    `json:"client_ip,omitempty"`
+	Detail       string    `json:"detail,omitempty"`
+	Timestamp    time.Time `json:"timestamp"`
 }
 
 type Status struct {
@@ -215,7 +216,7 @@ func (e *Engine) persistLocked(now time.Time) error {
 	if err := os.MkdirAll(filepath.Dir(e.statePath), 0o750); err != nil {
 		return err
 	}
-	raw, err := json.MarshalIndent(persistedFile{Version: 2, Devices: e.devices, KnockUses: e.knockUses}, "", "  ")
+	raw, err := json.MarshalIndent(persistedFile{Version: 1, Devices: e.devices, KnockUses: e.knockUses}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -437,7 +438,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 			DeviceName string `json:"device_name"`
 		}
 		if json.NewDecoder(r.Body).Decode(&in) != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
+			writeStealth404(w)
 			return
 		}
 		codeRaw, devName = fallbackStr(in.Code, pathCode), in.DeviceName
@@ -461,14 +462,14 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 	e.prunePairingsLocked(now)
 	if pf := e.pairFails[ipKey]; pf != nil && now.Before(pf.until) {
 		e.mu.Unlock()
-		writePairDenied(w, isJSON)
+		writeStealth404(w)
 		return
 	}
 	win, ok := e.pairings[norm]
 	if !ok {
 		e.recordPairFailLocked(ipKey, now)
 		e.mu.Unlock()
-		writePairDenied(w, isJSON)
+		writeStealth404(w)
 		return
 	}
 	delete(e.pairings, norm)
@@ -484,6 +485,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 	}
 	label := fallbackStr(trimStr(devName, 64), fallbackStr(win.Label, "Paired Device"))
 	admitted, ev := e.stageDeviceLocked(devID, rawTok, label, win.UserID, win.Username, kind, e.requireAppr && !win.AdminApproved, clientIP, r.UserAgent(), "pairing code", now)
+	ev.PairCodeHash = HashPairCode(norm)
 	if err := e.persistLocked(now); err != nil {
 		delete(e.devices, admitted.ID)
 		delete(e.byTokenHash, admitted.TokenHash)
@@ -510,14 +512,6 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func writePairDenied(w http.ResponseWriter, isJSON bool) {
-	if isJSON {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid or expired code"})
-		return
-	}
-	writeStealth404(w)
 }
 
 func (e *Engine) recordPairFailLocked(ipKey string, now time.Time) {
@@ -1027,12 +1021,10 @@ func isAdminPath(c string) bool {
 		c == "/console" || strings.HasPrefix(c, "/console/")
 }
 
+// writeStealth404 writes Go's standard http.NotFound response so unadmitted requests
+// are indistinguishable from any default Go HTTP server (no custom Airlock fingerprint).
 func writeStealth404(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusNotFound)
-	_, _ = w.Write([]byte("not found\n"))
+	http.Error(w, "404 page not found", http.StatusNotFound)
 }
 
 func writeGateHTML(w http.ResponseWriter, body string, headOnly bool) {

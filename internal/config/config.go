@@ -59,7 +59,7 @@ type Config struct {
 	CrowdSecURL        string
 	CrowdSecAPIKey     string
 
-	// Airlock v2 (separate-process lune-gate front door).
+	// Airlock (separate-process lune-gate front door).
 	AirlockEnabled         bool
 	AirlockBlockAdmin      bool
 	AirlockRequireApproval bool

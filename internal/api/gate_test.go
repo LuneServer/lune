@@ -300,7 +300,7 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 	// 10. Forged X-Lune-Gate-Stamp directly on LAN is stripped and does not wrap stream URLs.
 	forgedReq := httptest.NewRequest(http.MethodPost, "/api/v1/items/"+item.ID+"/direct-link", nil)
 	forgedReq.Header.Set("Authorization", "Bearer "+aliceTok)
-	forgedReq.Header.Set(gate.HeaderGateStamp, "v2|9999999999|evil|1.2.3.4|https|badsig")
+	forgedReq.Header.Set(gate.HeaderGateStamp, "v1|9999999999|evil|1.2.3.4|https|badsig")
 	forgedReq.RemoteAddr = "127.0.0.1:43210"
 	forgedRec := httptest.NewRecorder()
 	luneH.ServeHTTP(forgedRec, forgedReq)

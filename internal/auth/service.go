@@ -1148,9 +1148,10 @@ func (s *Service) CreatePairTicket(userID, rawCode, clientName, issuedByID, issu
 	}
 }
 
-// BindPairTicketDevice pins an open pairing ticket for userID to the exact gate deviceID
-// that redeemed the pairing code (and extends expiry up to 24h when pending admin approval).
-func (s *Service) BindPairTicketDevice(userID, deviceID string, pending bool) {
+// BindPairTicketDevice pins an open pairing ticket to the exact gate deviceID that redeemed
+// its pairing code (matched by codeHash when available so a concurrent admission for the same
+// user cannot steal the ticket) and extends expiry up to 24h when pending admin approval.
+func (s *Service) BindPairTicketDevice(userID, codeHash, deviceID string, pending bool) {
 	uid := strings.TrimSpace(userID)
 	devID := strings.TrimSpace(deviceID)
 	if uid == "" || devID == "" {
@@ -1159,6 +1160,16 @@ func (s *Service) BindPairTicketDevice(userID, deviceID string, pending bool) {
 	now := s.now().UTC()
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
+	if ch := strings.TrimSpace(codeHash); ch != "" {
+		if t, ok := s.pairTickets[ch]; ok && t.UserID == uid && t.DeviceID == "" {
+			t.DeviceID = devID
+			if pending && t.ExpiresAt.Before(now.Add(24*time.Hour)) {
+				t.ExpiresAt = now.Add(24 * time.Hour)
+			}
+			s.pairTickets[ch] = t
+		}
+		return
+	}
 	for k, t := range s.pairTickets {
 		if t.UserID == uid && t.DeviceID == "" {
 			t.DeviceID = devID

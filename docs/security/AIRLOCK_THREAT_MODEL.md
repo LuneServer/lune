@@ -1,4 +1,4 @@
-# Lune Airlock v2 — Security & Threat Model
+# Lune Airlock — Security & Threat Model
 
 ## Architecture
 
@@ -33,12 +33,12 @@ LAN ───────► :5863 (LAN-only) ──►┌───────�
 
 ## Threat Matrix
 
-| Attacker | Outcome with Airlock v2 |
+| Attacker | Outcome with Airlock |
 |---|---|
 | Internet scanner / stranger | Receives `404` on all routes. Bare-IP TLS handshakes fail before returning a certificate. Cannot spoof `X-Lune-Gate-*` or `X-Forwarded-*` headers. |
 | Password spraying / Argon2id CPU DoS / pre-auth Lune bug | Unreachable from the internet without an admitted device. |
 | Phishing a family member (forwarded invite or pairing code) | **Primary realistic threat.** Mitigated by preview-safe single-use knocks, 2-minute pairing codes with 5-attempt lockout, instant admission notifications, and optional `Require admin approval` mode. |
-| Stolen or compromised admitted device | Device token can be copied until revoked (no per-request Ed25519 hardware proof in v2). Revoking the device immediately invalidates both API access and active stream passes. |
+| Stolen or compromised admitted device | Device token can be copied until revoked (no per-request hardware proof). Revoking the device immediately invalidates both API access and active stream passes. |
 | Malicious media file exploiting FFmpeg / ffprobe | **Bypasses the gate entirely** (triggered during library scan or playback). Mitigate via read-only media mounts, `no-new-privileges`, dropped capabilities, and container network egress restrictions. |
 | Volumetric DDoS | Home IP is exposed via DNS / CT logs; Airlock limits connections and rate-limits `/_gate/*`, but cannot stop upstream bandwidth exhaustion without a remote VPS relay. |
 | Compromise of `lune-gate` | Attacker gains `lunegate` UID, shared secret, and Unix socket access to Lune — roughly "no gate" exposure. The attacker can stamp arbitrary client IPs (which could affect per-IP rate limiting or IP allowlists), so Lune treats all gate-stamped requests as non-LAN for `admin_lan_only`, and still requires valid Lune credentials. The attacker cannot read `/data/lune.db` or mint signed stream tokens. |
