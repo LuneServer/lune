@@ -351,7 +351,7 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 		return
 	}
 	e.mu.Lock()
-	e.expireStaleBrowsersLocked(now)
+	e.expireStaleDevicesLocked(now)
 	ku := e.knockUses[claims.Nonce]
 	if ku != nil && ku.Uses >= claims.MaxUses {
 		e.mu.Unlock()
@@ -458,7 +458,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 	norm := NormalizePairingCode(codeRaw)
 
 	e.mu.Lock()
-	e.expireStaleBrowsersLocked(now)
+	e.expireStaleDevicesLocked(now)
 	e.prunePairingsLocked(now)
 	if pf := e.pairFails[ipKey]; pf != nil && now.Before(pf.until) {
 		e.mu.Unlock()
@@ -557,7 +557,7 @@ func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bo
 	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.expireStaleBrowsersLocked(now)
+	e.expireStaleDevicesLocked(now)
 	id, ok := e.byTokenHash[HashToken(rawTok)]
 	if !ok {
 		return "", false, false
@@ -582,7 +582,7 @@ func (e *Engine) touchDevice(devID, clientIP string) bool {
 	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.expireStaleBrowsersLocked(now)
+	e.expireStaleDevicesLocked(now)
 	dev := e.devices[devID]
 	if dev == nil || !dev.Active() {
 		return false
@@ -693,7 +693,7 @@ func (e *Engine) Status() Status {
 	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.expireStaleBrowsersLocked(now)
+	e.expireStaleDevicesLocked(now)
 	e.prunePairingsLocked(now)
 	active, pending := 0, 0
 	for _, d := range e.devices {
@@ -712,7 +712,7 @@ func (e *Engine) ListDevices(userID string) []Device {
 	now := e.now().UTC()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.expireStaleBrowsersLocked(now)
+	e.expireStaleDevicesLocked(now)
 	out := make([]Device, 0, len(e.devices))
 	for _, d := range e.devices {
 		if userID != "" && d.UserID != userID {
@@ -853,7 +853,7 @@ func (e *Engine) OpenPair(req OpenPairRequest) (OpenPairResponse, error) {
 		ttl = min(max(time.Duration(req.TTLSeconds)*time.Second, 30*time.Second), 15*time.Minute)
 	}
 	e.mu.Lock()
-	e.expireStaleBrowsersLocked(now)
+	e.expireStaleDevicesLocked(now)
 	e.prunePairingsLocked(now)
 	maxD := req.MaxDevices
 	if maxD <= 0 {
@@ -901,13 +901,16 @@ func (e *Engine) prunePairingsLocked(now time.Time) {
 	}
 }
 
-func (e *Engine) expireStaleBrowsersLocked(now time.Time) {
+func (e *Engine) expireStaleDevicesLocked(now time.Time) {
 	changed := false
 	for _, d := range e.devices {
-		if d.RevokedAt != nil || d.Kind != "browser" {
+		if d.RevokedAt != nil {
 			continue
 		}
-		ref := d.CookieIssuedAt
+		var ref time.Time
+		if d.Kind == "browser" {
+			ref = d.CookieIssuedAt
+		}
 		if ref.IsZero() {
 			ref = d.LastSeenAt
 		}

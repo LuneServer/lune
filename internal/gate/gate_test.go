@@ -576,7 +576,7 @@ func TestSlidingCookieRefreshAndUserDeviceLifecycle(t *testing.T) {
 	}
 }
 
-func TestBrowserAutoExpiryAndKnockDeviceLimit(t *testing.T) {
+func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	sec := testSecret()
 	eng, err := NewEngine(Options{
@@ -630,6 +630,43 @@ func TestBrowserAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	h.ServeHTTP(r2Retry, p2Retry)
 	if r2Retry.Code != http.StatusSeeOther {
 		t.Fatalf("knock #2 after auto-expiry expected 303, got %d", r2Retry.Code)
+	}
+
+	// App tokens also stay alive while active and auto-expire after 400 idle days.
+	win, err := eng.OpenPair(OpenPairRequest{UserID: "u2", Username: "carol"})
+	if err != nil {
+		t.Fatalf("OpenPair u2: %v", err)
+	}
+	pr := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"TV"}`))
+	pr.Header.Set("Content-Type", "application/json")
+	prRec := httptest.NewRecorder()
+	h.ServeHTTP(prRec, pr)
+	var tv struct {
+		DeviceToken string `json:"device_token"`
+	}
+	_ = json.Unmarshal(prRec.Body.Bytes(), &tv)
+
+	// Touch after 300 days keeps the app alive (sliding window).
+	now = now.Add(300 * 24 * time.Hour)
+	aliveReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	aliveReq.Header.Set(HeaderGateToken, tv.DeviceToken)
+	aliveRec := httptest.NewRecorder()
+	h.ServeHTTP(aliveRec, aliveReq)
+	if aliveRec.Code != http.StatusOK {
+		t.Fatalf("active TV at 300 days expected 200, got %d", aliveRec.Code)
+	}
+
+	// Idle 401 days after last activity: app expires automatically and frees u2's device slot.
+	now = now.Add(401 * 24 * time.Hour)
+	deadReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	deadReq.Header.Set(HeaderGateToken, tv.DeviceToken)
+	deadRec := httptest.NewRecorder()
+	h.ServeHTTP(deadRec, deadReq)
+	if deadRec.Code != http.StatusNotFound {
+		t.Fatalf("idle 401-day TV expected 404, got %d", deadRec.Code)
+	}
+	if _, err := eng.OpenPair(OpenPairRequest{UserID: "u2", Username: "carol"}); err != nil {
+		t.Fatalf("expected u2 device slot freed after TV auto-expiry, got %v", err)
 	}
 }
 
