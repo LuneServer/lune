@@ -56,7 +56,9 @@ to other hosts.
 | `410` + `X-Lune-Gate-Error: device_revoked` | This device was removed (admin revoke, user disabled/deleted, self-forget, or 400 idle days) | Delete the token and go back to the pairing screen. Don't retry. Never treat it as an expired session. |
 | `404 page not found` | Unknown token (e.g. server data reset) or wrong server | Treat as "needs pairing" if it repeats on `/api/v1/system/info`; network errors and timeouts are never removal. |
 
-Check the `X-Lune-Gate-Error` header (or the body's `error` field) before any session handling.
+Check the `X-Lune-Gate-Error` header before any session handling. The body's `error` field always
+matches it, so use that if a proxy strips the header. A `410` without either is Lune's own (e.g. an
+expired stream) and does not mean the device was removed.
 The gate never answers a token holder with `401`, so a `401` always comes from Lune and always
 means the Lune session needs refreshing.
 
