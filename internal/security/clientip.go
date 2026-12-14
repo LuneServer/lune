@@ -17,7 +17,7 @@ type verifiedClient struct {
 }
 
 // WithVerifiedClient attaches a cryptographically verified client IP and TLS state
-// (for example, from lune-gate's signed forwarding stamp over a Unix domain socket).
+// (for example, from lune-airlock's signed forwarding stamp over a Unix domain socket).
 func WithVerifiedClient(ctx context.Context, addr netip.Addr, isHTTPS bool) context.Context {
 	return context.WithValue(ctx, verifiedClientKey{}, verifiedClient{addr: addr.Unmap(), isHTTPS: isHTTPS})
 }

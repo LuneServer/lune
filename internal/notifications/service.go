@@ -860,13 +860,13 @@ func BuildAirlockDeviceEvent(kind, label, username, clientIP, detail, publicURL 
 	title := fmt.Sprintf("Airlock: New Device Admitted (%s)", label)
 	sev := SeverityInfo
 	switch kind {
-	case "gate.device_pending":
+	case "airlock.device_pending":
 		title = fmt.Sprintf("Airlock: Approval Required (%s)", label)
 		sev = SeverityWarning
-	case "gate.pair_locked":
+	case "airlock.pair_locked":
 		title = "Airlock: Pairing Code Locked Out"
 		sev = SeverityWarning
-	case "gate.device_revoked":
+	case "airlock.device_revoked":
 		title = fmt.Sprintf("Airlock: Device Revoked (%s)", label)
 	}
 	who := username

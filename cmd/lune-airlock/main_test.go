@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LuneServer/lune/internal/gate"
+	"github.com/LuneServer/lune/internal/airlock"
 )
 
 func writeSelfSignedCert(t *testing.T, dir, host string) (string, string) {
@@ -70,10 +70,10 @@ func TestSNICertReloaderGuard(t *testing.T) {
 
 func TestACMEPort80Handler(t *testing.T) {
 	var upstreamHits int
-	var seenGateHdr string
+	var seenAirlockHdr string
 	h := acmePort80Handler("lune.example.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits++
-		seenGateHdr = r.Header.Get(gate.HeaderGateStamp)
+		seenAirlockHdr = r.Header.Get(airlock.HeaderAirlockStamp)
 		w.WriteHeader(http.StatusOK)
 	}))
 
@@ -88,14 +88,14 @@ func TestACMEPort80Handler(t *testing.T) {
 		}
 	}
 
-	// Valid ACME challenge with matching Host passes through with gate headers stripped.
+	// Valid ACME challenge with matching Host passes through with Airlock headers stripped.
 	okReq := httptest.NewRequest(http.MethodGet, "/.well-known/acme-challenge/abc_123-XYZ", nil)
 	okReq.Host = "lune.example.com"
-	okReq.Header.Set(gate.HeaderGateStamp, "forged")
+	okReq.Header.Set(airlock.HeaderAirlockStamp, "forged")
 	okRec := httptest.NewRecorder()
 	h.ServeHTTP(okRec, okReq)
-	if okRec.Code != http.StatusOK || upstreamHits != 1 || seenGateHdr != "" {
-		t.Fatalf("ACME challenge failed: code=%d hits=%d hdr=%q", okRec.Code, upstreamHits, seenGateHdr)
+	if okRec.Code != http.StatusOK || upstreamHits != 1 || seenAirlockHdr != "" {
+		t.Fatalf("ACME challenge failed: code=%d hits=%d hdr=%q", okRec.Code, upstreamHits, seenAirlockHdr)
 	}
 
 	// Non-challenge, POST, or traversal with matching Host redirect to HTTPS without touching upstream.

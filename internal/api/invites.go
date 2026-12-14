@@ -8,8 +8,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/auth"
-	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -88,7 +88,7 @@ type AcceptInviteInput struct {
 	}
 }
 
-func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service, gateCtrl GateController, gateSecret []byte, logger *slog.Logger) {
+func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.Service, airlockCtrl AirlockController, airlockSecret []byte, logger *slog.Logger) {
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "admin-create-invite",
@@ -121,15 +121,15 @@ func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *aut
 		out.Body.Invite = toInviteDTO(created.Invite, authSvc.Now())
 		out.Body.Token = created.Token
 		out.Body.InvitePath = "/invite/" + created.Token
-		if runtimeNet != nil && runtimeNet.AirlockEnabled() && len(gateSecret) >= 16 {
-			if tok, err := gate.SignKnock(gateSecret, gate.KnockClaims{
+		if runtimeNet != nil && runtimeNet.AirlockEnabled() && len(airlockSecret) >= 16 {
+			if tok, err := airlock.SignKnock(airlockSecret, airlock.KnockClaims{
 				Kind:      "invite",
 				Label:     created.Invite.Label,
 				Redirect:  "/invite/" + created.Token,
 				MaxUses:   created.Invite.MaxUses,
 				ExpiresAt: created.Invite.ExpiresAt,
 			}); err == nil {
-				out.Body.KnockPath = "/_gate/knock/" + tok
+				out.Body.KnockPath = "/_airlock/knock/" + tok
 			}
 		}
 		return out, nil
@@ -266,9 +266,9 @@ func registerInviteRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *aut
 		if err != nil {
 			return nil, mapAuthError(err)
 		}
-		if gateCtrl != nil {
-			if devID := gateDeviceFromContext(ctx); devID != "" {
-				assignGateDeviceWithRetry(ctx, gateCtrl, devID, res.User.ID, res.User.Username, logger)
+		if airlockCtrl != nil {
+			if devID := airlockDeviceFromContext(ctx); devID != "" {
+				assignAirlockDeviceWithRetry(ctx, airlockCtrl, devID, res.User.ID, res.User.Username, logger)
 			}
 		}
 		return buildAuthResponse(res, kind == "web", useSecureCookie(ctx, runtimeNet)), nil

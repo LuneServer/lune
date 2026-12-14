@@ -1,6 +1,6 @@
-// Package gate implements Lune Airlock ("lune-gate"), a minimal, auditable,
-// zero-dependency Go stdlib admission gate that owns all public-facing ports.
-package gate
+// Package airlock implements Lune Airlock ("lune-airlock"), a minimal, auditable,
+// zero-dependency Go stdlib admission front door that owns all public-facing ports.
+package airlock
 
 import (
 	"crypto/hmac"
@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	HeaderGateToken = "X-Lune-Gate-Token"
-	// HeaderGateError carries a machine-readable gate status (device_revoked, pending_approval) for token holders.
-	HeaderGateError          = "X-Lune-Gate-Error"
-	HeaderGateStamp          = "X-Lune-Gate-Stamp"
-	HeaderGateCtrl           = "X-Lune-Gate-Ctrl"
-	CookieNameSecure         = "__Host-lune_gate"
-	CookieNamePlain          = "lune_gate"
+	HeaderAirlockToken = "X-Lune-Airlock-Token"
+	// HeaderAirlockError carries a machine-readable Airlock status (device_revoked, pending_approval) for token holders.
+	HeaderAirlockError       = "X-Lune-Airlock-Error"
+	HeaderAirlockStamp       = "X-Lune-Airlock-Stamp"
+	HeaderAirlockCtrl        = "X-Lune-Airlock-Ctrl"
+	CookieNameSecure         = "__Host-lune_airlock"
+	CookieNamePlain          = "lune_airlock"
 	DefaultPairingTTL        = 10 * time.Minute
 	DefaultMaxDevicesPerUser = 8
 	maxOpenPairingsPerUser   = 5
@@ -39,7 +39,7 @@ const (
 var (
 	ErrInvalidToken       = errors.New("invalid token")
 	ErrExpiredToken       = errors.New("expired token")
-	ErrDeviceNotFound     = errors.New("gate device not found")
+	ErrDeviceNotFound     = errors.New("airlock device not found")
 	ErrDeviceLimitReached = errors.New("maximum admitted devices reached for user")
 )
 
@@ -55,7 +55,7 @@ type KnockClaims struct {
 	ExpiresAt       time.Time `json:"e"`
 }
 
-// ForwardStamp is verified by Lune on every request forwarded from lune-gate.
+// ForwardStamp is verified by Lune on every request forwarded from lune-airlock.
 // Invariant: a stamp identifies a device, client IP, and protocol — NEVER a user login.
 type ForwardStamp struct {
 	DeviceID string
@@ -94,7 +94,7 @@ func DecodeSecret(raw string) ([]byte, error) {
 		return b, nil
 	}
 	if len(s) < 16 {
-		return nil, errors.New("gate secret must be at least 16 bytes")
+		return nil, errors.New("airlock secret must be at least 16 bytes")
 	}
 	return []byte(s), nil
 }
@@ -106,7 +106,7 @@ func randomHex(n int) (string, error) {
 }
 
 func HashToken(raw string) string {
-	sum := sha256.Sum256([]byte("lune-gate:tok:v1:" + raw))
+	sum := sha256.Sum256([]byte("lune-airlock:tok:v1:" + raw))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -148,7 +148,7 @@ func SafeRedirectPath(raw string) string {
 
 func SignKnock(secret []byte, c KnockClaims) (string, error) {
 	if len(secret) < 16 {
-		return "", errors.New("gate secret not configured")
+		return "", errors.New("airlock secret not configured")
 	}
 	if c.Nonce == "" {
 		n, err := randomHex(16)
@@ -166,13 +166,13 @@ func SignKnock(secret []byte, c KnockClaims) (string, error) {
 		return "", err
 	}
 	enc := base64.RawURLEncoding.EncodeToString(raw)
-	return enc + "." + signB64(secret, "lune-gate:knock:v1:"+enc), nil
+	return enc + "." + signB64(secret, "lune-airlock:knock:v1:"+enc), nil
 }
 
 func VerifyKnock(secret []byte, token string, now time.Time) (KnockClaims, error) {
 	var c KnockClaims
 	enc, sig, ok := strings.Cut(token, ".")
-	if len(secret) < 16 || !ok || enc == "" || sig == "" || strings.Contains(sig, ".") || !verifyB64(secret, "lune-gate:knock:v1:"+enc, sig) {
+	if len(secret) < 16 || !ok || enc == "" || sig == "" || strings.Contains(sig, ".") || !verifyB64(secret, "lune-airlock:knock:v1:"+enc, sig) {
 		return c, ErrInvalidToken
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(enc)
@@ -200,19 +200,19 @@ func WrapStreamURL(secret []byte, deviceID, streamURL string, expiresAt time.Tim
 		return streamURL
 	}
 	exp := expiresAt.UTC().Unix()
-	mac := signB64(secret, fmt.Sprintf("lune-gate:stream:v1:%s:%d:%s", deviceID, exp, tok))
+	mac := signB64(secret, fmt.Sprintf("lune-airlock:stream:v1:%s:%d:%s", deviceID, exp, tok))
 	if hasQ {
-		return fmt.Sprintf("/_gate/s/%s.%d.%s%s?%s", deviceID, exp, mac, p, q)
+		return fmt.Sprintf("/_airlock/s/%s.%d.%s%s?%s", deviceID, exp, mac, p, q)
 	}
-	return fmt.Sprintf("/_gate/s/%s.%d.%s%s", deviceID, exp, mac, p)
+	return fmt.Sprintf("/_airlock/s/%s.%d.%s%s", deviceID, exp, mac, p)
 }
 
-// VerifyStreamPass validates `/_gate/s/{dev}.{exp}.{mac}/stream/...` and returns (deviceID, rewrittenPath, ok).
+// VerifyStreamPass validates `/_airlock/s/{dev}.{exp}.{mac}/stream/...` and returns (deviceID, rewrittenPath, ok).
 func VerifyStreamPass(secret []byte, reqPath string, now time.Time) (string, string, bool) {
-	if len(secret) < 16 || !strings.HasPrefix(reqPath, "/_gate/s/") || strings.Contains(reqPath, "..") || strings.Contains(reqPath, "//") {
+	if len(secret) < 16 || !strings.HasPrefix(reqPath, "/_airlock/s/") || strings.Contains(reqPath, "..") || strings.Contains(reqPath, "//") {
 		return "", "", false
 	}
-	passPart, tail, ok := strings.Cut(strings.TrimPrefix(reqPath, "/_gate/s/"), "/")
+	passPart, tail, ok := strings.Cut(strings.TrimPrefix(reqPath, "/_airlock/s/"), "/")
 	if !ok || !strings.HasPrefix(tail, "stream/") {
 		return "", "", false
 	}
@@ -223,7 +223,7 @@ func VerifyStreamPass(secret []byte, reqPath string, now time.Time) (string, str
 		return "", "", false
 	}
 	exp, err := strconv.ParseInt(f[1], 10, 64)
-	if err != nil || now.UTC().Unix() >= exp || !verifyB64(secret, fmt.Sprintf("lune-gate:stream:v1:%s:%d:%s", f[0], exp, tok), f[2]) {
+	if err != nil || now.UTC().Unix() >= exp || !verifyB64(secret, fmt.Sprintf("lune-airlock:stream:v1:%s:%d:%s", f[0], exp, tok), f[2]) {
 		return "", "", false
 	}
 	return f[0], streamPath, true
@@ -239,7 +239,7 @@ func extractStreamToken(p string) string {
 
 func SignForwardStamp(secret []byte, method, reqPath string, ts int64, deviceID, clientIP, proto string) string {
 	payload := fmt.Sprintf("v1|%d|%s|%s|%s", ts, deviceID, clientIP, proto)
-	return payload + "|" + signB64(secret, fmt.Sprintf("lune-gate:stamp:v1:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload))
+	return payload + "|" + signB64(secret, fmt.Sprintf("lune-airlock:stamp:v1:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload))
 }
 
 func VerifyForwardStamp(secret []byte, method, reqPath, hdr string, now time.Time) (ForwardStamp, bool) {
@@ -248,7 +248,7 @@ func VerifyForwardStamp(secret []byte, method, reqPath, hdr string, now time.Tim
 		return ForwardStamp{}, false
 	}
 	payload, sig := hdr[:idx], hdr[idx+1:]
-	if !verifyB64(secret, fmt.Sprintf("lune-gate:stamp:v1:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload), sig) {
+	if !verifyB64(secret, fmt.Sprintf("lune-airlock:stamp:v1:%s\n%s\n%s", strings.ToUpper(method), reqPath, payload), sig) {
 		return ForwardStamp{}, false
 	}
 	p := strings.Split(payload, "|")
@@ -264,7 +264,7 @@ func VerifyForwardStamp(secret []byte, method, reqPath, hdr string, now time.Tim
 
 func SignControl(secret []byte, method, reqPath string, ts int64, body []byte) string {
 	sum := sha256.Sum256(body)
-	return fmt.Sprintf("%d.%s", ts, signB64(secret, fmt.Sprintf("lune-gate:ctrl:v1:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum)))
+	return fmt.Sprintf("%d.%s", ts, signB64(secret, fmt.Sprintf("lune-airlock:ctrl:v1:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum)))
 }
 
 func VerifyControl(secret []byte, method, reqPath, hdr string, body []byte, now time.Time) bool {
@@ -277,7 +277,7 @@ func VerifyControl(secret []byte, method, reqPath, hdr string, body []byte, now 
 		return false
 	}
 	sum := sha256.Sum256(body)
-	return verifyB64(secret, fmt.Sprintf("lune-gate:ctrl:v1:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum), sig)
+	return verifyB64(secret, fmt.Sprintf("lune-airlock:ctrl:v1:%s\n%s\n%d\n%x", strings.ToUpper(method), reqPath, ts, sum), sig)
 }
 
 func signB64(secret []byte, msg string) string {

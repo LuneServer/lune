@@ -1182,7 +1182,7 @@ func (s *Service) prunePairTicketsLocked(now time.Time) bool {
 }
 
 // CreatePairTicket binds a short-lived, single-use Lune sign-in ticket to an Airlock pairing code
-// so a TV or native app can complete gate admission and Lune sign-in with one code.
+// so a TV or native app can complete Airlock admission and Lune sign-in with one code.
 // When pendingApproval is true, the ticket stays valid up to 24 hours while awaiting admin approval.
 // Several tickets per user may be open at once (pairing two TVs back to back); the oldest beyond
 // maxPairTicketsPerUser is dropped.
@@ -1232,9 +1232,9 @@ func (s *Service) CreatePairTicket(userID, rawCode, clientName, issuedByID, issu
 	s.savePairTicketsLocked()
 }
 
-// BindPairTicketDevice pins the pairing ticket for codeHash to the gate deviceID that used that
+// BindPairTicketDevice pins the pairing ticket for codeHash to the Airlock deviceID that used that
 // code, and extends expiry up to 24h when the device is pending admin approval. Redeem does not
-// depend on this (the gate also records the code hash on the device), but binding early stops
+// depend on this (Airlock also records the code hash on the device), but binding early stops
 // any other device from using the ticket.
 func (s *Service) BindPairTicketDevice(userID, codeHash, deviceID string, pending bool) {
 	uid := strings.TrimSpace(userID)
@@ -1259,7 +1259,7 @@ func (s *Service) BindPairTicketDevice(userID, codeHash, deviceID string, pendin
 	s.savePairTicketsLocked()
 }
 
-// CancelPairTicketForDevice removes any pending pairing ticket bound to a revoked gate device.
+// CancelPairTicketForDevice removes any pending pairing ticket bound to a revoked Airlock device.
 func (s *Service) CancelPairTicketForDevice(deviceID string) {
 	devID := strings.TrimSpace(deviceID)
 	if devID == "" {
@@ -1281,10 +1281,10 @@ func (s *Service) CancelPairTicketForDevice(deviceID string) {
 }
 
 // RedeemPairTicket exchanges a single-use pairing code for a Lune session after the device has
-// passed the Airlock gate. verifyDevice must confirm the requesting gate device is active, belongs
+// passed Airlock. verifyDevice must confirm the requesting Airlock device is active, belongs
 // to userID, and is the device that used this code: either boundDeviceID, or (if the bind event
 // has not arrived yet) the device whose recorded pairing-code hash equals codeHash. It must return
-// ErrForbidden when the device does not match. rateKey scopes failure rate limiting (the gate
+// ErrForbidden when the device does not match. rateKey scopes failure rate limiting (the Airlock
 // device ID, so households sharing a CGNAT address don't throttle each other); it falls back to clientIP.
 func (s *Service) RedeemPairTicket(
 	ctx context.Context,

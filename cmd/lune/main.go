@@ -15,12 +15,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/api"
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/edge"
 	"github.com/LuneServer/lune/internal/events"
-	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/importer"
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/maintenance"
@@ -114,9 +114,9 @@ func main() {
 	}
 
 	// Fail closed: if Airlock is enabled in ACME or Proxy mode, Lune must NEVER expose itself
-	// directly without lune-gate in front (LUNE_UNIX_LISTEN_PATH must be set by the supervisor).
+	// directly without lune-airlock in front (LUNE_UNIX_LISTEN_PATH must be set by the supervisor).
 	if cfg.AirlockEnabled && (cfg.EdgeMode == config.EdgeModeACME || cfg.EdgeMode == config.EdgeModeProxy) && strings.TrimSpace(cfg.UnixListenPath) == "" {
-		logger.Error("Airlock is enabled but no lune-gate upstream Unix socket (LUNE_UNIX_LISTEN_PATH) is configured; regenerated airlock-runtime.env so restarting the container will start lune-gate",
+		logger.Error("Airlock is enabled but no lune-airlock upstream Unix socket (LUNE_UNIX_LISTEN_PATH) is configured; regenerated airlock-runtime.env so restarting the container will start lune-airlock",
 			"edge_mode", cfg.EdgeMode)
 		os.Exit(1)
 	}
@@ -244,17 +244,17 @@ func main() {
 	crowdsecBouncer := security.NewCrowdSecBouncer(ctx, version.Version, logger)
 	defer crowdsecBouncer.Close()
 
-	var gateSecret []byte
-	var gateCtrl api.GateController
+	var airlockSecret []byte
+	var airlockCtrl api.AirlockController
 	if cfg.AirlockEnabled || cfg.AirlockControlSock != "" || cfg.UnixListenPath != "" {
 		var err error
-		gateSecret, err = gate.LoadOrGenerateSecret(cfg.AirlockSecretFile)
+		airlockSecret, err = airlock.LoadOrGenerateSecret(cfg.AirlockSecretFile)
 		if err != nil {
 			logger.Error("failed to load Airlock shared secret", "path", cfg.AirlockSecretFile, "error", err)
 			os.Exit(1)
 		}
 		if cfg.AirlockControlSock != "" {
-			gateCtrl = api.NewUnixGateClient(cfg.AirlockControlSock, gateSecret)
+			airlockCtrl = api.NewUnixAirlockClient(cfg.AirlockControlSock, airlockSecret)
 			logger.Info("Airlock control client configured", "socket", cfg.AirlockControlSock)
 		}
 	}
@@ -275,8 +275,8 @@ func main() {
 		IPResolver:    ipResolver,
 		EdgeGuard:     edgeGuard,
 		CrowdSec:      crowdsecBouncer,
-		GateCtrl:      gateCtrl,
-		GateSecret:    gateSecret,
+		AirlockCtrl:   airlockCtrl,
+		AirlockSecret: airlockSecret,
 		Logger:        logger,
 		StartedAt:     time.Now(),
 	})

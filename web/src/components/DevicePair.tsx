@@ -3,8 +3,8 @@ import { Tv, Check, CheckCircle2, Copy, AlertTriangle, Shield, Trash2 } from 'lu
 import {
   api,
   ApiError,
-  type GateDevice,
-  type GatePairWindow,
+  type AirlockDevice,
+  type AirlockPairWindow,
   type PendingDevice,
 } from '../lib/api';
 import { copyText } from '../lib/clipboard';
@@ -28,21 +28,21 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
 
   // Airlock self-service pairing
   const [airlockActive, setAirlockActive] = useState(false);
-  const [gateDevices, setGateDevices] = useState<GateDevice[]>([]);
+  const [airlockDevices, setAirlockDevices] = useState<AirlockDevice[]>([]);
   const [pairLabel, setPairLabel] = useState('');
-  const [pairWindow, setPairWindow] = useState<GatePairWindow | null>(null);
+  const [pairWindow, setPairWindow] = useState<AirlockPairWindow | null>(null);
   const [pairUrlCopied, setPairUrlCopied] = useState(false);
-  const [gateBusy, setGateBusy] = useState(false);
-  const [gateErr, setGateErr] = useState('');
+  const [airlockBusy, setAirlockBusy] = useState(false);
+  const [airlockErr, setAirlockErr] = useState('');
   const pairBaseOrigin = (publicUrl?.trim() || window.location.origin).replace(/\/+$/, '');
 
   async function refreshAirlock() {
     try {
-      const st = await api.getGateStatus();
+      const st = await api.getAirlockStatus();
       setAirlockActive(Boolean(st.active));
       if (st.active) {
-        const res = await api.listMyGateDevices();
-        setGateDevices(res.devices ?? []);
+        const res = await api.listMyAirlockDevices();
+        setAirlockDevices(res.devices ?? []);
       }
     } catch {
       setAirlockActive(false);
@@ -97,26 +97,26 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
 
   async function handleOpenAirlockPair(e: FormEvent) {
     e.preventDefault();
-    setGateErr('');
-    setGateBusy(true);
+    setAirlockErr('');
+    setAirlockBusy(true);
     try {
-      const win = await api.openGatePair({ label: pairLabel.trim() || undefined });
+      const win = await api.openAirlockPair({ label: pairLabel.trim() || undefined });
       setPairWindow(win);
       setPairLabel('');
     } catch (err) {
-      setGateErr(err instanceof ApiError ? err.message : 'Failed to generate Airlock pairing code');
+      setAirlockErr(err instanceof ApiError ? err.message : 'Failed to generate Airlock pairing code');
     } finally {
-      setGateBusy(false);
+      setAirlockBusy(false);
     }
   }
 
   async function handleRevokeOwnDevice(id: string) {
-    setGateErr('');
+    setAirlockErr('');
     try {
-      await api.revokeMyGateDevice(id);
+      await api.revokeMyAirlockDevice(id);
       await refreshAirlock();
     } catch (err) {
-      setGateErr(err instanceof ApiError ? err.message : 'Failed to revoke device');
+      setAirlockErr(err instanceof ApiError ? err.message : 'Failed to revoke device');
     }
   }
 
@@ -235,7 +235,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
             />
             <button
               type="submit"
-              disabled={gateBusy}
+              disabled={airlockBusy}
               className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm h-10 px-3.5 cursor-pointer shrink-0"
             >
               Get Code
@@ -279,17 +279,17 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
             </div>
           )}
 
-          {gateErr && (
+          {airlockErr && (
             <div className="rounded-lg bg-danger/10 border border-danger/30 p-3 text-xs text-danger">
-              {gateErr}
+              {airlockErr}
             </div>
           )}
 
-          {gateDevices.length > 0 && (
+          {airlockDevices.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-tone/[0.08]">
               <div className="text-xs font-medium text-ink-secondary">Your Admitted Devices</div>
               <div className="divide-y divide-tone/[0.06] rounded-lg border border-tone/[0.08] overflow-hidden">
-                {gateDevices
+                {airlockDevices
                   .filter((d) => !d.revoked_at)
                   .map((d) => (
                     <div

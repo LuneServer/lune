@@ -99,7 +99,7 @@ func AvailableEvents() []EventDefinition {
 			Type:        EventSecurityAirlockDevice,
 			Category:    "security",
 			Label:       "Airlock Device Admission",
-			Description: "A device was admitted, queued for approval, or locked out at the Airlock gate.",
+			Description: "A device was admitted, queued for approval, or locked out by Airlock.",
 		},
 	}
 }

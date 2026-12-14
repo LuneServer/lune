@@ -22,7 +22,7 @@ import {
   api,
   ApiError,
   type AdminUser,
-  type GatePairWindow,
+  type AirlockPairWindow,
   type Library,
   type SessionInfo,
 } from '../../lib/api';
@@ -89,13 +89,13 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
   const [admitUserId, setAdmitUserId] = useState('');
   const [admitBusy, setAdmitBusy] = useState(false);
   const [admitTTL, setAdmitTTL] = useState(5);
-  const [admitPair, setAdmitPair] = useState<GatePairWindow | null>(null);
+  const [admitPair, setAdmitPair] = useState<AirlockPairWindow | null>(null);
   const [admitKnock, setAdmitKnock] = useState('');
   const [admitCopied, setAdmitCopied] = useState(false);
 
   useEffect(() => {
     api
-      .getGateStatus()
+      .getAirlockStatus()
       .then((st) => setAirlockActive(Boolean(st.active)))
       .catch(() => setAirlockActive(false));
   }, []);
@@ -105,7 +105,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
     setAdmitBusy(true);
     setAdmitKnock('');
     try {
-      const win = await api.adminOpenGatePair({
+      const win = await api.adminOpenAirlockPair({
         user_id: u.id,
         label: `${u.display_name || u.username}'s TV`,
         ttl_minutes: admitTTL,
@@ -124,7 +124,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
     setAdmitPair(null);
     setAdmitCopied(false);
     try {
-      const res = await api.adminCreateGateKnock({
+      const res = await api.adminCreateAirlockKnock({
         user_id: u.id,
         label: `${u.display_name || u.username}'s Browser`,
         expires_in_hours: 24,

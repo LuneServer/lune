@@ -29,7 +29,7 @@ RUN --mount=type=secret,id=tmdb_api_key,required=false \
       -o /out/lune ./cmd/lune && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags="-s -w" \
-      -o /out/lune-gate ./cmd/lune-gate
+      -o /out/lune-airlock ./cmd/lune-airlock
 
 FROM debian:trixie-slim
 RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
@@ -53,17 +53,17 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
         libmfx-gen1.2; \
     fi \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd -r -g 1002 lunegate-ipc \
+    && groupadd -r -g 1002 luneairlock-ipc \
     && useradd -r -u 1000 -m -d /data lune \
-    && useradd -r -u 1001 -M -d /nonexistent -s /usr/sbin/nologin -G lunegate-ipc lunegate \
-    && usermod -aG lunegate-ipc lune
+    && useradd -r -u 1001 -M -d /nonexistent -s /usr/sbin/nologin -G luneairlock-ipc luneairlock \
+    && usermod -aG luneairlock-ipc lune
 
 COPY --from=builder /out/lune /usr/local/bin/lune
-COPY --from=builder /out/lune-gate /usr/local/bin/lune-gate
+COPY --from=builder /out/lune-airlock /usr/local/bin/lune-airlock
 COPY --from=web-builder /web/dist /web
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN setcap cap_net_bind_service=+ep /usr/local/bin/lune \
-    && setcap cap_net_bind_service=+ep /usr/local/bin/lune-gate \
+    && setcap cap_net_bind_service=+ep /usr/local/bin/lune-airlock \
     && chmod +x /usr/local/bin/docker-entrypoint.sh \
     && chmod -R a+rX /web
 

@@ -14,40 +14,40 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LuneServer/lune/internal/gate"
+	"github.com/LuneServer/lune/internal/airlock"
 )
 
-// GateController is Lune's control interface to the separate-process lune-gate binary.
-type GateController interface {
-	Status(ctx context.Context) (gate.Status, error)
-	ListDevices(ctx context.Context, userID string) ([]gate.Device, error)
+// AirlockController is Lune's control interface to the separate-process lune-airlock binary.
+type AirlockController interface {
+	Status(ctx context.Context) (airlock.Status, error)
+	ListDevices(ctx context.Context, userID string) ([]airlock.Device, error)
 	ApproveDevice(ctx context.Context, id string) error
 	AssignDevice(ctx context.Context, id, userID, username string) error
 	RevokeDevice(ctx context.Context, id, reason string) error
 	RevokeUserDevices(ctx context.Context, userID, reason string) (int, error)
-	OpenPair(ctx context.Context, req gate.OpenPairRequest) (gate.OpenPairResponse, error)
-	UpdateConfig(ctx context.Context, cfg gate.RuntimeConfig) error
+	OpenPair(ctx context.Context, req airlock.OpenPairRequest) (airlock.OpenPairResponse, error)
+	UpdateConfig(ctx context.Context, cfg airlock.RuntimeConfig) error
 }
 
-// NewUnixGateClient connects to lune-gate's Unix-socket-only control API.
-func NewUnixGateClient(sockPath string, secret []byte) GateController {
+// NewUnixAirlockClient connects to lune-airlock's Unix-socket-only control API.
+func NewUnixAirlockClient(sockPath string, secret []byte) AirlockController {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", sockPath)
 		},
 	}
-	return &unixGateClient{
+	return &unixAirlockClient{
 		secret: append([]byte(nil), secret...),
 		client: &http.Client{Transport: tr, Timeout: 5 * time.Second},
 	}
 }
 
-type unixGateClient struct {
+type unixAirlockClient struct {
 	secret []byte
 	client *http.Client
 }
 
-func (c *unixGateClient) do(ctx context.Context, method, pathWithQuery string, body any, out any) error {
+func (c *unixAirlockClient) do(ctx context.Context, method, pathWithQuery string, body any, out any) error {
 	var raw []byte
 	var err error
 	if body != nil {
@@ -57,14 +57,14 @@ func (c *unixGateClient) do(ctx context.Context, method, pathWithQuery string, b
 		}
 	}
 	pathOnly, _, _ := strings.Cut(pathWithQuery, "?")
-	req, err := http.NewRequestWithContext(ctx, method, "http://lune-gate.internal"+pathWithQuery, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, method, "http://lune-airlock.internal"+pathWithQuery, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set(gate.HeaderGateCtrl, gate.SignControl(c.secret, method, pathOnly, time.Now().UTC().Unix(), raw))
+	req.Header.Set(airlock.HeaderAirlockCtrl, airlock.SignControl(c.secret, method, pathOnly, time.Now().UTC().Unix(), raw))
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -86,10 +86,10 @@ func (c *unixGateClient) do(ctx context.Context, method, pathWithQuery string, b
 			msg = resp.Status
 		}
 		if resp.StatusCode == http.StatusNotFound {
-			return gate.ErrDeviceNotFound
+			return airlock.ErrDeviceNotFound
 		}
 		if resp.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(msg), "maximum") {
-			return gate.ErrDeviceLimitReached
+			return airlock.ErrDeviceLimitReached
 		}
 		return errors.New(msg)
 	}
@@ -99,19 +99,19 @@ func (c *unixGateClient) do(ctx context.Context, method, pathWithQuery string, b
 	return nil
 }
 
-func (c *unixGateClient) Status(ctx context.Context) (gate.Status, error) {
-	var st gate.Status
-	err := c.do(ctx, http.MethodGet, "/_gate_ctrl/status", nil, &st)
+func (c *unixAirlockClient) Status(ctx context.Context) (airlock.Status, error) {
+	var st airlock.Status
+	err := c.do(ctx, http.MethodGet, "/_airlock_ctrl/status", nil, &st)
 	return st, err
 }
 
-func (c *unixGateClient) ListDevices(ctx context.Context, userID string) ([]gate.Device, error) {
-	p := "/_gate_ctrl/devices"
+func (c *unixAirlockClient) ListDevices(ctx context.Context, userID string) ([]airlock.Device, error) {
+	p := "/_airlock_ctrl/devices"
 	if userID != "" {
 		p += "?user_id=" + url.QueryEscape(userID)
 	}
 	var resp struct {
-		Devices []gate.Device `json:"devices"`
+		Devices []airlock.Device `json:"devices"`
 	}
 	if err := c.do(ctx, http.MethodGet, p, nil, &resp); err != nil {
 		return nil, err
@@ -119,27 +119,27 @@ func (c *unixGateClient) ListDevices(ctx context.Context, userID string) ([]gate
 	return resp.Devices, nil
 }
 
-func (c *unixGateClient) ApproveDevice(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodPost, fmt.Sprintf("/_gate_ctrl/devices/%s/approve", url.PathEscape(id)), nil, nil)
+func (c *unixAirlockClient) ApproveDevice(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/_airlock_ctrl/devices/%s/approve", url.PathEscape(id)), nil, nil)
 }
 
-func (c *unixGateClient) AssignDevice(ctx context.Context, id, userID, username string) error {
-	return c.do(ctx, http.MethodPost, fmt.Sprintf("/_gate_ctrl/devices/%s/assign", url.PathEscape(id)), map[string]string{
+func (c *unixAirlockClient) AssignDevice(ctx context.Context, id, userID, username string) error {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/_airlock_ctrl/devices/%s/assign", url.PathEscape(id)), map[string]string{
 		"user_id":  userID,
 		"username": username,
 	}, nil)
 }
 
-func (c *unixGateClient) RevokeDevice(ctx context.Context, id, reason string) error {
-	p := fmt.Sprintf("/_gate_ctrl/devices/%s", url.PathEscape(id))
+func (c *unixAirlockClient) RevokeDevice(ctx context.Context, id, reason string) error {
+	p := fmt.Sprintf("/_airlock_ctrl/devices/%s", url.PathEscape(id))
 	if reason != "" {
 		p += "?reason=" + url.QueryEscape(reason)
 	}
 	return c.do(ctx, http.MethodDelete, p, nil, nil)
 }
 
-func (c *unixGateClient) RevokeUserDevices(ctx context.Context, userID, reason string) (int, error) {
-	p := fmt.Sprintf("/_gate_ctrl/users/%s/devices", url.PathEscape(userID))
+func (c *unixAirlockClient) RevokeUserDevices(ctx context.Context, userID, reason string) (int, error) {
+	p := fmt.Sprintf("/_airlock_ctrl/users/%s/devices", url.PathEscape(userID))
 	if reason != "" {
 		p += "?reason=" + url.QueryEscape(reason)
 	}
@@ -150,17 +150,17 @@ func (c *unixGateClient) RevokeUserDevices(ctx context.Context, userID, reason s
 	return resp.Revoked, err
 }
 
-func (c *unixGateClient) OpenPair(ctx context.Context, req gate.OpenPairRequest) (gate.OpenPairResponse, error) {
-	var res gate.OpenPairResponse
-	err := c.do(ctx, http.MethodPost, "/_gate_ctrl/pair", req, &res)
+func (c *unixAirlockClient) OpenPair(ctx context.Context, req airlock.OpenPairRequest) (airlock.OpenPairResponse, error) {
+	var res airlock.OpenPairResponse
+	err := c.do(ctx, http.MethodPost, "/_airlock_ctrl/pair", req, &res)
 	return res, err
 }
 
-func (c *unixGateClient) UpdateConfig(ctx context.Context, cfg gate.RuntimeConfig) error {
-	return c.do(ctx, http.MethodPut, "/_gate_ctrl/config", cfg, nil)
+func (c *unixAirlockClient) UpdateConfig(ctx context.Context, cfg airlock.RuntimeConfig) error {
+	return c.do(ctx, http.MethodPut, "/_airlock_ctrl/config", cfg, nil)
 }
 
-func revokeGateUserWithRetry(ctx context.Context, ctrl GateController, userID, reason string, logger *slog.Logger) error {
+func revokeAirlockUserWithRetry(ctx context.Context, ctrl AirlockController, userID, reason string, logger *slog.Logger) error {
 	if ctrl == nil {
 		return nil
 	}
@@ -183,7 +183,7 @@ func revokeGateUserWithRetry(ctx context.Context, ctrl GateController, userID, r
 	return lastErr
 }
 
-func assignGateDeviceWithRetry(ctx context.Context, ctrl GateController, devID, userID, username string, logger *slog.Logger) {
+func assignAirlockDeviceWithRetry(ctx context.Context, ctrl AirlockController, devID, userID, username string, logger *slog.Logger) {
 	if ctrl == nil || devID == "" {
 		return
 	}

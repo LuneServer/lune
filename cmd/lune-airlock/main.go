@@ -1,4 +1,4 @@
-// Command lune-gate is the minimal, zero-dependency Go stdlib Airlock front
+// Command lune-airlock is the minimal, zero-dependency Go stdlib Airlock front
 // door for Lune Server. It owns all router-forwarded ports (:443 and :80 in ACME
 // mode, or :5865 in proxy mode) under an unprivileged UID with zero access to
 // Lune's database or media files.
@@ -27,29 +27,29 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/LuneServer/lune/internal/gate"
+	"github.com/LuneServer/lune/internal/airlock"
 )
 
 var acmeTokenPath = regexp.MustCompile(`^/\.well-known/acme-challenge/[A-Za-z0-9_-]{1,128}$`)
 
 func main() {
-	listenAddr := flag.String("listen", envOr("LUNE_GATE_LISTEN_ADDR", ":5865"), "Public listen address")
-	httpAddr := flag.String("http-listen", strings.TrimSpace(os.Getenv("LUNE_GATE_HTTP_ADDR")), "Optional :80 ACME/redirect listener")
-	upstreamSock := flag.String("upstream-sock", envOr("LUNE_GATE_UPSTREAM_SOCK", "/run/lune/app.sock"), "Upstream Lune Unix socket")
-	ctrlSock := flag.String("control-sock", envOr("LUNE_GATE_CONTROL_SOCK", "/run/lune/gate-ctrl.sock"), "Control API Unix socket")
-	statePath := flag.String("state", envOr("LUNE_GATE_STATE_FILE", "/data/gate/state.json"), "Persistent JSON state path")
-	secretFile := flag.String("secret-file", envOr("LUNE_GATE_SECRET_FILE", "/data/gate/secret"), "Shared 32-byte secret file")
-	tlsCert := flag.String("tls-cert", strings.TrimSpace(os.Getenv("LUNE_GATE_TLS_CERT")), "TLS cert PEM (ACME mode)")
-	tlsKey := flag.String("tls-key", strings.TrimSpace(os.Getenv("LUNE_GATE_TLS_KEY")), "TLS key PEM (ACME mode)")
-	domain := flag.String("domain", strings.TrimSpace(os.Getenv("LUNE_GATE_DOMAIN")), "Public hostname (SNI + Host guard)")
+	listenAddr := flag.String("listen", envOr("LUNE_AIRLOCK_LISTEN_ADDR", ":5865"), "Public listen address")
+	httpAddr := flag.String("http-listen", strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_HTTP_ADDR")), "Optional :80 ACME/redirect listener")
+	upstreamSock := flag.String("upstream-sock", envOr("LUNE_AIRLOCK_UPSTREAM_SOCK", "/run/lune/app.sock"), "Upstream Lune Unix socket")
+	ctrlSock := flag.String("control-sock", envOr("LUNE_AIRLOCK_CONTROL_SOCK", "/run/lune/airlock-ctrl.sock"), "Control API Unix socket")
+	statePath := flag.String("state", envOr("LUNE_AIRLOCK_STATE_FILE", "/data/airlock/state.json"), "Persistent JSON state path")
+	secretFile := flag.String("secret-file", envOr("LUNE_AIRLOCK_SECRET_FILE", "/data/airlock/secret"), "Shared 32-byte secret file")
+	tlsCert := flag.String("tls-cert", strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_TLS_CERT")), "TLS cert PEM (ACME mode)")
+	tlsKey := flag.String("tls-key", strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_TLS_KEY")), "TLS key PEM (ACME mode)")
+	domain := flag.String("domain", strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_DOMAIN")), "Public hostname (SNI + Host guard)")
 	proxyIP := flag.String("proxy-ip", strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_PROXY_IP")), "Single trusted proxy IP/CIDR")
-	blockAdmin := flag.Bool("block-admin", envBool("LUNE_GATE_BLOCK_ADMIN", true), "Block admin routes on public gate")
-	requireAppr := flag.Bool("require-approval", envBool("LUNE_GATE_REQUIRE_APPROVAL", false), "Require admin approval for new devices")
-	maxDevices := flag.Int("max-devices", envInt("LUNE_GATE_MAX_DEVICES_PER_USER", gate.DefaultMaxDevicesPerUser), "Max devices per user")
+	blockAdmin := flag.Bool("block-admin", envBool("LUNE_AIRLOCK_BLOCK_ADMIN", true), "Block admin routes on public Airlock")
+	requireAppr := flag.Bool("require-approval", envBool("LUNE_AIRLOCK_REQUIRE_APPROVAL", false), "Require admin approval for new devices")
+	maxDevices := flag.Int("max-devices", envInt("LUNE_AIRLOCK_MAX_DEVICES_PER_USER", airlock.DefaultMaxDevicesPerUser), "Max devices per user")
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	secret, err := gate.LoadOrGenerateSecret(*secretFile)
+	secret, err := airlock.LoadOrGenerateSecret(*secretFile)
 	if err != nil {
 		log.Error("secret load failed", "error", err)
 		os.Exit(1)
@@ -71,15 +71,15 @@ func main() {
 		},
 	}
 	evCli := &http.Client{Transport: tr, Timeout: 3 * time.Second}
-	engine, err := gate.NewEngine(gate.Options{
+	engine, err := airlock.NewEngine(airlock.Options{
 		StatePath: *statePath, Secret: secret, ProxyPrefix: proxyPrefix,
 		BlockAdminRoutes: *blockAdmin, RequireAdminApproval: *requireAppr, MaxDevicesPerUser: *maxDevices,
-		OnEvent: func(ev gate.Event) {
-			log.Info("gate.event", "kind", ev.Kind, "device_id", ev.DeviceID, "user_id", ev.UserID, "ip", ev.ClientIP)
-			postGateEvent(evCli, secret, ev)
+		OnEvent: func(ev airlock.Event) {
+			log.Info("airlock.event", "kind", ev.Kind, "device_id", ev.DeviceID, "user_id", ev.UserID, "ip", ev.ClientIP)
+			postAirlockEvent(evCli, secret, ev)
 		},
 		OnPersistError: func(err error) {
-			log.Error("failed to persist Airlock gate state", "error", err)
+			log.Error("failed to persist Airlock state", "error", err)
 		},
 	})
 	if err != nil {
@@ -114,7 +114,7 @@ func main() {
 			os.Exit(1)
 		}
 		httpSrv = &http.Server{Handler: acmePort80Handler(*domain, proxy), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
-		log.Info("lune-gate listening (HTTP :80 ACME/redirect)", "addr", *httpAddr, "domain", *domain)
+		log.Info("lune-airlock listening (HTTP :80 ACME/redirect)", "addr", *httpAddr, "domain", *domain)
 		go serve(httpSrv, newConnLimit(raw80, 256, 32, nil), errCh)
 	}
 
@@ -142,14 +142,14 @@ func main() {
 		pubSrv.TLSConfig = tlsCfg
 		pubLn = tls.NewListener(pubLn, tlsCfg)
 	} else if proxyPrefix == nil {
-		log.Warn("lune-gate running in proxy mode without LUNE_AIRLOCK_PROXY_IP; all clients share one IP for rate limits, 64-conn cap, and device alerts — set Trusted Proxies to your reverse proxy's single IP/CIDR")
+		log.Warn("lune-airlock running in proxy mode without LUNE_AIRLOCK_PROXY_IP; all clients share one IP for rate limits, 64-conn cap, and device alerts — set Trusted Proxies to your reverse proxy's single IP/CIDR")
 	}
-	log.Info("lune-gate listening", "addr", *listenAddr, "tls", *tlsCert != "", "domain", *domain)
+	log.Info("lune-airlock listening", "addr", *listenAddr, "tls", *tlsCert != "", "domain", *domain)
 	go serve(pubSrv, pubLn, errCh)
 
 	select {
 	case err := <-errCh:
-		log.Error("lune-gate exited", "error", err)
+		log.Error("lune-airlock exited", "error", err)
 		os.Exit(1)
 	case <-ctx.Done():
 		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -170,12 +170,12 @@ func serve(srv *http.Server, ln net.Listener, errCh chan<- error) {
 
 func acmePort80Handler(domain string, upstream http.Handler) http.Handler {
 	return hostGuard(domain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gate.StripGateHeaders(r.Header)
+		airlock.StripAirlockHeaders(r.Header)
 		if r.Method == http.MethodGet && acmeTokenPath.MatchString(r.URL.Path) {
 			upstream.ServeHTTP(w, r)
 			return
 		}
-		http.Redirect(w, r, "https://"+domain+gate.SafeRedirectPath(r.URL.RequestURI()), http.StatusPermanentRedirect)
+		http.Redirect(w, r, "https://"+domain+airlock.SafeRedirectPath(r.URL.RequestURI()), http.StatusPermanentRedirect)
 	}))
 }
 
@@ -237,18 +237,18 @@ func (r *sniCertReloader) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certi
 	return r.cert, nil
 }
 
-func postGateEvent(cli *http.Client, secret []byte, ev gate.Event) {
+func postAirlockEvent(cli *http.Client, secret []byte, ev airlock.Event) {
 	body, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
-	const p = "/_internal/gate-event"
+	const p = "/_internal/airlock-event"
 	req, err := http.NewRequest(http.MethodPost, "http://lune.internal"+p, bytes.NewReader(body))
 	if err != nil {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(gate.HeaderGateCtrl, gate.SignControl(secret, http.MethodPost, p, time.Now().UTC().Unix(), body))
+	req.Header.Set(airlock.HeaderAirlockCtrl, airlock.SignControl(secret, http.MethodPost, p, time.Now().UTC().Unix(), body))
 	if resp, err := cli.Do(req); err == nil {
 		_ = resp.Body.Close()
 	}

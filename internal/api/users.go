@@ -602,7 +602,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 	})
 }
 
-func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateController, logger *slog.Logger) {
+func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, airlockCtrl AirlockController, logger *slog.Logger) {
 	huma.Register(api, huma.Operation{
 		OperationID: "admin-list-users",
 		Method:      http.MethodGet,
@@ -698,12 +698,12 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateC
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		if gateCtrl != nil && in.Body.Disabled != nil && *in.Body.Disabled {
+		if airlockCtrl != nil && in.Body.Disabled != nil && *in.Body.Disabled {
 			if err := authSvc.CanDisableUser(ctx, actor, in.ID); err != nil {
 				return nil, mapAuthError(err)
 			}
-			if err := revokeGateUserWithRetry(ctx, gateCtrl, in.ID, "user disabled", logger); err != nil {
-				return nil, huma.Error503ServiceUnavailable("Airlock gate is unreachable; could not revoke user's admitted devices before disabling")
+			if err := revokeAirlockUserWithRetry(ctx, airlockCtrl, in.ID, "user disabled", logger); err != nil {
+				return nil, huma.Error503ServiceUnavailable("Airlock is unreachable; could not revoke user's admitted devices before disabling")
 			}
 		}
 		detail, err := authSvc.UpdateUserDetailed(ctx, actor, in.ID, auth.UpdateUserRequest{
@@ -743,12 +743,12 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateC
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		if gateCtrl != nil {
+		if airlockCtrl != nil {
 			if err := authSvc.CanDeleteUser(ctx, actor, in.ID); err != nil {
 				return nil, mapAuthError(err)
 			}
-			if err := revokeGateUserWithRetry(ctx, gateCtrl, in.ID, "user deleted", logger); err != nil {
-				return nil, huma.Error503ServiceUnavailable("Airlock gate is unreachable; could not revoke user's admitted devices before deleting")
+			if err := revokeAirlockUserWithRetry(ctx, airlockCtrl, in.ID, "user deleted", logger); err != nil {
+				return nil, huma.Error503ServiceUnavailable("Airlock is unreachable; could not revoke user's admitted devices before deleting")
 			}
 		}
 		if err := authSvc.DeleteUser(ctx, actor, in.ID, clientIPFromContext(ctx)); err != nil {

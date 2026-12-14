@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/config"
-	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 )
@@ -20,32 +20,32 @@ const sessionCookieName = "lune_session"
 type contextKey string
 
 const (
-	ctxKeyClientIP   contextKey = "client_ip"
-	ctxKeyUserAgent  contextKey = "user_agent"
-	ctxKeyIsHTTPS    contextKey = "is_https"
-	ctxKeyGateDevice contextKey = "gate_device"
-	ctxKeyUser       contextKey = "auth_user"
-	ctxKeySession    contextKey = "auth_session"
-	ctxKeyAPIKey     contextKey = "auth_api_key"
+	ctxKeyClientIP      contextKey = "client_ip"
+	ctxKeyUserAgent     contextKey = "user_agent"
+	ctxKeyIsHTTPS       contextKey = "is_https"
+	ctxKeyAirlockDevice contextKey = "airlock_device"
+	ctxKeyUser          contextKey = "auth_user"
+	ctxKeySession       contextKey = "auth_session"
+	ctxKeyAPIKey        contextKey = "auth_api_key"
 )
 
 // requestMetaMiddleware resolves authentic client IP, TLS/proxy scheme, and User-Agent into request context.
-// When a cryptographically valid X-Lune-Gate-Stamp from lune-gate is present, it is stripped and its
+// When a cryptographically valid X-Lune-Airlock-Stamp from lune-airlock is present, it is stripped and its
 // verified client IP, protocol, and device ID are attached (never granting user authentication).
-func requestMetaMiddleware(resolver *security.ClientIPResolver, gateSecret []byte) func(http.Handler) http.Handler {
+func requestMetaMiddleware(resolver *security.ClientIPResolver, airlockSecret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			stampHdr := r.Header.Get(gate.HeaderGateStamp)
-			r.Header.Del(gate.HeaderGateStamp)
+			stampHdr := r.Header.Get(airlock.HeaderAirlockStamp)
+			r.Header.Del(airlock.HeaderAirlockStamp)
 
 			ctx := r.Context()
 			ip := ""
 			isHTTPS := false
-			if len(gateSecret) >= 16 && stampHdr != "" {
-				if st, ok := gate.VerifyForwardStamp(gateSecret, r.Method, r.URL.Path, stampHdr, time.Now().UTC()); ok {
+			if len(airlockSecret) >= 16 && stampHdr != "" {
+				if st, ok := airlock.VerifyForwardStamp(airlockSecret, r.Method, r.URL.Path, stampHdr, time.Now().UTC()); ok {
 					ip = st.ClientIP
 					isHTTPS = st.Proto == "https"
-					ctx = context.WithValue(ctx, ctxKeyGateDevice, st.DeviceID)
+					ctx = context.WithValue(ctx, ctxKeyAirlockDevice, st.DeviceID)
 					if addr, err := netip.ParseAddr(strings.TrimSpace(ip)); err == nil {
 						ctx = security.WithVerifiedClient(ctx, addr, isHTTPS)
 					}
@@ -290,13 +290,13 @@ func totpEnrollmentGateMiddleware() func(http.Handler) http.Handler {
 
 // adminAllowedFrom reports whether administrator privileges may be used for r: always, unless
 // AdminLANOnly is on and the client is neither on the local network nor allowlisted.
-// Requests arriving through lune-gate are never treated as direct LAN traffic, regardless of
-// stamped client IP (protects against hairpin NAT and a compromised gate stamping a LAN IP).
+// Requests arriving through lune-airlock are never treated as direct LAN traffic, regardless of
+// stamped client IP (protects against hairpin NAT and a compromised Airlock stamping a LAN IP).
 func adminAllowedFrom(runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard, r *http.Request) bool {
 	if runtimeNet == nil || !runtimeNet.AdminLANOnly() {
 		return true
 	}
-	if gateDeviceFromContext(r.Context()) != "" {
+	if airlockDeviceFromContext(r.Context()) != "" {
 		return false
 	}
 	addr := resolver.Resolve(r)
@@ -410,8 +410,8 @@ func userAgentFromContext(ctx context.Context) string {
 	return v
 }
 
-func gateDeviceFromContext(ctx context.Context) string {
-	v, _ := ctx.Value(ctxKeyGateDevice).(string)
+func airlockDeviceFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(ctxKeyAirlockDevice).(string)
 	return v
 }
 

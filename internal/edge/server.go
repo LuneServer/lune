@@ -72,10 +72,10 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-// runAirlockUpstream runs Lune behind the separate-process lune-gate binary:
-//   - Unix domain socket for gate-forwarded traffic (and ACME HTTP-01 challenges when exporting certs),
+// runAirlockUpstream runs Lune behind the separate-process lune-airlock binary:
+//   - Unix domain socket for Airlock-forwarded traffic (and ACME HTTP-01 challenges when exporting certs),
 //   - optional LAN-only TCP listener (never trusting X-Forwarded-For),
-//   - optional CertMagic PEM exporter so lune-gate terminates TLS on :443 and owns :80.
+//   - optional CertMagic PEM exporter so lune-airlock terminates TLS on :443 and owns :80.
 func (s *Server) runAirlockUpstream(ctx context.Context) error {
 	sockPath := strings.TrimSpace(s.cfg.UnixListenPath)
 	if err := os.MkdirAll(filepath.Dir(sockPath), 0o755); err != nil {
@@ -103,7 +103,7 @@ func (s *Server) runAirlockUpstream(ctx context.Context) error {
 		magic, issuer, cache = newACMEConfig(s.cfg, s.logger)
 		defer cache.Stop()
 		if s.cfg.ACMEDNSProvider == "" && issuer != nil {
-			// lune-gate owns :80 and forwards ONLY GET /.well-known/acme-challenge/* here.
+			// lune-airlock owns :80 and forwards ONLY GET /.well-known/acme-challenge/* here.
 			unixHandler = issuer.HTTPChallengeHandler(unixHandler)
 		}
 	}
@@ -188,10 +188,10 @@ func (s *Server) runACMECertExporter(ctx context.Context, magic *certmagic.Confi
 			return false
 		}
 		if err := exportCertMagicPEM(magic, domain, exportDir); err != nil {
-			s.logger.Error("failed to export ACME cert for lune-gate", "domain", domain, "cert_domain", certDomain, "error", err)
+			s.logger.Error("failed to export ACME cert for lune-airlock", "domain", domain, "cert_domain", certDomain, "error", err)
 			return false
 		}
-		s.logger.Info("exported ACME certificate for lune-gate", "domain", domain, "cert_domain", certDomain, "dir", exportDir)
+		s.logger.Info("exported ACME certificate for lune-airlock", "domain", domain, "cert_domain", certDomain, "dir", exportDir)
 		return true
 	}
 
@@ -267,14 +267,14 @@ func atomicWriteFile(dst string, data []byte, mode os.FileMode) error {
 
 // lanOnlyMiddleware restricts the direct LAN listener to direct private/loopback/Tailscale peers
 // based strictly on r.RemoteAddr AND rejects any request carrying reverse-proxy forwarding headers
-// so a reverse proxy still pointing at :5863 cannot bypass lune-gate (:5865).
+// so a reverse proxy still pointing at :5863 cannot bypass lune-airlock (:5865).
 func lanOnlyMiddleware(next http.Handler, logger *slog.Logger) http.Handler {
 	var warnOnce sync.Once
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hasForwardingHeaders(r.Header) {
 			warnOnce.Do(func() {
 				if logger != nil {
-					logger.Warn("direct LAN listener rejected proxied request; point your reverse proxy at :5865 (lune-gate) instead of :5863",
+					logger.Warn("direct LAN listener rejected proxied request; point your reverse proxy at :5865 (lune-airlock) instead of :5863",
 						"remote_addr", r.RemoteAddr)
 				}
 			})
@@ -408,7 +408,7 @@ func newACMEConfig(cfg config.Config, logger *slog.Logger) (*certmagic.Config, *
 		}
 	}
 	if strings.TrimSpace(cfg.ACMECertExportDir) != "" {
-		// In Airlock mode, lune-gate owns public :80 and :443 and forwards /.well-known/acme-challenge/*
+		// In Airlock mode, lune-airlock owns public :80 and :443 and forwards /.well-known/acme-challenge/*
 		// over the Unix socket to issuer.HTTPChallengeHandler. Keep CertMagic off public :80/:443.
 		acmeTemplate.ListenHost = "127.0.0.1"
 		acmeTemplate.AltHTTPPort = 5880

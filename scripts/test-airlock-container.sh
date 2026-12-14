@@ -92,9 +92,9 @@ docker run -d --name lune-e2e-caddy --network "$NET" --ip 172.30.99.10 \
 wait_http "http://127.0.0.1:15863/api/v1/system/info" "200"
 wait_http "http://127.0.0.1:18080/api/v1/system/info" "404"
 
-# Check Unix socket group inheritance (lunegate-ipc).
-SOCK_GROUPS="$(docker exec lune-e2e-proxy stat -c '%G' /run/lune/app.sock /run/lune/gate-ctrl.sock | tr '\n' ' ')"
-assert_eq "$SOCK_GROUPS" "lunegate-ipc lunegate-ipc " "Unix sockets inherit lunegate-ipc group"
+# Check Unix socket group inheritance (luneairlock-ipc).
+SOCK_GROUPS="$(docker exec lune-e2e-proxy stat -c '%G' /run/lune/app.sock /run/lune/airlock-ctrl.sock | tr '\n' ' ')"
+assert_eq "$SOCK_GROUPS" "luneairlock-ipc luneairlock-ipc " "Unix sockets inherit luneairlock-ipc group"
 
 # Verify misconfigured reverse proxy pointing at :5863 is rejected with 404.
 for p in "/" "/api/v1/system/info" "/api/v1/auth/login"; do
@@ -103,14 +103,14 @@ for p in "/" "/api/v1/system/info" "/api/v1/auth/login"; do
 done
 
 # Verify unadmitted traffic to :5865 returns stealth 404.
-for p in "/" "/api/v1/system/info" "/api/v1/auth/login" "/stream/direct/abc" "/_internal/gate-event"; do
+for p in "/" "/api/v1/system/info" "/api/v1/auth/login" "/stream/direct/abc" "/_internal/airlock-event"; do
   c="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080${p}" || true)"
-  assert_eq "$c" "404" "unadmitted $p via gate returns 404"
+  assert_eq "$c" "404" "unadmitted $p via Airlock returns 404"
 done
 
-# Forged gate headers rejected.
-c="$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Lune-Gate-Stamp: v1|9999999999|dev|127.0.0.1|https|forged' "http://127.0.0.1:18080/api/v1/system/info" || true)"
-assert_eq "$c" "404" "forged X-Lune-Gate-Stamp rejected with 404"
+# Forged Airlock headers rejected.
+c="$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Lune-Airlock-Stamp: v1|9999999999|dev|127.0.0.1|https|forged' "http://127.0.0.1:18080/api/v1/system/info" || true)"
+assert_eq "$c" "404" "forged X-Lune-Airlock-Stamp rejected with 404"
 
 # Setup admin over direct LAN :5863 (no forwarding headers).
 ADMIN_JAR="$WORK/admin.cookies"
@@ -120,9 +120,9 @@ SETUP_CODE="$(curl -s -o /dev/null -w '%{http_code}' -c "$ADMIN_JAR" \
   "http://127.0.0.1:15863/api/v1/setup" || true)"
 assert_eq "$SETUP_CODE" "201" "admin created over direct LAN :5863"
 
-# Verify Lune <-> lune-gate control socket reports active=true.
-GATE_ACTIVE="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/gate/status" | python3 -c 'import sys,json; print(json.load(sys.stdin)["active"])')"
-assert_eq "$GATE_ACTIVE" "True" "Lune control socket reports Airlock active=True"
+# Verify Lune <-> lune-airlock control socket reports active=true.
+AIRLOCK_ACTIVE="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/airlock/status" | python3 -c 'import sys,json; print(json.load(sys.stdin)["active"])')"
+assert_eq "$AIRLOCK_ACTIVE" "True" "Lune control socket reports Airlock active=True"
 
 # Mint invite knock link over LAN.
 INV_JSON="$(curl -s -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
@@ -130,7 +130,7 @@ INV_JSON="$(curl -s -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
   "http://127.0.0.1:15863/api/v1/admin/invites")"
 KNOCK_PATH="$(echo "$INV_JSON" | python3 -c 'import sys,json; print(json.load(sys.stdin)["knock_path"])')"
 INV_TOK="$(echo "$INV_JSON" | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
-[[ "$KNOCK_PATH" == /_gate/knock/* ]] && pass "invite minted knock_path" || fail "missing knock_path: $INV_JSON"
+[[ "$KNOCK_PATH" == /_airlock/knock/* ]] && pass "invite minted knock_path" || fail "missing knock_path: $INV_JSON"
 
 # Preview GET does not burn token; cross-site POST rejected without burning.
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080${KNOCK_PATH}" || true)" "200" "knock preview GET #1 returns 200"
@@ -141,81 +141,81 @@ assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Sec-Fetch-Site: 
 KNOCK_HDRS="$WORK/knock.hdrs"
 KNOCK_POST_CODE="$(curl -s -D "$KNOCK_HDRS" -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.77' "http://127.0.0.1:18080${KNOCK_PATH}" || true)"
 assert_eq "$KNOCK_POST_CODE" "303" "knock POST returns 303"
-GATE_COOKIE_HDR="$(grep -i '^Set-Cookie:' "$KNOCK_HDRS" | head -n 1 | sed -E 's/^[Ss]et-[Cc]ookie:[[:space:]]*([^;]+).*/\1/')"
-[ -n "$GATE_COOKIE_HDR" ] && pass "knock POST issued gate cookie" || fail "missing Set-Cookie header"
+AIRLOCK_COOKIE_HDR="$(grep -i '^Set-Cookie:' "$KNOCK_HDRS" | head -n 1 | sed -E 's/^[Ss]et-[Cc]ookie:[[:space:]]*([^;]+).*/\1/')"
+[ -n "$AIRLOCK_COOKIE_HDR" ] && pass "knock POST issued Airlock cookie" || fail "missing Set-Cookie header"
 
 # Replayed knock POST must fail 404.
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:18080${KNOCK_PATH}" || true)" "404" "replayed knock POST returns 404"
 
-# Admitted browser reaches Lune via gate (200), cannot access /api/v1/users/me without login (401), cannot access admin routes (403) or /_internal (404).
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info" || true)" "200" "admitted browser reaches Lune through gate (200)"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/users/me" || true)" "401" "gate stamp never authenticates user (401)"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/admin/users" || true)" "403" "admin route blocked at gate (403)"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" --path-as-is "http://127.0.0.1:18080/api/v1/items/../admin/users" || true)" "403" "admin path traversal blocked at gate (403)"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/_internal/gate-event" || true)" "404" "/_internal/gate-event blocked at gate (404)"
+# Admitted browser reaches Lune via Airlock (200), cannot access /api/v1/users/me without login (401), cannot access admin routes (403) or /_internal (404).
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $AIRLOCK_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info" || true)" "200" "admitted browser reaches Lune through Airlock (200)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $AIRLOCK_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/users/me" || true)" "401" "Airlock stamp never authenticates user (401)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $AIRLOCK_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/admin/users" || true)" "403" "admin route blocked at Airlock (403)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $AIRLOCK_COOKIE_HDR" --path-as-is "http://127.0.0.1:18080/api/v1/items/../admin/users" || true)" "403" "admin path traversal blocked at Airlock (403)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Cookie: $AIRLOCK_COOKIE_HDR" "http://127.0.0.1:18080/_internal/airlock-event" || true)" "404" "/_internal/airlock-event blocked at Airlock (404)"
 
-# Accept invite through gate -> verify device assigned to alice and real client IP survived (not Caddy's 172.30.99.10).
-ACC_JSON="$(curl -s -H "Cookie: $GATE_COOKIE_HDR" -H 'Content-Type: application/json' \
+# Accept invite through Airlock -> verify device assigned to alice and real client IP survived (not Caddy's 172.30.99.10).
+ACC_JSON="$(curl -s -H "Cookie: $AIRLOCK_COOKIE_HDR" -H 'Content-Type: application/json' \
   -d '{"username":"alice","password":"Password123!","client_kind":"app"}' \
   "http://127.0.0.1:18080/api/v1/invites/${INV_TOK}/accept")"
 ALICE_TOK="$(echo "$ACC_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("access_token") or d.get("token") or "")')"
-[ -n "$ALICE_TOK" ] && pass "accepted invite through gate" || fail "accept invite failed: $ACC_JSON"
+[ -n "$ALICE_TOK" ] && pass "accepted invite through Airlock" || fail "accept invite failed: $ACC_JSON"
 
-DEVS_JSON="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/devices")"
+DEVS_JSON="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/airlock/devices")"
 DEV_ID="$(echo "$DEVS_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"][0]; assert d["username"]=="alice"; assert d.get("last_ip") and d["last_ip"]!="172.30.99.10"; print(d["id"])')"
 [ -n "$DEV_ID" ] && pass "invite device assigned to alice with client IP preserved ($DEV_ID)" || fail "device check failed: $DEVS_JSON"
 
-# Pairing check: bare GET /_gate/pair, invalid /_gate/pair/{code}, and invalid JSON POST /_gate/pair all return stealth 404.
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair" || true)" "404" "bare GET /_gate/pair returns stealth 404"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair/ZZZZ-9999" || true)" "404" "invalid GET /_gate/pair/{code} returns stealth 404"
-BAD_JSON_PAIR="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"code":"ZZZZ-9999"}' "http://127.0.0.1:18080/_gate/pair" || true)"
-assert_eq "$BAD_JSON_PAIR" "404" "invalid JSON POST /_gate/pair returns stealth 404"
+# Pairing check: bare GET /_airlock/pair, invalid /_airlock/pair/{code}, and invalid JSON POST /_airlock/pair all return stealth 404.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_airlock/pair" || true)" "404" "bare GET /_airlock/pair returns stealth 404"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_airlock/pair/ZZZZ-9999" || true)" "404" "invalid GET /_airlock/pair/{code} returns stealth 404"
+BAD_JSON_PAIR="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"code":"ZZZZ-9999"}' "http://127.0.0.1:18080/_airlock/pair" || true)"
+assert_eq "$BAD_JSON_PAIR" "404" "invalid JSON POST /_airlock/pair returns stealth 404"
 PAIR_CODE="$(curl -s -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
   -d '{"label":"Test TV","ttl_minutes":5}' \
-  "http://127.0.0.1:15863/api/v1/admin/gate/pair" | python3 -c 'import sys,json; print(json.load(sys.stdin)["code"])')"
+  "http://127.0.0.1:15863/api/v1/admin/airlock/pair" | python3 -c 'import sys,json; print(json.load(sys.stdin)["code"])')"
 [ -n "$PAIR_CODE" ] && pass "admin opened pairing window ($PAIR_CODE)" || fail "failed to open pairing window"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair" || true)" "404" "bare GET /_gate/pair still returns 404 while window is open"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair/${PAIR_CODE}" || true)" "200" "valid GET /_gate/pair/{code} returns 200 confirm page"
-TV_JSON="$(curl -s -H 'Content-Type: application/json' -d "{\"code\":\"${PAIR_CODE}\",\"device_name\":\"Samsung TV\"}" "http://127.0.0.1:18080/_gate/pair")"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_airlock/pair" || true)" "404" "bare GET /_airlock/pair still returns 404 while window is open"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_airlock/pair/${PAIR_CODE}" || true)" "200" "valid GET /_airlock/pair/{code} returns 200 confirm page"
+TV_JSON="$(curl -s -H 'Content-Type: application/json' -d "{\"code\":\"${PAIR_CODE}\",\"device_name\":\"Samsung TV\"}" "http://127.0.0.1:18080/_airlock/pair")"
 TV_TOK="$(echo "$TV_JSON" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("device_token",""))')"
-[ -n "$TV_TOK" ] && pass "TV paired via JSON POST /_gate/pair" || fail "TV pair failed: $TV_JSON"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info" || true)" "200" "paired TV reaches Lune via X-Lune-Gate-Token"
+[ -n "$TV_TOK" ] && pass "TV paired via JSON POST /_airlock/pair" || fail "TV pair failed: $TV_JSON"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Airlock-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info" || true)" "200" "paired TV reaches Lune via X-Lune-Airlock-Token"
 
-# One-code TV sign-in: direct LAN :5863 redeem must be refused (403); TV through gate succeeds, and replay is rejected (401).
+# One-code TV sign-in: direct LAN :5863 redeem must be refused (403); TV through Airlock succeeds, and replay is rejected (400).
 LAN_REDEEM_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
   -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\"}" \
   "http://127.0.0.1:15863/api/v1/auth/pair/redeem" || true)"
 assert_eq "$LAN_REDEEM_CODE" "403" "direct LAN :5863 redeem of pairing ticket rejected (403)"
 
-TV_AUTH_JSON="$(curl -s -H "X-Lune-Gate-Token: $TV_TOK" -H 'Content-Type: application/json' \
+TV_AUTH_JSON="$(curl -s -H "X-Lune-Airlock-Token: $TV_TOK" -H 'Content-Type: application/json' \
   -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\",\"client_name\":\"Samsung TV\"}" \
   "http://127.0.0.1:18080/api/v1/auth/pair/redeem")"
 TV_SESS_TOK="$(echo "$TV_AUTH_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("access_token") or d.get("token") or "")')"
 [ -n "$TV_SESS_TOK" ] && pass "TV signed into Lune with the same pairing code" || fail "one-code TV redeem failed: $TV_AUTH_JSON"
-TV_ME_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" -H "Authorization: Bearer $TV_SESS_TOK" "http://127.0.0.1:18080/api/v1/users/me" || true)"
+TV_ME_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Airlock-Token: $TV_TOK" -H "Authorization: Bearer $TV_SESS_TOK" "http://127.0.0.1:18080/api/v1/users/me" || true)"
 assert_eq "$TV_ME_CODE" "200" "TV session authenticates /api/v1/users/me"
-REPLAY_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" -H 'Content-Type: application/json' \
+REPLAY_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Airlock-Token: $TV_TOK" -H 'Content-Type: application/json' \
   -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\"}" \
   "http://127.0.0.1:18080/api/v1/auth/pair/redeem" || true)"
 assert_eq "$REPLAY_CODE" "400" "replayed one-code sign-in ticket rejected (400 pair_ticket_invalid)"
 
 # The TV forgets itself with only its device token; afterwards that token gets a distinct device_revoked.
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/_gate/device" || true)" "204" "TV self-forget via DELETE /_gate/device (204)"
-FORGOT_BODY="$(curl -s -w ' %{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info" || true)"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "X-Lune-Airlock-Token: $TV_TOK" "http://127.0.0.1:18080/_airlock/device" || true)" "204" "TV self-forget via DELETE /_airlock/device (204)"
+FORGOT_BODY="$(curl -s -w ' %{http_code}' -H "X-Lune-Airlock-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info" || true)"
 case "$FORGOT_BODY" in
   *device_revoked*" 410") pass "forgotten TV token returns 410 device_revoked" ;;
   *) fail "forgotten TV token expected 410 device_revoked, got: $FORGOT_BODY" ;;
 esac
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: not-a-real-token" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "unknown device token still gets stealth 404"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Airlock-Token: not-a-real-token" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "unknown device token still gets stealth 404"
 
 # Revoke device -> immediately blocked (404), and persists across container restart!
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/devices/${DEV_ID}" || true)" "200" "admin revoked gate device"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "revoked device immediately returns 404"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/airlock/devices/${DEV_ID}" || true)" "200" "admin revoked Airlock device"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $AIRLOCK_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "revoked device immediately returns 404"
 
 docker restart lune-e2e-proxy >/dev/null
 wait_http "http://127.0.0.1:15863/api/v1/system/info" "200"
 wait_http "http://127.0.0.1:18080/api/v1/system/info" "404"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $GATE_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "revocation survives container restart"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $AIRLOCK_COOKIE_HDR" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "revocation survives container restart"
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:18080${KNOCK_PATH}" || true)" "404" "used knock link still burned after restart"
 
 # Console toggle: disable Airlock via API -> persists to /data/airlock-runtime.env -> survives restart.
@@ -231,15 +231,15 @@ assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18081/api/
 
 docker rm -f lune-e2e-proxy lune-e2e-caddy >/dev/null
 
-echo "=== 3. ACME mode: wildcard cert + SNI guard, Host guard, :80 ACME-only, and fail-closed gate death ==="
-mkdir -p "$WORK/acme-data/gate/tls"
+echo "=== 3. ACME mode: wildcard cert + SNI guard, Host guard, :80 ACME-only, and fail-closed Airlock death ==="
+mkdir -p "$WORK/acme-data/airlock/tls"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes \
-  -keyout "$WORK/acme-data/gate/tls/key.pem" \
-  -out "$WORK/acme-data/gate/tls/cert.pem" \
+  -keyout "$WORK/acme-data/airlock/tls/key.pem" \
+  -out "$WORK/acme-data/airlock/tls/cert.pem" \
   -days 1 -subj "/CN=*.test.local" \
   -addext "subjectAltName=DNS:*.test.local" >/dev/null 2>&1
-# Keep a runner-readable copy: once the container starts, the entrypoint takes ownership of gate/tls.
-cp "$WORK/acme-data/gate/tls/cert.pem" "$WORK/wildcard-ca.pem"
+# Keep a runner-readable copy: once the container starts, the entrypoint takes ownership of airlock/tls.
+cp "$WORK/acme-data/airlock/tls/cert.pem" "$WORK/wildcard-ca.pem"
 
 docker run -d --name lune-e2e-acme \
   -p 127.0.0.1:18443:443 -p 127.0.0.1:18088:80 -p 127.0.0.1:15864:5863 \
@@ -280,13 +280,13 @@ if [ "$ACME_CODE" = "308" ]; then
 fi
 pass "port :80 valid ACME challenge passed through (status=$ACME_CODE)"
 
-# Fail-closed check: killing lune-gate must make the container exit non-zero!
-docker exec -u 0 lune-e2e-acme sh -c 'for p in /proc/[0-9]*/comm; do [ "$(cat "$p" 2>/dev/null)" = "lune-gate" ] || continue; pid="${p#/proc/}"; kill -9 "${pid%/comm}" 2>/dev/null || true; done'
+# Fail-closed check: killing lune-airlock must make the container exit non-zero!
+docker exec -u 0 lune-e2e-acme sh -c 'for p in /proc/[0-9]*/comm; do [ "$(cat "$p" 2>/dev/null)" = "lune-airlock" ] || continue; pid="${p#/proc/}"; kill -9 "${pid%/comm}" 2>/dev/null || true; done'
 EXIT_CODE="$(docker wait lune-e2e-acme)"
 if [ "$EXIT_CODE" -eq 0 ]; then
-  fail "container exited 0 after lune-gate died (must fail closed non-zero)"
+  fail "container exited 0 after lune-airlock died (must fail closed non-zero)"
 fi
-pass "killing lune-gate caused container to exit non-zero ($EXIT_CODE)"
+pass "killing lune-airlock caused container to exit non-zero ($EXIT_CODE)"
 docker rm -f lune-e2e-acme >/dev/null 2>&1 || true
 
 echo "=== 4. Real ACME HTTP-01 issuance via Pebble (empty /data, zero port-80 conflict) ==="
@@ -328,7 +328,7 @@ grep -q "BEGIN CERTIFICATE" "$WORK/pebble-issued-root.pem" || fail "Pebble faile
 docker cp lune-e2e-pebble:/test/certs/pebble.minica.pem "$WORK/pebble-data/pebble-ca.pem"
 chmod 0644 "$WORK/pebble-data/pebble-ca.pem"
 
-# Start Lune + Airlock with NO pre-seeded cert: CertMagic must obtain a real HTTP-01 cert via lune-gate :80.
+# Start Lune + Airlock with NO pre-seeded cert: CertMagic must obtain a real HTTP-01 cert via lune-airlock :80.
 docker run -d --name lune-e2e-acme-pebble --network "$NET" --ip 172.30.99.22 \
   -p 127.0.0.1:18444:443 -p 127.0.0.1:15866:5863 \
   -e PUID=1000 -e PGID=1000 \
@@ -344,7 +344,7 @@ docker run -d --name lune-e2e-acme-pebble --network "$NET" --ip 172.30.99.22 \
 
 wait_http "http://127.0.0.1:15866/api/v1/system/info" "200"
 
-# Poll until lune-gate serves HTTPS on :443 with a real certificate signed by Pebble's root CA!
+# Poll until lune-airlock serves HTTPS on :443 with a real certificate signed by Pebble's root CA!
 # Allow ~2 minutes: if the first attempt fails, CertMagic retries with backoff.
 PEBBLE_TLS_CODE=""
 for _ in $(seq 1 240); do

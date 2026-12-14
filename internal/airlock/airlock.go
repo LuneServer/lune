@@ -1,4 +1,4 @@
-package gate
+package airlock
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	gateCSP         = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	airlockCSP      = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 	knockHTML       = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Continue</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0b0f;color:#e8eaf0;font-family:system-ui,sans-serif;padding:24px}.c{width:100%;max-width:360px;background:#131620;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:17px}p{margin:0 0 18px;font-size:13px;color:#9aa3b2}.w{margin:0 0 16px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35);color:#fcd34d;font-size:12px;text-align:left;line-height:1.45}button{width:100%;height:42px;border:0;border-radius:10px;background:#eef2ff;color:#0a0b0f;font-size:14px;font-weight:600;cursor:pointer}</style></head><body><div class="c"><h1>Confirm access</h1>__WARN__<p>Tap continue to admit this browser.</p><form method="POST"><button type="submit">Continue</button></form></div></body></html>`
 	knockInAppWarn  = `<div class="w"><strong>Open in your main browser first.</strong> In-app browsers (WhatsApp, Instagram, Messenger) clear cookies when closed. Tap the menu (⋯ / ⋮) and choose <strong>Open in Safari / Chrome</strong> before continuing.</div>`
 	pairConfirmHTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Pair Device</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0b0f;color:#e8eaf0;font-family:system-ui,sans-serif;padding:24px}.c{width:100%;max-width:360px;background:#131620;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:17px}p{margin:0 0 16px;font-size:13px;color:#9aa3b2}.w{margin:0 0 16px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35);color:#fcd34d;font-size:12px;text-align:left;line-height:1.45}input{width:100%;height:42px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:#0b0d14;color:#fff;padding:0 12px;font-size:15px;margin-bottom:12px}button{width:100%;height:42px;border:0;border-radius:10px;background:#eef2ff;color:#0a0b0f;font-size:14px;font-weight:600;cursor:pointer}</style></head><body><div class="c"><h1>Confirm browser access</h1>__WARN__<p>Tap continue to admit this browser through Airlock.</p><form method="POST"><input name="device_name" maxlength="64" placeholder="Device name (optional)"><button type="submit">Continue</button></form></div></body></html>`
@@ -152,7 +152,7 @@ type Engine struct {
 
 func NewEngine(opts Options) (*Engine, error) {
 	if len(opts.Secret) < 16 {
-		return nil, errors.New("gate secret must be at least 16 bytes")
+		return nil, errors.New("airlock secret must be at least 16 bytes")
 	}
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -198,7 +198,7 @@ func verifyWritableDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".gate-writecheck-*")
+	f, err := os.CreateTemp(dir, ".airlock-writecheck-*")
 	if err != nil {
 		return err
 	}
@@ -242,13 +242,13 @@ func (e *Engine) emit(ev Event) {
 
 func (e *Engine) Handler(upstream http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tokenHdr := strings.TrimSpace(r.Header.Get(HeaderGateToken))
-		StripGateHeaders(r.Header)
+		tokenHdr := strings.TrimSpace(r.Header.Get(HeaderAirlockToken))
+		StripAirlockHeaders(r.Header)
 		clientIP, proto := e.resolveClient(r)
 		reqPath := r.URL.Path
 
-		// 1. Revocable path-based stream passes (`/_gate/s/{dev}.{exp}.{mac}/stream/...`).
-		if strings.HasPrefix(reqPath, "/_gate/s/") {
+		// 1. Revocable path-based stream passes (`/_airlock/s/{dev}.{exp}.{mac}/stream/...`).
+		if strings.HasPrefix(reqPath, "/_airlock/s/") {
 			devID, rewritten, ok := VerifyStreamPass(e.secret, reqPath, e.now().UTC())
 			if !ok || !e.touchDevice(devID, clientIP) {
 				writeStealth404(w)
@@ -260,11 +260,11 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 			return
 		}
 
-		// 2. Admission endpoints (`/_gate/knock/{token}`, `/_gate/pair`, `/_gate/pair/{code}`).
-		if strings.HasPrefix(reqPath, "/_gate/") || reqPath == "/_gate" {
+		// 2. Admission endpoints (`/_airlock/knock/{token}`, `/_airlock/pair`, `/_airlock/pair/{code}`).
+		if strings.HasPrefix(reqPath, "/_airlock/") || reqPath == "/_airlock" {
 			// A device forgetting itself with a valid token is never rate limited, so the client can't
 			// mistake a rate-limit 404 for "already removed". Unknown tokens fall through to the limiter.
-			if reqPath == "/_gate/device" && r.Method == http.MethodDelete && tokenHdr != "" && e.knownToken(tokenHdr) {
+			if reqPath == "/_airlock/device" && r.Method == http.MethodDelete && tokenHdr != "" && e.knownToken(tokenHdr) {
 				e.handleForgetDevice(w, tokenHdr, clientIP)
 				return
 			}
@@ -272,13 +272,13 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 				writeStealth404(w)
 				return
 			}
-			if tok, ok := strings.CutPrefix(reqPath, "/_gate/knock/"); ok && tok != "" && !strings.Contains(tok, "/") {
+			if tok, ok := strings.CutPrefix(reqPath, "/_airlock/knock/"); ok && tok != "" && !strings.Contains(tok, "/") {
 				e.handleKnock(w, r, tok, clientIP, proto)
-			} else if code, ok := strings.CutPrefix(reqPath, "/_gate/pair/"); ok && code != "" && !strings.Contains(code, "/") {
+			} else if code, ok := strings.CutPrefix(reqPath, "/_airlock/pair/"); ok && code != "" && !strings.Contains(code, "/") {
 				e.handlePair(w, r, code, clientIP, proto)
-			} else if reqPath == "/_gate/pair" {
+			} else if reqPath == "/_airlock/pair" {
 				e.handlePair(w, r, "", clientIP, proto)
-			} else if reqPath == "/_gate/device" && r.Method == http.MethodDelete && tokenHdr != "" {
+			} else if reqPath == "/_airlock/device" && r.Method == http.MethodDelete && tokenHdr != "" {
 				e.handleForgetDevice(w, tokenHdr, clientIP)
 			} else {
 				writeStealth404(w)
@@ -294,21 +294,21 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 		}
 		rawTok, fromCookie := tokenHdr, false
 		if rawTok == "" {
-			rawTok, fromCookie = readGateCookie(r), true
+			rawTok, fromCookie = readAirlockCookie(r), true
 		}
 		devID, pending, revoked, refreshCookie := e.authToken(rawTok, clientIP, fromCookie)
 		if revoked && !fromCookie {
 			// Only a holder of a once-valid app token can see this; strangers still get the stealth 404.
 			// 410 (not 401) so client session logic never mistakes it for an expired Lune login.
-			w.Header().Set(HeaderGateError, "device_revoked")
+			w.Header().Set(HeaderAirlockError, "device_revoked")
 			writeJSON(w, http.StatusGone, map[string]any{"error": "device_revoked", "detail": "this device was removed from the server; pair it again"})
 			return
 		}
 		if pending {
 			if fromCookie {
-				writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, r.Method == http.MethodHead)
+				writeAirlockHTMLStatus(w, http.StatusAccepted, pendingHTML, r.Method == http.MethodHead)
 			} else {
-				w.Header().Set(HeaderGateError, "pending_approval")
+				w.Header().Set(HeaderAirlockError, "pending_approval")
 				writeJSON(w, http.StatusForbidden, map[string]any{"error": "pending_approval", "detail": "waiting for server admin approval"})
 			}
 			return
@@ -318,7 +318,7 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 			return
 		}
 		if refreshCookie {
-			setGateCookie(w, proto == "https", rawTok)
+			setAirlockCookie(w, proto == "https", rawTok)
 		}
 
 		e.mu.Lock()
@@ -333,7 +333,7 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 }
 
 func (e *Engine) forward(w http.ResponseWriter, r *http.Request, upstream http.Handler, devID, clientIP, proto string) {
-	r.Header.Set(HeaderGateStamp, SignForwardStamp(e.secret, r.Method, r.URL.Path, e.now().UTC().Unix(), devID, clientIP, proto))
+	r.Header.Set(HeaderAirlockStamp, SignForwardStamp(e.secret, r.Method, r.URL.Path, e.now().UTC().Unix(), devID, clientIP, proto))
 	upstream.ServeHTTP(w, r)
 }
 
@@ -357,7 +357,7 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 		if isInAppBrowser(r.UserAgent()) {
 			warn = knockInAppWarn
 		}
-		writeGateHTML(w, strings.Replace(knockHTML, "__WARN__", warn, 1), r.Method == http.MethodHead)
+		writeAirlockHTML(w, strings.Replace(knockHTML, "__WARN__", warn, 1), r.Method == http.MethodHead)
 		return
 	}
 	if r.Method != http.MethodPost || strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
@@ -404,9 +404,9 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 	e.mu.Unlock()
 
 	e.emit(ev)
-	setGateCookie(w, proto == "https", rawTok)
+	setAirlockCookie(w, proto == "https", rawTok)
 	if dev.Pending {
-		writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, false)
+		writeAirlockHTMLStatus(w, http.StatusAccepted, pendingHTML, false)
 		return
 	}
 	http.Redirect(w, r, SafeRedirectPath(claims.Redirect), http.StatusSeeOther)
@@ -416,8 +416,8 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 	now := e.now().UTC()
 	ipKey := fallbackStr(clientIP, "unknown")
 
-	// Strict stealth: bare GET /_gate/pair always returns 404.
-	// GET /_gate/pair/{code} returns the confirm form ONLY when {code} matches an open pairing window.
+	// Strict stealth: bare GET /_airlock/pair always returns 404.
+	// GET /_airlock/pair/{code} returns the confirm form ONLY when {code} matches an open pairing window.
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		norm := NormalizePairingCode(pathCode)
 		if norm == "" {
@@ -440,7 +440,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 		if isInAppBrowser(r.UserAgent()) {
 			warn = knockInAppWarn
 		}
-		writeGateHTML(w, strings.Replace(pairConfirmHTML, "__WARN__", warn, 1), r.Method == http.MethodHead)
+		writeAirlockHTML(w, strings.Replace(pairConfirmHTML, "__WARN__", warn, 1), r.Method == http.MethodHead)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -528,9 +528,9 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 		writeJSON(w, http.StatusCreated, resp)
 		return
 	}
-	setGateCookie(w, proto == "https", rawTok)
+	setAirlockCookie(w, proto == "https", rawTok)
 	if admitted.Pending {
-		writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, false)
+		writeAirlockHTMLStatus(w, http.StatusAccepted, pendingHTML, false)
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -565,9 +565,9 @@ func (e *Engine) stageDeviceLocked(id, rawTok, label, userID, username, kind str
 		dev.CookieIssuedAt = now
 	}
 	e.devices[id], e.byTokenHash[dev.TokenHash] = dev, id
-	evKind := "gate.device_admitted"
+	evKind := "airlock.device_admitted"
 	if pending {
-		evKind = "gate.device_pending"
+		evKind = "airlock.device_pending"
 	}
 	return dev, Event{Kind: evKind, DeviceID: id, Label: label, UserID: userID, Username: username, ClientIP: clientIP, Detail: fmt.Sprintf("admitted %s %q via %s", kind, label, via), Timestamp: now}
 }
@@ -667,21 +667,21 @@ func (e *Engine) reportPersistErr(err error) {
 func (e *Engine) ControlHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 32<<10))
-		if err != nil || !VerifyControl(e.secret, r.Method, r.URL.Path, r.Header.Get(HeaderGateCtrl), body, e.now().UTC()) {
+		if err != nil || !VerifyControl(e.secret, r.Method, r.URL.Path, r.Header.Get(HeaderAirlockCtrl), body, e.now().UTC()) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 			return
 		}
 		p := r.URL.Path
 		switch {
-		case r.Method == http.MethodGet && p == "/_gate_ctrl/status":
+		case r.Method == http.MethodGet && p == "/_airlock_ctrl/status":
 			writeJSON(w, http.StatusOK, e.Status())
-		case r.Method == http.MethodGet && p == "/_gate_ctrl/devices":
+		case r.Method == http.MethodGet && p == "/_airlock_ctrl/devices":
 			writeJSON(w, http.StatusOK, map[string]any{"devices": e.ListDevices(r.URL.Query().Get("user_id"))})
-		case r.Method == http.MethodPost && strings.HasPrefix(p, "/_gate_ctrl/devices/") && strings.HasSuffix(p, "/approve"):
-			id := strings.TrimSuffix(strings.TrimPrefix(p, "/_gate_ctrl/devices/"), "/approve")
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/_airlock_ctrl/devices/") && strings.HasSuffix(p, "/approve"):
+			id := strings.TrimSuffix(strings.TrimPrefix(p, "/_airlock_ctrl/devices/"), "/approve")
 			writeCtrlErr(w, e.ApproveDevice(id))
-		case r.Method == http.MethodPost && strings.HasPrefix(p, "/_gate_ctrl/devices/") && strings.HasSuffix(p, "/assign"):
-			id := strings.TrimSuffix(strings.TrimPrefix(p, "/_gate_ctrl/devices/"), "/assign")
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/_airlock_ctrl/devices/") && strings.HasSuffix(p, "/assign"):
+			id := strings.TrimSuffix(strings.TrimPrefix(p, "/_airlock_ctrl/devices/"), "/assign")
 			var in struct {
 				UserID   string `json:"user_id"`
 				Username string `json:"username"`
@@ -691,17 +691,17 @@ func (e *Engine) ControlHandler() http.Handler {
 				return
 			}
 			writeCtrlErr(w, e.AssignDevice(id, in.UserID, in.Username))
-		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/_gate_ctrl/devices/"):
-			writeCtrlErr(w, e.RevokeDevice(strings.TrimPrefix(p, "/_gate_ctrl/devices/"), r.URL.Query().Get("reason")))
-		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/_gate_ctrl/users/") && strings.HasSuffix(p, "/devices"):
-			uid := strings.TrimSuffix(strings.TrimPrefix(p, "/_gate_ctrl/users/"), "/devices")
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/_airlock_ctrl/devices/"):
+			writeCtrlErr(w, e.RevokeDevice(strings.TrimPrefix(p, "/_airlock_ctrl/devices/"), r.URL.Query().Get("reason")))
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/_airlock_ctrl/users/") && strings.HasSuffix(p, "/devices"):
+			uid := strings.TrimSuffix(strings.TrimPrefix(p, "/_airlock_ctrl/users/"), "/devices")
 			n, err := e.RevokeUserDevices(uid, r.URL.Query().Get("reason"))
 			if err != nil {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
-		case r.Method == http.MethodPost && p == "/_gate_ctrl/pair":
+		case r.Method == http.MethodPost && p == "/_airlock_ctrl/pair":
 			var req OpenPairRequest
 			if json.Unmarshal(body, &req) != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
@@ -717,7 +717,7 @@ func (e *Engine) ControlHandler() http.Handler {
 				return
 			}
 			writeJSON(w, http.StatusCreated, res)
-		case r.Method == http.MethodPut && p == "/_gate_ctrl/config":
+		case r.Method == http.MethodPut && p == "/_airlock_ctrl/config":
 			var cfg RuntimeConfig
 			if json.Unmarshal(body, &cfg) != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
@@ -802,7 +802,7 @@ func (e *Engine) ApproveDevice(id string) error {
 	}
 	cp := *dev
 	e.mu.Unlock()
-	e.emit(Event{Kind: "gate.device_approved", DeviceID: cp.ID, Label: cp.Label, UserID: cp.UserID, Username: cp.Username, ClientIP: cp.LastIP, Detail: fmt.Sprintf("approved device %q", cp.Label), Timestamp: now})
+	e.emit(Event{Kind: "airlock.device_approved", DeviceID: cp.ID, Label: cp.Label, UserID: cp.UserID, Username: cp.Username, ClientIP: cp.LastIP, Detail: fmt.Sprintf("approved device %q", cp.Label), Timestamp: now})
 	return nil
 }
 
@@ -846,7 +846,7 @@ func (e *Engine) RevokeDevice(id, reason string) error {
 	}
 	cp := *dev
 	e.mu.Unlock()
-	e.emit(Event{Kind: "gate.device_revoked", DeviceID: cp.ID, Label: cp.Label, UserID: cp.UserID, Username: cp.Username, ClientIP: cp.LastIP, Detail: reason, Timestamp: now})
+	e.emit(Event{Kind: "airlock.device_revoked", DeviceID: cp.ID, Label: cp.Label, UserID: cp.UserID, Username: cp.Username, ClientIP: cp.LastIP, Detail: reason, Timestamp: now})
 	return nil
 }
 
@@ -883,7 +883,7 @@ func (e *Engine) RevokeUserDevices(userID, reason string) (int, error) {
 	events := make([]Event, 0, len(changed))
 	for _, s := range changed {
 		d := s.dev
-		events = append(events, Event{Kind: "gate.device_revoked", DeviceID: d.ID, Label: d.Label, UserID: d.UserID, Username: d.Username, ClientIP: d.LastIP, Detail: reason, Timestamp: now})
+		events = append(events, Event{Kind: "airlock.device_revoked", DeviceID: d.ID, Label: d.Label, UserID: d.UserID, Username: d.Username, ClientIP: d.LastIP, Detail: reason, Timestamp: now})
 	}
 	e.mu.Unlock()
 	for _, ev := range events {
@@ -938,7 +938,7 @@ func (e *Engine) OpenPair(req OpenPairRequest) (OpenPairResponse, error) {
 	exp := now.Add(ttl)
 	e.pairings[NormalizePairingCode(code)] = &pairWindow{UserID: uid, Username: strings.TrimSpace(req.Username), Label: trimStr(req.Label, 64), MaxDevices: maxD, AdminApproved: req.AdminApproved, ExpiresAt: exp}
 	e.mu.Unlock()
-	return OpenPairResponse{Code: code, PairPath: "/_gate/pair/" + code, ExpiresAt: exp}, nil
+	return OpenPairResponse{Code: code, PairPath: "/_airlock/pair/" + code, ExpiresAt: exp}, nil
 }
 
 func (e *Engine) UpdateConfig(cfg RuntimeConfig) {
@@ -1051,9 +1051,9 @@ func (e *Engine) resolveClient(r *http.Request) (string, string) {
 	return peer.String(), proto
 }
 
-func StripGateHeaders(h http.Header) {
+func StripAirlockHeaders(h http.Header) {
 	for k := range h {
-		if strings.HasPrefix(strings.ToLower(k), "x-lune-gate-") {
+		if strings.HasPrefix(strings.ToLower(k), "x-lune-airlock-") {
 			delete(h, k)
 		}
 	}
@@ -1068,7 +1068,7 @@ func newDeviceCreds() (string, string, error) {
 	return id, tok, err
 }
 
-func readGateCookie(r *http.Request) string {
+func readAirlockCookie(r *http.Request) string {
 	for _, n := range []string{CookieNameSecure, CookieNamePlain} {
 		if c, err := r.Cookie(n); err == nil && c.Value != "" {
 			return c.Value
@@ -1077,7 +1077,7 @@ func readGateCookie(r *http.Request) string {
 	return ""
 }
 
-func setGateCookie(w http.ResponseWriter, secure bool, rawToken string) {
+func setAirlockCookie(w http.ResponseWriter, secure bool, rawToken string) {
 	name := CookieNamePlain
 	if secure {
 		name = CookieNameSecure
@@ -1097,15 +1097,15 @@ func writeStealth404(w http.ResponseWriter) {
 	http.Error(w, "404 page not found", http.StatusNotFound)
 }
 
-func writeGateHTML(w http.ResponseWriter, body string, headOnly bool) {
-	writeGateHTMLStatus(w, http.StatusOK, body, headOnly)
+func writeAirlockHTML(w http.ResponseWriter, body string, headOnly bool) {
+	writeAirlockHTMLStatus(w, http.StatusOK, body, headOnly)
 }
 
-func writeGateHTMLStatus(w http.ResponseWriter, status int, body string, headOnly bool) {
+func writeAirlockHTMLStatus(w http.ResponseWriter, status int, body string, headOnly bool) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", gateCSP)
+	h.Set("Content-Security-Policy", airlockCSP)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	w.WriteHeader(status)

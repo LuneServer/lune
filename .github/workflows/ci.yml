@@ -30,7 +30,7 @@ jobs:
       - name: Build
         run: |
           CGO_ENABLED=0 go build -trimpath -o /tmp/lune ./cmd/lune
-          CGO_ENABLED=0 go build -trimpath -o /tmp/lune-gate ./cmd/lune-gate
+          CGO_ENABLED=0 go build -trimpath -o /tmp/lune-airlock ./cmd/lune-airlock
 
   web:
     name: Web (Typecheck & Build)

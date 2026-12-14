@@ -13,14 +13,14 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/events"
-	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/notifications"
 	"github.com/LuneServer/lune/internal/store"
 )
 
-type GateStatusResponse struct {
+type AirlockStatusResponse struct {
 	Body struct {
 		Enabled              bool `json:"enabled"`
 		Active               bool `json:"active"`
@@ -33,23 +33,23 @@ type GateStatusResponse struct {
 	}
 }
 
-type GateDevicesResponse struct {
+type AirlockDevicesResponse struct {
 	Body struct {
-		Devices []gate.Device `json:"devices"`
+		Devices []airlock.Device `json:"devices"`
 	}
 }
 
-type GateDeviceIDInput struct {
+type AirlockDeviceIDInput struct {
 	ID string `path:"id"`
 }
 
-type GateOpenPairInput struct {
+type AirlockOpenPairInput struct {
 	Body struct {
 		Label string `json:"label,omitempty" maxLength:"64"`
 	}
 }
 
-type AdminGateOpenPairInput struct {
+type AdminAirlockOpenPairInput struct {
 	Body struct {
 		UserID     string `json:"user_id,omitempty"`
 		Label      string `json:"label,omitempty" maxLength:"64"`
@@ -57,8 +57,8 @@ type AdminGateOpenPairInput struct {
 	}
 }
 
-type GateOpenPairResponse struct {
-	Body gate.OpenPairResponse
+type AirlockOpenPairResponse struct {
+	Body airlock.OpenPairResponse
 }
 
 type AdminCreateKnockInput struct {
@@ -78,7 +78,7 @@ type AdminCreateKnockResponse struct {
 	}
 }
 
-type GateActionResponse struct {
+type AirlockActionResponse struct {
 	Body struct {
 		OK bool `json:"ok"`
 	}
@@ -92,7 +92,7 @@ type RedeemPairTicketInput struct {
 	}
 }
 
-func registerGateRoutes(
+func registerAirlockRoutes(
 	r chi.Router,
 	api huma.API,
 	runtimeNet *runtimeNetwork,
@@ -100,21 +100,21 @@ func registerGateRoutes(
 	authSvc *auth.Service,
 	notif *notifications.Service,
 	hub *events.Hub,
-	gateCtrl GateController,
-	gateSecret []byte,
+	airlockCtrl AirlockController,
+	airlockSecret []byte,
 ) {
-	// Internal signed event hook called exclusively by lune-gate over the Unix socket.
-	r.Post("/_internal/gate-event", func(w http.ResponseWriter, req *http.Request) {
-		if len(gateSecret) < 16 {
+	// Internal signed event hook called exclusively by lune-airlock over the Unix socket.
+	r.Post("/_internal/airlock-event", func(w http.ResponseWriter, req *http.Request) {
+		if len(airlockSecret) < 16 {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		body, err := io.ReadAll(io.LimitReader(req.Body, 32<<10))
-		if err != nil || !gate.VerifyControl(gateSecret, http.MethodPost, "/_internal/gate-event", req.Header.Get(gate.HeaderGateCtrl), body, time.Now().UTC()) {
+		if err != nil || !airlock.VerifyControl(airlockSecret, http.MethodPost, "/_internal/airlock-event", req.Header.Get(airlock.HeaderAirlockCtrl), body, time.Now().UTC()) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		var ev gate.Event
+		var ev airlock.Event
 		if json.Unmarshal(body, &ev) != nil || ev.Kind == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -129,9 +129,9 @@ func registerGateRoutes(
 			})
 		}
 		switch ev.Kind {
-		case "gate.device_admitted", "gate.device_pending", "gate.pair_locked":
-			if authSvc != nil && ev.DeviceID != "" && ev.UserID != "" && ev.PairCodeHash != "" && (ev.Kind == "gate.device_pending" || ev.Kind == "gate.device_admitted") {
-				authSvc.BindPairTicketDevice(ev.UserID, ev.PairCodeHash, ev.DeviceID, ev.Kind == "gate.device_pending")
+		case "airlock.device_admitted", "airlock.device_pending", "airlock.pair_locked":
+			if authSvc != nil && ev.DeviceID != "" && ev.UserID != "" && ev.PairCodeHash != "" && (ev.Kind == "airlock.device_pending" || ev.Kind == "airlock.device_admitted") {
+				authSvc.BindPairTicketDevice(ev.UserID, ev.PairCodeHash, ev.DeviceID, ev.Kind == "airlock.device_pending")
 			}
 			nEv := notifications.BuildAirlockDeviceEvent(ev.Kind, ev.Label, ev.Username, ev.ClientIP, ev.Detail, runtimeNet.PublicURL())
 			if notif != nil {
@@ -144,7 +144,7 @@ func registerGateRoutes(
 				Severity:   nEv.Severity,
 				ActionPath: "/console/network",
 			})
-		case "gate.device_revoked":
+		case "airlock.device_revoked":
 			if authSvc != nil && ev.DeviceID != "" {
 				authSvc.CancelPairTicketForDevice(ev.DeviceID)
 			}
@@ -153,19 +153,19 @@ func registerGateRoutes(
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID: "get-gate-status",
+		OperationID: "get-airlock-status",
 		Method:      http.MethodGet,
-		Path:        "/api/v1/gate/status",
-		Summary:     "Get Airlock gate status",
+		Path:        "/api/v1/airlock/status",
+		Summary:     "Get Airlock status",
 		Tags:        []string{"Airlock"},
-	}, func(ctx context.Context, _ *struct{}) (*GateStatusResponse, error) {
+	}, func(ctx context.Context, _ *struct{}) (*AirlockStatusResponse, error) {
 		if _, _, ok := currentPrincipal(ctx); !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		out := &GateStatusResponse{}
+		out := &AirlockStatusResponse{}
 		out.Body.Enabled = runtimeNet != nil && runtimeNet.AirlockEnabled()
-		if gateCtrl != nil {
-			if st, err := gateCtrl.Status(ctx); err == nil {
+		if airlockCtrl != nil {
+			if st, err := airlockCtrl.Status(ctx); err == nil {
 				out.Body.Active = st.Active
 				out.Body.BlockAdminRoutes = st.BlockAdminRoutes
 				out.Body.RequireAdminApproval = st.RequireAdminApproval
@@ -179,55 +179,55 @@ func registerGateRoutes(
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID: "list-my-gate-devices",
+		OperationID: "list-my-airlock-devices",
 		Method:      http.MethodGet,
-		Path:        "/api/v1/gate/devices",
+		Path:        "/api/v1/airlock/devices",
 		Summary:     "List the current user's Airlock admitted devices",
 		Tags:        []string{"Airlock"},
-	}, func(ctx context.Context, _ *struct{}) (*GateDevicesResponse, error) {
+	}, func(ctx context.Context, _ *struct{}) (*AirlockDevicesResponse, error) {
 		actor, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		out := &GateDevicesResponse{}
-		out.Body.Devices = []gate.Device{}
-		if gateCtrl == nil {
+		out := &AirlockDevicesResponse{}
+		out.Body.Devices = []airlock.Device{}
+		if airlockCtrl == nil {
 			return out, nil
 		}
-		devs, err := gateCtrl.ListDevices(ctx, actor.ID)
+		devs, err := airlockCtrl.ListDevices(ctx, actor.ID)
 		if err != nil {
-			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+			return nil, huma.Error503ServiceUnavailable("Airlock is unavailable")
 		}
 		if devs != nil {
-			out.Body.Devices = publicGateDevices(devs)
+			out.Body.Devices = publicAirlockDevices(devs)
 		}
 		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID:   "open-gate-pair",
+		OperationID:   "open-airlock-pair",
 		Method:        http.MethodPost,
-		Path:          "/api/v1/gate/pair",
+		Path:          "/api/v1/airlock/pair",
 		Summary:       "Open a short-lived Airlock pairing code to admit a new TV, phone, or browser",
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Airlock"},
-	}, func(ctx context.Context, in *GateOpenPairInput) (*GateOpenPairResponse, error) {
+	}, func(ctx context.Context, in *AirlockOpenPairInput) (*AirlockOpenPairResponse, error) {
 		actor, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		if gateCtrl == nil {
-			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		if airlockCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock is not active")
 		}
 		label := strings.TrimSpace(in.Body.Label)
-		res, err := gateCtrl.OpenPair(ctx, gate.OpenPairRequest{
+		res, err := airlockCtrl.OpenPair(ctx, airlock.OpenPairRequest{
 			UserID:        actor.ID,
 			Username:      actor.Username,
 			Label:         label,
 			AdminApproved: actor.Role == "admin",
 		})
 		if err != nil {
-			if errors.Is(err, gate.ErrDeviceLimitReached) {
+			if errors.Is(err, airlock.ErrDeviceLimitReached) {
 				return nil, huma.Error403Forbidden(err.Error())
 			}
 			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
@@ -235,13 +235,13 @@ func registerGateRoutes(
 		if authSvc != nil {
 			ticketExp := res.ExpiresAt
 			pendingApproval := false
-			if stGate, err := gateCtrl.Status(ctx); err == nil && stGate.RequireAdminApproval && actor.Role != "admin" {
+			if stAirlock, err := airlockCtrl.Status(ctx); err == nil && stAirlock.RequireAdminApproval && actor.Role != "admin" {
 				pendingApproval = true
 				ticketExp = time.Now().UTC().Add(24 * time.Hour)
 			}
 			authSvc.CreatePairTicket(actor.ID, res.Code, label, actor.ID, actor.Username, ticketExp, pendingApproval)
 		}
-		return &GateOpenPairResponse{Body: res}, nil
+		return &AirlockOpenPairResponse{Body: res}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -254,12 +254,12 @@ func registerGateRoutes(
 		if authSvc == nil {
 			return nil, huma.Error500InternalServerError("auth service unavailable")
 		}
-		devID := gateDeviceFromContext(ctx)
+		devID := airlockDeviceFromContext(ctx)
 		if devID == "" {
-			return nil, huma.Error403Forbidden("one-code pairing sign-in must come through the Airlock gate from the paired device")
+			return nil, huma.Error403Forbidden("one-code pairing sign-in must come through Airlock from the paired device")
 		}
-		if gateCtrl == nil {
-			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+		if airlockCtrl == nil {
+			return nil, huma.Error503ServiceUnavailable("Airlock is unavailable")
 		}
 		kind := in.Body.ClientKind
 		if kind == "" {
@@ -277,16 +277,16 @@ func registerGateRoutes(
 				if boundDeviceID != "" && boundDeviceID != devID {
 					return auth.ErrForbidden
 				}
-				devs, err := gateCtrl.ListDevices(ctx, userID)
+				devs, err := airlockCtrl.ListDevices(ctx, userID)
 				if err != nil {
-					return huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+					return huma.Error503ServiceUnavailable("Airlock is unavailable")
 				}
 				for _, d := range devs {
 					if d.ID != devID || !d.Active() || d.UserID != userID {
 						continue
 					}
-					// Not bound yet (the gate's admission event may still be in flight): accept only
-					// the device the gate recorded as having used this exact code.
+					// Not bound yet (Airlock's admission event may still be in flight): accept only
+					// the device Airlock recorded as having used this exact code.
 					if boundDeviceID == "" && (d.PairCodeHash == "" || d.PairCodeHash != codeHash) {
 						return auth.ErrForbidden
 					}
@@ -316,22 +316,22 @@ func registerGateRoutes(
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID: "revoke-my-gate-device",
+		OperationID: "revoke-my-airlock-device",
 		Method:      http.MethodDelete,
-		Path:        "/api/v1/gate/devices/{id}",
+		Path:        "/api/v1/airlock/devices/{id}",
 		Summary:     "Revoke one of the current user's Airlock devices",
 		Tags:        []string{"Airlock"},
-	}, func(ctx context.Context, in *GateDeviceIDInput) (*GateActionResponse, error) {
+	}, func(ctx context.Context, in *AirlockDeviceIDInput) (*AirlockActionResponse, error) {
 		actor, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		if gateCtrl == nil {
-			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		if airlockCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock is not active")
 		}
-		devs, err := gateCtrl.ListDevices(ctx, actor.ID)
+		devs, err := airlockCtrl.ListDevices(ctx, actor.ID)
 		if err != nil {
-			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+			return nil, huma.Error503ServiceUnavailable("Airlock is unavailable")
 		}
 		owned := false
 		for _, d := range devs {
@@ -343,24 +343,24 @@ func registerGateRoutes(
 		if !owned {
 			return nil, huma.Error404NotFound("device not found")
 		}
-		if err := gateCtrl.RevokeDevice(ctx, in.ID, "revoked by user"); err != nil {
-			if errors.Is(err, gate.ErrDeviceNotFound) {
+		if err := airlockCtrl.RevokeDevice(ctx, in.ID, "revoked by user"); err != nil {
+			if errors.Is(err, airlock.ErrDeviceNotFound) {
 				return nil, huma.Error404NotFound("device not found")
 			}
 			return nil, huma.Error503ServiceUnavailable("failed to revoke device")
 		}
-		out := &GateActionResponse{}
+		out := &AirlockActionResponse{}
 		out.Body.OK = true
 		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID: "admin-list-gate-devices",
+		OperationID: "admin-list-airlock-devices",
 		Method:      http.MethodGet,
-		Path:        "/api/v1/admin/gate/devices",
+		Path:        "/api/v1/admin/airlock/devices",
 		Summary:     "List all Airlock admitted and pending devices (admin only)",
 		Tags:        []string{"Admin"},
-	}, func(ctx context.Context, _ *struct{}) (*GateDevicesResponse, error) {
+	}, func(ctx context.Context, _ *struct{}) (*AirlockDevicesResponse, error) {
 		actor, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
@@ -368,28 +368,28 @@ func registerGateRoutes(
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		out := &GateDevicesResponse{}
-		out.Body.Devices = []gate.Device{}
-		if gateCtrl == nil {
+		out := &AirlockDevicesResponse{}
+		out.Body.Devices = []airlock.Device{}
+		if airlockCtrl == nil {
 			return out, nil
 		}
-		devs, err := gateCtrl.ListDevices(ctx, "")
+		devs, err := airlockCtrl.ListDevices(ctx, "")
 		if err != nil {
-			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+			return nil, huma.Error503ServiceUnavailable("Airlock is unavailable")
 		}
 		if devs != nil {
-			out.Body.Devices = publicGateDevices(devs)
+			out.Body.Devices = publicAirlockDevices(devs)
 		}
 		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID: "admin-approve-gate-device",
+		OperationID: "admin-approve-airlock-device",
 		Method:      http.MethodPost,
-		Path:        "/api/v1/admin/gate/devices/{id}/approve",
+		Path:        "/api/v1/admin/airlock/devices/{id}/approve",
 		Summary:     "Approve a pending Airlock device (admin only)",
 		Tags:        []string{"Admin"},
-	}, func(ctx context.Context, in *GateDeviceIDInput) (*GateActionResponse, error) {
+	}, func(ctx context.Context, in *AirlockDeviceIDInput) (*AirlockActionResponse, error) {
 		actor, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
@@ -397,35 +397,35 @@ func registerGateRoutes(
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		if gateCtrl == nil {
-			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		if airlockCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock is not active")
 		}
-		if err := gateCtrl.ApproveDevice(ctx, in.ID); err != nil {
-			if errors.Is(err, gate.ErrDeviceNotFound) {
+		if err := airlockCtrl.ApproveDevice(ctx, in.ID); err != nil {
+			if errors.Is(err, airlock.ErrDeviceNotFound) {
 				return nil, huma.Error404NotFound("device not found")
 			}
 			return nil, huma.Error503ServiceUnavailable("failed to approve device")
 		}
 		if st != nil {
 			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
-				EventType: "admin.gate_device_approved",
+				EventType: "admin.airlock_device_approved",
 				ActorID:   actor.ID,
 				ClientIP:  clientIPFromContext(ctx),
 				Detail:    fmt.Sprintf("approved Airlock device %s", in.ID),
 			})
 		}
-		out := &GateActionResponse{}
+		out := &AirlockActionResponse{}
 		out.Body.OK = true
 		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID: "admin-revoke-gate-device",
+		OperationID: "admin-revoke-airlock-device",
 		Method:      http.MethodDelete,
-		Path:        "/api/v1/admin/gate/devices/{id}",
+		Path:        "/api/v1/admin/airlock/devices/{id}",
 		Summary:     "Revoke any Airlock device and immediately invalidate its stream passes (admin only)",
 		Tags:        []string{"Admin"},
-	}, func(ctx context.Context, in *GateDeviceIDInput) (*GateActionResponse, error) {
+	}, func(ctx context.Context, in *AirlockDeviceIDInput) (*AirlockActionResponse, error) {
 		actor, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
@@ -433,36 +433,36 @@ func registerGateRoutes(
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		if gateCtrl == nil {
-			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		if airlockCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock is not active")
 		}
-		if err := gateCtrl.RevokeDevice(ctx, in.ID, "revoked by admin"); err != nil {
-			if errors.Is(err, gate.ErrDeviceNotFound) {
+		if err := airlockCtrl.RevokeDevice(ctx, in.ID, "revoked by admin"); err != nil {
+			if errors.Is(err, airlock.ErrDeviceNotFound) {
 				return nil, huma.Error404NotFound("device not found")
 			}
 			return nil, huma.Error503ServiceUnavailable("failed to revoke device")
 		}
 		if st != nil {
 			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
-				EventType: "admin.gate_device_revoked",
+				EventType: "admin.airlock_device_revoked",
 				ActorID:   actor.ID,
 				ClientIP:  clientIPFromContext(ctx),
 				Detail:    fmt.Sprintf("revoked Airlock device %s", in.ID),
 			})
 		}
-		out := &GateActionResponse{}
+		out := &AirlockActionResponse{}
 		out.Body.OK = true
 		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID:   "admin-open-gate-pair",
+		OperationID:   "admin-open-airlock-pair",
 		Method:        http.MethodPost,
-		Path:          "/api/v1/admin/gate/pair",
+		Path:          "/api/v1/admin/airlock/pair",
 		Summary:       "Open an admin-approved Airlock pairing code for a user's TV or device (admin only)",
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Admin"},
-	}, func(ctx context.Context, in *AdminGateOpenPairInput) (*GateOpenPairResponse, error) {
+	}, func(ctx context.Context, in *AdminAirlockOpenPairInput) (*AirlockOpenPairResponse, error) {
 		actor, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
@@ -470,8 +470,8 @@ func registerGateRoutes(
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		if gateCtrl == nil {
-			return nil, huma.Error400BadRequest("Airlock gate is not active")
+		if airlockCtrl == nil {
+			return nil, huma.Error400BadRequest("Airlock is not active")
 		}
 		targetID := strings.TrimSpace(in.Body.UserID)
 		targetName := actor.Username
@@ -484,12 +484,12 @@ func registerGateRoutes(
 			}
 			targetName = u.Username
 		}
-		ttlSec := int(gate.DefaultPairingTTL / time.Second)
+		ttlSec := int(airlock.DefaultPairingTTL / time.Second)
 		if in.Body.TTLMinutes > 0 {
 			ttlSec = in.Body.TTLMinutes * 60
 		}
 		label := strings.TrimSpace(in.Body.Label)
-		res, err := gateCtrl.OpenPair(ctx, gate.OpenPairRequest{
+		res, err := airlockCtrl.OpenPair(ctx, airlock.OpenPairRequest{
 			UserID:        targetID,
 			Username:      targetName,
 			Label:         label,
@@ -497,7 +497,7 @@ func registerGateRoutes(
 			AdminApproved: true,
 		})
 		if err != nil {
-			if errors.Is(err, gate.ErrDeviceLimitReached) {
+			if errors.Is(err, airlock.ErrDeviceLimitReached) {
 				return nil, huma.Error403Forbidden(err.Error())
 			}
 			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
@@ -507,19 +507,19 @@ func registerGateRoutes(
 		}
 		if st != nil && targetID != actor.ID {
 			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
-				EventType: "admin.gate_pair_opened",
+				EventType: "admin.airlock_pair_opened",
 				ActorID:   actor.ID,
 				ClientIP:  clientIPFromContext(ctx),
 				Detail:    fmt.Sprintf("opened admin-approved Airlock pairing & sign-in code for @%s", targetName),
 			})
 		}
-		return &GateOpenPairResponse{Body: res}, nil
+		return &AirlockOpenPairResponse{Body: res}, nil
 	})
 
 	huma.Register(api, huma.Operation{
-		OperationID:   "admin-create-gate-knock",
+		OperationID:   "admin-create-airlock-knock",
 		Method:        http.MethodPost,
-		Path:          "/api/v1/admin/gate/knock",
+		Path:          "/api/v1/admin/airlock/knock",
 		Summary:       "Create a one-time preview-safe Airlock knock link to admit a browser (admin only)",
 		DefaultStatus: http.StatusCreated,
 		Tags:          []string{"Admin"},
@@ -531,8 +531,8 @@ func registerGateRoutes(
 		if actor.Role != "admin" {
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
-		if len(gateSecret) < 16 {
-			return nil, huma.Error400BadRequest("Airlock gate secret is not configured")
+		if len(airlockSecret) < 16 {
+			return nil, huma.Error400BadRequest("Airlock secret is not configured")
 		}
 		targetID := strings.TrimSpace(in.Body.UserID)
 		targetName := ""
@@ -552,12 +552,12 @@ func registerGateRoutes(
 			maxUses = 1
 		}
 		exp := time.Now().UTC().Add(time.Duration(hours) * time.Hour)
-		tok, err := gate.SignKnock(gateSecret, gate.KnockClaims{
+		tok, err := airlock.SignKnock(airlockSecret, airlock.KnockClaims{
 			Kind:      "admit",
 			Label:     strings.TrimSpace(in.Body.Label),
 			UserID:    targetID,
 			Username:  targetName,
-			Redirect:  gate.SafeRedirectPath(in.Body.Redirect),
+			Redirect:  airlock.SafeRedirectPath(in.Body.Redirect),
 			MaxUses:   maxUses,
 			ExpiresAt: exp,
 		})
@@ -565,14 +565,14 @@ func registerGateRoutes(
 			return nil, huma.Error500InternalServerError("failed to sign knock link", err)
 		}
 		out := &AdminCreateKnockResponse{}
-		out.Body.KnockPath = "/_gate/knock/" + tok
+		out.Body.KnockPath = "/_airlock/knock/" + tok
 		out.Body.ExpiresAt = exp
 		return out, nil
 	})
 }
 
-// publicGateDevices hides gate-internal fields (the pairing-code hash) from API responses.
-func publicGateDevices(devs []gate.Device) []gate.Device {
+// publicAirlockDevices hides Airlock-internal fields (the pairing-code hash) from API responses.
+func publicAirlockDevices(devs []airlock.Device) []airlock.Device {
 	for i := range devs {
 		devs[i].PairCodeHash = ""
 	}

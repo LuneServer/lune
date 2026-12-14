@@ -130,7 +130,7 @@ export interface NetworkConfig {
   airlock_max_devices_per_user?: number;
 }
 
-export interface GateStatus {
+export interface AirlockStatus {
   enabled: boolean;
   active: boolean;
   block_admin_routes: boolean;
@@ -141,7 +141,7 @@ export interface GateStatus {
   active_pairing_windows: number;
 }
 
-export interface GateDevice {
+export interface AirlockDevice {
   id: string;
   label: string;
   user_id?: string;
@@ -156,7 +156,7 @@ export interface GateDevice {
   revoke_reason?: string;
 }
 
-export interface GatePairWindow {
+export interface AirlockPairWindow {
   code: string;
   pair_path: string;
   expires_at: string;
@@ -2666,40 +2666,41 @@ export const api = {
       method: 'DELETE',
     }),
 
-  // Airlock Gate
-  getGateStatus: () => request<GateStatus>('/api/v1/gate/status'),
-  listMyGateDevices: () => request<{ devices: GateDevice[] }>('/api/v1/gate/devices'),
-  openGatePair: (body?: { label?: string }) =>
-    request<GatePairWindow>('/api/v1/gate/pair', {
+  // Airlock
+  getAirlockStatus: () => request<AirlockStatus>('/api/v1/airlock/status'),
+  listMyAirlockDevices: () => request<{ devices: AirlockDevice[] }>('/api/v1/airlock/devices'),
+  openAirlockPair: (body?: { label?: string }) =>
+    request<AirlockPairWindow>('/api/v1/airlock/pair', {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
-  revokeMyGateDevice: (id: string) =>
-    request<{ ok: boolean }>(`/api/v1/gate/devices/${encodeURIComponent(id)}`, {
+  revokeMyAirlockDevice: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/airlock/devices/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
-  adminListGateDevices: () => request<{ devices: GateDevice[] }>('/api/v1/admin/gate/devices'),
-  adminApproveGateDevice: (id: string) =>
-    request<{ ok: boolean }>(`/api/v1/admin/gate/devices/${encodeURIComponent(id)}/approve`, {
+  adminListAirlockDevices: () =>
+    request<{ devices: AirlockDevice[] }>('/api/v1/admin/airlock/devices'),
+  adminApproveAirlockDevice: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/admin/airlock/devices/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
     }),
-  adminRevokeGateDevice: (id: string) =>
-    request<{ ok: boolean }>(`/api/v1/admin/gate/devices/${encodeURIComponent(id)}`, {
+  adminRevokeAirlockDevice: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/admin/airlock/devices/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
-  adminOpenGatePair: (body: { user_id?: string; label?: string; ttl_minutes?: number }) =>
-    request<GatePairWindow>('/api/v1/admin/gate/pair', {
+  adminOpenAirlockPair: (body: { user_id?: string; label?: string; ttl_minutes?: number }) =>
+    request<AirlockPairWindow>('/api/v1/admin/airlock/pair', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  adminCreateGateKnock: (body: {
+  adminCreateAirlockKnock: (body: {
     label?: string;
     user_id?: string;
     expires_in_hours?: number;
     max_uses?: number;
     redirect?: string;
   }) =>
-    request<{ knock_path: string; expires_at: string }>('/api/v1/admin/gate/knock', {
+    request<{ knock_path: string; expires_at: string }>('/api/v1/admin/airlock/knock', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

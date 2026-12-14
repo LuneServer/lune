@@ -24,8 +24,8 @@ import {
   ApiError,
   type CrowdSecStatus,
   type EdgeMode,
-  type GateDevice,
-  type GateStatus,
+  type AirlockDevice,
+  type AirlockStatus,
   type IPBan,
   type NetworkConfig,
 } from '../../lib/api';
@@ -155,22 +155,22 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [csTesting, setCsTesting] = useState(false);
   const [csTestResult, setCsTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [csRefreshing, setCsRefreshing] = useState(false);
-  const [gateStatus, setGateStatus] = useState<GateStatus | null>(null);
-  const [gateDevices, setGateDevices] = useState<GateDevice[]>([]);
-  const [gateBusy, setGateBusy] = useState(false);
-  const [gateErr, setGateErr] = useState('');
+  const [airlockStatus, setAirlockStatus] = useState<AirlockStatus | null>(null);
+  const [airlockDevices, setAirlockDevices] = useState<AirlockDevice[]>([]);
+  const [airlockBusy, setAirlockBusy] = useState(false);
+  const [airlockErr, setAirlockErr] = useState('');
   const [knockLabel, setKnockLabel] = useState('');
   const [knockLink, setKnockLink] = useState('');
   const [knockCopied, setKnockCopied] = useState(false);
 
-  async function loadGateState() {
+  async function loadAirlockState() {
     try {
       const [st, devRes] = await Promise.all([
-        api.getGateStatus().catch(() => null),
-        api.adminListGateDevices().catch(() => ({ devices: [] })),
+        api.getAirlockStatus().catch(() => null),
+        api.adminListAirlockDevices().catch(() => ({ devices: [] })),
       ]);
-      setGateStatus(st);
-      setGateDevices(devRes.devices ?? []);
+      setAirlockStatus(st);
+      setAirlockDevices(devRes.devices ?? []);
     } catch {
       // Non-fatal
     }
@@ -224,16 +224,16 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       api.adminGetNetworkConfig(),
       api.adminListIPBans().catch(() => ({ bans: [] })),
       api.adminGetCrowdSecStatus().catch(() => null),
-      api.getGateStatus().catch(() => null),
-      api.adminListGateDevices().catch(() => ({ devices: [] })),
+      api.getAirlockStatus().catch(() => null),
+      api.adminListAirlockDevices().catch(() => ({ devices: [] })),
     ])
-      .then(([res, banRes, crowdsecRes, gSt, gDevs]) => {
+      .then(([res, banRes, crowdsecRes, aSt, aDevs]) => {
         if (!cancelled) {
           setCfg(normalizeNetworkConfig(res));
           setBans(banRes.bans ?? []);
           setCsStatus(crowdsecRes);
-          setGateStatus(gSt);
-          setGateDevices(gDevs.devices ?? []);
+          setAirlockStatus(aSt);
+          setAirlockDevices(aDevs.devices ?? []);
         }
       })
       .catch((error) => {
@@ -303,10 +303,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   }
 
   async function handleCreateKnock() {
-    setGateErr('');
-    setGateBusy(true);
+    setAirlockErr('');
+    setAirlockBusy(true);
     try {
-      const res = await api.adminCreateGateKnock({
+      const res = await api.adminCreateAirlockKnock({
         label: knockLabel.trim() || 'Direct Admission',
         expires_in_hours: 24,
         max_uses: 1,
@@ -319,29 +319,29 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       setKnockLabel('');
       setKnockCopied(false);
     } catch (error) {
-      setGateErr(error instanceof ApiError ? error.message : 'Failed to create knock link');
+      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to create knock link');
     } finally {
-      setGateBusy(false);
+      setAirlockBusy(false);
     }
   }
 
   async function handleApproveDevice(id: string) {
-    setGateErr('');
+    setAirlockErr('');
     try {
-      await api.adminApproveGateDevice(id);
-      await loadGateState();
+      await api.adminApproveAirlockDevice(id);
+      await loadAirlockState();
     } catch (error) {
-      setGateErr(error instanceof ApiError ? error.message : 'Failed to approve device');
+      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to approve device');
     }
   }
 
   async function handleRevokeDevice(id: string) {
-    setGateErr('');
+    setAirlockErr('');
     try {
-      await api.adminRevokeGateDevice(id);
-      await loadGateState();
+      await api.adminRevokeAirlockDevice(id);
+      await loadAirlockState();
     } catch (error) {
-      setGateErr(error instanceof ApiError ? error.message : 'Failed to revoke device');
+      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to revoke device');
     }
   }
 
@@ -406,7 +406,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       setSaveState(saved.restart_required ? 'restart' : 'live');
       onNetworkConfigChange?.(saved);
       void loadCrowdSecStatus();
-      void loadGateState();
+      void loadAirlockState();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
     } finally {
@@ -1108,11 +1108,11 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 internet traffic receives a 404 before ever reaching Lune&apos;s API or login page.
               </p>
             </div>
-            {gateStatus?.active && (
+            {airlockStatus?.active && (
               <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-healthy text-xs font-medium">
-                Active · {gateStatus.active_device_count} admitted
-                {gateStatus.pending_device_count > 0
-                  ? ` · ${gateStatus.pending_device_count} pending`
+                Active · {airlockStatus.active_device_count} admitted
+                {airlockStatus.pending_device_count > 0
+                  ? ` · ${airlockStatus.pending_device_count} pending`
                   : ''}
               </span>
             )}
@@ -1195,7 +1195,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             )}
           </div>
 
-          {gateStatus?.active && (
+          {airlockStatus?.active && (
             <div className="space-y-4 pt-1">
               <div className="space-y-2">
                 <div className="text-sm font-medium text-ink">Direct One-Time Knock Link</div>
@@ -1209,7 +1209,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   />
                   <button
                     type="button"
-                    disabled={gateBusy}
+                    disabled={airlockBusy}
                     onClick={handleCreateKnock}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline border border-tone/[0.08] text-sm font-medium text-ink h-9 px-3 cursor-pointer disabled:opacity-50"
                   >
@@ -1250,11 +1250,11 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="text-sm font-medium text-ink">
-                    Admitted &amp; Pending Devices ({gateDevices.length})
+                    Admitted &amp; Pending Devices ({airlockDevices.length})
                   </div>
                   <button
                     type="button"
-                    onClick={() => void loadGateState()}
+                    onClick={() => void loadAirlockState()}
                     className="inline-flex items-center gap-1 text-xs text-ink-secondary hover:text-ink cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
@@ -1262,20 +1262,20 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   </button>
                 </div>
 
-                {gateErr && (
+                {airlockErr && (
                   <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger">
-                    {gateErr}
+                    {airlockErr}
                   </div>
                 )}
 
-                {gateDevices.length === 0 ? (
+                {airlockDevices.length === 0 ? (
                   <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-4 text-center text-xs text-ink-muted">
                     No devices admitted yet. Share an invite link or open a pairing code to admit a
                     device.
                   </div>
                 ) : (
                   <div className="divide-y divide-tone/[0.06] rounded-lg border border-tone/[0.08] overflow-hidden">
-                    {gateDevices.map((d) => {
+                    {airlockDevices.map((d) => {
                       const revoked = Boolean(d.revoked_at);
                       return (
                         <div

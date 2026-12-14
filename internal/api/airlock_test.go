@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/config"
-	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -40,7 +40,7 @@ func extractSessionToken(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return ""
 }
 
-func setupAirlockTest(t *testing.T, requireApproval bool) (luneHandler http.Handler, gateHandler http.Handler, eng *gate.Engine, db *store.Store, secret []byte, dataDir string, adminToken string) {
+func setupAirlockTest(t *testing.T, requireApproval bool) (luneHandler http.Handler, airlockHandler http.Handler, eng *airlock.Engine, db *store.Store, secret []byte, dataDir string, adminToken string) {
 	t.Helper()
 	ctx := context.Background()
 	dataDir = t.TempDir()
@@ -52,18 +52,18 @@ func setupAirlockTest(t *testing.T, requireApproval bool) (luneHandler http.Hand
 	t.Cleanup(func() { _ = db.Close() })
 
 	secret = []byte("0123456789abcdef0123456789abcdef")
-	eng, err = gate.NewEngine(gate.Options{
-		StatePath:            filepath.Join(dataDir, "gate", "state.json"),
+	eng, err = airlock.NewEngine(airlock.Options{
+		StatePath:            filepath.Join(dataDir, "airlock", "state.json"),
 		Secret:               secret,
 		BlockAdminRoutes:     true,
 		RequireAdminApproval: requireApproval,
 	})
 	if err != nil {
-		t.Fatalf("gate.NewEngine: %v", err)
+		t.Fatalf("airlock.NewEngine: %v", err)
 	}
 
-	// Serve gate's ControlHandler over a short /tmp Unix socket path so macOS's 104-char sun_path limit is respected.
-	sockDir, err := os.MkdirTemp("/tmp", "lg")
+	// Serve Airlock's ControlHandler over a short /tmp Unix socket path so macOS's 104-char sun_path limit is respected.
+	sockDir, err := os.MkdirTemp("/tmp", "la")
 	if err != nil {
 		t.Fatalf("MkdirTemp /tmp: %v", err)
 	}
@@ -80,7 +80,7 @@ func setupAirlockTest(t *testing.T, requireApproval bool) (luneHandler http.Hand
 		_ = ctrlLn.Close()
 	})
 
-	gateCtrl := NewUnixGateClient(ctrlSock, secret)
+	airlockCtrl := NewUnixAirlockClient(ctrlSock, secret)
 	luneHandler = NewHandler(Dependencies{
 		Config: config.Config{
 			DataDir:                dataDir,
@@ -92,12 +92,12 @@ func setupAirlockTest(t *testing.T, requireApproval bool) (luneHandler http.Hand
 			AirlockMaxDevices:      8,
 			SetupToken:             "TEST-SETUP-CODE",
 		},
-		Store:      db,
-		GateCtrl:   gateCtrl,
-		GateSecret: secret,
-		StartedAt:  time.Now(),
+		Store:         db,
+		AirlockCtrl:   airlockCtrl,
+		AirlockSecret: secret,
+		StartedAt:     time.Now(),
 	})
-	gateHandler = eng.Handler(luneHandler)
+	airlockHandler = eng.Handler(luneHandler)
 
 	// Setup first admin over LAN.
 	setupReq := httptest.NewRequest(http.MethodPost, "/api/v1/setup", strings.NewReader(`{"username":"admin","password":"Password123!","display_name":"Admin","setup_token":"TEST-SETUP-CODE"}`))
@@ -116,14 +116,14 @@ func setupAirlockTest(t *testing.T, requireApproval bool) (luneHandler http.Hand
 	if adminToken == "" {
 		t.Fatalf("expected lune_session cookie from setup")
 	}
-	return luneHandler, gateHandler, eng, db, secret, dataDir, adminToken
+	return luneHandler, airlockHandler, eng, db, secret, dataDir, adminToken
 }
 
 func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
-	luneH, gateH, _, db, secret, dataDir, adminTok := setupAirlockTest(t, false)
+	luneH, airlockH, _, db, secret, dataDir, adminTok := setupAirlockTest(t, false)
 	ctx := context.Background()
 
-	// Seed a library + media file so we can test real direct-link wrapping & streaming through lune-gate.
+	// Seed a library + media file so we can test real direct-link wrapping & streaming through lune-airlock.
 	mediaFile := filepath.Join(dataDir, "sample.mp4")
 	if err := os.WriteFile(mediaFile, []byte("fake-mp4-bytes-for-stream-pass"), 0o644); err != nil {
 		t.Fatalf("write media file: %v", err)
@@ -160,76 +160,76 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 		KnockPath string `json:"knock_path"`
 	}
 	_ = json.Unmarshal(invRec.Body.Bytes(), &invResp)
-	if !strings.HasPrefix(invResp.KnockPath, "/_gate/knock/") {
+	if !strings.HasPrefix(invResp.KnockPath, "/_airlock/knock/") {
 		t.Fatalf("expected knock_path, got %q", invResp.KnockPath)
 	}
 
-	// 2. Unadmitted stranger hitting Lune via lune-gate gets stealth 404.
+	// 2. Unadmitted stranger hitting Lune via lune-airlock gets stealth 404.
 	stranger := httptest.NewRecorder()
-	gateH.ServeHTTP(stranger, httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil))
+	airlockH.ServeHTTP(stranger, httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil))
 	if stranger.Code != http.StatusNotFound {
 		t.Fatalf("unadmitted request expected 404, got %d", stranger.Code)
 	}
 
 	// 3. Alice's phone knocks: GET preview doesn't burn, POST admits browser & sets cookie.
 	getRec := httptest.NewRecorder()
-	gateH.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, invResp.KnockPath, nil))
+	airlockH.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, invResp.KnockPath, nil))
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("knock GET expected 200, got %d", getRec.Code)
 	}
 	postReq := httptest.NewRequest(http.MethodPost, invResp.KnockPath, nil)
 	postReq.RemoteAddr = "203.0.113.44:5000"
 	postRec := httptest.NewRecorder()
-	gateH.ServeHTTP(postRec, postReq)
+	airlockH.ServeHTTP(postRec, postReq)
 	if postRec.Code != http.StatusSeeOther {
 		t.Fatalf("knock POST expected 303, got %d", postRec.Code)
 	}
-	gateCookie := postRec.Result().Cookies()[0]
+	airlockCookie := postRec.Result().Cookies()[0]
 
 	// 4. Invariant check: admitted device WITHOUT a Lune login still gets 401 on /api/v1/users/me!
 	meUnauth := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
-	meUnauth.AddCookie(gateCookie)
+	meUnauth.AddCookie(airlockCookie)
 	meUnauth.RemoteAddr = "203.0.113.44:5001"
 	meRec := httptest.NewRecorder()
-	gateH.ServeHTTP(meRec, meUnauth)
+	airlockH.ServeHTTP(meRec, meUnauth)
 	if meRec.Code != http.StatusUnauthorized {
 		t.Fatalf("gate stamp must NEVER authenticate user; expected 401, got %d", meRec.Code)
 	}
 
-	// 5. Alice accepts invite through lune-gate and gets a Lune account token.
+	// 5. Alice accepts invite through lune-airlock and gets a Lune account token.
 	accReq := httptest.NewRequest(http.MethodPost, "/api/v1/invites/"+invResp.Token+"/accept", strings.NewReader(`{"username":"alice","password":"Password123!","client_kind":"app"}`))
 	accReq.Header.Set("Content-Type", "application/json")
-	accReq.AddCookie(gateCookie)
+	accReq.AddCookie(airlockCookie)
 	accReq.RemoteAddr = "203.0.113.44:5002"
 	accRec := httptest.NewRecorder()
-	gateH.ServeHTTP(accRec, accReq)
+	airlockH.ServeHTTP(accRec, accReq)
 	if accRec.Code != http.StatusCreated {
 		t.Fatalf("accept invite through gate: %d %s", accRec.Code, accRec.Body.String())
 	}
 	aliceTok := extractSessionToken(t, accRec)
 
-	// Verify Alice's invite-admitted gate device is automatically assigned to Alice (shows up in /api/v1/gate/devices).
-	myDevsReq := httptest.NewRequest(http.MethodGet, "/api/v1/gate/devices", nil)
+	// Verify Alice's invite-admitted gate device is automatically assigned to Alice (shows up in /api/v1/airlock/devices).
+	myDevsReq := httptest.NewRequest(http.MethodGet, "/api/v1/airlock/devices", nil)
 	myDevsReq.Header.Set("Authorization", "Bearer "+aliceTok)
-	myDevsReq.AddCookie(gateCookie)
+	myDevsReq.AddCookie(airlockCookie)
 	myDevsReq.RemoteAddr = "203.0.113.44:5002"
 	myDevsRec := httptest.NewRecorder()
-	gateH.ServeHTTP(myDevsRec, myDevsReq)
+	airlockH.ServeHTTP(myDevsRec, myDevsReq)
 	var myDevs struct {
-		Devices []gate.Device `json:"devices"`
+		Devices []airlock.Device `json:"devices"`
 	}
 	_ = json.Unmarshal(myDevsRec.Body.Bytes(), &myDevs)
 	if myDevsRec.Code != http.StatusOK || len(myDevs.Devices) != 1 || myDevs.Devices[0].Username != "alice" {
 		t.Fatalf("expected invite-admitted device assigned to alice, got code=%d body=%s", myDevsRec.Code, myDevsRec.Body.String())
 	}
 
-	// 6. Alice requests direct-link through lune-gate -> URLs are wrapped in revocable stream passes!
+	// 6. Alice requests direct-link through lune-airlock -> URLs are wrapped in revocable stream passes!
 	dlReq := httptest.NewRequest(http.MethodPost, "/api/v1/items/"+item.ID+"/direct-link", nil)
 	dlReq.Header.Set("Authorization", "Bearer "+aliceTok)
-	dlReq.AddCookie(gateCookie)
+	dlReq.AddCookie(airlockCookie)
 	dlReq.RemoteAddr = "203.0.113.44:5003"
 	dlRec := httptest.NewRecorder()
-	gateH.ServeHTTP(dlRec, dlReq)
+	airlockH.ServeHTTP(dlRec, dlReq)
 	if dlRec.Code != http.StatusOK {
 		t.Fatalf("direct-link through gate: %d %s", dlRec.Code, dlRec.Body.String())
 	}
@@ -238,7 +238,7 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 		DownloadURL string `json:"download_url"`
 	}
 	_ = json.Unmarshal(dlRec.Body.Bytes(), &dlResp)
-	if !strings.HasPrefix(dlResp.StreamURL, "/_gate/s/") || !strings.HasPrefix(dlResp.DownloadURL, "/_gate/s/") {
+	if !strings.HasPrefix(dlResp.StreamURL, "/_airlock/s/") || !strings.HasPrefix(dlResp.DownloadURL, "/_airlock/s/") {
 		t.Fatalf("expected wrapped stream passes, got stream=%q dl=%q", dlResp.StreamURL, dlResp.DownloadURL)
 	}
 
@@ -246,19 +246,19 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 	playReq := httptest.NewRequest(http.MethodGet, dlResp.StreamURL, nil)
 	playReq.RemoteAddr = "203.0.113.44:5004"
 	playRec := httptest.NewRecorder()
-	gateH.ServeHTTP(playRec, playReq)
+	airlockH.ServeHTTP(playRec, playReq)
 	if playRec.Code != http.StatusOK || playRec.Body.String() != "fake-mp4-bytes-for-stream-pass" {
 		t.Fatalf("stream pass playback failed: %d body=%q", playRec.Code, playRec.Body.String())
 	}
 
 	// 8. Admin lists devices over LAN, revokes Alice's device -> stream pass immediately returns 404!
-	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/gate/devices", nil)
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/airlock/devices", nil)
 	listReq.Header.Set("Authorization", "Bearer "+adminTok)
 	listReq.RemoteAddr = "127.0.0.1:43210"
 	listRec := httptest.NewRecorder()
 	luneH.ServeHTTP(listRec, listReq)
 	var listResp struct {
-		Devices []gate.Device `json:"devices"`
+		Devices []airlock.Device `json:"devices"`
 	}
 	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
 	if len(listResp.Devices) != 1 {
@@ -266,7 +266,7 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 	}
 	devID := listResp.Devices[0].ID
 
-	revReq := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/gate/devices/"+devID, nil)
+	revReq := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/airlock/devices/"+devID, nil)
 	revReq.Header.Set("Authorization", "Bearer "+adminTok)
 	revReq.RemoteAddr = "127.0.0.1:43210"
 	revRec := httptest.NewRecorder()
@@ -276,31 +276,31 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 	}
 
 	afterRev := httptest.NewRecorder()
-	gateH.ServeHTTP(afterRev, httptest.NewRequest(http.MethodGet, dlResp.StreamURL, nil))
+	airlockH.ServeHTTP(afterRev, httptest.NewRequest(http.MethodGet, dlResp.StreamURL, nil))
 	if afterRev.Code != http.StatusNotFound {
 		t.Fatalf("revoked device stream pass expected 404, got %d", afterRev.Code)
 	}
 
 	// 9. Signed internal gate-event webhook creates audit + admin notification; unsigned is rejected 404.
 	unauthEv := httptest.NewRecorder()
-	luneH.ServeHTTP(unauthEv, httptest.NewRequest(http.MethodPost, "/_internal/gate-event", strings.NewReader(`{"kind":"gate.device_admitted"}`)))
+	luneH.ServeHTTP(unauthEv, httptest.NewRequest(http.MethodPost, "/_internal/airlock-event", strings.NewReader(`{"kind":"airlock.device_admitted"}`)))
 	if unauthEv.Code != http.StatusNotFound {
-		t.Fatalf("unsigned /_internal/gate-event expected 404, got %d", unauthEv.Code)
+		t.Fatalf("unsigned /_internal/airlock-event expected 404, got %d", unauthEv.Code)
 	}
-	evBody, _ := json.Marshal(gate.Event{Kind: "gate.device_admitted", DeviceID: devID, Label: "Alice Phone", Username: "alice", ClientIP: "203.0.113.44", Detail: "admitted browser", Timestamp: time.Now().UTC()})
-	evReq := httptest.NewRequest(http.MethodPost, "/_internal/gate-event", bytes.NewReader(evBody))
+	evBody, _ := json.Marshal(airlock.Event{Kind: "airlock.device_admitted", DeviceID: devID, Label: "Alice Phone", Username: "alice", ClientIP: "203.0.113.44", Detail: "admitted browser", Timestamp: time.Now().UTC()})
+	evReq := httptest.NewRequest(http.MethodPost, "/_internal/airlock-event", bytes.NewReader(evBody))
 	evReq.Header.Set("Content-Type", "application/json")
-	evReq.Header.Set(gate.HeaderGateCtrl, gate.SignControl(secret, http.MethodPost, "/_internal/gate-event", time.Now().UTC().Unix(), evBody))
+	evReq.Header.Set(airlock.HeaderAirlockCtrl, airlock.SignControl(secret, http.MethodPost, "/_internal/airlock-event", time.Now().UTC().Unix(), evBody))
 	evRec := httptest.NewRecorder()
 	luneH.ServeHTTP(evRec, evReq)
 	if evRec.Code != http.StatusNoContent {
-		t.Fatalf("signed /_internal/gate-event expected 204, got %d", evRec.Code)
+		t.Fatalf("signed /_internal/airlock-event expected 204, got %d", evRec.Code)
 	}
 
-	// 10. Forged X-Lune-Gate-Stamp directly on LAN is stripped and does not wrap stream URLs.
+	// 10. Forged X-Lune-Airlock-Stamp directly on LAN is stripped and does not wrap stream URLs.
 	forgedReq := httptest.NewRequest(http.MethodPost, "/api/v1/items/"+item.ID+"/direct-link", nil)
 	forgedReq.Header.Set("Authorization", "Bearer "+aliceTok)
-	forgedReq.Header.Set(gate.HeaderGateStamp, "v1|9999999999|evil|1.2.3.4|https|badsig")
+	forgedReq.Header.Set(airlock.HeaderAirlockStamp, "v1|9999999999|evil|1.2.3.4|https|badsig")
 	forgedReq.RemoteAddr = "127.0.0.1:43210"
 	forgedRec := httptest.NewRecorder()
 	luneH.ServeHTTP(forgedRec, forgedReq)
@@ -314,7 +314,7 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 }
 
 func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
-	luneH, gateH, eng, _, _, dataDir, adminTok := setupAirlockTest(t, true)
+	luneH, airlockH, eng, _, _, dataDir, adminTok := setupAirlockTest(t, true)
 
 	// Admin opens an admin-approved pairing code for a manually created user ("mom").
 	createU := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader(`{"username":"mom","password":"Password123!","role":"member","all_libraries":true}`))
@@ -339,7 +339,7 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	luneH.ServeHTTP(loginRec, loginReq)
 	momTok := extractSessionToken(t, loginRec)
 
-	pairOpen := httptest.NewRequest(http.MethodPost, "/api/v1/gate/pair", strings.NewReader(`{"label":"Mom TV"}`))
+	pairOpen := httptest.NewRequest(http.MethodPost, "/api/v1/airlock/pair", strings.NewReader(`{"label":"Mom TV"}`))
 	pairOpen.Header.Set("Content-Type", "application/json")
 	pairOpen.Header.Set("Authorization", "Bearer "+momTok)
 	pairOpen.RemoteAddr = "127.0.0.1:43210"
@@ -348,15 +348,15 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	if pairRec.Code != http.StatusCreated {
 		t.Fatalf("open self-service pair: %d %s", pairRec.Code, pairRec.Body.String())
 	}
-	var win gate.OpenPairResponse
+	var win airlock.OpenPairResponse
 	_ = json.Unmarshal(pairRec.Body.Bytes(), &win)
 
 	// TV redeems code -> starts pending!
-	redeem := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"LG OLED"}`))
+	redeem := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"LG OLED"}`))
 	redeem.Header.Set("Content-Type", "application/json")
 	redeem.RemoteAddr = "198.51.100.20:3333"
 	redeemRec := httptest.NewRecorder()
-	gateH.ServeHTTP(redeemRec, redeem)
+	airlockH.ServeHTTP(redeemRec, redeem)
 	var paired struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
@@ -369,9 +369,9 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 
 	// Pending app gets 403 pending_approval until admin approves (and direct LAN redeem is refused 403 without burning ticket).
 	blocked := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
-	blocked.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	blocked.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
 	blockedRec := httptest.NewRecorder()
-	gateH.ServeHTTP(blockedRec, blocked)
+	airlockH.ServeHTTP(blockedRec, blocked)
 	if blockedRec.Code != http.StatusForbidden || !strings.Contains(blockedRec.Body.String(), "pending_approval") {
 		t.Fatalf("pending TV expected 403 pending_approval, got %d %s", blockedRec.Code, blockedRec.Body.String())
 	}
@@ -384,8 +384,8 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 		t.Fatalf("direct LAN redeem must be rejected 403, got %d", lanRedeemRec.Code)
 	}
 
-	// Admin approves via /api/v1/admin/gate/devices/{id}/approve.
-	apprReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/gate/devices/"+paired.DeviceID+"/approve", nil)
+	// Admin approves via /api/v1/admin/airlock/devices/{id}/approve.
+	apprReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/airlock/devices/"+paired.DeviceID+"/approve", nil)
 	apprReq.Header.Set("Authorization", "Bearer "+adminTok)
 	apprReq.RemoteAddr = "127.0.0.1:43210"
 	apprRec := httptest.NewRecorder()
@@ -395,40 +395,40 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	}
 
 	// Another user's admitted device cannot redeem mom's pairing code (403) and must not burn it.
-	adminWin, _ := eng.OpenPair(gate.OpenPairRequest{UserID: "other-user", AdminApproved: true})
-	otherPair := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+adminWin.Code+`"}`))
+	adminWin, _ := eng.OpenPair(airlock.OpenPairRequest{UserID: "other-user", AdminApproved: true})
+	otherPair := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+adminWin.Code+`"}`))
 	otherPair.Header.Set("Content-Type", "application/json")
 	otherPairRec := httptest.NewRecorder()
-	gateH.ServeHTTP(otherPairRec, otherPair)
+	airlockH.ServeHTTP(otherPairRec, otherPair)
 	var otherDev struct {
 		DeviceToken string `json:"device_token"`
 	}
 	_ = json.Unmarshal(otherPairRec.Body.Bytes(), &otherDev)
 	wrongDevRedeem := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app"}`))
 	wrongDevRedeem.Header.Set("Content-Type", "application/json")
-	wrongDevRedeem.Header.Set(gate.HeaderGateToken, otherDev.DeviceToken)
+	wrongDevRedeem.Header.Set(airlock.HeaderAirlockToken, otherDev.DeviceToken)
 	wrongDevRec := httptest.NewRecorder()
-	gateH.ServeHTTP(wrongDevRec, wrongDevRedeem)
+	airlockH.ServeHTTP(wrongDevRec, wrongDevRedeem)
 	if wrongDevRec.Code != http.StatusForbidden {
 		t.Fatalf("other user's device redeeming mom's code expected 403, got %d %s", wrongDevRec.Code, wrongDevRec.Body.String())
 	}
 
 	// Mom's OTHER admitted device (paired with a different code) cannot use the TV's code either,
 	// even before any bind event has arrived: only the device that used this exact code may redeem.
-	momWin2, _ := eng.OpenPair(gate.OpenPairRequest{UserID: momUser.ID, Username: "mom", AdminApproved: true})
-	momPair2 := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+momWin2.Code+`","device_name":"Mom Phone"}`))
+	momWin2, _ := eng.OpenPair(airlock.OpenPairRequest{UserID: momUser.ID, Username: "mom", AdminApproved: true})
+	momPair2 := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+momWin2.Code+`","device_name":"Mom Phone"}`))
 	momPair2.Header.Set("Content-Type", "application/json")
 	momPair2Rec := httptest.NewRecorder()
-	gateH.ServeHTTP(momPair2Rec, momPair2)
+	airlockH.ServeHTTP(momPair2Rec, momPair2)
 	var momDev2 struct {
 		DeviceToken string `json:"device_token"`
 	}
 	_ = json.Unmarshal(momPair2Rec.Body.Bytes(), &momDev2)
 	sibRedeem := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app"}`))
 	sibRedeem.Header.Set("Content-Type", "application/json")
-	sibRedeem.Header.Set(gate.HeaderGateToken, momDev2.DeviceToken)
+	sibRedeem.Header.Set(airlock.HeaderAirlockToken, momDev2.DeviceToken)
 	sibRec := httptest.NewRecorder()
-	gateH.ServeHTTP(sibRec, sibRedeem)
+	airlockH.ServeHTTP(sibRec, sibRedeem)
 	if sibRec.Code != http.StatusForbidden || sibRec.Header().Get("X-Lune-Pair-Error") != "pair_ticket_wrong_device" {
 		t.Fatalf("mom's other device redeeming the TV's code expected 403 pair_ticket_wrong_device, got %d %s", sibRec.Code, sibRec.Body.String())
 	}
@@ -442,29 +442,29 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 
 	// Now TV reaches Lune and signs in as mom with the SAME code (one-code TV sign-in)!
 	okReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
-	okReq.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	okReq.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
 	okRec := httptest.NewRecorder()
-	gateH.ServeHTTP(okRec, okReq)
+	airlockH.ServeHTTP(okRec, okReq)
 	if okRec.Code != http.StatusOK {
 		t.Fatalf("approved TV expected 200, got %d", okRec.Code)
 	}
 
 	redeemAuth := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app","client_name":"LG OLED"}`))
 	redeemAuth.Header.Set("Content-Type", "application/json")
-	redeemAuth.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	redeemAuth.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
 	redeemAuth.RemoteAddr = "198.51.100.20:3334"
 	redeemAuthRec := httptest.NewRecorder()
-	gateH.ServeHTTP(redeemAuthRec, redeemAuth)
+	airlockH.ServeHTTP(redeemAuthRec, redeemAuth)
 	if redeemAuthRec.Code != http.StatusOK {
 		t.Fatalf("one-code TV sign-in redeem failed: %d %s", redeemAuthRec.Code, redeemAuthRec.Body.String())
 	}
 	tvSessTok := extractSessionToken(t, redeemAuthRec)
 	meReq := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
-	meReq.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	meReq.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
 	meReq.Header.Set("Authorization", "Bearer "+tvSessTok)
 	meReq.RemoteAddr = "198.51.100.20:3335"
 	meRec := httptest.NewRecorder()
-	gateH.ServeHTTP(meRec, meReq)
+	airlockH.ServeHTTP(meRec, meReq)
 	if meRec.Code != http.StatusOK || !strings.Contains(meRec.Body.String(), `"username":"mom"`) {
 		t.Fatalf("TV signed-in /users/me expected mom, got %d %s", meRec.Code, meRec.Body.String())
 	}
@@ -472,10 +472,10 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	// Replaying the same code on /api/v1/auth/pair/redeem must fail 401 (single-use ticket burned).
 	replayAuth := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app"}`))
 	replayAuth.Header.Set("Content-Type", "application/json")
-	replayAuth.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	replayAuth.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
 	replayAuth.RemoteAddr = "198.51.100.20:3336"
 	replayAuthRec := httptest.NewRecorder()
-	gateH.ServeHTTP(replayAuthRec, replayAuth)
+	airlockH.ServeHTTP(replayAuthRec, replayAuth)
 	if replayAuthRec.Code != http.StatusBadRequest || replayAuthRec.Header().Get("X-Lune-Pair-Error") != "pair_ticket_invalid" {
 		t.Fatalf("replayed pair ticket expected 400 pair_ticket_invalid, got %d %s", replayAuthRec.Code, replayAuthRec.Body.String())
 	}
@@ -491,10 +491,10 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 		t.Fatalf("disable user mom: %d %s", disRec.Code, disRec.Body.String())
 	}
 	afterDis := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
-	afterDis.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
+	afterDis.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
 	afterDisRec := httptest.NewRecorder()
-	gateH.ServeHTTP(afterDisRec, afterDis)
-	if afterDisRec.Code != http.StatusGone || afterDisRec.Header().Get(gate.HeaderGateError) != "device_revoked" {
+	airlockH.ServeHTTP(afterDisRec, afterDis)
+	if afterDisRec.Code != http.StatusGone || afterDisRec.Header().Get(airlock.HeaderAirlockError) != "device_revoked" {
 		t.Fatalf("disabled user's TV expected 410 device_revoked at gate, got %d %s", afterDisRec.Code, afterDisRec.Body.String())
 	}
 

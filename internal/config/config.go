@@ -62,7 +62,7 @@ type Config struct {
 	CrowdSecURL        string
 	CrowdSecAPIKey     string
 
-	// Airlock (separate-process lune-gate front door).
+	// Airlock (separate-process lune-airlock front door).
 	AirlockEnabled         bool
 	AirlockBlockAdmin      bool
 	AirlockRequireApproval bool
@@ -187,7 +187,7 @@ func Load() (Config, error) {
 	dataDir := envOr("LUNE_DATA_DIR", "./data")
 	airlockSecretFile := strings.TrimSpace(os.Getenv("LUNE_AIRLOCK_SECRET_FILE"))
 	if airlockSecretFile == "" {
-		airlockSecretFile = filepath.Join(dataDir, "gate", "secret")
+		airlockSecretFile = filepath.Join(dataDir, "airlock", "secret")
 	}
 
 	cfg := Config{

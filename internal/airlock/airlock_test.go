@@ -1,4 +1,4 @@
-package gate
+package airlock
 
 import (
 	"encoding/json"
@@ -18,20 +18,20 @@ func testSecret() []byte {
 	return []byte("0123456789abcdef0123456789abcdef")
 }
 
-func TestGateZeroThirdPartyDeps(t *testing.T) {
-	cmd := exec.Command("go", "list", "-f", "{{range .Deps}}{{.}}\n{{end}}", "github.com/LuneServer/lune/cmd/lune-gate")
+func TestAirlockZeroThirdPartyDeps(t *testing.T) {
+	cmd := exec.Command("go", "list", "-f", "{{range .Deps}}{{.}}\n{{end}}", "github.com/LuneServer/lune/cmd/lune-airlock")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list failed: %v\n%s", err, out)
 	}
 	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		dep = strings.TrimSpace(dep)
-		if dep == "" || dep == "github.com/LuneServer/lune/internal/gate" {
+		if dep == "" || dep == "github.com/LuneServer/lune/internal/airlock" {
 			continue
 		}
 		first, _, _ := strings.Cut(dep, "/")
 		if strings.Contains(first, ".") {
-			t.Fatalf("cmd/lune-gate imported non-stdlib dependency %q", dep)
+			t.Fatalf("cmd/lune-airlock imported non-stdlib dependency %q", dep)
 		}
 	}
 }
@@ -53,7 +53,7 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 
 	var gotStamp ForwardStamp
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		st, ok := VerifyForwardStamp(sec, r.Method, r.URL.Path, r.Header.Get(HeaderGateStamp), now)
+		st, ok := VerifyForwardStamp(sec, r.Method, r.URL.Path, r.Header.Get(HeaderAirlockStamp), now)
 		if !ok {
 			t.Errorf("upstream received invalid forward stamp")
 		}
@@ -77,7 +77,7 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 
 	// Link previewers (GET/HEAD) must not burn the token.
 	for i := 0; i < 4; i++ {
-		req := httptest.NewRequest(http.MethodGet, "/_gate/knock/"+tok, nil)
+		req := httptest.NewRequest(http.MethodGet, "/_airlock/knock/"+tok, nil)
 		req.RemoteAddr = "203.0.113.10:1234"
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -93,7 +93,7 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 	}
 
 	// In-app browser (WhatsApp / Instagram) gets explicit open-in-browser warning without burning token.
-	waReq := httptest.NewRequest(http.MethodGet, "/_gate/knock/"+tok, nil)
+	waReq := httptest.NewRequest(http.MethodGet, "/_airlock/knock/"+tok, nil)
 	waReq.RemoteAddr = "203.0.113.10:1234"
 	waReq.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Instagram 310.0.0")
 	waRec := httptest.NewRecorder()
@@ -103,7 +103,7 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 	}
 
 	// Cross-site POST rejected without burning token.
-	csReq := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	csReq := httptest.NewRequest(http.MethodPost, "/_airlock/knock/"+tok, nil)
 	csReq.RemoteAddr = "203.0.113.10:1234"
 	csReq.Header.Set("Sec-Fetch-Site", "cross-site")
 	csRec := httptest.NewRecorder()
@@ -113,7 +113,7 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 	}
 
 	// Legitimate POST admits browser and burns single-use token.
-	postReq := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	postReq := httptest.NewRequest(http.MethodPost, "/_airlock/knock/"+tok, nil)
 	postReq.RemoteAddr = "203.0.113.10:1234"
 	postReq.Header.Set("Sec-Fetch-Site", "same-origin")
 	postRec := httptest.NewRecorder()
@@ -127,7 +127,7 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 	}
 
 	// Replay POST must fail 404.
-	replay := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	replay := httptest.NewRequest(http.MethodPost, "/_airlock/knock/"+tok, nil)
 	replay.RemoteAddr = "203.0.113.10:1234"
 	replayRec := httptest.NewRecorder()
 	h.ServeHTTP(replayRec, replay)
@@ -167,27 +167,27 @@ func TestPairFlowAndPerIPLockout(t *testing.T) {
 	}
 	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 
-	// Strict stealth: bare GET /_gate/pair and invalid /_gate/pair/{code} always return 404.
+	// Strict stealth: bare GET /_airlock/pair and invalid /_airlock/pair/{code} always return 404.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_gate/pair", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_airlock/pair", nil))
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("bare GET /_gate/pair expected 404, got %d", rec.Code)
+		t.Fatalf("bare GET /_airlock/pair expected 404, got %d", rec.Code)
 	}
 	badCodeRec := httptest.NewRecorder()
-	h.ServeHTTP(badCodeRec, httptest.NewRequest(http.MethodGet, "/_gate/pair/ZZZZ-9999", nil))
+	h.ServeHTTP(badCodeRec, httptest.NewRequest(http.MethodGet, "/_airlock/pair/ZZZZ-9999", nil))
 	if badCodeRec.Code != http.StatusNotFound {
-		t.Fatalf("invalid GET /_gate/pair/{code} expected 404, got %d", badCodeRec.Code)
+		t.Fatalf("invalid GET /_airlock/pair/{code} expected 404, got %d", badCodeRec.Code)
 	}
 
-	// Open pair window; bare GET /_gate/pair STILL returns 404, while GET /_gate/pair/{validCode} returns 200 confirm HTML.
+	// Open pair window; bare GET /_airlock/pair STILL returns 404, while GET /_airlock/pair/{validCode} returns 200 confirm HTML.
 	win, err := eng.OpenPair(OpenPairRequest{UserID: "u1", Username: "mom", Label: "TV"})
 	if err != nil {
 		t.Fatalf("OpenPair: %v", err)
 	}
 	still404 := httptest.NewRecorder()
-	h.ServeHTTP(still404, httptest.NewRequest(http.MethodGet, "/_gate/pair", nil))
+	h.ServeHTTP(still404, httptest.NewRequest(http.MethodGet, "/_airlock/pair", nil))
 	if still404.Code != http.StatusNotFound {
-		t.Fatalf("bare GET /_gate/pair with open window must still return 404, got %d", still404.Code)
+		t.Fatalf("bare GET /_airlock/pair with open window must still return 404, got %d", still404.Code)
 	}
 	validGet := httptest.NewRecorder()
 	h.ServeHTTP(validGet, httptest.NewRequest(http.MethodGet, win.PairPath, nil))
@@ -195,7 +195,7 @@ func TestPairFlowAndPerIPLockout(t *testing.T) {
 		t.Fatalf("GET %s expected 200 confirm HTML, got %d", win.PairPath, validGet.Code)
 	}
 	for i := 0; i < 10; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"AAAA-BBBB"}`))
+		req := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"AAAA-BBBB"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "198.51.100.2:1111"
 		r := httptest.NewRecorder()
@@ -205,7 +205,7 @@ func TestPairFlowAndPerIPLockout(t *testing.T) {
 		}
 	}
 	// Locked-out attacker IP cannot redeem even the right code (uniform 404).
-	lockedReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
+	lockedReq := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
 	lockedReq.Header.Set("Content-Type", "application/json")
 	lockedReq.RemoteAddr = "198.51.100.2:1112"
 	lockedRec := httptest.NewRecorder()
@@ -215,7 +215,7 @@ func TestPairFlowAndPerIPLockout(t *testing.T) {
 	}
 
 	// Legitimate family IP still pairs cleanly using the original code!
-	okReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+strings.ToLower(win.Code)+`","device_name":"Samsung TV"}`))
+	okReq := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+strings.ToLower(win.Code)+`","device_name":"Samsung TV"}`))
 	okReq.Header.Set("Content-Type", "application/json")
 	okReq.RemoteAddr = "198.51.100.4:1111"
 	okRec := httptest.NewRecorder()
@@ -234,7 +234,7 @@ func TestPairFlowAndPerIPLockout(t *testing.T) {
 
 	// Token works via header.
 	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
-	apiReq.Header.Set(HeaderGateToken, paired.DeviceToken)
+	apiReq.Header.Set(HeaderAirlockToken, paired.DeviceToken)
 	apiReq.RemoteAddr = "198.51.100.4:2222"
 	apiRec := httptest.NewRecorder()
 	h.ServeHTTP(apiRec, apiReq)
@@ -265,7 +265,7 @@ func TestRequireAdminApprovalFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPair: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"iPad"}`))
+	req := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"iPad"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = "198.51.100.9:1111"
 	rec := httptest.NewRecorder()
@@ -283,7 +283,7 @@ func TestRequireAdminApprovalFlow(t *testing.T) {
 	// Pending app device gets explicit 403 pending_approval JSON (so TV app can show "Waiting for approval"),
 	// while an unadmitted stranger still gets stealth 404.
 	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
-	req2.Header.Set(HeaderGateToken, paired.DeviceToken)
+	req2.Header.Set(HeaderAirlockToken, paired.DeviceToken)
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusForbidden || !strings.Contains(rec2.Body.String(), "pending_approval") {
@@ -295,7 +295,7 @@ func TestRequireAdminApprovalFlow(t *testing.T) {
 		t.Fatalf("stranger expected 404, got %d", strangerRec.Code)
 	}
 
-	// Browser form pairing via /_gate/pair/{code} when pending serves 202 "Waiting for admin approval" HTML.
+	// Browser form pairing via /_airlock/pair/{code} when pending serves 202 "Waiting for admin approval" HTML.
 	winB, _ := eng.OpenPair(OpenPairRequest{UserID: "u2", AdminApproved: false})
 	bForm := url.Values{"device_name": {"Safari"}}
 	bReq := httptest.NewRequest(http.MethodPost, winB.PairPath, strings.NewReader(bForm.Encode()))
@@ -312,7 +312,7 @@ func TestRequireAdminApprovalFlow(t *testing.T) {
 		t.Fatalf("ApproveDevice: %v", err)
 	}
 	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
-	req3.Header.Set(HeaderGateToken, paired.DeviceToken)
+	req3.Header.Set(HeaderAirlockToken, paired.DeviceToken)
 	rec3 := httptest.NewRecorder()
 	h.ServeHTTP(rec3, req3)
 	if rec3.Code != http.StatusOK {
@@ -335,7 +335,7 @@ func TestStreamPassAndInstantRevocation(t *testing.T) {
 
 	// Pair a device first.
 	win, _ := eng.OpenPair(OpenPairRequest{UserID: "u1"})
-	pr := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
+	pr := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+win.Code+`"}`))
 	pr.Header.Set("Content-Type", "application/json")
 	prRec := httptest.NewRecorder()
 	h.ServeHTTP(prRec, pr)
@@ -345,7 +345,7 @@ func TestStreamPassAndInstantRevocation(t *testing.T) {
 	_ = json.Unmarshal(prRec.Body.Bytes(), &paired)
 
 	wrapped := WrapStreamURL(sec, paired.DeviceID, "/stream/direct/tok_abc123?download=1", now.Add(time.Hour))
-	if !strings.HasPrefix(wrapped, "/_gate/s/") {
+	if !strings.HasPrefix(wrapped, "/_airlock/s/") {
 		t.Fatalf("expected wrapped URL, got %q", wrapped)
 	}
 
@@ -409,14 +409,14 @@ func TestAttackHardeningAndControlAPI(t *testing.T) {
 	var seenClientIP, seenProto string
 	var seenForged string
 	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		st, _ := VerifyForwardStamp(sec, r.Method, r.URL.Path, r.Header.Get(HeaderGateStamp), now)
+		st, _ := VerifyForwardStamp(sec, r.Method, r.URL.Path, r.Header.Get(HeaderAirlockStamp), now)
 		seenClientIP, seenProto = st.ClientIP, st.Proto
-		seenForged = r.Header.Get("X-Lune-Gate-Evil")
+		seenForged = r.Header.Get("X-Lune-Airlock-Evil")
 		w.WriteHeader(http.StatusOK)
 	}))
 
 	// Unadmitted paths return stealth 404.
-	for _, p := range []string{"/", "/api/v1/auth/login", "/api/v1/system/info", "/stream/direct/tok", "/_internal/gate-event"} {
+	for _, p := range []string{"/", "/api/v1/auth/login", "/api/v1/system/info", "/stream/direct/tok", "/_internal/airlock-event"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
 		if rec.Code != http.StatusNotFound {
@@ -424,10 +424,10 @@ func TestAttackHardeningAndControlAPI(t *testing.T) {
 		}
 	}
 
-	// Admit via browser form POST on /_gate/pair.
+	// Admit via browser form POST on /_airlock/pair.
 	win, _ := eng.OpenPair(OpenPairRequest{UserID: "u1"})
 	form := url.Values{"code": {win.Code}, "device_name": {"Laptop"}}
-	fReq := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(form.Encode()))
+	fReq := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(form.Encode()))
 	fReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	fReq.RemoteAddr = "172.18.0.2:4444"
 	fReq.Header.Set("X-Forwarded-For", "1.1.1.1, 198.51.100.55")
@@ -439,16 +439,16 @@ func TestAttackHardeningAndControlAPI(t *testing.T) {
 	}
 	cookies := fRec.Result().Cookies()
 	if len(cookies) != 1 || cookies[0].Name != CookieNameSecure || !cookies[0].Secure {
-		t.Fatalf("expected __Host-lune_gate Secure cookie, got %+v", cookies)
+		t.Fatalf("expected __Host-lune_airlock Secure cookie, got %+v", cookies)
 	}
 
-	// Trusted proxy rightmost XFF honored; forged X-Lune-Gate-* stripped.
+	// Trusted proxy rightmost XFF honored; forged X-Lune-Airlock-* stripped.
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
 	req.AddCookie(cookies[0])
 	req.RemoteAddr = "172.18.0.2:5555"
 	req.Header.Set("X-Forwarded-For", "8.8.8.8, 203.0.113.77")
 	req.Header.Set("X-Forwarded-Proto", "https")
-	req.Header.Set("X-Lune-Gate-Evil", "pwned")
+	req.Header.Set("X-Lune-Airlock-Evil", "pwned")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || seenClientIP != "203.0.113.77" || seenProto != "https" || seenForged != "" {
@@ -477,7 +477,7 @@ func TestAttackHardeningAndControlAPI(t *testing.T) {
 			t.Fatalf("admin path %s expected 403, got %d", p, aRec.Code)
 		}
 	}
-	intReq := httptest.NewRequest(http.MethodPost, "/_internal/gate-event", nil)
+	intReq := httptest.NewRequest(http.MethodPost, "/_internal/airlock-event", nil)
 	intReq.AddCookie(cookies[0])
 	intRec := httptest.NewRecorder()
 	h.ServeHTTP(intRec, intReq)
@@ -488,12 +488,12 @@ func TestAttackHardeningAndControlAPI(t *testing.T) {
 	// Control API rejects unsigned and accepts signed.
 	ctrl := eng.ControlHandler()
 	unauth := httptest.NewRecorder()
-	ctrl.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/_gate_ctrl/status", nil))
+	ctrl.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/_airlock_ctrl/status", nil))
 	if unauth.Code != http.StatusUnauthorized {
 		t.Fatalf("unsigned ctrl expected 401, got %d", unauth.Code)
 	}
-	signed := httptest.NewRequest(http.MethodGet, "/_gate_ctrl/status", nil)
-	signed.Header.Set(HeaderGateCtrl, SignControl(sec, http.MethodGet, "/_gate_ctrl/status", now.Unix(), nil))
+	signed := httptest.NewRequest(http.MethodGet, "/_airlock_ctrl/status", nil)
+	signed.Header.Set(HeaderAirlockCtrl, SignControl(sec, http.MethodGet, "/_airlock_ctrl/status", now.Unix(), nil))
 	sRec := httptest.NewRecorder()
 	ctrl.ServeHTTP(sRec, signed)
 	if sRec.Code != http.StatusOK {
@@ -526,7 +526,7 @@ func TestSlidingCookieRefreshAndUserDeviceLifecycle(t *testing.T) {
 
 	// Admit browser via knock without a user_id yet.
 	tok, _ := SignKnock(sec, KnockClaims{Kind: "invite", Label: "Browser", ExpiresAt: now.Add(time.Hour)})
-	post := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok, nil)
+	post := httptest.NewRequest(http.MethodPost, "/_airlock/knock/"+tok, nil)
 	post.RemoteAddr = "203.0.113.10:1000"
 	postRec := httptest.NewRecorder()
 	h.ServeHTTP(postRec, post)
@@ -591,7 +591,7 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 
 	// Knock #1 for u1 succeeds.
 	tok1, _ := SignKnock(sec, KnockClaims{Kind: "admit", UserID: "u1", Username: "bob", ExpiresAt: now.Add(time.Hour)})
-	p1 := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok1, nil)
+	p1 := httptest.NewRequest(http.MethodPost, "/_airlock/knock/"+tok1, nil)
 	p1.RemoteAddr = "203.0.113.10:1000"
 	r1 := httptest.NewRecorder()
 	h.ServeHTTP(r1, p1)
@@ -602,7 +602,7 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 
 	// Knock #2 for u1 hits per-user device limit (403) without burning token.
 	tok2, _ := SignKnock(sec, KnockClaims{Kind: "admit", UserID: "u1", Username: "bob", ExpiresAt: now.Add(500 * 24 * time.Hour)})
-	p2 := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok2, nil)
+	p2 := httptest.NewRequest(http.MethodPost, "/_airlock/knock/"+tok2, nil)
 	p2.RemoteAddr = "203.0.113.11:1000"
 	r2 := httptest.NewRecorder()
 	h.ServeHTTP(r2, p2)
@@ -624,7 +624,7 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	}
 
 	// Knock #2 now succeeds because expired browser no longer counts toward u1's limit.
-	p2Retry := httptest.NewRequest(http.MethodPost, "/_gate/knock/"+tok2, nil)
+	p2Retry := httptest.NewRequest(http.MethodPost, "/_airlock/knock/"+tok2, nil)
 	p2Retry.RemoteAddr = "203.0.113.12:1000"
 	r2Retry := httptest.NewRecorder()
 	h.ServeHTTP(r2Retry, p2Retry)
@@ -637,7 +637,7 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenPair u2: %v", err)
 	}
-	pr := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"TV"}`))
+	pr := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"TV"}`))
 	pr.Header.Set("Content-Type", "application/json")
 	prRec := httptest.NewRecorder()
 	h.ServeHTTP(prRec, pr)
@@ -649,7 +649,7 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	// Touch after 300 days keeps the app alive (sliding window).
 	now = now.Add(300 * 24 * time.Hour)
 	aliveReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
-	aliveReq.Header.Set(HeaderGateToken, tv.DeviceToken)
+	aliveReq.Header.Set(HeaderAirlockToken, tv.DeviceToken)
 	aliveRec := httptest.NewRecorder()
 	h.ServeHTTP(aliveRec, aliveReq)
 	if aliveRec.Code != http.StatusOK {
@@ -659,10 +659,10 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	// Idle 401 days after last activity: app expires automatically and frees u2's device slot.
 	now = now.Add(401 * 24 * time.Hour)
 	deadReq := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
-	deadReq.Header.Set(HeaderGateToken, tv.DeviceToken)
+	deadReq.Header.Set(HeaderAirlockToken, tv.DeviceToken)
 	deadRec := httptest.NewRecorder()
 	h.ServeHTTP(deadRec, deadReq)
-	if deadRec.Code != http.StatusGone || deadRec.Header().Get(HeaderGateError) != "device_revoked" {
+	if deadRec.Code != http.StatusGone || deadRec.Header().Get(HeaderAirlockError) != "device_revoked" {
 		t.Fatalf("idle 401-day TV expected 410 device_revoked, got %d %s", deadRec.Code, deadRec.Body.String())
 	}
 	if _, err := eng.OpenPair(OpenPairRequest{UserID: "u2", Username: "carol"}); err != nil {
@@ -686,8 +686,8 @@ func FuzzVerifyStreamPass(f *testing.F) {
 	sec := testSecret()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	f.Add(WrapStreamURL(sec, "dev1", "/stream/direct/tok1", now.Add(time.Hour)))
-	f.Add("/_gate/s/a.b.c/stream/direct/x")
-	f.Add("/_gate/s/dev1.9999999999.mac/stream/direct/../secret")
+	f.Add("/_airlock/s/a.b.c/stream/direct/x")
+	f.Add("/_airlock/s/dev1.9999999999.mac/stream/direct/../secret")
 	f.Fuzz(func(t *testing.T, in string) {
 		_, _, _ = VerifyStreamPass(sec, in, now)
 	})
@@ -716,7 +716,7 @@ func TestPairContractForNativeApps(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		if token != "" {
-			req.Header.Set(HeaderGateToken, token)
+			req.Header.Set(HeaderAirlockToken, token)
 		}
 		req.RemoteAddr = "198.51.100.9:1234"
 		rec := httptest.NewRecorder()
@@ -729,7 +729,7 @@ func TestPairContractForNativeApps(t *testing.T) {
 		Label       string `json:"label"`
 	}
 	pair := func(code, name string) (pairResp, *httptest.ResponseRecorder) {
-		rec := do(http.MethodPost, "/_gate/pair", `{"code":"`+code+`","device_name":"`+name+`"}`, "")
+		rec := do(http.MethodPost, "/_airlock/pair", `{"code":"`+code+`","device_name":"`+name+`"}`, "")
 		var out pairResp
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return out, rec
@@ -773,13 +773,13 @@ func TestPairContractForNativeApps(t *testing.T) {
 	}
 
 	// A device can forget itself with only its token; that frees the slot.
-	if rec := do(http.MethodDelete, "/_gate/device", "", ""); rec.Code != http.StatusNotFound {
+	if rec := do(http.MethodDelete, "/_airlock/device", "", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("tokenless forget expected 404, got %d", rec.Code)
 	}
-	if rec := do(http.MethodDelete, "/_gate/device", "", "not-a-real-token"); rec.Code != http.StatusNotFound {
+	if rec := do(http.MethodDelete, "/_airlock/device", "", "not-a-real-token"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown-token forget expected 404, got %d", rec.Code)
 	}
-	if rec := do(http.MethodDelete, "/_gate/device", "", tv2.DeviceToken); rec.Code != http.StatusNoContent {
+	if rec := do(http.MethodDelete, "/_airlock/device", "", tv2.DeviceToken); rec.Code != http.StatusNoContent {
 		t.Fatalf("self-forget expected 204, got %d %s", rec.Code, rec.Body.String())
 	}
 	if _, rec := pair("ZZZZ-9999", "Phone"); rec.Code != http.StatusCreated {
@@ -788,13 +788,13 @@ func TestPairContractForNativeApps(t *testing.T) {
 
 	// A removed app token gets a distinct 410 device_revoked; strangers still get the stealth 404.
 	rec = do(http.MethodGet, "/api/v1/items", "", tv2.DeviceToken)
-	if rec.Code != http.StatusGone || rec.Header().Get(HeaderGateError) != "device_revoked" || !strings.Contains(rec.Body.String(), `"device_revoked"`) {
+	if rec.Code != http.StatusGone || rec.Header().Get(HeaderAirlockError) != "device_revoked" || !strings.Contains(rec.Body.String(), `"device_revoked"`) {
 		t.Fatalf("revoked token expected 410 device_revoked, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := do(http.MethodGet, "/api/v1/items", "", "made-up-token"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown token expected 404, got %d", rec.Code)
 	}
-	if rec := do(http.MethodDelete, "/_gate/device", "", tv2.DeviceToken); rec.Code != http.StatusNotFound {
+	if rec := do(http.MethodDelete, "/_airlock/device", "", tv2.DeviceToken); rec.Code != http.StatusNotFound {
 		t.Fatalf("forgetting twice expected 404, got %d", rec.Code)
 	}
 	// A revoked browser cookie still gets the plain 404 (no oracle for cookie jars).
@@ -829,15 +829,15 @@ func TestPairContractForNativeApps(t *testing.T) {
 		t.Fatalf("open windows for u9 = %d (oldest kept=%v), want %d with oldest dropped", n, oldestKept, maxOpenPairingsPerUser)
 	}
 
-	// Exhaust this IP's /_gate/* rate limit: unknown tokens get the stealth 404, but a valid
+	// Exhaust this IP's /_airlock/* rate limit: unknown tokens get the stealth 404, but a valid
 	// self-forget still succeeds, so a client never mistakes a rate-limit 404 for "already removed".
 	for i := 0; i < 40; i++ {
-		do(http.MethodGet, "/_gate/pair/NOPE-0000", "", "")
+		do(http.MethodGet, "/_airlock/pair/NOPE-0000", "", "")
 	}
-	if rec := do(http.MethodDelete, "/_gate/device", "", "not-a-real-token"); rec.Code != http.StatusNotFound {
+	if rec := do(http.MethodDelete, "/_airlock/device", "", "not-a-real-token"); rec.Code != http.StatusNotFound {
 		t.Fatalf("rate-limited unknown-token forget expected 404, got %d", rec.Code)
 	}
-	if rec := do(http.MethodDelete, "/_gate/device", "", tv1.DeviceToken); rec.Code != http.StatusNoContent {
+	if rec := do(http.MethodDelete, "/_airlock/device", "", tv1.DeviceToken); rec.Code != http.StatusNoContent {
 		t.Fatalf("rate-limited valid self-forget expected 204, got %d", rec.Code)
 	}
 }

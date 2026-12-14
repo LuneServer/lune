@@ -13,8 +13,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/config"
-	"github.com/LuneServer/lune/internal/gate"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/version"
@@ -298,7 +298,7 @@ func maskNetworkConfig(cfg config.NetworkConfig, runtimeNet *runtimeNetwork, res
 	return out
 }
 
-func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.Store, runtimeNet *runtimeNetwork, gateCtrl GateController) {
+func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.Store, runtimeNet *runtimeNetwork, airlockCtrl AirlockController) {
 	huma.Register(api, huma.Operation{
 		OperationID: "admin-get-network-config",
 		Method:      http.MethodGet,
@@ -479,7 +479,7 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		}
 		airlockMaxDevices := existing.AirlockMaxDevicesPerUser
 		if airlockMaxDevices <= 0 {
-			airlockMaxDevices = gate.DefaultMaxDevicesPerUser
+			airlockMaxDevices = airlock.DefaultMaxDevicesPerUser
 		}
 		if in.Body.AirlockMaxDevicesPerUser != nil {
 			airlockMaxDevices = *in.Body.AirlockMaxDevicesPerUser
@@ -491,7 +491,7 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 				callerIP = callerIP.Unmap()
 				if !security.IsPrivateOrLocalIP(callerIP) {
 					return nil, huma.Error422UnprocessableEntity(
-						fmt.Sprintf("cannot enable Airlock with admin routes blocked from public IP %s — connect via LAN or disable 'Block admin routes on public gate'", callerIP.String()),
+						fmt.Sprintf("cannot enable Airlock with admin routes blocked from public IP %s — connect via LAN or disable 'Block admin routes through Airlock'", callerIP.String()),
 					)
 				}
 			}
@@ -535,8 +535,8 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 		if err := st.SetSetting(ctx, config.NetworkConfigSettingKey, string(raw)); err != nil {
 			return nil, huma.Error500InternalServerError("failed to save network configuration", err)
 		}
-		if gateCtrl != nil {
-			_ = gateCtrl.UpdateConfig(ctx, gate.RuntimeConfig{
+		if airlockCtrl != nil {
+			_ = airlockCtrl.UpdateConfig(ctx, airlock.RuntimeConfig{
 				BlockAdminRoutes:     toStore.AirlockBlockAdmin,
 				RequireAdminApproval: toStore.AirlockRequireApproval,
 				MaxDevicesPerUser:    toStore.AirlockMaxDevicesPerUser,
