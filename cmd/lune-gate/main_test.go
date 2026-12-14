@@ -77,8 +77,20 @@ func TestACMEPort80Handler(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	// Valid ACME challenge passes through with gate headers stripped.
+	// Bare-IP or wrong Host on :80 must return standard 404 without leaking the domain in a redirect.
+	for _, host := range []string{"1.2.3.4", "evil.example.com", ""} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+			t.Fatalf("port 80 host %q expected 404 with no Location, got %d loc=%q", host, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+
+	// Valid ACME challenge with matching Host passes through with gate headers stripped.
 	okReq := httptest.NewRequest(http.MethodGet, "/.well-known/acme-challenge/abc_123-XYZ", nil)
+	okReq.Host = "lune.example.com"
 	okReq.Header.Set(gate.HeaderGateStamp, "forged")
 	okRec := httptest.NewRecorder()
 	h.ServeHTTP(okRec, okReq)
@@ -86,15 +98,17 @@ func TestACMEPort80Handler(t *testing.T) {
 		t.Fatalf("ACME challenge failed: code=%d hits=%d hdr=%q", okRec.Code, upstreamHits, seenGateHdr)
 	}
 
-	// Non-challenge, POST, or traversal redirect to HTTPS without touching upstream.
+	// Non-challenge, POST, or traversal with matching Host redirect to HTTPS without touching upstream.
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/"},
 		{http.MethodGet, "/api/v1/system/info"},
 		{http.MethodPost, "/.well-known/acme-challenge/abc"},
 		{http.MethodGet, "/.well-known/acme-challenge/../secret"},
 	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Host = "lune.example.com"
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusPermanentRedirect {
 			t.Fatalf("%s %s expected 308 redirect, got %d", tc.method, tc.path, rec.Code)
 		}

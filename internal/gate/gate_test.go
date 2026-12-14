@@ -154,7 +154,7 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 	}
 }
 
-func TestPairFlowAndBruteForceBurn(t *testing.T) {
+func TestPairFlowAndPerIPLockout(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	sec := testSecret()
 	eng, err := NewEngine(Options{

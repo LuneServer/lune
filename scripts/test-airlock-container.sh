@@ -258,10 +258,12 @@ pass "wrong-SNI TLS handshake rejected without leaking cert"
 TLS_CODE="$(curl -sk -o /dev/null -w '%{http_code}' --resolve lune.test.local:18443:127.0.0.1 "https://lune.test.local:18443/api/v1/system/info" || true)"
 assert_eq "$TLS_CODE" "404" "valid SNI unadmitted request returns stealth 404"
 
-# Port :80 redirects non-ACME and traversal to HTTPS; passes valid ACME challenge to Lune.
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18088/" || true)" "308" "port :80 / redirects 308 to HTTPS"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' --path-as-is "http://127.0.0.1:18088/.well-known/acme-challenge/../secret" || true)" "308" "port :80 traversal redirects 308"
-ACME_CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18088/.well-known/acme-challenge/testtoken123" || true)"
+# Port :80: bare-IP/wrong Host returns 404 (no domain leak); matching Host redirects non-ACME to HTTPS and passes valid ACME challenges to Lune.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18088/" || true)" "404" "port :80 bare-IP returns 404 without leaking domain"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.test.local' "http://127.0.0.1:18088/" || true)" "404" "port :80 wrong Host returns 404"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: lune.test.local' "http://127.0.0.1:18088/" || true)" "308" "port :80 matching Host / redirects 308 to HTTPS"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: lune.test.local' --path-as-is "http://127.0.0.1:18088/.well-known/acme-challenge/../secret" || true)" "308" "port :80 traversal redirects 308"
+ACME_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: lune.test.local' "http://127.0.0.1:18088/.well-known/acme-challenge/testtoken123" || true)"
 if [ "$ACME_CODE" = "308" ]; then
   fail "port :80 valid ACME path should pass through, not redirect 308"
 fi

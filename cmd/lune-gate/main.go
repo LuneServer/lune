@@ -169,14 +169,14 @@ func serve(srv *http.Server, ln net.Listener, errCh chan<- error) {
 }
 
 func acmePort80Handler(domain string, upstream http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return hostGuard(domain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gate.StripGateHeaders(r.Header)
 		if r.Method == http.MethodGet && acmeTokenPath.MatchString(r.URL.Path) {
 			upstream.ServeHTTP(w, r)
 			return
 		}
 		http.Redirect(w, r, "https://"+domain+gate.SafeRedirectPath(r.URL.RequestURI()), http.StatusPermanentRedirect)
-	})
+	}))
 }
 
 func hostGuard(domain string, next http.Handler) http.Handler {
