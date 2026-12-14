@@ -314,7 +314,7 @@ func TestAirlockEndToEndInviteStreamPassAndRevocation(t *testing.T) {
 }
 
 func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
-	luneH, gateH, _, _, _, dataDir, adminTok := setupAirlockTest(t, true)
+	luneH, gateH, eng, _, _, dataDir, adminTok := setupAirlockTest(t, true)
 
 	// Admin opens an admin-approved pairing code for a manually created user ("mom").
 	createU := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users", strings.NewReader(`{"username":"mom","password":"Password123!","role":"member","all_libraries":true}`))
@@ -367,13 +367,21 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 		t.Fatalf("expected pending=true when require_admin_approval is enabled")
 	}
 
-	// Blocked until admin approves.
+	// Pending app gets 403 pending_approval until admin approves (and direct LAN redeem is refused 403 without burning ticket).
 	blocked := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
 	blocked.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
 	blockedRec := httptest.NewRecorder()
 	gateH.ServeHTTP(blockedRec, blocked)
-	if blockedRec.Code != http.StatusNotFound {
-		t.Fatalf("pending TV expected 404, got %d", blockedRec.Code)
+	if blockedRec.Code != http.StatusForbidden || !strings.Contains(blockedRec.Body.String(), "pending_approval") {
+		t.Fatalf("pending TV expected 403 pending_approval, got %d %s", blockedRec.Code, blockedRec.Body.String())
+	}
+	lanRedeem := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app"}`))
+	lanRedeem.Header.Set("Content-Type", "application/json")
+	lanRedeem.RemoteAddr = "127.0.0.1:43210"
+	lanRedeemRec := httptest.NewRecorder()
+	luneH.ServeHTTP(lanRedeemRec, lanRedeem)
+	if lanRedeemRec.Code != http.StatusForbidden {
+		t.Fatalf("direct LAN redeem must be rejected 403, got %d", lanRedeemRec.Code)
 	}
 
 	// Admin approves via /api/v1/admin/gate/devices/{id}/approve.
@@ -384,6 +392,25 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	luneH.ServeHTTP(apprRec, apprReq)
 	if apprRec.Code != http.StatusOK {
 		t.Fatalf("admin approve: %d %s", apprRec.Code, apprRec.Body.String())
+	}
+
+	// Another user's admitted device cannot redeem mom's pairing code (403) and must not burn it.
+	adminWin, _ := eng.OpenPair(gate.OpenPairRequest{UserID: "other-user", AdminApproved: true})
+	otherPair := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"`+adminWin.Code+`"}`))
+	otherPair.Header.Set("Content-Type", "application/json")
+	otherPairRec := httptest.NewRecorder()
+	gateH.ServeHTTP(otherPairRec, otherPair)
+	var otherDev struct {
+		DeviceToken string `json:"device_token"`
+	}
+	_ = json.Unmarshal(otherPairRec.Body.Bytes(), &otherDev)
+	wrongDevRedeem := httptest.NewRequest(http.MethodPost, "/api/v1/auth/pair/redeem", strings.NewReader(`{"code":"`+win.Code+`","client_kind":"app"}`))
+	wrongDevRedeem.Header.Set("Content-Type", "application/json")
+	wrongDevRedeem.Header.Set(gate.HeaderGateToken, otherDev.DeviceToken)
+	wrongDevRec := httptest.NewRecorder()
+	gateH.ServeHTTP(wrongDevRec, wrongDevRedeem)
+	if wrongDevRec.Code != http.StatusForbidden {
+		t.Fatalf("other user's device redeeming mom's code expected 403, got %d %s", wrongDevRec.Code, wrongDevRec.Body.String())
 	}
 
 	// Now TV reaches Lune and signs in as mom with the SAME code (one-code TV sign-in)!

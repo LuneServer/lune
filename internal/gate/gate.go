@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	gateCSP   = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-	knockHTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Continue</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0b0f;color:#e8eaf0;font-family:system-ui,sans-serif;padding:24px}.c{width:100%;max-width:340px;background:#131620;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:17px}p{margin:0 0 18px;font-size:13px;color:#9aa3b2}button{width:100%;height:42px;border:0;border-radius:10px;background:#eef2ff;color:#0a0b0f;font-size:14px;font-weight:600;cursor:pointer}</style></head><body><div class="c"><h1>Confirm access</h1><p>Tap continue to admit this browser.</p><form method="POST"><button type="submit">Continue</button></form></div></body></html>`
-	pairHTML  = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Pair Device</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0b0f;color:#e8eaf0;font-family:system-ui,sans-serif;padding:24px}.c{width:100%;max-width:360px;background:#131620;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px}h1{margin:0 0 8px;font-size:17px}p{margin:0 0 16px;font-size:13px;color:#9aa3b2}input{width:100%;height:42px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:#0b0d14;color:#fff;padding:0 12px;font-size:16px;margin-bottom:12px}input[name=code]{text-align:center;letter-spacing:.18em;text-transform:uppercase}button{width:100%;height:42px;border:0;border-radius:10px;background:#eef2ff;color:#0a0b0f;font-size:14px;font-weight:600;cursor:pointer}</style></head><body><div class="c"><h1>Pair device</h1><p>Enter the 8-character pairing code.</p><form method="POST" action="/_gate/pair"><input name="code" required maxlength="16" autocomplete="off" placeholder="XXXX-XXXX"><input name="device_name" maxlength="64" placeholder="Device name (optional)"><button type="submit">Pair</button></form></div></body></html>`
+	gateCSP         = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	knockHTML       = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Continue</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0b0f;color:#e8eaf0;font-family:system-ui,sans-serif;padding:24px}.c{width:100%;max-width:360px;background:#131620;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:17px}p{margin:0 0 18px;font-size:13px;color:#9aa3b2}.w{margin:0 0 16px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35);color:#fcd34d;font-size:12px;text-align:left;line-height:1.45}button{width:100%;height:42px;border:0;border-radius:10px;background:#eef2ff;color:#0a0b0f;font-size:14px;font-weight:600;cursor:pointer}</style></head><body><div class="c"><h1>Confirm access</h1>__WARN__<p>Tap continue to admit this browser.</p><form method="POST"><button type="submit">Continue</button></form></div></body></html>`
+	knockInAppWarn  = `<div class="w"><strong>Open in your main browser first.</strong> In-app browsers (WhatsApp, Instagram, Messenger) clear cookies when closed. Tap the menu (⋯ / ⋮) and choose <strong>Open in Safari / Chrome</strong> before continuing.</div>`
+	pairConfirmHTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Pair Device</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0b0f;color:#e8eaf0;font-family:system-ui,sans-serif;padding:24px}.c{width:100%;max-width:360px;background:#131620;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:17px}p{margin:0 0 16px;font-size:13px;color:#9aa3b2}.w{margin:0 0 16px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35);color:#fcd34d;font-size:12px;text-align:left;line-height:1.45}input{width:100%;height:42px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:#0b0d14;color:#fff;padding:0 12px;font-size:15px;margin-bottom:12px}button{width:100%;height:42px;border:0;border-radius:10px;background:#eef2ff;color:#0a0b0f;font-size:14px;font-weight:600;cursor:pointer}</style></head><body><div class="c"><h1>Confirm browser access</h1>__WARN__<p>Tap continue to approve this browser at the gate.</p><form method="POST"><input name="device_name" maxlength="64" placeholder="Device name (optional)"><button type="submit">Continue</button></form></div></body></html>`
+	pendingHTML     = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Waiting for Approval</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0b0f;color:#e8eaf0;font-family:system-ui,sans-serif;padding:24px}.c{width:100%;max-width:360px;background:#131620;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:17px}p{margin:0;font-size:13px;color:#9aa3b2;line-height:1.5}</style></head><body><div class="c"><h1>Waiting for admin approval</h1><p>This device is registered and waiting for the server administrator to approve it. Once approved, refresh this page.</p></div></body></html>`
 )
 
 type Device struct {
@@ -254,7 +256,7 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 			return
 		}
 
-		// 2. Admission endpoints (`/_gate/knock/{token}`, `/_gate/pair`).
+		// 2. Admission endpoints (`/_gate/knock/{token}`, `/_gate/pair`, `/_gate/pair/{code}`).
 		if strings.HasPrefix(reqPath, "/_gate/") || reqPath == "/_gate" {
 			if !e.allowRate(clientIP) {
 				writeStealth404(w)
@@ -262,8 +264,10 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 			}
 			if tok, ok := strings.CutPrefix(reqPath, "/_gate/knock/"); ok && tok != "" && !strings.Contains(tok, "/") {
 				e.handleKnock(w, r, tok, clientIP, proto)
+			} else if code, ok := strings.CutPrefix(reqPath, "/_gate/pair/"); ok && code != "" && !strings.Contains(code, "/") {
+				e.handlePair(w, r, code, clientIP, proto)
 			} else if reqPath == "/_gate/pair" {
-				e.handlePair(w, r, clientIP, proto)
+				e.handlePair(w, r, "", clientIP, proto)
 			} else {
 				writeStealth404(w)
 			}
@@ -280,7 +284,15 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 		if rawTok == "" {
 			rawTok, fromCookie = readGateCookie(r), true
 		}
-		devID, refreshCookie := e.authToken(rawTok, clientIP, fromCookie)
+		devID, pending, refreshCookie := e.authToken(rawTok, clientIP, fromCookie)
+		if pending {
+			if fromCookie {
+				writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, r.Method == http.MethodHead)
+			} else {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "pending_approval", "detail": "waiting for server admin approval"})
+			}
+			return
+		}
 		if devID == "" {
 			writeStealth404(w)
 			return
@@ -321,7 +333,11 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 			writeStealth404(w)
 			return
 		}
-		writeGateHTML(w, knockHTML, r.Method == http.MethodHead)
+		warn := ""
+		if isInAppBrowser(r.UserAgent()) {
+			warn = knockInAppWarn
+		}
+		writeGateHTML(w, strings.Replace(knockHTML, "__WARN__", warn, 1), r.Method == http.MethodHead)
 		return
 	}
 	if r.Method != http.MethodPost || strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
@@ -369,13 +385,42 @@ func (e *Engine) handleKnock(w http.ResponseWriter, r *http.Request, tok, client
 
 	e.emit(ev)
 	setGateCookie(w, proto == "https", rawTok)
+	if dev.Pending {
+		writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, false)
+		return
+	}
 	http.Redirect(w, r, SafeRedirectPath(claims.Redirect), http.StatusSeeOther)
 }
 
-func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, proto string) {
-	// Always serve the pairing form on GET/HEAD so strangers cannot probe whether a window is open.
+func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, clientIP, proto string) {
+	now := e.now().UTC()
+	ipKey := fallbackStr(clientIP, "unknown")
+
+	// Strict stealth: bare GET /_gate/pair always returns 404.
+	// GET /_gate/pair/{code} returns the confirm form ONLY when {code} matches an open pairing window.
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		writeGateHTML(w, pairHTML, r.Method == http.MethodHead)
+		norm := NormalizePairingCode(pathCode)
+		if norm == "" {
+			writeStealth404(w)
+			return
+		}
+		e.mu.Lock()
+		e.prunePairingsLocked(now)
+		locked := e.pairFails[ipKey] != nil && now.Before(e.pairFails[ipKey].until)
+		_, valid := e.pairings[norm]
+		if !locked && !valid {
+			e.recordPairFailLocked(ipKey, now)
+		}
+		e.mu.Unlock()
+		if locked || !valid {
+			writeStealth404(w)
+			return
+		}
+		warn := ""
+		if isInAppBrowser(r.UserAgent()) {
+			warn = knockInAppWarn
+		}
+		writeGateHTML(w, strings.Replace(pairConfirmHTML, "__WARN__", warn, 1), r.Method == http.MethodHead)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -383,7 +428,6 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 		return
 	}
 
-	now := e.now().UTC()
 	isJSON := strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "application/json")
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	var codeRaw, devName string
@@ -396,13 +440,13 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json"})
 			return
 		}
-		codeRaw, devName = in.Code, in.DeviceName
+		codeRaw, devName = fallbackStr(in.Code, pathCode), in.DeviceName
 	} else {
 		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") || r.ParseForm() != nil {
 			writeStealth404(w)
 			return
 		}
-		codeRaw, devName = r.FormValue("code"), r.FormValue("device_name")
+		codeRaw, devName = fallbackStr(pathCode, r.FormValue("code")), r.FormValue("device_name")
 	}
 
 	devID, rawTok, err := newDeviceCreds()
@@ -411,7 +455,6 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 		return
 	}
 	norm := NormalizePairingCode(codeRaw)
-	ipKey := fallbackStr(clientIP, "unknown")
 
 	e.mu.Lock()
 	e.expireStaleBrowsersLocked(now)
@@ -454,10 +497,18 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, clientIP, pr
 
 	e.emit(ev)
 	if isJSON {
-		writeJSON(w, http.StatusCreated, map[string]any{"device_id": admitted.ID, "device_token": rawTok, "label": admitted.Label, "pending": admitted.Pending})
+		resp := map[string]any{"device_id": admitted.ID, "device_token": rawTok, "label": admitted.Label, "pending": admitted.Pending}
+		if admitted.Pending {
+			resp["message"] = "Device paired — waiting for server admin approval."
+		}
+		writeJSON(w, http.StatusCreated, resp)
 		return
 	}
 	setGateCookie(w, proto == "https", rawTok)
+	if admitted.Pending {
+		writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, false)
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -505,9 +556,9 @@ func (e *Engine) stageDeviceLocked(id, rawTok, label, userID, username, kind str
 	return dev, Event{Kind: evKind, DeviceID: id, Label: label, UserID: userID, Username: username, ClientIP: clientIP, Detail: fmt.Sprintf("admitted %s %q via %s", kind, label, via), Timestamp: now}
 }
 
-func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bool) {
+func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bool, bool) {
 	if rawTok == "" {
-		return "", false
+		return "", false, false
 	}
 	now := e.now().UTC()
 	e.mu.Lock()
@@ -515,11 +566,14 @@ func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bo
 	e.expireStaleBrowsersLocked(now)
 	id, ok := e.byTokenHash[HashToken(rawTok)]
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	dev := e.devices[id]
-	if dev == nil || !dev.Active() {
-		return "", false
+	if dev == nil || dev.RevokedAt != nil {
+		return "", false, false
+	}
+	if dev.Pending {
+		return "", true, false
 	}
 	refresh := false
 	if fromCookie && (dev.CookieIssuedAt.IsZero() || now.Sub(dev.CookieIssuedAt) >= 24*time.Hour) {
@@ -527,7 +581,7 @@ func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (string, bo
 		refresh = true
 	}
 	e.touchLocked(dev, clientIP, now, refresh)
-	return id, refresh
+	return id, false, refresh
 }
 
 func (e *Engine) touchDevice(devID, clientIP string) bool {
@@ -823,7 +877,7 @@ func (e *Engine) OpenPair(req OpenPairRequest) (OpenPairResponse, error) {
 	exp := now.Add(ttl)
 	e.pairings[NormalizePairingCode(code)] = &pairWindow{UserID: uid, Username: strings.TrimSpace(req.Username), Label: trimStr(req.Label, 64), MaxDevices: maxD, AdminApproved: req.AdminApproved, ExpiresAt: exp}
 	e.mu.Unlock()
-	return OpenPairResponse{Code: code, PairPath: "/_gate/pair", ExpiresAt: exp}, nil
+	return OpenPairResponse{Code: code, PairPath: "/_gate/pair/" + code, ExpiresAt: exp}, nil
 }
 
 func (e *Engine) UpdateConfig(cfg RuntimeConfig) {
@@ -982,16 +1036,30 @@ func writeStealth404(w http.ResponseWriter) {
 }
 
 func writeGateHTML(w http.ResponseWriter, body string, headOnly bool) {
+	writeGateHTMLStatus(w, http.StatusOK, body, headOnly)
+}
+
+func writeGateHTMLStatus(w http.ResponseWriter, status int, body string, headOnly bool) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", gateCSP)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	if !headOnly {
 		_, _ = io.WriteString(w, body)
 	}
+}
+
+func isInAppBrowser(ua string) bool {
+	u := strings.ToLower(ua)
+	for _, sig := range []string{"whatsapp", "instagram", "fban", "fbav", "fb_iab", "messenger", "snapchat", "tiktok", "bytedancewebview", "line/"} {
+		if strings.Contains(u, sig) {
+			return true
+		}
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

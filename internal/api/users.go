@@ -699,6 +699,9 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateC
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
 		if gateCtrl != nil && in.Body.Disabled != nil && *in.Body.Disabled {
+			if err := authSvc.CanDisableUser(ctx, actor, in.ID); err != nil {
+				return nil, mapAuthError(err)
+			}
 			if err := revokeGateUserWithRetry(ctx, gateCtrl, in.ID, "user disabled", logger); err != nil {
 				return nil, huma.Error503ServiceUnavailable("Airlock gate is unreachable; could not revoke user's admitted devices before disabling")
 			}
@@ -741,6 +744,9 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, gateCtrl GateC
 			return nil, huma.Error403Forbidden("administrator privileges required")
 		}
 		if gateCtrl != nil {
+			if err := authSvc.CanDeleteUser(ctx, actor, in.ID); err != nil {
+				return nil, mapAuthError(err)
+			}
 			if err := revokeGateUserWithRetry(ctx, gateCtrl, in.ID, "user deleted", logger); err != nil {
 				return nil, huma.Error503ServiceUnavailable("Airlock gate is unreachable; could not revoke user's admitted devices before deleting")
 			}

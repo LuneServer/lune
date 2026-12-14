@@ -218,8 +218,9 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
             <div>
               <h2 className="text-base font-semibold text-ink">Add a TV or Device (Airlock)</h2>
               <p className="text-xs text-ink-secondary">
-                Generate one 2-minute code to admit a new TV, phone, or browser through Airlock and
-                sign it in automatically.
+                Generate a 2-minute code. In a TV or mobile app, one code passes Airlock and signs
+                in automatically; in a web browser, it approves the browser at the gate (then sign
+                in to Lune as usual).
               </p>
             </div>
           </div>
@@ -244,7 +245,8 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
           {pairWindow && (
             <div className="rounded-xl bg-healthy/10 border border-healthy/30 p-4 text-center space-y-2">
               <div className="text-xs text-healthy font-medium">
-                Enter this code in the Lune app or visit:
+                Enter this code in the Lune TV/mobile app (signs in automatically), or tap/share
+                this one-click link to approve a web browser (no typing):
               </div>
               <div className="flex items-center justify-center gap-1.5 rounded-lg bg-canvas/80 border border-hairline px-2.5 py-1.5">
                 <span className="font-mono text-xs text-ink truncate">

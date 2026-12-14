@@ -875,8 +875,18 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                 {/* Inline Airlock Device Admission */}
                 {admitUserId === u.id && (
                   <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 space-y-3">
-                    <div className="text-sm font-medium text-ink">
-                      Admit a Device Through Airlock for @{u.username}
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium text-ink">
+                        Admit a Device Through Airlock for @{u.username}
+                      </div>
+                      {u.id !== currentUserId && (
+                        <p className="text-xs text-ink-secondary">
+                          <span className="font-medium text-warning">Note:</span> Pair TV / App
+                          creates a one-time code that admits the device and signs it in as @
+                          {u.username} without a password or 2FA (audited, and @{u.username} is
+                          notified). In a web browser, it approves the browser at the gate only.
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <select
@@ -914,8 +924,8 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <div className="text-xs text-healthy font-medium">
-                                Enter this code once on the TV (admits &amp; signs in automatically)
-                                or open the pairing address below
+                                TV/app: enter code (admits &amp; signs in as @{u.username}) ·
+                                Browser: tap one-click link below (gate only)
                               </div>
                               <div className="font-mono text-xl font-bold tracking-[0.2em] text-ink mt-0.5">
                                 {admitPair.code}

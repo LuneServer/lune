@@ -130,6 +130,9 @@ func registerGateRoutes(
 		}
 		switch ev.Kind {
 		case "gate.device_admitted", "gate.device_pending", "gate.pair_locked":
+			if authSvc != nil && ev.DeviceID != "" && ev.UserID != "" && (ev.Kind == "gate.device_pending" || ev.Kind == "gate.device_admitted") {
+				authSvc.BindPairTicketDevice(ev.UserID, ev.DeviceID, ev.Kind == "gate.device_pending")
+			}
 			nEv := notifications.BuildAirlockDeviceEvent(ev.Kind, ev.Label, ev.Username, ev.ClientIP, ev.Detail, runtimeNet.PublicURL())
 			if notif != nil {
 				notif.Notify(nEv)
@@ -141,6 +144,10 @@ func registerGateRoutes(
 				Severity:   nEv.Severity,
 				ActionPath: "/console/network",
 			})
+		case "gate.device_revoked":
+			if authSvc != nil && ev.DeviceID != "" {
+				authSvc.CancelPairTicketForDevice(ev.DeviceID)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -226,7 +233,13 @@ func registerGateRoutes(
 			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
 		}
 		if authSvc != nil {
-			authSvc.CreatePairTicket(actor.ID, res.Code, label, res.ExpiresAt)
+			ticketExp := res.ExpiresAt
+			pendingApproval := false
+			if stGate, err := gateCtrl.Status(ctx); err == nil && stGate.RequireAdminApproval && actor.Role != "admin" {
+				pendingApproval = true
+				ticketExp = time.Now().UTC().Add(24 * time.Hour)
+			}
+			authSvc.CreatePairTicket(actor.ID, res.Code, label, actor.ID, actor.Username, ticketExp, pendingApproval)
 		}
 		return &GateOpenPairResponse{Body: res}, nil
 	})
@@ -241,13 +254,52 @@ func registerGateRoutes(
 		if authSvc == nil {
 			return nil, huma.Error500InternalServerError("auth service unavailable")
 		}
+		devID := gateDeviceFromContext(ctx)
+		if devID == "" {
+			return nil, huma.Error403Forbidden("one-code pairing sign-in must come through the Airlock gate from the paired device")
+		}
+		if gateCtrl == nil {
+			return nil, huma.Error503ServiceUnavailable("Airlock gate is unavailable")
+		}
 		kind := in.Body.ClientKind
 		if kind == "" {
 			kind = "app"
 		}
-		res, err := authSvc.RedeemPairTicket(ctx, in.Body.Code, kind, in.Body.ClientName, clientIPFromContext(ctx), userAgentFromContext(ctx))
+		res, meta, err := authSvc.RedeemPairTicket(
+			ctx,
+			in.Body.Code,
+			kind,
+			in.Body.ClientName,
+			clientIPFromContext(ctx),
+			userAgentFromContext(ctx),
+			func(userID, boundDeviceID string) error {
+				if boundDeviceID != "" && boundDeviceID != devID {
+					return auth.ErrForbidden
+				}
+				devs, err := gateCtrl.ListDevices(ctx, userID)
+				if err != nil {
+					return err
+				}
+				for _, d := range devs {
+					if d.ID == devID && d.Active() && d.UserID == userID {
+						return nil
+					}
+				}
+				return auth.ErrForbidden
+			},
+		)
 		if err != nil {
 			return nil, mapAuthError(err)
+		}
+		if meta.IssuedByID != "" && meta.IssuedByID != res.User.ID {
+			pushUserNotification(ctx, st, hub, store.UserNotification{
+				UserID:     res.User.ID,
+				Kind:       notifications.EventSecurityAirlockDevice,
+				Title:      "New Device Signed In by Administrator",
+				Body:       fmt.Sprintf("@%s created a one-time pairing code that signed %q into your account.", meta.IssuedByUsername, res.Session.ClientName),
+				Severity:   "info",
+				ActionPath: "/pair",
+			})
 		}
 		return buildAuthResponse(res, kind == "web", useSecureCookie(ctx, runtimeNet)), nil
 	})
@@ -440,7 +492,15 @@ func registerGateRoutes(
 			return nil, huma.Error503ServiceUnavailable("failed to open Airlock pairing window")
 		}
 		if authSvc != nil {
-			authSvc.CreatePairTicket(targetID, res.Code, label, res.ExpiresAt)
+			authSvc.CreatePairTicket(targetID, res.Code, label, actor.ID, actor.Username, res.ExpiresAt, false)
+		}
+		if st != nil && targetID != actor.ID {
+			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
+				EventType: "admin.gate_pair_opened",
+				ActorID:   actor.ID,
+				ClientIP:  clientIPFromContext(ctx),
+				Detail:    fmt.Sprintf("opened admin-approved Airlock pairing & sign-in code for @%s", targetName),
+			})
 		}
 		return &GateOpenPairResponse{Body: res}, nil
 	})

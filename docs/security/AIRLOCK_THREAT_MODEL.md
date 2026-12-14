@@ -5,7 +5,7 @@
 ```
 Internet ──► :443 / :80 (ACME)   ┌───────────────────────────────┐
          ──► :5865 (Proxy)   ──► │  lune-gate (uid: lunegate)    │
-                                 │  Go stdlib only, <1700 lines  │
+                                 │  Go stdlib only, <1800 lines  │
                                  └──────────────┬────────────────┘
                                                 │ Unix socket (/run/lune/app.sock)
                                                 │ + HMAC signed X-Lune-Gate-Stamp
@@ -18,7 +18,7 @@ LAN ───────► :5863 (LAN-only) ──►┌───────�
 
 - **One container, two processes, two UIDs.** `lune-gate` runs under `lunegate` (distinct UID, zero read access to `/data/lune.db`, `/data/certs`, or media files).
 - **Fail-closed supervision.** If `lune-gate` fails to bind or exits, `docker-entrypoint.sh` immediately stops `lune` and exits non-zero.
-- **Minimal auditable trust anchor.** `cmd/lune-gate` + `internal/gate` are CI-enforced to import **Go stdlib only** and stay under a strict non-test line budget (`<= 1,700` lines).
+- **Minimal auditable trust anchor.** `cmd/lune-gate` + `internal/gate` are CI-enforced to import **Go stdlib only** and stay under a strict non-test line budget (`<= 1,800` lines).
 - **Gate owns every router-forwarded port.** In `acme` mode, `lune-gate` owns `:443` (with an SNI guard that rejects bare-IP and wrong-hostname handshakes before presenting any certificate) and `:80` (forwarding *only* `GET /.well-known/acme-challenge/[A-Za-z0-9_-]{1,128}` to Lune and redirecting everything else `308` to HTTPS). In `proxy` mode, `lune-gate` listens on `:5865` and honors `X-Forwarded-For` / `X-Forwarded-Proto` only from a single explicitly configured proxy IP/CIDR (`LUNE_GATE_PROXY_IP`).
 
 ## Trust Invariants
@@ -28,6 +28,8 @@ LAN ───────► :5863 (LAN-only) ──►┌───────�
 3. **Stream passes are device-bound and revocable.** Playback URLs issued through `lune-gate` are wrapped in `/_gate/s/{device_id}.{exp}.{mac}/stream/...` (bound to Lune's signed stream token). Players that cannot send custom headers (AVPlayer, ExoPlayer, Tizen AVPlay, webOS `<video>`, HLS segment fetches) work transparently; revoking the device kills active stream passes immediately. Responses carry `Referrer-Policy: no-referrer`.
 4. **Admin routes are stripped at the gate by default.** `/api/v1/admin/*`, `/api/v1/setup`, and `/console` return `403` from the public gate. Manage Lune from LAN (`:5863`) or Tailscale.
 5. **Every admission is audited and alerted.** `lune-gate` posts HMAC-signed events to Lune over `/run/lune/app.sock`, writing an audit entry and triggering admin notifications (Discord, ntfy, Pushover, SMTP, webhooks, in-app).
+6. **One-code TV sign-in stays strictly inside Lune.** Pairing codes optionally mint a single-use Lune sign-in ticket (`POST /api/v1/auth/pair/redeem`) that is verified by Lune (never `lune-gate`), rejected if the request did not arrive through `lune-gate` from an active gate device belonging to that user, audited with the issuing admin's ID when admin-initiated, and notifies the target user.
+7. **Device expiry policy.** Browser devices carry a 400-day sliding cookie (refreshed daily) and automatically expire on the server after 400 idle days so stale browsers do not accumulate against per-user caps. Native app device tokens intentionally do not auto-expire so household TVs stay connected; they remain revocable with one click in Console → Network and are automatically revoked when a user is disabled or deleted.
 
 ## Threat Matrix
 

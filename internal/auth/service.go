@@ -98,9 +98,18 @@ type Service struct {
 }
 
 type pairTicket struct {
-	UserID     string
-	ClientName string
-	ExpiresAt  time.Time
+	UserID           string
+	DeviceID         string
+	ClientName       string
+	IssuedByID       string
+	IssuedByUsername string
+	ExpiresAt        time.Time
+}
+
+// PairTicketMeta reports who issued a redeemed one-code pairing ticket.
+type PairTicketMeta struct {
+	IssuedByID       string
+	IssuedByUsername string
 }
 
 // NewService constructs an auth Service.
@@ -976,8 +985,8 @@ func (s *Service) UpdateUser(ctx context.Context, actor store.User, targetID str
 	return detail.User, nil
 }
 
-// DeleteUser removes a user account (protecting self and the last active administrator).
-func (s *Service) DeleteUser(ctx context.Context, actor store.User, targetID, clientIP string) error {
+// CanDeleteUser checks whether actor is allowed to delete targetID without performing the deletion.
+func (s *Service) CanDeleteUser(ctx context.Context, actor store.User, targetID string) error {
 	if targetID == actor.ID {
 		return fmt.Errorf("%w: cannot delete your own account", ErrValidation)
 	}
@@ -992,6 +1001,41 @@ func (s *Service) DeleteUser(ctx context.Context, actor store.User, targetID, cl
 		if admins, err := s.store.CountActiveAdmins(ctx); err == nil && admins <= 1 {
 			return fmt.Errorf("%w: cannot delete the last active administrator", ErrValidation)
 		}
+	}
+	return nil
+}
+
+// CanDisableUser checks whether actor is allowed to disable targetID without mutating state.
+func (s *Service) CanDisableUser(ctx context.Context, actor store.User, targetID string) error {
+	if targetID == actor.ID {
+		return fmt.Errorf("%w: cannot disable your own account", ErrValidation)
+	}
+	target, err := s.store.GetUserByID(ctx, targetID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if target.Role == "admin" && !target.Disabled {
+		if admins, err := s.store.CountActiveAdmins(ctx); err == nil && admins <= 1 {
+			return fmt.Errorf("%w: cannot disable the last active administrator", ErrValidation)
+		}
+	}
+	return nil
+}
+
+// DeleteUser removes a user account (protecting self and the last active administrator).
+func (s *Service) DeleteUser(ctx context.Context, actor store.User, targetID, clientIP string) error {
+	if err := s.CanDeleteUser(ctx, actor, targetID); err != nil {
+		return err
+	}
+	target, err := s.store.GetUserByID(ctx, targetID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return err
 	}
 	managedProfiles, _ := s.store.ListManagedProfilesByOwner(ctx, targetID)
 	if err := s.store.DeleteUser(ctx, targetID); err != nil {
@@ -1072,15 +1116,20 @@ func normalizePairCode(code string) string {
 
 // CreatePairTicket binds a short-lived, single-use Lune sign-in ticket to an Airlock pairing code
 // so a TV or native app can complete gate admission and Lune sign-in with one code.
-func (s *Service) CreatePairTicket(userID, rawCode, clientName string, expiresAt time.Time) {
+// When pendingApproval is true, the ticket stays valid up to 24 hours while awaiting admin approval.
+func (s *Service) CreatePairTicket(userID, rawCode, clientName, issuedByID, issuedByUsername string, expiresAt time.Time, pendingApproval bool) {
 	uid := strings.TrimSpace(userID)
 	norm := normalizePairCode(rawCode)
 	if uid == "" || norm == "" {
 		return
 	}
 	now := s.now().UTC()
-	if expiresAt.IsZero() || expiresAt.Sub(now) > 15*time.Minute {
-		expiresAt = now.Add(15 * time.Minute)
+	maxTTL := 15 * time.Minute
+	if pendingApproval {
+		maxTTL = 24 * time.Hour
+	}
+	if expiresAt.IsZero() || expiresAt.Sub(now) > maxTTL {
+		expiresAt = now.Add(maxTTL)
 	}
 	h := hashToken("pair-ticket:" + norm)
 	s.pairMu.Lock()
@@ -1091,23 +1140,67 @@ func (s *Service) CreatePairTicket(userID, rawCode, clientName string, expiresAt
 		}
 	}
 	s.pairTickets[h] = pairTicket{
-		UserID:     uid,
-		ClientName: strings.TrimSpace(clientName),
-		ExpiresAt:  expiresAt,
+		UserID:           uid,
+		ClientName:       strings.TrimSpace(clientName),
+		IssuedByID:       strings.TrimSpace(issuedByID),
+		IssuedByUsername: strings.TrimSpace(issuedByUsername),
+		ExpiresAt:        expiresAt,
+	}
+}
+
+// BindPairTicketDevice pins an open pairing ticket for userID to the exact gate deviceID
+// that redeemed the pairing code (and extends expiry up to 24h when pending admin approval).
+func (s *Service) BindPairTicketDevice(userID, deviceID string, pending bool) {
+	uid := strings.TrimSpace(userID)
+	devID := strings.TrimSpace(deviceID)
+	if uid == "" || devID == "" {
+		return
+	}
+	now := s.now().UTC()
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	for k, t := range s.pairTickets {
+		if t.UserID == uid && t.DeviceID == "" {
+			t.DeviceID = devID
+			if pending && t.ExpiresAt.Before(now.Add(24*time.Hour)) {
+				t.ExpiresAt = now.Add(24 * time.Hour)
+			}
+			s.pairTickets[k] = t
+		}
+	}
+}
+
+// CancelPairTicketForDevice removes any pending pairing ticket bound to a revoked gate device.
+func (s *Service) CancelPairTicketForDevice(deviceID string) {
+	devID := strings.TrimSpace(deviceID)
+	if devID == "" {
+		return
+	}
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	for k, t := range s.pairTickets {
+		if t.DeviceID == devID {
+			delete(s.pairTickets, k)
+		}
 	}
 }
 
 // RedeemPairTicket exchanges a single-use pairing code for a Lune session after the device has
-// passed the Airlock gate. The gate never grants user authentication; Lune validates this ticket.
-func (s *Service) RedeemPairTicket(ctx context.Context, rawCode, clientKind, clientName, clientIP, userAgent string) (AuthResult, error) {
+// passed the Airlock gate. verifyDevice must confirm the requesting gate device belongs to
+// ticket.UserID (and matches boundDeviceID if set) before the ticket is consumed.
+func (s *Service) RedeemPairTicket(
+	ctx context.Context,
+	rawCode, clientKind, clientName, clientIP, userAgent string,
+	verifyDevice func(userID, boundDeviceID string) error,
+) (AuthResult, PairTicketMeta, error) {
 	rlKey := "pair_ticket:" + clientIP
 	if allowed, retryAfter := s.limiter.Check(rlKey, ""); !allowed {
-		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}
+		return AuthResult{}, PairTicketMeta{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 	norm := normalizePairCode(rawCode)
 	if norm == "" {
 		s.limiter.RecordFailure(rlKey, "")
-		return AuthResult{}, ErrInvalidCredentials
+		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
 	}
 	now := s.now().UTC()
 	h := hashToken("pair-ticket:" + norm)
@@ -1119,20 +1212,36 @@ func (s *Service) RedeemPairTicket(ctx context.Context, rawCode, clientKind, cli
 		}
 	}
 	ticket, ok := s.pairTickets[h]
-	if ok {
-		delete(s.pairTickets, h)
-	}
 	s.pairMu.Unlock()
 
 	if !ok || !now.Before(ticket.ExpiresAt) {
 		s.limiter.RecordFailure(rlKey, "")
-		return AuthResult{}, ErrInvalidCredentials
+		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
+	}
+
+	if verifyDevice != nil {
+		if err := verifyDevice(ticket.UserID, ticket.DeviceID); err != nil {
+			s.limiter.RecordFailure(rlKey, "")
+			return AuthResult{}, PairTicketMeta{}, err
+		}
+	}
+
+	// Atomically consume the ticket after device verification succeeds.
+	s.pairMu.Lock()
+	ticket, ok = s.pairTickets[h]
+	if ok {
+		delete(s.pairTickets, h)
+	}
+	s.pairMu.Unlock()
+	if !ok || !now.Before(ticket.ExpiresAt) {
+		s.limiter.RecordFailure(rlKey, "")
+		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
 	}
 
 	user, err := s.store.GetUserByID(ctx, ticket.UserID)
 	if err != nil || user.Disabled {
 		s.limiter.RecordFailure(rlKey, "")
-		return AuthResult{}, ErrInvalidCredentials
+		return AuthResult{}, PairTicketMeta{}, ErrInvalidCredentials
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(clientKind))
@@ -1149,16 +1258,22 @@ func (s *Service) RedeemPairTicket(ctx context.Context, rawCode, clientKind, cli
 
 	res, err := s.issueSession(ctx, user, kind, name, clientIP, userAgent)
 	if err != nil {
-		return AuthResult{}, err
+		return AuthResult{}, PairTicketMeta{}, err
 	}
 	s.limiter.RecordSuccess(rlKey, "")
+	auditActorID := user.ID
+	detail := fmt.Sprintf("signed in %s %q via one-code pairing ticket", kind, name)
+	if ticket.IssuedByID != "" && ticket.IssuedByID != user.ID {
+		auditActorID = ticket.IssuedByID
+		detail = fmt.Sprintf("signed in %s %q as @%s via admin-issued pairing code (issued by @%s)", kind, name, user.Username, ticket.IssuedByUsername)
+	}
 	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 		EventType: "auth.pair_ticket_redeemed",
-		ActorID:   user.ID,
+		ActorID:   auditActorID,
 		ClientIP:  clientIP,
-		Detail:    fmt.Sprintf("signed in %s %q via one-code pairing ticket", kind, name),
+		Detail:    detail,
 	})
-	return res, nil
+	return res, PairTicketMeta{IssuedByID: ticket.IssuedByID, IssuedByUsername: ticket.IssuedByUsername}, nil
 }
 
 // ListHouseholdProfiles returns active profiles scoped strictly to caller's household.

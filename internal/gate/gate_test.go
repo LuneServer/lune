@@ -39,7 +39,7 @@ func TestGateZeroThirdPartyDeps(t *testing.T) {
 }
 
 func TestGateLineBudget(t *testing.T) {
-	const maxLines = 1700
+	const maxLines = 1800
 	dirs := []string{".", filepath.Join("..", "..", "cmd", "lune-gate")}
 	total := 0
 	for _, dir := range dirs {
@@ -112,9 +112,22 @@ func TestKnockPreviewSafeAndSingleUse(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Confirm access") {
 			t.Fatalf("GET #%d expected 200 confirm HTML, got %d", i, rec.Code)
 		}
+		if strings.Contains(rec.Body.String(), "Open in your main browser first") {
+			t.Fatalf("regular browser should not see in-app browser warning")
+		}
 		if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("Content-Security-Policy") == "" {
 			t.Fatalf("missing security headers on knock HTML")
 		}
+	}
+
+	// In-app browser (WhatsApp / Instagram) gets explicit open-in-browser warning without burning token.
+	waReq := httptest.NewRequest(http.MethodGet, "/_gate/knock/"+tok, nil)
+	waReq.RemoteAddr = "203.0.113.10:1234"
+	waReq.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Instagram 310.0.0")
+	waRec := httptest.NewRecorder()
+	h.ServeHTTP(waRec, waReq)
+	if waRec.Code != http.StatusOK || !strings.Contains(waRec.Body.String(), "Open in your main browser first") {
+		t.Fatalf("expected in-app browser warning for Instagram WebView, got %d", waRec.Code)
 	}
 
 	// Cross-site POST rejected without burning token.
@@ -182,18 +195,32 @@ func TestPairFlowAndBruteForceBurn(t *testing.T) {
 	}
 	h := eng.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 
-	// GET /_gate/pair always returns 200 HTML so strangers cannot probe whether a window is open.
+	// Strict stealth: bare GET /_gate/pair and invalid /_gate/pair/{code} always return 404.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_gate/pair", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Pair device") {
-		t.Fatalf("GET /_gate/pair expected 200 HTML, got %d", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("bare GET /_gate/pair expected 404, got %d", rec.Code)
+	}
+	badCodeRec := httptest.NewRecorder()
+	h.ServeHTTP(badCodeRec, httptest.NewRequest(http.MethodGet, "/_gate/pair/ZZZZ-9999", nil))
+	if badCodeRec.Code != http.StatusNotFound {
+		t.Fatalf("invalid GET /_gate/pair/{code} expected 404, got %d", badCodeRec.Code)
 	}
 
-	// Open pair window; junk POSTs from an attacker IP lock out that IP after 10 guesses
-	// WITHOUT wiping or burning the family member's open pairing window!
+	// Open pair window; bare GET /_gate/pair STILL returns 404, while GET /_gate/pair/{validCode} returns 200 confirm HTML.
 	win, err := eng.OpenPair(OpenPairRequest{UserID: "u1", Username: "mom", Label: "TV"})
 	if err != nil {
 		t.Fatalf("OpenPair: %v", err)
+	}
+	still404 := httptest.NewRecorder()
+	h.ServeHTTP(still404, httptest.NewRequest(http.MethodGet, "/_gate/pair", nil))
+	if still404.Code != http.StatusNotFound {
+		t.Fatalf("bare GET /_gate/pair with open window must still return 404, got %d", still404.Code)
+	}
+	validGet := httptest.NewRecorder()
+	h.ServeHTTP(validGet, httptest.NewRequest(http.MethodGet, win.PairPath, nil))
+	if validGet.Code != http.StatusOK || !strings.Contains(validGet.Body.String(), "Confirm browser access") {
+		t.Fatalf("GET %s expected 200 confirm HTML, got %d", win.PairPath, validGet.Code)
 	}
 	for i := 0; i < 10; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/_gate/pair", strings.NewReader(`{"code":"AAAA-BBBB"}`))
@@ -281,13 +308,31 @@ func TestRequireAdminApprovalFlow(t *testing.T) {
 		t.Fatalf("expected device to start pending")
 	}
 
-	// Pending device is blocked with 404.
+	// Pending app device gets explicit 403 pending_approval JSON (so TV app can show "Waiting for approval"),
+	// while an unadmitted stranger still gets stealth 404.
 	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
 	req2.Header.Set(HeaderGateToken, paired.DeviceToken)
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusNotFound {
-		t.Fatalf("pending device expected 404, got %d", rec2.Code)
+	if rec2.Code != http.StatusForbidden || !strings.Contains(rec2.Body.String(), "pending_approval") {
+		t.Fatalf("pending app device expected 403 pending_approval, got %d %s", rec2.Code, rec2.Body.String())
+	}
+	strangerRec := httptest.NewRecorder()
+	h.ServeHTTP(strangerRec, httptest.NewRequest(http.MethodGet, "/api/v1/items", nil))
+	if strangerRec.Code != http.StatusNotFound {
+		t.Fatalf("stranger expected 404, got %d", strangerRec.Code)
+	}
+
+	// Browser form pairing via /_gate/pair/{code} when pending serves 202 "Waiting for admin approval" HTML.
+	winB, _ := eng.OpenPair(OpenPairRequest{UserID: "u2", AdminApproved: false})
+	bForm := url.Values{"device_name": {"Safari"}}
+	bReq := httptest.NewRequest(http.MethodPost, winB.PairPath, strings.NewReader(bForm.Encode()))
+	bReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	bReq.RemoteAddr = "198.51.100.10:1111"
+	bRec := httptest.NewRecorder()
+	h.ServeHTTP(bRec, bReq)
+	if bRec.Code != http.StatusAccepted || !strings.Contains(bRec.Body.String(), "Waiting for admin approval") {
+		t.Fatalf("pending browser pair expected 202 waiting HTML, got %d", bRec.Code)
 	}
 
 	// Admin approval unblocks immediately.

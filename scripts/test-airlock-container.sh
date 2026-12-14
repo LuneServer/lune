@@ -162,25 +162,37 @@ DEVS_JSON="$(curl -s -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/d
 DEV_ID="$(echo "$DEVS_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"][0]; assert d["username"]=="alice"; assert d.get("last_ip") and d["last_ip"]!="172.30.99.10"; print(d["id"])')"
 [ -n "$DEV_ID" ] && pass "invite device assigned to alice with client IP preserved ($DEV_ID)" || fail "device check failed: $DEVS_JSON"
 
-# Pairing check: GET /_gate/pair returns 200 (no oracle); attacker junk does not burn open code; TV pairs via JSON.
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair" || true)" "200" "GET /_gate/pair returns 200 without revealing window state"
+# Pairing check: bare GET /_gate/pair and invalid /_gate/pair/{code} return stealth 404; valid /_gate/pair/{code} returns 200; TV pairs via JSON POST /_gate/pair.
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair" || true)" "404" "bare GET /_gate/pair returns stealth 404"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair/ZZZZ-9999" || true)" "404" "invalid GET /_gate/pair/{code} returns stealth 404"
 PAIR_CODE="$(curl -s -b "$ADMIN_JAR" -H 'Content-Type: application/json' \
   -d '{"label":"Test TV","ttl_minutes":5}' \
   "http://127.0.0.1:15863/api/v1/admin/gate/pair" | python3 -c 'import sys,json; print(json.load(sys.stdin)["code"])')"
 [ -n "$PAIR_CODE" ] && pass "admin opened pairing window ($PAIR_CODE)" || fail "failed to open pairing window"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair" || true)" "404" "bare GET /_gate/pair still returns 404 while window is open"
+assert_eq "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/_gate/pair/${PAIR_CODE}" || true)" "200" "valid GET /_gate/pair/{code} returns 200 confirm page"
 TV_JSON="$(curl -s -H 'Content-Type: application/json' -d "{\"code\":\"${PAIR_CODE}\",\"device_name\":\"Samsung TV\"}" "http://127.0.0.1:18080/_gate/pair")"
 TV_TOK="$(echo "$TV_JSON" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("device_token",""))')"
 [ -n "$TV_TOK" ] && pass "TV paired via JSON POST /_gate/pair" || fail "TV pair failed: $TV_JSON"
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info" || true)" "200" "paired TV reaches Lune via X-Lune-Gate-Token"
 
-# One-code TV sign-in: swap the same pairing code at Lune for a user session, and verify replay is rejected (401).
+# One-code TV sign-in: direct LAN :5863 redeem must be refused (403); TV through gate succeeds, and replay is rejected (401).
+LAN_REDEEM_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\"}" \
+  "http://127.0.0.1:15863/api/v1/auth/pair/redeem" || true)"
+assert_eq "$LAN_REDEEM_CODE" "403" "direct LAN :5863 redeem of pairing ticket rejected (403)"
+
 TV_AUTH_JSON="$(curl -s -H "X-Lune-Gate-Token: $TV_TOK" -H 'Content-Type: application/json' \
   -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\",\"client_name\":\"Samsung TV\"}" \
   "http://127.0.0.1:18080/api/v1/auth/pair/redeem")"
 TV_SESS_TOK="$(echo "$TV_AUTH_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("access_token") or d.get("token") or "")')"
 [ -n "$TV_SESS_TOK" ] && pass "TV signed into Lune with the same pairing code" || fail "one-code TV redeem failed: $TV_AUTH_JSON"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" -H "Authorization: Bearer $TV_SESS_TOK" "http://127.0.0.1:18080/api/v1/users/me" || true)" "200" "TV session authenticates /api/v1/users/me"
-assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" -H 'Content-Type: application/json' -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\"}" "http://127.0.0.1:18080/api/v1/auth/pair/redeem" || true)" "401" "replayed one-code sign-in ticket rejected (401)"
+TV_ME_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" -H "Authorization: Bearer $TV_SESS_TOK" "http://127.0.0.1:18080/api/v1/users/me" || true)"
+assert_eq "$TV_ME_CODE" "200" "TV session authenticates /api/v1/users/me"
+REPLAY_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${PAIR_CODE}\",\"client_kind\":\"app\"}" \
+  "http://127.0.0.1:18080/api/v1/auth/pair/redeem" || true)"
+assert_eq "$REPLAY_CODE" "401" "replayed one-code sign-in ticket rejected (401)"
 
 # Revoke device -> immediately blocked (404), and persists across container restart!
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -b "$ADMIN_JAR" "http://127.0.0.1:15863/api/v1/admin/gate/devices/${DEV_ID}" || true)" "200" "admin revoked gate device"
