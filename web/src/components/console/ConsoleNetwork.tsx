@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  ExternalLink,
   Globe,
   Home,
   Info,
@@ -13,6 +14,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  LogOut,
   Network,
   RefreshCw,
   Save,
@@ -29,6 +31,7 @@ import {
   type AirlockStatus,
   type IPBan,
   type NetworkConfig,
+  type TailscaleStatus,
 } from '../../lib/api';
 import { copyText } from '../../lib/clipboard';
 
@@ -94,6 +97,11 @@ function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkCon
     airlock_block_admin: raw?.airlock_block_admin !== false,
     airlock_require_approval: Boolean(raw?.airlock_require_approval),
     airlock_max_devices_per_user: raw?.airlock_max_devices_per_user ?? 8,
+    tsnet_enabled: Boolean(raw?.tsnet_enabled),
+    tsnet_hostname: raw?.tsnet_hostname || 'lune',
+    tsnet_auth_key: raw?.tsnet_auth_key ?? '',
+    has_tsnet_auth_key: Boolean(raw?.has_tsnet_auth_key),
+    tsnet_control_url: raw?.tsnet_control_url ?? '',
   };
 }
 
@@ -164,6 +172,34 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [knockLink, setKnockLink] = useState('');
   const [knockCopied, setKnockCopied] = useState(false);
   const [advancedIPOpen, setAdvancedIPOpen] = useState(false);
+  const [tsStatus, setTsStatus] = useState<TailscaleStatus | null>(null);
+  const [tsRefreshing, setTsRefreshing] = useState(false);
+  const [tsLoggingOut, setTsLoggingOut] = useState(false);
+
+  async function loadTailscaleStatus() {
+    setTsRefreshing(true);
+    try {
+      const st = await api.adminGetTailscaleStatus();
+      setTsStatus(st);
+    } catch {
+      // Non-fatal if status endpoint unavailable
+    } finally {
+      setTsRefreshing(false);
+    }
+  }
+
+  async function handleLogoutTailscale() {
+    setTsLoggingOut(true);
+    setErr('');
+    try {
+      await api.adminLogoutTailscale();
+      await loadTailscaleStatus();
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : 'Failed to log out Tailscale node');
+    } finally {
+      setTsLoggingOut(false);
+    }
+  }
 
   async function loadAirlockState() {
     try {
@@ -228,14 +264,16 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       api.adminGetCrowdSecStatus().catch(() => null),
       api.getAirlockStatus().catch(() => null),
       api.adminListAirlockDevices().catch(() => ({ devices: [] })),
+      api.adminGetTailscaleStatus().catch(() => null),
     ])
-      .then(([res, banRes, crowdsecRes, aSt, aDevs]) => {
+      .then(([res, banRes, crowdsecRes, aSt, aDevs, tsRes]) => {
         if (!cancelled) {
           setCfg(normalizeNetworkConfig(res));
           setBans(banRes.bans ?? []);
           setCsStatus(crowdsecRes);
           setAirlockStatus(aSt);
           setAirlockDevices(aDevs.devices ?? []);
+          setTsStatus(tsRes);
         }
       })
       .catch((error) => {
@@ -250,6 +288,20 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       cancelled = true;
     };
   }, []);
+
+  // Poll embedded Tailscale status while connecting or awaiting interactive login approval.
+  useEffect(() => {
+    if (
+      !tsStatus?.enabled ||
+      (tsStatus.backend_state !== 'Starting' && tsStatus.backend_state !== 'NeedsLogin')
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      void loadTailscaleStatus();
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [tsStatus?.enabled, tsStatus?.backend_state]);
 
   async function handleManualBan() {
     const ip = banIP.trim();
@@ -293,6 +345,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
           next.airlock_enabled = true;
         } else if (!nextPublic) {
           next.airlock_enabled = false;
+        }
+        if (value === 'local') {
+          next.tsnet_enabled = false;
         }
       }
       if (key === 'acme_dns_provider' && value !== 'cloudflare') {
@@ -402,6 +457,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
           100,
           Math.max(1, Number(cfg.airlock_max_devices_per_user) || 8),
         ),
+        tsnet_enabled: cfg.edge_mode !== 'local' && Boolean(cfg.tsnet_enabled),
+        tsnet_hostname: (cfg.tsnet_hostname ?? 'lune').trim(),
+        tsnet_auth_key: (cfg.tsnet_auth_key ?? '').trim(),
+        tsnet_control_url: (cfg.tsnet_control_url ?? '').trim(),
       };
       const saved = normalizeNetworkConfig(await api.adminSaveNetworkConfig(payload));
       setCfg(saved);
@@ -409,6 +468,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       onNetworkConfigChange?.(saved);
       void loadCrowdSecStatus();
       void loadAirlockState();
+      void loadTailscaleStatus();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
     } finally {
@@ -426,6 +486,200 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   }
 
   const activeMode = cfg.active_edge_mode ? normalizeEdgeMode(cfg.active_edge_mode) : undefined;
+
+  const embeddedTailscalePanel = (
+    <div className="space-y-3 rounded-lg bg-canvas/60 border border-tone/[0.08] p-3.5 text-sm">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
+          <input
+            type="checkbox"
+            checked={Boolean(cfg.tsnet_enabled)}
+            onChange={(e) => updateField('tsnet_enabled', e.target.checked)}
+            className="accent-accent mt-0.5 shrink-0 cursor-pointer"
+          />
+          <div>
+            <div className="font-medium text-ink">Enable built-in Tailscale node</div>
+            <div className="text-xs text-ink-secondary mt-0.5">
+              {cfg.edge_mode === 'tailscale'
+                ? 'Registers Lune directly onto your private tailnet (HTTPS + private :5863) with no separate Tailscale daemon or container needed.'
+                : 'Connects Lune directly to your private tailnet so you can manage Admin Console or stream privately even while Airlock blocks admin routes on the internet.'}
+            </div>
+          </div>
+        </label>
+        {tsStatus?.enabled && (
+          <span
+            className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${
+              tsStatus.running
+                ? 'bg-healthy/15 text-healthy'
+                : tsStatus.backend_state === 'NeedsLogin'
+                  ? 'bg-warning/15 text-warning'
+                  : 'bg-tone/10 text-ink-secondary'
+            }`}
+          >
+            {tsStatus.running ? 'Connected' : tsStatus.backend_state}
+          </span>
+        )}
+      </div>
+
+      {tsStatus?.external_detected && (
+        <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            External Tailscale detected on this host/container (for example Unraid&apos;s{' '}
+            <strong>Use Tailscale</strong> toggle). Leave the built-in node off unless you
+            intentionally want a second node on your tailnet.
+          </span>
+        </div>
+      )}
+
+      {cfg.tsnet_enabled && (
+        <div className="pl-6 space-y-3 pt-2 border-t border-tone/[0.06]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="lune-net-ts-hostname"
+                className="block text-[13px] font-medium text-ink-secondary mb-1"
+              >
+                Tailscale Hostname
+              </label>
+              <input
+                id="lune-net-ts-hostname"
+                type="text"
+                value={cfg.tsnet_hostname ?? 'lune'}
+                onChange={(e) => updateField('tsnet_hostname', e.target.value)}
+                placeholder="lune"
+                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              />
+              <p className="text-[13px] text-ink-muted mt-1">
+                Appears as{' '}
+                <span className="font-mono text-ink">
+                  https://{(cfg.tsnet_hostname || 'lune').trim()}.&lt;tailnet&gt;.ts.net
+                </span>
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="lune-net-ts-authkey"
+                className="block text-[13px] font-medium text-ink-secondary mb-1"
+              >
+                Auth Key <span className="text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="lune-net-ts-authkey"
+                type="password"
+                autoComplete="new-password"
+                value={cfg.tsnet_auth_key ?? ''}
+                onChange={(e) => updateField('tsnet_auth_key', e.target.value)}
+                placeholder={
+                  cfg.has_tsnet_auth_key
+                    ? 'Saved (leave blank to keep)'
+                    : 'tskey-auth-... or leave blank for browser login'
+                }
+                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              />
+              <p className="text-[13px] text-ink-muted mt-1">
+                Leave blank to approve via a one-time Tailscale login link after saving.
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="lune-net-ts-control-url"
+              className="block text-[13px] font-medium text-ink-secondary mb-1"
+            >
+              Custom Control URL <span className="text-ink-muted">(optional, for Headscale)</span>
+            </label>
+            <input
+              id="lune-net-ts-control-url"
+              type="url"
+              value={cfg.tsnet_control_url ?? ''}
+              onChange={(e) => updateField('tsnet_control_url', e.target.value)}
+              placeholder="https://headscale.example.com"
+              className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+            />
+          </div>
+
+          {tsStatus?.enabled && (
+            <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-sm font-medium text-ink">
+                  Node Status:{' '}
+                  <span className="font-mono text-ink-secondary">{tsStatus.backend_state}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={tsRefreshing}
+                    onClick={() => void loadTailscaleStatus()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated disabled:opacity-50 border border-hairline text-xs text-ink-secondary hover:text-ink h-8 px-2.5 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${tsRefreshing ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    disabled={tsLoggingOut}
+                    onClick={() => void handleLogoutTailscale()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-danger/15 disabled:opacity-50 border border-hairline hover:border-danger/30 text-xs text-ink-secondary hover:text-danger h-8 px-2.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    {tsLoggingOut ? 'Signing out…' : 'Sign Out & Reset'}
+                  </button>
+                </div>
+              </div>
+
+              {tsStatus.auth_url && (
+                <div className="rounded-lg bg-warning/10 border border-warning/30 p-3 flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs text-warning">
+                    Approve this Lune node in your Tailscale account to finish connecting.
+                  </span>
+                  <a
+                    href={tsStatus.auth_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs px-3 py-1.5"
+                  >
+                    Sign in to Tailscale
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              )}
+
+              {tsStatus.https_url && (
+                <div className="text-xs text-ink-secondary flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>
+                    Tailscale URL:{' '}
+                    <a
+                      href={tsStatus.https_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono text-ink underline"
+                    >
+                      {tsStatus.https_url}
+                    </a>
+                  </span>
+                  {tsStatus.tailscale_ips.length > 0 && (
+                    <span>
+                      IP:{' '}
+                      <span className="font-mono text-ink">
+                        {tsStatus.tailscale_ips.join(', ')}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {tsStatus.last_error && (
+                <div className="text-xs text-danger">{tsStatus.last_error}</div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <form onSubmit={handleSave} className="space-y-6">
@@ -829,19 +1083,22 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               </p>
             </div>
 
-            <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
-              <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
-              <span>
-                Run{' '}
-                <code className="font-mono text-ink bg-surface px-1.5 py-0.5 rounded border border-hairline">
-                  tailscale serve --bg 5863
-                </code>{' '}
-                (or enable Tailscale in your container host, e.g. Unraid&apos;s{' '}
-                <strong className="text-ink">Use Tailscale</strong> toggle). Lune automatically
-                trusts loopback and Tailscale CGNAT{' '}
-                <span className="font-mono text-ink">100.64.0.0/10</span>.
-              </span>
-            </div>
+            {embeddedTailscalePanel}
+
+            {!cfg.tsnet_enabled && (
+              <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
+                <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
+                <span>
+                  Or use host Tailscale: run{' '}
+                  <code className="font-mono text-ink bg-surface px-1.5 py-0.5 rounded border border-hairline">
+                    tailscale serve --bg 5863
+                  </code>{' '}
+                  (or Unraid&apos;s <strong className="text-ink">Use Tailscale</strong> toggle).
+                  Lune automatically trusts loopback and Tailscale CGNAT{' '}
+                  <span className="font-mono text-ink">100.64.0.0/10</span>.
+                </span>
+              </div>
+            )}
           </>
         )}
 
@@ -1431,6 +1688,23 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             </div>
           </div>
         ))}
+
+      {/* Private Tailscale Admin Access (optional alongside ACME / Proxy) */}
+      {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') && (
+        <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+          <div>
+            <h3 className="text-base font-semibold text-ink flex items-center gap-2">
+              <Network className="w-4 h-4 text-telemetry" />
+              Private Tailscale Access <span className="text-xs font-normal text-ink-muted">(optional)</span>
+            </h3>
+            <p className="text-sm text-ink-secondary mt-0.5">
+              Reach Lune&apos;s Admin Console and libraries privately over your tailnet without
+              opening admin routes to the public internet.
+            </p>
+          </div>
+          {embeddedTailscalePanel}
+        </div>
+      )}
 
       {/* Feedback Banners */}
       {err && (

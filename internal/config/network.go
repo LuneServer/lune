@@ -38,6 +38,11 @@ type NetworkConfig struct {
 	AirlockBlockAdmin        bool     `json:"airlock_block_admin"`
 	AirlockRequireApproval   bool     `json:"airlock_require_approval"`
 	AirlockMaxDevicesPerUser int      `json:"airlock_max_devices_per_user"`
+	TSNetEnabled             bool     `json:"tsnet_enabled"`
+	TSNetHostname            string   `json:"tsnet_hostname"`
+	TSNetAuthKey             string   `json:"tsnet_auth_key,omitempty"`
+	HasTSNetAuthKey          bool     `json:"has_tsnet_auth_key"`
+	TSNetControlURL          string   `json:"tsnet_control_url"`
 }
 
 // NormalizeEdgeMode trims, lowercases, and normalizes legacy/empty values ("", "dev") to "local".
@@ -141,6 +146,11 @@ func NetworkConfigFromConfig(cfg Config) NetworkConfig {
 		AirlockBlockAdmin:        cfg.AirlockBlockAdmin,
 		AirlockRequireApproval:   cfg.AirlockRequireApproval,
 		AirlockMaxDevicesPerUser: max(cfg.AirlockMaxDevices, 8),
+		TSNetEnabled:             cfg.TSNetEnabled,
+		TSNetHostname:            strings.TrimSpace(cfg.TSNetHostname),
+		TSNetAuthKey:             strings.TrimSpace(cfg.TSNetAuthKey),
+		HasTSNetAuthKey:          strings.TrimSpace(cfg.TSNetAuthKey) != "",
+		TSNetControlURL:          strings.TrimRight(strings.TrimSpace(cfg.TSNetControlURL), "/"),
 	}
 }
 
@@ -188,6 +198,12 @@ func ApplyStoredNetworkConfig(cfg Config, stored NetworkConfig) (Config, error) 
 	out.CrowdSecEnabled = stored.CrowdSecEnabled
 	out.CrowdSecURL = strings.TrimRight(strings.TrimSpace(stored.CrowdSecURL), "/")
 	out.CrowdSecAPIKey = strings.TrimSpace(stored.CrowdSecAPIKey)
+	out.TSNetEnabled = mode != EdgeModeLocal && stored.TSNetEnabled
+	if h := strings.TrimSpace(stored.TSNetHostname); h != "" {
+		out.TSNetHostname = h
+	}
+	out.TSNetAuthKey = strings.TrimSpace(stored.TSNetAuthKey)
+	out.TSNetControlURL = strings.TrimRight(strings.TrimSpace(stored.TSNetControlURL), "/")
 	out.Domain = strings.TrimSpace(stored.Domain)
 	out.ACMEEmail = strings.TrimSpace(stored.ACMEEmail)
 	out.ACMEStaging = stored.ACMEStaging

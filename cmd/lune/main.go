@@ -31,6 +31,7 @@ import (
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
+	"github.com/LuneServer/lune/internal/tsnode"
 	"github.com/LuneServer/lune/internal/version"
 )
 
@@ -243,6 +244,8 @@ func main() {
 	edgeGuard := security.NewEdgeGuard()
 	crowdsecBouncer := security.NewCrowdSecBouncer(ctx, version.Version, logger)
 	defer crowdsecBouncer.Close()
+	tsNode := tsnode.NewService(ctx, cfg.TailscaleDir(), nil, logger)
+	defer tsNode.Close()
 
 	var airlockSecret []byte
 	var airlockCtrl api.AirlockController
@@ -277,9 +280,22 @@ func main() {
 		CrowdSec:      crowdsecBouncer,
 		AirlockCtrl:   airlockCtrl,
 		AirlockSecret: airlockSecret,
+		TSNode:        tsNode,
 		Logger:        logger,
 		StartedAt:     time.Now(),
 	})
+
+	tsNode.SetHandler(handler)
+	if cfg.EdgeMode != config.EdgeModeLocal && cfg.EdgeMode != config.EdgeModeDev && cfg.TSNetEnabled {
+		if err := tsNode.Configure(tsnode.Config{
+			Enabled:    true,
+			Hostname:   cfg.TSNetHostname,
+			AuthKey:    cfg.TSNetAuthKey,
+			ControlURL: cfg.TSNetControlURL,
+		}); err != nil {
+			logger.Warn("failed to start embedded Tailscale node", "error", err)
+		}
+	}
 
 	srv := edge.NewWithPeers(cfg, handler, logger, edge.PeerHooks{
 		IsTrustedPeer:   ipResolver.IsTrustedPeer,

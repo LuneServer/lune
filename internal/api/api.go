@@ -28,6 +28,7 @@ import (
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
 	"github.com/LuneServer/lune/internal/together"
+	"github.com/LuneServer/lune/internal/tsnode"
 	"github.com/LuneServer/lune/internal/version"
 	"github.com/LuneServer/lune/internal/web"
 )
@@ -51,6 +52,7 @@ type Dependencies struct {
 	CrowdSec      *security.CrowdSecBouncer
 	AirlockCtrl   AirlockController
 	AirlockSecret []byte
+	TSNode        *tsnode.Service
 	Logger        *slog.Logger
 	StartedAt     time.Time
 }
@@ -178,7 +180,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		crowdsec = security.NewCrowdSecBouncer(context.Background(), version.Version, deps.Logger)
 	}
 	edgeGuard.SetExternalBlocker(crowdsec)
-	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard, crowdsec)
+	runtimeNet := newRuntimeNetwork(deps.Config, ipResolver, edgeGuard, crowdsec, deps.TSNode)
 	crowdsec.Configure(security.CrowdSecConfig{
 		Enabled: deps.Config.CrowdSecEnabled && !runtimeNet.AirlockEnabled(),
 		URL:     deps.Config.CrowdSecURL,

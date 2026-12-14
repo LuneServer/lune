@@ -128,6 +128,11 @@ export interface NetworkConfig {
   airlock_block_admin?: boolean;
   airlock_require_approval?: boolean;
   airlock_max_devices_per_user?: number;
+  tsnet_enabled?: boolean;
+  tsnet_hostname?: string;
+  tsnet_auth_key?: string;
+  has_tsnet_auth_key?: boolean;
+  tsnet_control_url?: string;
 }
 
 export interface AirlockStatus {
@@ -160,6 +165,19 @@ export interface AirlockPairWindow {
   code: string;
   pair_path: string;
   expires_at: string;
+}
+
+export interface TailscaleStatus {
+  enabled: boolean;
+  running: boolean;
+  backend_state: string;
+  hostname: string;
+  dns_name?: string;
+  https_url?: string;
+  tailscale_ips: string[];
+  auth_url?: string;
+  external_detected: boolean;
+  last_error?: string;
 }
 
 export interface CrowdSecStatus {
@@ -2651,6 +2669,9 @@ export const api = {
       body: JSON.stringify(cfg),
     }),
   adminGetCrowdSecStatus: () => request<CrowdSecStatus>('/api/v1/admin/network/crowdsec/status'),
+  adminGetTailscaleStatus: () => request<TailscaleStatus>('/api/v1/admin/network/tailscale/status'),
+  adminLogoutTailscale: () =>
+    request<{ ok: boolean }>('/api/v1/admin/network/tailscale/logout', { method: 'POST' }),
   adminTestCrowdSec: (body: { url: string; api_key?: string }) =>
     request<CrowdSecTestResult>('/api/v1/admin/network/crowdsec/test', {
       method: 'POST',

@@ -17,6 +17,7 @@ import (
 	"github.com/LuneServer/lune/internal/config"
 	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/tsnode"
 	"github.com/LuneServer/lune/internal/version"
 )
 
@@ -46,6 +47,7 @@ type runtimeNetwork struct {
 	ipResolver        *security.ClientIPResolver
 	edgeGuard         *security.EdgeGuard
 	crowdsec          *security.CrowdSecBouncer
+	tsNode            *tsnode.Service
 }
 
 func effectivePublicURLForMode(mode config.EdgeMode, publicURL, domain string) string {
@@ -65,7 +67,7 @@ func effectivePublicURLForMode(mode config.EdgeMode, publicURL, domain string) s
 	}
 }
 
-func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, guard *security.EdgeGuard, crowdsec *security.CrowdSecBouncer) *runtimeNetwork {
+func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, guard *security.EdgeGuard, crowdsec *security.CrowdSecBouncer, tsNode *tsnode.Service) *runtimeNetwork {
 	mode := config.NormalizeEdgeMode(cfg.EdgeMode)
 	airlockOn := cfg.AirlockEnabled && mode != config.EdgeModeLocal && mode != config.EdgeModeTailscale
 	return &runtimeNetwork{
@@ -87,6 +89,7 @@ func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, g
 		ipResolver: resolver,
 		edgeGuard:  guard,
 		crowdsec:   crowdsec,
+		tsNode:     tsNode,
 	}
 }
 
@@ -140,8 +143,19 @@ func (r *runtimeNetwork) PublicURL() string {
 		return ""
 	}
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.publicURL
+	pub := r.publicURL
+	mode := r.effectiveMode
+	ts := r.tsNode
+	r.mu.RUnlock()
+	if pub != "" {
+		return pub
+	}
+	if mode == config.EdgeModeTailscale && ts != nil {
+		if st := ts.Status(); st.HTTPSURL != "" {
+			return st.HTTPSURL
+		}
+	}
+	return ""
 }
 
 func (r *runtimeNetwork) RestartRequiredFor(saved config.NetworkConfig) bool {
@@ -192,6 +206,7 @@ func (r *runtimeNetwork) ApplyLive(saved config.NetworkConfig, trusted, allowlis
 	resolver := r.ipResolver
 	guard := r.edgeGuard
 	cs := r.crowdsec
+	ts := r.tsNode
 	r.mu.Unlock()
 
 	if guard != nil {
@@ -202,6 +217,14 @@ func (r *runtimeNetwork) ApplyLive(saved config.NetworkConfig, trusted, allowlis
 			Enabled: saved.CrowdSecEnabled && !airlockActive,
 			URL:     saved.CrowdSecURL,
 			APIKey:  saved.CrowdSecAPIKey,
+		})
+	}
+	if ts != nil {
+		_ = ts.Configure(tsnode.Config{
+			Enabled:    config.NormalizeEdgeMode(saved.EdgeMode) != config.EdgeModeLocal && saved.TSNetEnabled,
+			Hostname:   saved.TSNetHostname,
+			AuthKey:    saved.TSNetAuthKey,
+			ControlURL: saved.TSNetControlURL,
 		})
 	}
 	if !restartRequired && resolver != nil {
@@ -234,7 +257,15 @@ type UpdateNetworkConfigInput struct {
 		AirlockBlockAdmin        *bool  `json:"airlock_block_admin,omitempty" required:"false"`
 		AirlockRequireApproval   *bool  `json:"airlock_require_approval,omitempty" required:"false"`
 		AirlockMaxDevicesPerUser *int   `json:"airlock_max_devices_per_user,omitempty" minimum:"1" maximum:"100" required:"false"`
+		TSNetEnabled             bool   `json:"tsnet_enabled,omitempty"`
+		TSNetHostname            string `json:"tsnet_hostname,omitempty"`
+		TSNetAuthKey             string `json:"tsnet_auth_key,omitempty"`
+		TSNetControlURL          string `json:"tsnet_control_url,omitempty"`
 	}
+}
+
+type TailscaleStatusResponse struct {
+	Body tsnode.NodeStatus
 }
 
 type CrowdSecStatusResponse struct {
@@ -293,6 +324,10 @@ func loadCurrentNetworkConfig(ctx context.Context, st *store.Store, baseCfg conf
 			stored.EdgeMode = config.NormalizeEdgeMode(stored.EdgeMode)
 			stored.HasCFAPIToken = strings.TrimSpace(stored.CFAPIToken) != ""
 			stored.HasCrowdSecAPIKey = strings.TrimSpace(stored.CrowdSecAPIKey) != ""
+			stored.HasTSNetAuthKey = strings.TrimSpace(stored.TSNetAuthKey) != ""
+			if strings.TrimSpace(stored.TSNetHostname) == "" {
+				stored.TSNetHostname = tsnode.DefaultHostname
+			}
 			return stored, nil
 		}
 	}
@@ -306,6 +341,11 @@ func maskNetworkConfig(cfg config.NetworkConfig, runtimeNet *runtimeNetwork, res
 	out.CFAPIToken = ""
 	out.HasCrowdSecAPIKey = strings.TrimSpace(cfg.CrowdSecAPIKey) != ""
 	out.CrowdSecAPIKey = ""
+	out.HasTSNetAuthKey = strings.TrimSpace(cfg.TSNetAuthKey) != ""
+	out.TSNetAuthKey = ""
+	if strings.TrimSpace(out.TSNetHostname) == "" {
+		out.TSNetHostname = tsnode.DefaultHostname
+	}
 	out.ActiveEdgeMode = runtimeNet.ActiveMode()
 	out.RestartRequired = restartRequired
 	return out
@@ -512,6 +552,20 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			}
 		}
 
+		tsnetHostname, err := tsnode.ValidateHostname(in.Body.TSNetHostname)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		tsnetControlURL, err := tsnode.ValidateControlURL(in.Body.TSNetControlURL)
+		if err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+		tsnetAuthKey := strings.TrimSpace(in.Body.TSNetAuthKey)
+		if tsnetAuthKey == "" || tsnetAuthKey == maskedCFTokenValue {
+			tsnetAuthKey = strings.TrimSpace(existing.TSNetAuthKey)
+		}
+		tsnetEnabled := mode != config.EdgeModeLocal && in.Body.TSNetEnabled
+
 		toStore := config.NetworkConfig{
 			EdgeMode:                 mode,
 			PublicURL:                publicURL,
@@ -534,6 +588,11 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			AirlockBlockAdmin:        airlockBlockAdmin,
 			AirlockRequireApproval:   airlockRequireApproval,
 			AirlockMaxDevicesPerUser: airlockMaxDevices,
+			TSNetEnabled:             tsnetEnabled,
+			TSNetHostname:            tsnetHostname,
+			TSNetAuthKey:             tsnetAuthKey,
+			HasTSNetAuthKey:          tsnetAuthKey != "",
+			TSNetControlURL:          tsnetControlURL,
 		}
 
 		raw, err := json.Marshal(toStore)
@@ -565,12 +624,70 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			EventType: "admin.network_config_updated",
 			ActorID:   actor.ID,
 			ClientIP:  clientIPFromContext(ctx),
-			Detail:    fmt.Sprintf("edge_mode=%s airlock=%t admin_lan_only=%t crowdsec=%t restart_required=%t", toStore.EdgeMode, toStore.AirlockEnabled, toStore.AdminLANOnly, toStore.CrowdSecEnabled, restartRequired),
+			Detail:    fmt.Sprintf("edge_mode=%s airlock=%t admin_lan_only=%t crowdsec=%t tsnet=%t restart_required=%t", toStore.EdgeMode, toStore.AirlockEnabled, toStore.AdminLANOnly, toStore.CrowdSecEnabled, toStore.TSNetEnabled, restartRequired),
 		})
 
 		return &NetworkConfigResponse{
 			Body: maskNetworkConfig(toStore, runtimeNet, restartRequired),
 		}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-get-tailscale-status",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/admin/network/tailscale/status",
+		Summary:     "Get live embedded Tailscale (tsnet) node status (admin only)",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*TailscaleStatusResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		out := &TailscaleStatusResponse{}
+		if runtimeNet != nil && runtimeNet.tsNode != nil {
+			out.Body = runtimeNet.tsNode.Status()
+		} else {
+			out.Body = tsnode.NodeStatus{
+				BackendState:     tsnode.StateStopped,
+				Hostname:         tsnode.DefaultHostname,
+				TailscaleIPs:     []string{},
+				ExternalDetected: tsnode.DetectExternalTailscale(),
+			}
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-logout-tailscale",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/admin/network/tailscale/logout",
+		Summary:     "Sign out and reset the embedded Tailscale (tsnet) node state (admin only)",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*BanActionResponse, error) {
+		actor, _, ok := currentPrincipal(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if actor.Role != "admin" {
+			return nil, huma.Error403Forbidden("administrator privileges required")
+		}
+		if runtimeNet != nil && runtimeNet.tsNode != nil {
+			if err := runtimeNet.tsNode.Logout(ctx); err != nil {
+				return nil, huma.Error500InternalServerError("failed to log out Tailscale node", err)
+			}
+		}
+		_ = st.InsertAuditEvent(ctx, store.AuditEvent{
+			EventType: "admin.tailscale_logout",
+			ActorID:   actor.ID,
+			ClientIP:  clientIPFromContext(ctx),
+			Detail:    "logged out and reset embedded Tailscale node state",
+		})
+		out := &BanActionResponse{}
+		out.Body.OK = true
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

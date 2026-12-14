@@ -220,6 +220,7 @@ func apiKeyAllowsRequest(key store.APIKey, method, reqPath string) bool {
 			matchSegments(segs, "api", "v1", "admin", "maintenance", "backups") ||
 			matchSegments(segs, "api", "v1", "admin", "ratings") ||
 			matchSegments(segs, "api", "v1", "admin", "network", "config") ||
+			matchSegments(segs, "api", "v1", "admin", "network", "tailscale", "status") ||
 			matchSegments(segs, "api", "v1", "admin", "security", "bans") ||
 			matchSegments(segs, "api", "v1", "admin", "together") ||
 			matchSegments(segs, "api", "v1", "admin", "collections", "config") ||

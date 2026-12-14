@@ -61,7 +61,6 @@ type Config struct {
 	CrowdSecEnabled    bool
 	CrowdSecURL        string
 	CrowdSecAPIKey     string
-
 	// Airlock (separate-process lune-airlock front door).
 	AirlockEnabled         bool
 	AirlockBlockAdmin      bool
@@ -72,6 +71,12 @@ type Config struct {
 	UnixListenPath         string
 	LANListenAddr          string
 	ACMECertExportDir      string
+
+	// Embedded private Tailscale (tsnet) node.
+	TSNetEnabled    bool
+	TSNetHostname   string
+	TSNetAuthKey    string
+	TSNetControlURL string
 
 	LogLevel  string
 	LogFormat string
@@ -134,6 +139,21 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("invalid boolean LUNE_CROWDSEC_ENABLED=%q: %w", raw, err)
 		}
 		crowdsecEnabled = b
+	}
+
+	// Embedded Tailscale (tsnet) only reads LUNE_TS_* variables so Unraid's built-in
+	// "Use Tailscale" feature (which sets TS_AUTHKEY / TS_SERVE_CONFIG) never conflicts.
+	tsnetAuthKey := strings.TrimSpace(os.Getenv("LUNE_TS_AUTHKEY"))
+	tsnetEnabled := mode == EdgeModeTailscale && tsnetAuthKey != ""
+	if raw := strings.TrimSpace(os.Getenv("LUNE_TS_ENABLED")); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid boolean LUNE_TS_ENABLED=%q: %w", raw, err)
+		}
+		tsnetEnabled = b
+	}
+	if mode == EdgeModeLocal || mode == EdgeModeDev {
+		tsnetEnabled = false
 	}
 
 	scanInterval := 30 * time.Minute
@@ -232,6 +252,10 @@ func Load() (Config, error) {
 		UnixListenPath:         strings.TrimSpace(os.Getenv("LUNE_UNIX_LISTEN_PATH")),
 		LANListenAddr:          strings.TrimSpace(os.Getenv("LUNE_LAN_LISTEN_ADDR")),
 		ACMECertExportDir:      strings.TrimSpace(os.Getenv("LUNE_ACME_CERT_EXPORT_DIR")),
+		TSNetEnabled:           tsnetEnabled,
+		TSNetHostname:          envOr("LUNE_TS_HOSTNAME", "lune"),
+		TSNetAuthKey:           tsnetAuthKey,
+		TSNetControlURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("LUNE_TS_CONTROL_URL")), "/"),
 		LogLevel:               strings.ToLower(envOr("LUNE_LOG_LEVEL", "info")),
 		LogFormat:              strings.ToLower(envOr("LUNE_LOG_FORMAT", "text")),
 	}
@@ -289,6 +313,11 @@ func (c Config) DBPath() string {
 // CertDir returns the CertMagic storage path.
 func (c Config) CertDir() string {
 	return filepath.Join(c.DataDir, "certs")
+}
+
+// TailscaleDir returns the persistent embedded tsnet state directory.
+func (c Config) TailscaleDir() string {
+	return filepath.Join(c.DataDir, "tailscale")
 }
 
 // WildcardDomainFor derives the parent wildcard SAN (e.g. "*.example.com") for a
