@@ -68,25 +68,6 @@ function wildcardParentFromInput(domain: string): string | null {
   return parent;
 }
 
-const ADDRESS_WORDS = [
-  'amber', 'aspen', 'birch', 'cedar', 'comet', 'coral', 'delta', 'ember', 'fable', 'fern',
-  'harbor', 'hazel', 'indigo', 'juniper', 'lagoon', 'lantern', 'maple', 'meadow', 'otter', 'pebble',
-  'quartz', 'raven', 'river', 'saffron', 'sparrow', 'tundra', 'velvet', 'willow', 'zephyr', 'orchid',
-];
-
-/** A readable but non-obvious host label (e.g. "otter-lantern") that scanner wordlists won't guess. */
-function suggestAddressLabel(): string {
-  const pick = () => {
-    const buf = new Uint32Array(1);
-    crypto.getRandomValues(buf);
-    return ADDRESS_WORDS[buf[0] % ADDRESS_WORDS.length];
-  };
-  let a = pick();
-  let b = pick();
-  while (b === a) b = pick();
-  return `${a}-${b}`;
-}
-
 function normalizeNetworkConfig(raw?: Partial<NetworkConfig> | null): NetworkConfig {
   return {
     edge_mode: normalizeEdgeMode(raw?.edge_mode),
@@ -159,7 +140,6 @@ const MODE_CARDS: {
 
 export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [cfg, setCfg] = useState<NetworkConfig>(DEFAULT_CONFIG);
-  const [suggestedLabel] = useState(suggestAddressLabel);
   const wildcardParent = cfg.edge_mode === 'acme' ? wildcardParentFromInput(cfg.domain) : null;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -560,8 +540,8 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 {wildcardParent && (
                   <div className="text-[13px] text-ink-muted mt-1.5 space-y-1.5">
                     <p>
-                      Lune answers on one exact address under{' '}
-                      <span className="font-mono text-ink">{wildcardParent}</span>, and the
+                      Enter the exact address people will use (e.g.{' '}
+                      <span className="font-mono text-ink">lune.{wildcardParent}</span>). The
                       certificate can still be{' '}
                       <span className="font-mono text-ink">*.{wildcardParent}</span>.
                     </p>
@@ -570,7 +550,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                       onClick={() => {
                         setCfg((prev) => ({
                           ...prev,
-                          domain: `${suggestedLabel}.${wildcardParent}`,
+                          domain: `lune.${wildcardParent}`,
                           acme_dns_provider: 'cloudflare',
                           acme_wildcard: true,
                         }));
@@ -579,8 +559,8 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                       }}
                       className="rounded-lg border border-hairline px-2.5 h-8 text-[13px] text-ink hover:border-tone/50"
                     >
-                      Use <span className="font-mono">{suggestedLabel}.{wildcardParent}</span> with a
-                      wildcard certificate
+                      Use <span className="font-mono">lune.{wildcardParent}</span> with a wildcard
+                      certificate
                     </button>
                   </div>
                 )}
@@ -684,7 +664,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                         Lune answers only on{' '}
                         <span className="font-mono text-ink">{cfg.domain.trim()}</span>. This keeps
                         your exact address out of public certificate logs, which cuts down scanner
-                        traffic. Pick an address that isn&apos;t easy to guess (not lune. or media.).
+                        traffic.
                       </>
                     ) : (
                       <>
