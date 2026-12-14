@@ -177,7 +177,7 @@ Putting a media server on the internet usually means anyone can reach its login 
 Either way, never forward `5863`: that's the local-network port, and it bypasses Airlock by design.
 
 > [!NOTE]
-> Airlock is new. Read the [threat model](docs/security/AIRLOCK_THREAT_MODEL.md) for exactly what it does and doesn't protect against; for example, an approved device that gets compromised can still reach Lune's login. App developers can find the integration details in the [client contract](docs/security/AIRLOCK_CLIENT_CONTRACT.md).
+> Read the [threat model](docs/security/AIRLOCK_THREAT_MODEL.md) for exactly what it does and doesn't protect against; for example, an approved device that gets compromised can still reach Lune's login. App developers can find the integration details in the [client contract](docs/security/AIRLOCK_CLIENT_CONTRACT.md).
 
 <br />
 
