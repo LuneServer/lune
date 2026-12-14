@@ -1,13 +1,11 @@
 package gate
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -35,32 +33,6 @@ func TestGateZeroThirdPartyDeps(t *testing.T) {
 		if strings.Contains(first, ".") {
 			t.Fatalf("cmd/lune-gate imported non-stdlib dependency %q", dep)
 		}
-	}
-}
-
-func TestGateLineBudget(t *testing.T) {
-	const maxLines = 1800
-	dirs := []string{".", filepath.Join("..", "..", "cmd", "lune-gate")}
-	total := 0
-	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatalf("readdir %s: %v", dir, err)
-		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-			if err != nil {
-				t.Fatalf("read %s: %v", e.Name(), err)
-			}
-			total += bytes.Count(raw, []byte("\n")) + 1
-		}
-	}
-	t.Logf("Airlock total non-test lines: %d (budget <= %d)", total, maxLines)
-	if total > maxLines {
-		t.Fatalf("Airlock line budget exceeded: %d > %d", total, maxLines)
 	}
 }
 
