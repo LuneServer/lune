@@ -219,8 +219,8 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
               <h2 className="text-base font-semibold text-ink">Add a TV or Device (Airlock)</h2>
               <p className="text-xs text-ink-secondary">
                 Generate a 2-minute code. In a TV or mobile app, one code passes Airlock and signs
-                in automatically; in a web browser, it approves the browser at the gate (then sign
-                in to Lune as usual).
+                in automatically; in a web browser, it admits the browser through Airlock (then
+                sign in to Lune as usual).
               </p>
             </div>
           </div>

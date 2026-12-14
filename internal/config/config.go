@@ -40,6 +40,8 @@ type Config struct {
 	Domain             string
 	ACMEEmail          string
 	ACMEStaging        bool
+	ACMECA             string
+	ACMECARoot         string
 	ACMEDNSProvider    string // "" (HTTP-01/ALPN-01) | "cloudflare" (DNS-01)
 	CloudflareAPIToken string
 	TMDBAPIKey         string
@@ -194,6 +196,8 @@ func Load() (Config, error) {
 		Domain:                 strings.TrimSpace(os.Getenv("LUNE_DOMAIN")),
 		ACMEEmail:              strings.TrimSpace(os.Getenv("LUNE_ACME_EMAIL")),
 		ACMEStaging:            staging,
+		ACMECA:                 strings.TrimSpace(os.Getenv("LUNE_ACME_CA")),
+		ACMECARoot:             strings.TrimSpace(os.Getenv("LUNE_ACME_CA_ROOT")),
 		ACMEDNSProvider:        strings.ToLower(strings.TrimSpace(os.Getenv("LUNE_ACME_DNS_PROVIDER"))),
 		CloudflareAPIToken:     strings.TrimSpace(os.Getenv("LUNE_CF_API_TOKEN")),
 		TMDBAPIKey:             tmdbKey,

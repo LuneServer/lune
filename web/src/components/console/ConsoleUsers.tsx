@@ -884,7 +884,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                           <span className="font-medium text-warning">Note:</span> Pair TV / App
                           creates a one-time code that admits the device and signs it in as @
                           {u.username} without a password or 2FA (audited, and @{u.username} is
-                          notified). In a web browser, it approves the browser at the gate only.
+                          notified). In a web browser, it admits the browser through Airlock only.
                         </p>
                       )}
                     </div>
@@ -925,7 +925,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                             <div>
                               <div className="text-xs text-healthy font-medium">
                                 TV/app: enter code (admits &amp; signs in as @{u.username}) ·
-                                Browser: tap one-click link below (gate only)
+                                Browser: tap one-click link below (Airlock only)
                               </div>
                               <div className="font-mono text-xl font-bold tracking-[0.2em] text-ink mt-0.5">
                                 {admitPair.code}

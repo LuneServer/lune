@@ -106,7 +106,7 @@ const MODE_CARDS: {
     title: 'Reverse Proxy',
     badge: 'proxy',
     description:
-      'Behind Nginx Proxy Manager, SWAG, Traefik, or Caddy (port 5865 with Airlock Gate enabled, or 5863 directly).',
+      'Behind Nginx Proxy Manager, SWAG, Traefik, or Caddy (port 5865 with Airlock enabled, or 5863 directly).',
     icon: Globe,
   },
   {
@@ -592,11 +592,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
               <p className="text-sm text-ink-secondary mt-0.5">
                 {cfg.airlock_enabled ? (
                   <>
-                    With Airlock Gate enabled, point your reverse proxy at HTTP port{' '}
-                    <span className="font-mono text-ink">5865</span> (
-                    <span className="font-mono text-ink">lune-gate</span>). Port{' '}
+                    With Airlock enabled, point your reverse proxy at HTTP port{' '}
+                    <span className="font-mono text-ink">5865</span>. Port{' '}
                     <span className="font-mono text-ink">5863</span> rejects proxied requests so
-                    internet traffic cannot bypass the gate.
+                    internet traffic cannot bypass Airlock.
                   </>
                 ) : (
                   <>
@@ -979,19 +978,18 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         </div>
       )}
 
-      {/* Airlock Gate (Separate-Process Public Front Door) */}
+      {/* Airlock (Separate-Process Public Front Door) */}
       {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') && (
         <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
           <div className="flex items-start justify-between gap-3 flex-wrap">
             <div>
               <h3 className="text-base font-semibold text-ink flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-telemetry" />
-                Airlock Gate (Recommended for Public Access)
+                Airlock (Recommended for Public Access)
               </h3>
               <p className="text-sm text-ink-secondary mt-0.5">
-                Places a minimal, zero-dependency front-door process (<code>lune-gate</code>) in
-                front of Lune. Unadmitted internet traffic receives a stealth 404 before ever
-                reaching Lune&apos;s API or login page.
+                Places a minimal, zero-dependency front-door process in front of Lune. Unadmitted
+                internet traffic receives a 404 before ever reaching Lune&apos;s API or login page.
               </p>
             </div>
             {gateStatus?.active && (
@@ -1013,11 +1011,11 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 className="accent-accent mt-0.5"
               />
               <div>
-                <div className="font-medium text-ink">Enable Airlock Gate</div>
+                <div className="font-medium text-ink">Enable Airlock</div>
                 <div className="text-xs text-ink-secondary">
                   {cfg.edge_mode === 'acme'
-                    ? 'lune-gate owns ports 443 and 80 (ACME HTTP-01 pass-through). LAN traffic continues hitting port 5863 directly.'
-                    : 'Point your reverse proxy to port 5865 (lune-gate) instead of 5863. LAN traffic continues hitting port 5863 directly.'}
+                    ? 'Airlock owns ports 443 and 80 (ACME HTTP-01 pass-through). LAN traffic continues hitting port 5863 directly.'
+                    : 'Point your reverse proxy to port 5865 (Airlock) instead of 5863. LAN traffic continues hitting port 5863 directly.'}
                 </div>
               </div>
             </label>
@@ -1032,10 +1030,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                     className="accent-accent mt-0.5"
                   />
                   <div>
-                    <div className="font-medium text-ink">Block admin routes on public gate</div>
+                    <div className="font-medium text-ink">Block admin routes through Airlock</div>
                     <div className="text-xs text-ink-secondary">
                       Strips <code>/api/v1/admin/*</code>, <code>/api/v1/setup</code>, and{' '}
-                      <code>/console</code> at the gate. Manage Lune from LAN (:5863) or Tailscale.
+                      <code>/console</code> at Airlock. Manage Lune from LAN (:5863) or Tailscale.
                     </div>
                   </div>
                 </label>
@@ -1052,7 +1050,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                       Require admin approval for newly paired devices
                     </div>
                     <div className="text-xs text-ink-secondary">
-                      Devices paired by members start pending (blocked at the gate) until you click
+                      Devices paired by members start pending (held at Airlock) until you click
                       Approve below.
                     </div>
                   </div>

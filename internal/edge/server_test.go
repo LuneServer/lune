@@ -189,3 +189,23 @@ func TestLANOnlyMiddlewareRejectsForwardingHeaders(t *testing.T) {
 		t.Fatalf("public peer on LAN listener expected 404, got %d", pubRec.Code)
 	}
 }
+
+func TestACMEExportModeUsesLoopbackAltPortAndCustomCA(t *testing.T) {
+	cfg := config.Config{
+		DataDir:           t.TempDir(),
+		EdgeMode:          config.EdgeModeACME,
+		Domain:            "lune.pebble.test",
+		ACMECA:            "https://127.0.0.1:14000/dir",
+		ACMECertExportDir: t.TempDir(),
+	}
+	_, issuer, cache := newACMEConfig(cfg, nil)
+	defer cache.Stop()
+
+	if issuer.CA != "https://127.0.0.1:14000/dir" {
+		t.Fatalf("expected custom ACME CA, got %q", issuer.CA)
+	}
+	if issuer.ListenHost != "127.0.0.1" || issuer.AltHTTPPort != 5880 || !issuer.DisableTLSALPNChallenge {
+		t.Fatalf("expected CertMagic off public :80/:443 in Airlock export mode, got host=%q altHTTP=%d disableALPN=%v",
+			issuer.ListenHost, issuer.AltHTTPPort, issuer.DisableTLSALPNChallenge)
+	}
+}

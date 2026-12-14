@@ -386,6 +386,31 @@ func newACMEConfig(cfg config.Config, logger *slog.Logger) (*certmagic.Config, *
 	if cfg.ACMEStaging {
 		acmeTemplate.CA = certmagic.LetsEncryptStagingCA
 	}
+	if customCA := strings.TrimSpace(cfg.ACMECA); customCA != "" {
+		acmeTemplate.CA = customCA
+	}
+	if caRootPath := strings.TrimSpace(cfg.ACMECARoot); caRootPath != "" {
+		if pemBytes, err := os.ReadFile(caRootPath); err == nil {
+			pool, _ := x509.SystemCertPool()
+			if pool == nil {
+				pool = x509.NewCertPool()
+			}
+			if pool.AppendCertsFromPEM(pemBytes) {
+				acmeTemplate.TrustedRoots = pool
+			} else if logger != nil {
+				logger.Warn("failed to parse LUNE_ACME_CA_ROOT PEM", "path", caRootPath)
+			}
+		} else if logger != nil {
+			logger.Warn("failed to read LUNE_ACME_CA_ROOT", "path", caRootPath, "error", err)
+		}
+	}
+	if strings.TrimSpace(cfg.ACMECertExportDir) != "" {
+		// In Airlock mode, lune-gate owns public :80 and :443 and forwards /.well-known/acme-challenge/*
+		// over the Unix socket to issuer.HTTPChallengeHandler. Keep CertMagic off public :80/:443.
+		acmeTemplate.ListenHost = "127.0.0.1"
+		acmeTemplate.AltHTTPPort = 5880
+		acmeTemplate.DisableTLSALPNChallenge = true
+	}
 	if cfg.ACMEDNSProvider == "cloudflare" {
 		acmeTemplate.DNS01Solver = &certmagic.DNS01Solver{
 			DNSManager: certmagic.DNSManager{

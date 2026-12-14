@@ -19,7 +19,7 @@ assert_eq() {
 }
 
 cleanup() {
-  docker rm -f lune-e2e-puid0 lune-e2e-proxy lune-e2e-caddy lune-e2e-acme >/dev/null 2>&1 || true
+  docker rm -f lune-e2e-puid0 lune-e2e-proxy lune-e2e-caddy lune-e2e-acme lune-e2e-acme-pebble lune-e2e-pebble lune-e2e-challtestsrv >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   if [ -d "$WORK" ]; then
     docker run --rm -v "$WORK:/w" alpine sh -c 'rm -rf /w/*' >/dev/null 2>&1 || true
@@ -276,5 +276,73 @@ if [ "$EXIT_CODE" -eq 0 ]; then
   fail "container exited 0 after lune-gate died (must fail closed non-zero)"
 fi
 pass "killing lune-gate caused container to exit non-zero ($EXIT_CODE)"
+docker rm -f lune-e2e-acme >/dev/null 2>&1 || true
+
+echo "=== 4. Real ACME HTTP-01 issuance via Pebble (empty /data, zero port-80 conflict) ==="
+mkdir -p "$WORK/pebble-data"
+cat > "$WORK/pebble-config.json" <<'EOF'
+{
+  "pebble": {
+    "listenAddress": "0.0.0.0:14000",
+    "managementListenAddress": "0.0.0.0:15000",
+    "certificate": "/test/certs/localhost/cert.pem",
+    "privateKey": "/test/certs/localhost/key.pem",
+    "httpPort": 80,
+    "tlsPort": 443,
+    "ocspResponderURL": "",
+    "externalAccountBindingRequired": false
+  }
+}
+EOF
+
+docker run -d --name lune-e2e-challtestsrv --network "$NET" --ip 172.30.99.31 \
+  ghcr.io/letsencrypt/pebble-challtestsrv:latest \
+  -defaultIPv4 172.30.99.22 -dns01 :8053 -http01 "" -https01 "" -tlsalpn01 "" -management :8055 >/dev/null
+
+docker run -d --name lune-e2e-pebble --network "$NET" --network-alias pebble --ip 172.30.99.30 \
+  -p 127.0.0.1:15000:15000 \
+  -e PEBBLE_VA_NOSLEEP=1 \
+  -v "$WORK/pebble-config.json:/pebble-config.json:ro" \
+  ghcr.io/letsencrypt/pebble:latest \
+  -config /pebble-config.json -dnsserver 172.30.99.31:8053 >/dev/null
+
+# Wait for Pebble management API & copy its bundled minica root CA for Lune's ACME client.
+for _ in $(seq 1 40); do
+  if curl -sk "https://127.0.0.1:15000/roots/0" -o "$WORK/pebble-issued-root.pem" && grep -q "BEGIN CERTIFICATE" "$WORK/pebble-issued-root.pem"; then
+    break
+  fi
+  sleep 0.5
+done
+grep -q "BEGIN CERTIFICATE" "$WORK/pebble-issued-root.pem" || fail "Pebble failed to start"
+docker cp lune-e2e-pebble:/test/certs/pebble.minica.pem "$WORK/pebble-data/pebble-ca.pem"
+chmod 0644 "$WORK/pebble-data/pebble-ca.pem"
+
+# Start Lune + Airlock with NO pre-seeded cert: CertMagic must obtain a real HTTP-01 cert via lune-gate :80.
+docker run -d --name lune-e2e-acme-pebble --network "$NET" --ip 172.30.99.22 \
+  -p 127.0.0.1:18444:443 -p 127.0.0.1:15866:5863 \
+  -e PUID=1000 -e PGID=1000 \
+  -e LUNE_HW_ACCEL=software \
+  -e LUNE_EDGE_MODE=acme \
+  -e LUNE_AIRLOCK_ENABLED=true \
+  -e LUNE_DOMAIN=lune.pebble.test \
+  -e LUNE_ACME_EMAIL=test@pebble.test \
+  -e LUNE_ACME_CA=https://pebble:14000/dir \
+  -e LUNE_ACME_CA_ROOT=/data/pebble-ca.pem \
+  -v "$WORK/pebble-data:/data" \
+  "$IMAGE" >/dev/null
+
+wait_http "http://127.0.0.1:15866/api/v1/system/info" "200"
+
+# Poll until lune-gate serves HTTPS on :443 with a real certificate signed by Pebble's root CA!
+PEBBLE_TLS_CODE=""
+for _ in $(seq 1 60); do
+  PEBBLE_TLS_CODE="$(curl -s --cacert "$WORK/pebble-issued-root.pem" -o /dev/null -w '%{http_code}' \
+    --resolve lune.pebble.test:18444:127.0.0.1 "https://lune.pebble.test:18444/api/v1/system/info" 2>/dev/null || true)"
+  if [ "$PEBBLE_TLS_CODE" = "404" ]; then
+    break
+  fi
+  sleep 0.5
+done
+assert_eq "$PEBBLE_TLS_CODE" "404" "first-boot ACME HTTP-01 via Pebble issued verified TLS cert and returned 404"
 
 echo "=== All $PASSED container E2E + security checks passed! ==="
