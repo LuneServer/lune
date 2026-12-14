@@ -15,6 +15,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/airlock"
 	"github.com/LuneServer/lune/internal/config"
+	"github.com/LuneServer/lune/internal/security"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -516,5 +517,164 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	envBytes, err := os.ReadFile(filepath.Join(dataDir, "airlock-runtime.env"))
 	if err != nil || !strings.Contains(string(envBytes), "AIRLOCK_ENABLED=false") {
 		t.Fatalf("unexpected airlock-runtime.env: err=%v content=%q", err, string(envBytes))
+	}
+}
+
+func TestAirlockBlockAdminRoleDowngradeAndNoAdminLANOnlyConflict(t *testing.T) {
+	luneH, airlockH, eng, _, _, _, adminTok := setupAirlockTest(t, false)
+
+	// Admit a device through Airlock.
+	win, err := eng.OpenPair(airlock.OpenPairRequest{UserID: "admin", Username: "admin", Label: "Admin Laptop", AdminApproved: true})
+	if err != nil {
+		t.Fatalf("OpenPair: %v", err)
+	}
+	pairReq := httptest.NewRequest(http.MethodPost, "/_airlock/pair", strings.NewReader(`{"code":"`+win.Code+`","device_name":"Admin Laptop"}`))
+	pairReq.Header.Set("Content-Type", "application/json")
+	pairReq.RemoteAddr = "198.51.100.77:4444"
+	pairRec := httptest.NewRecorder()
+	airlockH.ServeHTTP(pairRec, pairReq)
+	if pairRec.Code != http.StatusCreated {
+		t.Fatalf("pair failed: %d %s", pairRec.Code, pairRec.Body.String())
+	}
+	var paired struct {
+		DeviceToken string `json:"device_token"`
+	}
+	_ = json.Unmarshal(pairRec.Body.Bytes(), &paired)
+
+	// 1. With airlock_block_admin=true (and admin_lan_only=false), admin arriving via Airlock
+	// is downgraded to "member" so non-/api/v1/admin/* admin endpoints are also blocked.
+	meReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	meReq.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
+	meReq.Header.Set("Authorization", "Bearer "+adminTok)
+	meReq.RemoteAddr = "198.51.100.77:4445"
+	meRec := httptest.NewRecorder()
+	airlockH.ServeHTTP(meRec, meReq)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("airlock /auth/me: %d %s", meRec.Code, meRec.Body.String())
+	}
+	var meBody struct {
+		User UserDTO `json:"user"`
+	}
+	_ = json.Unmarshal(meRec.Body.Bytes(), &meBody)
+	if meBody.User.Role != "member" {
+		t.Fatalf("airlock admin role with airlock_block_admin=true = %q, want member", meBody.User.Role)
+	}
+
+	libReq := httptest.NewRequest(http.MethodPost, "/api/v1/libraries", strings.NewReader(`{"name":"Root","kind":"movies","root_path":"/"}`))
+	libReq.Header.Set("Content-Type", "application/json")
+	libReq.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
+	libReq.Header.Set("Authorization", "Bearer "+adminTok)
+	libReq.RemoteAddr = "198.51.100.77:4446"
+	libRec := httptest.NewRecorder()
+	airlockH.ServeHTTP(libRec, libReq)
+	if libRec.Code != http.StatusForbidden {
+		t.Fatalf("airlock POST /api/v1/libraries with airlock_block_admin=true = %d, want 403", libRec.Code)
+	}
+
+	// Direct LAN request still retains full admin role.
+	lanMeReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	lanMeReq.Header.Set("Authorization", "Bearer "+adminTok)
+	lanMeReq.RemoteAddr = "127.0.0.1:43210"
+	lanMeRec := httptest.NewRecorder()
+	luneH.ServeHTTP(lanMeRec, lanMeReq)
+	_ = json.Unmarshal(lanMeRec.Body.Bytes(), &meBody)
+	if meBody.User.Role != "admin" {
+		t.Fatalf("LAN admin role = %q, want admin", meBody.User.Role)
+	}
+
+	// 2. Disable airlock_block_admin while admin_lan_only=true: Airlock's toggle governs Airlock
+	// traffic and must not be silently overridden by admin_lan_only.
+	putNet := httptest.NewRequest(http.MethodPut, "/api/v1/admin/network/config", strings.NewReader(`{"edge_mode":"proxy","public_url":"https://lune.example.com","admin_lan_only":true,"airlock_enabled":true,"airlock_block_admin":false}`))
+	putNet.Header.Set("Content-Type", "application/json")
+	putNet.Header.Set("Authorization", "Bearer "+adminTok)
+	putNet.RemoteAddr = "127.0.0.1:43210"
+	putRec := httptest.NewRecorder()
+	luneH.ServeHTTP(putRec, putNet)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("put network config: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	meReq2 := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	meReq2.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
+	meReq2.Header.Set("Authorization", "Bearer "+adminTok)
+	meReq2.RemoteAddr = "198.51.100.77:4447"
+	meRec2 := httptest.NewRecorder()
+	airlockH.ServeHTTP(meRec2, meReq2)
+	_ = json.Unmarshal(meRec2.Body.Bytes(), &meBody)
+	if meBody.User.Role != "admin" {
+		t.Fatalf("airlock admin role with airlock_block_admin=false = %q, want admin", meBody.User.Role)
+	}
+
+	adminCfgReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/network/config", nil)
+	adminCfgReq.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
+	adminCfgReq.Header.Set("Authorization", "Bearer "+adminTok)
+	adminCfgReq.RemoteAddr = "198.51.100.77:4448"
+	adminCfgRec := httptest.NewRecorder()
+	airlockH.ServeHTTP(adminCfgRec, adminCfgReq)
+	if adminCfgRec.Code != http.StatusOK {
+		t.Fatalf("airlock GET /api/v1/admin/network/config with airlock_block_admin=false = %d %s, want 200", adminCfgRec.Code, adminCfgRec.Body.String())
+	}
+
+	// 3. Trying to turn airlock_block_admin back on from inside an Airlock session is refused (422)
+	// even if the client appears from a LAN/hairpin IP, preventing self-lockout.
+	lockoutReq := httptest.NewRequest(http.MethodPut, "/api/v1/admin/network/config", strings.NewReader(`{"edge_mode":"proxy","public_url":"https://lune.example.com","admin_lan_only":true,"airlock_enabled":true,"airlock_block_admin":true}`))
+	lockoutReq.Header.Set("Content-Type", "application/json")
+	lockoutReq.Header.Set(airlock.HeaderAirlockToken, paired.DeviceToken)
+	lockoutReq.Header.Set("Authorization", "Bearer "+adminTok)
+	lockoutReq.RemoteAddr = "192.168.1.50:4449"
+	lockoutRec := httptest.NewRecorder()
+	airlockH.ServeHTTP(lockoutRec, lockoutReq)
+	if lockoutRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("re-enabling airlock_block_admin from Airlock session = %d %s, want 422", lockoutRec.Code, lockoutRec.Body.String())
+	}
+}
+
+func TestCrowdSecPausedWhenAirlockActive(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	lapi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"new":[{"id":1,"scope":"ip","value":"198.51.100.88","type":"ban","duration":"1h"}],"deleted":[]}`))
+	}))
+	defer lapi.Close()
+
+	dataDir := t.TempDir()
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	cs := security.NewCrowdSecBouncer(ctx, "test", nil)
+	t.Cleanup(cs.Close)
+
+	h := NewHandler(Dependencies{
+		Config: config.Config{
+			DataDir:           dataDir,
+			EdgeMode:          config.EdgeModeProxy,
+			PublicURL:         "https://lune.example.com",
+			AirlockEnabled:    true,
+			AirlockBlockAdmin: true,
+			CrowdSecEnabled:   true,
+			CrowdSecURL:       lapi.URL,
+			CrowdSecAPIKey:    "cs-live-key",
+			SetupToken:        "TEST-SETUP-CODE",
+		},
+		Store:    db,
+		CrowdSec: cs,
+	})
+
+	if st := cs.Status(); st.Enabled {
+		t.Fatalf("expected CrowdSec bouncer to be paused when Airlock is active, got %+v", st)
+	}
+
+	// Requests from an IP on the mock LAPI blocklist must not be rejected while Airlock owns the edge.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+	req.RemoteAddr = "198.51.100.88:5555"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/system/info with Airlock active + CrowdSec configured = %d, want 200", rec.Code)
 	}
 }

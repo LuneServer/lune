@@ -34,17 +34,18 @@ type acmeSnapshot struct {
 // runtimeNetwork holds thread-safe live network state and coordinates hot-reloading
 // of trusted proxies, effective access mode, and public URL.
 type runtimeNetwork struct {
-	mu             sync.RWMutex
-	activeMode     config.EdgeMode
-	effectiveMode  config.EdgeMode
-	publicURL      string
-	adminLANOnly   bool
-	bootAirlock    bool
-	airlockEnabled bool
-	acmeSettings   acmeSnapshot
-	ipResolver     *security.ClientIPResolver
-	edgeGuard      *security.EdgeGuard
-	crowdsec       *security.CrowdSecBouncer
+	mu                sync.RWMutex
+	activeMode        config.EdgeMode
+	effectiveMode     config.EdgeMode
+	publicURL         string
+	adminLANOnly      bool
+	bootAirlock       bool
+	airlockEnabled    bool
+	airlockBlockAdmin bool
+	acmeSettings      acmeSnapshot
+	ipResolver        *security.ClientIPResolver
+	edgeGuard         *security.EdgeGuard
+	crowdsec          *security.CrowdSecBouncer
 }
 
 func effectivePublicURLForMode(mode config.EdgeMode, publicURL, domain string) string {
@@ -68,12 +69,13 @@ func newRuntimeNetwork(cfg config.Config, resolver *security.ClientIPResolver, g
 	mode := config.NormalizeEdgeMode(cfg.EdgeMode)
 	airlockOn := cfg.AirlockEnabled && mode != config.EdgeModeLocal && mode != config.EdgeModeTailscale
 	return &runtimeNetwork{
-		activeMode:     mode,
-		effectiveMode:  mode,
-		publicURL:      effectivePublicURLForMode(mode, cfg.PublicURL, cfg.Domain),
-		adminLANOnly:   cfg.AdminLANOnly,
-		bootAirlock:    airlockOn,
-		airlockEnabled: airlockOn,
+		activeMode:        mode,
+		effectiveMode:     mode,
+		publicURL:         effectivePublicURLForMode(mode, cfg.PublicURL, cfg.Domain),
+		adminLANOnly:      cfg.AdminLANOnly,
+		bootAirlock:       airlockOn,
+		airlockEnabled:    airlockOn,
+		airlockBlockAdmin: cfg.AirlockBlockAdmin,
 		acmeSettings: acmeSnapshot{
 			domain:          strings.TrimSpace(cfg.Domain),
 			acmeEmail:       strings.TrimSpace(cfg.ACMEEmail),
@@ -104,6 +106,15 @@ func (r *runtimeNetwork) AirlockEnabled() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.airlockEnabled
+}
+
+func (r *runtimeNetwork) AirlockBlockAdmin() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.airlockBlockAdmin
 }
 
 func (r *runtimeNetwork) ActiveMode() config.EdgeMode {
@@ -171,10 +182,12 @@ func (r *runtimeNetwork) ApplyLive(saved config.NetworkConfig, trusted, allowlis
 	}
 	r.mu.Lock()
 	r.adminLANOnly = saved.AdminLANOnly
+	r.airlockBlockAdmin = saved.AirlockBlockAdmin
 	if !restartRequired {
 		r.effectiveMode = config.NormalizeEdgeMode(saved.EdgeMode)
 		r.airlockEnabled = saved.AirlockEnabled && r.effectiveMode != config.EdgeModeLocal && r.effectiveMode != config.EdgeModeTailscale
 	}
+	airlockActive := r.airlockEnabled
 	r.publicURL = effectivePublicURLForMode(r.effectiveMode, saved.PublicURL, saved.Domain)
 	resolver := r.ipResolver
 	guard := r.edgeGuard
@@ -186,7 +199,7 @@ func (r *runtimeNetwork) ApplyLive(saved config.NetworkConfig, trusted, allowlis
 	}
 	if cs != nil {
 		cs.Configure(security.CrowdSecConfig{
-			Enabled: saved.CrowdSecEnabled,
+			Enabled: saved.CrowdSecEnabled && !airlockActive,
 			URL:     saved.CrowdSecURL,
 			APIKey:  saved.CrowdSecAPIKey,
 		})
@@ -382,25 +395,6 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("invalid ip_blocklist: %v", err))
 		}
 
-		// Prevent an admin from locking themselves out when enabling LAN-only admin mode from a public IP.
-		if in.Body.AdminLANOnly {
-			if callerIP, err := netip.ParseAddr(strings.TrimSpace(clientIPFromContext(ctx))); err == nil {
-				callerIP = callerIP.Unmap()
-				inAllow := false
-				for _, p := range parsedAllowlist {
-					if p.Contains(callerIP) {
-						inAllow = true
-						break
-					}
-				}
-				if !security.IsPrivateOrLocalIP(callerIP) && !inAllow {
-					return nil, huma.Error422UnprocessableEntity(
-						fmt.Sprintf("cannot enable LAN-only Admin Console from public IP %s unless it is added to IP Allowlist first", callerIP.String()),
-					)
-				}
-			}
-		}
-
 		domain := strings.TrimSpace(in.Body.Domain)
 		if mode == config.EdgeModeACME {
 			if domain == "" {
@@ -485,13 +479,34 @@ func registerNetworkAdminRoutes(api huma.API, baseCfg config.Config, st *store.S
 			airlockMaxDevices = *in.Body.AirlockMaxDevicesPerUser
 		}
 
-		// Prevent admin lockout when enabling Airlock with admin blocking from a public IP.
+		// Prevent admin lockout when enabling Airlock with admin blocking or LAN-only admin mode.
 		if airlockEnabled && airlockBlockAdmin {
+			if airlockDeviceFromContext(ctx) != "" {
+				return nil, huma.Error422UnprocessableEntity(
+					"cannot block admin routes through Airlock from an Airlock session — connect via LAN (:5863) or Tailscale first",
+				)
+			}
 			if callerIP, err := netip.ParseAddr(strings.TrimSpace(clientIPFromContext(ctx))); err == nil {
 				callerIP = callerIP.Unmap()
 				if !security.IsPrivateOrLocalIP(callerIP) {
 					return nil, huma.Error422UnprocessableEntity(
 						fmt.Sprintf("cannot enable Airlock with admin routes blocked from public IP %s — connect via LAN or disable 'Block admin routes through Airlock'", callerIP.String()),
+					)
+				}
+			}
+		} else if !airlockEnabled && in.Body.AdminLANOnly {
+			if callerIP, err := netip.ParseAddr(strings.TrimSpace(clientIPFromContext(ctx))); err == nil {
+				callerIP = callerIP.Unmap()
+				inAllow := false
+				for _, p := range parsedAllowlist {
+					if p.Contains(callerIP) {
+						inAllow = true
+						break
+					}
+				}
+				if !security.IsPrivateOrLocalIP(callerIP) && !inAllow {
+					return nil, huma.Error422UnprocessableEntity(
+						fmt.Sprintf("cannot enable LAN-only Admin Console from public IP %s unless it is added to IP Allowlist first", callerIP.String()),
 					)
 				}
 			}

@@ -4,6 +4,7 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Globe,
   Home,
@@ -162,6 +163,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [knockLabel, setKnockLabel] = useState('');
   const [knockLink, setKnockLink] = useState('');
   const [knockCopied, setKnockCopied] = useState(false);
+  const [advancedIPOpen, setAdvancedIPOpen] = useState(false);
 
   async function loadAirlockState() {
     try {
@@ -693,9 +695,18 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
             <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] px-3.5 py-2.5 text-sm text-ink-secondary flex items-start gap-2.5">
               <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
               <span>
-                Ensure host ports <span className="font-mono text-ink">443</span> (and{' '}
-                <span className="font-mono text-ink">80</span> unless using Cloudflare DNS-01) are
-                mapped on your container, then restart Lune after saving.
+                {cfg.acme_dns_provider === 'cloudflare' ? (
+                  <>
+                    Ensure host port <span className="font-mono text-ink">443</span> is mapped on
+                    your container, then restart Lune after saving.
+                  </>
+                ) : (
+                  <>
+                    Ensure host ports <span className="font-mono text-ink">443</span> and{' '}
+                    <span className="font-mono text-ink">80</span> are mapped on your container,
+                    then restart Lune after saving.
+                  </>
+                )}
               </span>
             </div>
           </>
@@ -850,251 +861,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         )}
       </div>
 
-      {/* Edge Security & Access Control (only relevant for internet-facing modes: acme & proxy) */}
-      {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') && (
-        <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
-          <div>
-            <h3 className="text-base font-semibold text-ink flex items-center gap-2">
-              <Lock className="w-4 h-4 text-telemetry" />
-              Edge Security &amp; Access Control
-            </h3>
-            <p className="text-sm text-ink-secondary mt-0.5">
-              Hardening rules applied live at Lune&apos;s edge without restarting. Media streams
-              remain unthrottled for maximum speed.
-            </p>
-          </div>
-
-          <label className="flex items-start justify-between gap-4 rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 cursor-pointer">
-            <div>
-              <div className="text-base font-semibold text-ink">
-                Restrict Admin Console to LAN / VPN Only
-              </div>
-              <div className="text-[13px] text-ink-muted mt-0.5 leading-relaxed">
-                Block all <span className="font-mono">/api/v1/admin/*</span> requests from public IPs
-                while keeping media streaming accessible over the internet. Loopback, RFC1918 LAN,
-                Tailscale (<span className="font-mono">100.64.0.0/10</span>), and allowlisted CIDRs
-                remain permitted.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={Boolean(cfg.admin_lan_only)}
-              onChange={(e) => updateField('admin_lan_only', e.target.checked)}
-              className="accent-accent w-4 h-4 mt-0.5 shrink-0 cursor-pointer"
-            />
-          </label>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="lune-net-ip-allowlist"
-                className="block text-[13px] font-medium text-ink-secondary mb-1"
-              >
-                IP Allowlist <span className="text-ink-muted">(optional CIDRs)</span>
-              </label>
-              <input
-                id="lune-net-ip-allowlist"
-                type="text"
-                value={cfg.ip_allowlist ?? ''}
-                onChange={(e) => updateField('ip_allowlist', e.target.value)}
-                placeholder="203.0.113.5, 198.51.100.0/24"
-                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
-              />
-              <p className="text-[13px] text-ink-muted mt-1">
-                Never rate-limited or auto-banned; also permitted when LAN-only Admin Console is on.
-              </p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="lune-net-ip-blocklist"
-                className="block text-[13px] font-medium text-ink-secondary mb-1"
-              >
-                IP Blocklist <span className="text-ink-muted">(optional CIDRs)</span>
-              </label>
-              <input
-                id="lune-net-ip-blocklist"
-                type="text"
-                value={cfg.ip_blocklist ?? ''}
-                onChange={(e) => updateField('ip_blocklist', e.target.value)}
-                placeholder="192.0.2.0/24"
-                className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
-              />
-              <p className="text-[13px] text-ink-muted mt-1">
-                Immediately rejected with HTTP 403 at the edge.
-              </p>
-            </div>
-          </div>
-
-          {/* Native CrowdSec LAPI Bouncer */}
-          <div className="pt-4 border-t border-tone/[0.08] space-y-3.5">
-            <label className="flex items-start justify-between gap-4 rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 cursor-pointer">
-              <div>
-                <div className="text-base font-semibold text-ink flex items-center gap-2 flex-wrap">
-                  <Shield className="w-4 h-4 text-telemetry shrink-0" />
-                  <span>CrowdSec LAPI Bouncer</span>
-                  {csStatus?.enabled && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                        csStatus.connected
-                          ? 'bg-healthy/15 text-healthy'
-                          : 'bg-warning/15 text-warning'
-                      }`}
-                    >
-                      {csStatus.connected
-                        ? `Connected · ${csStatus.blocked_total.toLocaleString()} blocked`
-                        : 'Disconnected'}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[13px] text-ink-muted mt-0.5 leading-relaxed">
-                  Stream global Community Blocklist &amp; local ban decisions directly from a
-                  CrowdSec LAPI container. In ACME mode, blocked IPs are dropped before TLS
-                  handshake; loopback and allowlisted IPs are always exempt.
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(cfg.crowdsec_enabled)}
-                onChange={(e) => {
-                  updateField('crowdsec_enabled', e.target.checked);
-                  setCsTestResult(null);
-                }}
-                className="accent-accent w-4 h-4 mt-0.5 shrink-0 cursor-pointer"
-              />
-            </label>
-
-            {cfg.crowdsec_enabled && (
-              <div className="space-y-3.5">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="lune-net-crowdsec-url"
-                      className="block text-[13px] font-medium text-ink-secondary mb-1"
-                    >
-                      CrowdSec LAPI URL <span className="text-danger">*</span>
-                    </label>
-                    <input
-                      id="lune-net-crowdsec-url"
-                      type="url"
-                      value={cfg.crowdsec_url ?? ''}
-                      onChange={(e) => {
-                        updateField('crowdsec_url', e.target.value);
-                        setCsTestResult(null);
-                      }}
-                      placeholder="http://crowdsec:8080"
-                      className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
-                    />
-                    <p className="text-[13px] text-ink-muted mt-1">
-                      Internal URL of your CrowdSec container (e.g.{' '}
-                      <span className="font-mono">http://crowdsec:8080</span> or{' '}
-                      <span className="font-mono">http://&lt;host-ip&gt;:8080</span>).
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="lune-net-crowdsec-key"
-                      className="block text-[13px] font-medium text-ink-secondary mb-1"
-                    >
-                      Bouncer API Key <span className="text-danger">*</span>
-                    </label>
-                    <input
-                      id="lune-net-crowdsec-key"
-                      type="password"
-                      autoComplete="new-password"
-                      value={cfg.crowdsec_api_key ?? ''}
-                      onChange={(e) => {
-                        updateField('crowdsec_api_key', e.target.value);
-                        setCsTestResult(null);
-                      }}
-                      placeholder={
-                        cfg.has_crowdsec_api_key
-                          ? 'Saved (leave blank to keep)'
-                          : 'Generated via cscli bouncers add lune'
-                      }
-                      className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
-                    />
-                    <p className="text-[13px] text-ink-muted mt-1">
-                      Set <span className="font-mono">BOUNCER_KEY_lune</span> on your CrowdSec
-                      container or run <span className="font-mono">cscli bouncers add lune</span>.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={csTesting || !(cfg.crowdsec_url ?? '').trim()}
-                      onClick={handleTestCrowdSec}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 border border-tone/[0.08] text-sm font-medium text-ink h-9 px-3 transition-colors cursor-pointer"
-                    >
-                      {csTesting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <ShieldCheck className="w-3.5 h-3.5 text-telemetry" />
-                      )}
-                      Test Connection
-                    </button>
-
-                    {csStatus?.enabled && (
-                      <button
-                        type="button"
-                        disabled={csRefreshing}
-                        onClick={loadCrowdSecStatus}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated disabled:opacity-50 border border-hairline text-sm text-ink-secondary hover:text-ink h-9 px-3 transition-colors cursor-pointer"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${csRefreshing ? 'animate-spin' : ''}`}
-                        />
-                        Refresh Status
-                      </button>
-                    )}
-                  </div>
-
-                  {csStatus?.enabled && csStatus.connected && (
-                    <div className="text-[13px] text-ink-muted tabular-nums">
-                      {csStatus.blocked_ips.toLocaleString()} IPs ·{' '}
-                      {csStatus.blocked_ranges.toLocaleString()} ranges ·{' '}
-                      {csStatus.blocked_hits.toLocaleString()} blocked hits
-                      {csStatus.last_sync_at
-                        ? ` · synced ${new Date(csStatus.last_sync_at).toLocaleTimeString()}`
-                        : ''}
-                    </div>
-                  )}
-                </div>
-
-                {csTestResult && (
-                  <div
-                    className={`rounded-lg px-3 py-2 text-sm border flex items-center gap-2 ${
-                      csTestResult.ok
-                        ? 'bg-healthy/10 border-healthy/30 text-healthy'
-                        : 'bg-danger/10 border-danger/30 text-danger'
-                    }`}
-                  >
-                    {csTestResult.ok ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                    )}
-                    <span>{csTestResult.message}</span>
-                  </div>
-                )}
-
-                {csStatus?.enabled && csStatus.last_error && !csStatus.connected && (
-                  <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2 text-sm text-warning flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>Last sync error: {csStatus.last_error}</span>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Airlock (Separate-Process Public Front Door) */}
+      {/* Airlock (Separate-Process Public Front Door — primary protection for acme & proxy) */}
       {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') && (
         <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
           <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -1130,7 +897,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                 <div className="font-medium text-ink">Enable Airlock</div>
                 <div className="text-xs text-ink-secondary">
                   {cfg.edge_mode === 'acme'
-                    ? 'Airlock owns ports 443 and 80 (ACME HTTP-01 pass-through). LAN traffic continues hitting port 5863 directly.'
+                    ? cfg.acme_dns_provider === 'cloudflare'
+                      ? 'Airlock owns port 443. LAN traffic continues hitting port 5863 directly.'
+                      : 'Airlock owns ports 443 and 80 (ACME HTTP-01 pass-through). LAN traffic continues hitting port 5863 directly.'
                     : 'Point your reverse proxy to port 5865 (Airlock) instead of 5863. LAN traffic continues hitting port 5863 directly.'}
                 </div>
               </div>
@@ -1148,8 +917,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   <div>
                     <div className="font-medium text-ink">Block admin routes through Airlock</div>
                     <div className="text-xs text-ink-secondary">
-                      Strips <code>/api/v1/admin/*</code>, <code>/api/v1/setup</code>, and{' '}
-                      <code>/console</code> at Airlock. Manage Lune from LAN (:5863) or Tailscale.
+                      Blocks <code>/api/v1/admin/*</code>, <code>/api/v1/setup</code>, and{' '}
+                      <code>/console</code> at Airlock, and strips admin privileges on all other
+                      Airlock requests. Manage Lune from LAN (:5863) or Tailscale.
                     </div>
                   </div>
                 </label>
@@ -1342,6 +1112,325 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
           )}
         </div>
       )}
+
+      {/* Edge Security / Advanced IP Controls (internet-facing modes: acme & proxy) */}
+      {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy') &&
+        (cfg.airlock_enabled ? (
+          <div className="rounded-xl bg-surface border border-tone/[0.08] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setAdvancedIPOpen((prev) => !prev)}
+              aria-expanded={advancedIPOpen}
+              className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left hover:bg-canvas/40 transition-colors cursor-pointer"
+            >
+              <div>
+                <div className="text-sm font-semibold text-ink flex items-center gap-2 flex-wrap">
+                  <Lock className="w-4 h-4 text-telemetry shrink-0" />
+                  <span>Advanced IP Controls</span>
+                  {((cfg.ip_allowlist ?? '').trim() || (cfg.ip_blocklist ?? '').trim()) && (
+                    <span className="px-2 py-0.5 rounded-full bg-elevated text-ink-secondary text-xs font-medium">
+                      Configured
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Optional IP allowlist and blocklist applied live inside Lune.
+                </p>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-ink-muted shrink-0 transition-transform ${
+                  advancedIPOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {advancedIPOpen && (
+              <div className="px-5 pb-5 pt-1 border-t border-tone/[0.06] grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="lune-net-ip-allowlist"
+                    className="block text-[13px] font-medium text-ink-secondary mb-1"
+                  >
+                    IP Allowlist <span className="text-ink-muted">(optional CIDRs)</span>
+                  </label>
+                  <input
+                    id="lune-net-ip-allowlist"
+                    type="text"
+                    value={cfg.ip_allowlist ?? ''}
+                    onChange={(e) => updateField('ip_allowlist', e.target.value)}
+                    placeholder="203.0.113.5, 198.51.100.0/24"
+                    className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  />
+                  <p className="text-[13px] text-ink-muted mt-1">
+                    Never rate-limited or auto-banned.
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="lune-net-ip-blocklist"
+                    className="block text-[13px] font-medium text-ink-secondary mb-1"
+                  >
+                    IP Blocklist <span className="text-ink-muted">(optional CIDRs)</span>
+                  </label>
+                  <input
+                    id="lune-net-ip-blocklist"
+                    type="text"
+                    value={cfg.ip_blocklist ?? ''}
+                    onChange={(e) => updateField('ip_blocklist', e.target.value)}
+                    placeholder="192.0.2.0/24"
+                    className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  />
+                  <p className="text-[13px] text-ink-muted mt-1">
+                    Immediately rejected with HTTP 403 inside Lune.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+            <div>
+              <h3 className="text-base font-semibold text-ink flex items-center gap-2">
+                <Lock className="w-4 h-4 text-telemetry" />
+                Edge Security &amp; Access Control
+              </h3>
+              <p className="text-sm text-ink-secondary mt-0.5">
+                Hardening rules applied live at Lune&apos;s edge without restarting. Media streams
+                remain unthrottled for maximum speed.
+              </p>
+            </div>
+
+            <label className="flex items-start justify-between gap-4 rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 cursor-pointer">
+              <div>
+                <div className="text-base font-semibold text-ink">
+                  Restrict Admin Console to LAN / VPN Only
+                </div>
+                <div className="text-[13px] text-ink-muted mt-0.5 leading-relaxed">
+                  Block all <span className="font-mono">/api/v1/admin/*</span> requests from public
+                  IPs while keeping media streaming accessible over the internet. Loopback, RFC1918
+                  LAN, Tailscale (<span className="font-mono">100.64.0.0/10</span>), and allowlisted
+                  CIDRs remain permitted.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.admin_lan_only)}
+                onChange={(e) => updateField('admin_lan_only', e.target.checked)}
+                className="accent-accent w-4 h-4 mt-0.5 shrink-0 cursor-pointer"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="lune-net-ip-allowlist"
+                  className="block text-[13px] font-medium text-ink-secondary mb-1"
+                >
+                  IP Allowlist <span className="text-ink-muted">(optional CIDRs)</span>
+                </label>
+                <input
+                  id="lune-net-ip-allowlist"
+                  type="text"
+                  value={cfg.ip_allowlist ?? ''}
+                  onChange={(e) => updateField('ip_allowlist', e.target.value)}
+                  placeholder="203.0.113.5, 198.51.100.0/24"
+                  className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+                <p className="text-[13px] text-ink-muted mt-1">
+                  Never rate-limited or auto-banned; also permitted when LAN-only Admin Console is
+                  on.
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="lune-net-ip-blocklist"
+                  className="block text-[13px] font-medium text-ink-secondary mb-1"
+                >
+                  IP Blocklist <span className="text-ink-muted">(optional CIDRs)</span>
+                </label>
+                <input
+                  id="lune-net-ip-blocklist"
+                  type="text"
+                  value={cfg.ip_blocklist ?? ''}
+                  onChange={(e) => updateField('ip_blocklist', e.target.value)}
+                  placeholder="192.0.2.0/24"
+                  className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                />
+                <p className="text-[13px] text-ink-muted mt-1">
+                  Immediately rejected with HTTP 403 at the edge.
+                </p>
+              </div>
+            </div>
+
+            {/* Native CrowdSec LAPI Bouncer */}
+            <div className="pt-4 border-t border-tone/[0.08] space-y-3.5">
+              <label className="flex items-start justify-between gap-4 rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 cursor-pointer">
+                <div>
+                  <div className="text-base font-semibold text-ink flex items-center gap-2 flex-wrap">
+                    <Shield className="w-4 h-4 text-telemetry shrink-0" />
+                    <span>CrowdSec LAPI Bouncer</span>
+                    {csStatus?.enabled && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                          csStatus.connected
+                            ? 'bg-healthy/15 text-healthy'
+                            : 'bg-warning/15 text-warning'
+                        }`}
+                      >
+                        {csStatus.connected
+                          ? `Connected · ${csStatus.blocked_total.toLocaleString()} blocked`
+                          : 'Disconnected'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[13px] text-ink-muted mt-0.5 leading-relaxed">
+                    Stream global Community Blocklist &amp; local ban decisions directly from a
+                    CrowdSec LAPI container. In ACME mode, blocked IPs are dropped before TLS
+                    handshake; loopback and allowlisted IPs are always exempt.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.crowdsec_enabled)}
+                  onChange={(e) => {
+                    updateField('crowdsec_enabled', e.target.checked);
+                    setCsTestResult(null);
+                  }}
+                  className="accent-accent w-4 h-4 mt-0.5 shrink-0 cursor-pointer"
+                />
+              </label>
+
+              {cfg.crowdsec_enabled && (
+                <div className="space-y-3.5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        htmlFor="lune-net-crowdsec-url"
+                        className="block text-[13px] font-medium text-ink-secondary mb-1"
+                      >
+                        CrowdSec LAPI URL <span className="text-danger">*</span>
+                      </label>
+                      <input
+                        id="lune-net-crowdsec-url"
+                        type="url"
+                        value={cfg.crowdsec_url ?? ''}
+                        onChange={(e) => {
+                          updateField('crowdsec_url', e.target.value);
+                          setCsTestResult(null);
+                        }}
+                        placeholder="http://crowdsec:8080"
+                        className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                      />
+                      <p className="text-[13px] text-ink-muted mt-1">
+                        Internal URL of your CrowdSec container (e.g.{' '}
+                        <span className="font-mono">http://crowdsec:8080</span> or{' '}
+                        <span className="font-mono">http://&lt;host-ip&gt;:8080</span>).
+                      </p>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="lune-net-crowdsec-key"
+                        className="block text-[13px] font-medium text-ink-secondary mb-1"
+                      >
+                        Bouncer API Key <span className="text-danger">*</span>
+                      </label>
+                      <input
+                        id="lune-net-crowdsec-key"
+                        type="password"
+                        autoComplete="new-password"
+                        value={cfg.crowdsec_api_key ?? ''}
+                        onChange={(e) => {
+                          updateField('crowdsec_api_key', e.target.value);
+                          setCsTestResult(null);
+                        }}
+                        placeholder={
+                          cfg.has_crowdsec_api_key
+                            ? 'Saved (leave blank to keep)'
+                            : 'Generated via cscli bouncers add lune'
+                        }
+                        className="w-full rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                      />
+                      <p className="text-[13px] text-ink-muted mt-1">
+                        Set <span className="font-mono">BOUNCER_KEY_lune</span> on your CrowdSec
+                        container or run <span className="font-mono">cscli bouncers add lune</span>.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={csTesting || !(cfg.crowdsec_url ?? '').trim()}
+                        onClick={handleTestCrowdSec}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 border border-tone/[0.08] text-sm font-medium text-ink h-9 px-3 transition-colors cursor-pointer"
+                      >
+                        {csTesting ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5 text-telemetry" />
+                        )}
+                        Test Connection
+                      </button>
+
+                      {csStatus?.enabled && (
+                        <button
+                          type="button"
+                          disabled={csRefreshing}
+                          onClick={loadCrowdSecStatus}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated disabled:opacity-50 border border-hairline text-sm text-ink-secondary hover:text-ink h-9 px-3 transition-colors cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${csRefreshing ? 'animate-spin' : ''}`}
+                          />
+                          Refresh Status
+                        </button>
+                      )}
+                    </div>
+
+                    {csStatus?.enabled && csStatus.connected && (
+                      <div className="text-[13px] text-ink-muted tabular-nums">
+                        {csStatus.blocked_ips.toLocaleString()} IPs ·{' '}
+                        {csStatus.blocked_ranges.toLocaleString()} ranges ·{' '}
+                        {csStatus.blocked_hits.toLocaleString()} blocked hits
+                        {csStatus.last_sync_at
+                          ? ` · synced ${new Date(csStatus.last_sync_at).toLocaleTimeString()}`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+
+                  {csTestResult && (
+                    <div
+                      className={`rounded-lg px-3 py-2 text-sm border flex items-center gap-2 ${
+                        csTestResult.ok
+                          ? 'bg-healthy/10 border-healthy/30 text-healthy'
+                          : 'bg-danger/10 border-danger/30 text-danger'
+                      }`}
+                    >
+                      {csTestResult.ok ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{csTestResult.message}</span>
+                    </div>
+                  )}
+
+                  {csStatus?.enabled && csStatus.last_error && !csStatus.connected && (
+                    <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2 text-sm text-warning flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>Last sync error: {csStatus.last_error}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
 
       {/* Feedback Banners */}
       {err && (
