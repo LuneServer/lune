@@ -262,6 +262,12 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 
 		// 2. Admission endpoints (`/_gate/knock/{token}`, `/_gate/pair`, `/_gate/pair/{code}`).
 		if strings.HasPrefix(reqPath, "/_gate/") || reqPath == "/_gate" {
+			// A device forgetting itself with a valid token is never rate limited, so the client can't
+			// mistake a rate-limit 404 for "already removed". Unknown tokens fall through to the limiter.
+			if reqPath == "/_gate/device" && r.Method == http.MethodDelete && tokenHdr != "" && e.knownToken(tokenHdr) {
+				e.handleForgetDevice(w, tokenHdr, clientIP)
+				return
+			}
 			if !e.allowRate(clientIP) {
 				writeStealth404(w)
 				return
@@ -293,13 +299,16 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 		devID, pending, revoked, refreshCookie := e.authToken(rawTok, clientIP, fromCookie)
 		if revoked && !fromCookie {
 			// Only a holder of a once-valid app token can see this; strangers still get the stealth 404.
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "device_revoked", "detail": "this device was removed from the server; pair it again"})
+			// 410 (not 401) so client session logic never mistakes it for an expired Lune login.
+			w.Header().Set(HeaderGateError, "device_revoked")
+			writeJSON(w, http.StatusGone, map[string]any{"error": "device_revoked", "detail": "this device was removed from the server; pair it again"})
 			return
 		}
 		if pending {
 			if fromCookie {
 				writeGateHTMLStatus(w, http.StatusAccepted, pendingHTML, r.Method == http.MethodHead)
 			} else {
+				w.Header().Set(HeaderGateError, "pending_approval")
 				writeJSON(w, http.StatusForbidden, map[string]any{"error": "pending_approval", "detail": "waiting for server admin approval"})
 			}
 			return
@@ -593,6 +602,14 @@ func (e *Engine) authToken(rawTok, clientIP string, fromCookie bool) (devID stri
 	}
 	e.touchLocked(dev, clientIP, now, refresh)
 	return id, false, false, refresh
+}
+
+// knownToken reports whether rawTok belongs to a device that is not yet revoked.
+func (e *Engine) knownToken(rawTok string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	id, ok := e.byTokenHash[HashToken(rawTok)]
+	return ok && e.devices[id] != nil && e.devices[id].RevokedAt == nil
 }
 
 // handleForgetDevice lets an app remove its own device ("Forget this server") using only its

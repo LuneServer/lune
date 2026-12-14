@@ -272,6 +272,7 @@ func registerGateRoutes(
 			in.Body.ClientName,
 			clientIPFromContext(ctx),
 			userAgentFromContext(ctx),
+			devID,
 			func(userID, boundDeviceID, codeHash string) error {
 				if boundDeviceID != "" && boundDeviceID != devID {
 					return auth.ErrForbidden
@@ -299,7 +300,7 @@ func registerGateRoutes(
 			if errors.As(err, &se) {
 				return nil, se
 			}
-			return nil, mapAuthError(err)
+			return nil, pairRedeemError(err)
 		}
 		if meta.IssuedByID != "" && meta.IssuedByID != res.User.ID {
 			pushUserNotification(ctx, st, hub, store.UserNotification{
@@ -576,4 +577,22 @@ func publicGateDevices(devs []gate.Device) []gate.Device {
 		devs[i].PairCodeHash = ""
 	}
 	return devs
+}
+
+// pairRedeemError maps one-code sign-in failures to stable codes in X-Lune-Pair-Error, keeping
+// human-readable text in detail. None of them is 401, so clients never treat a failed code as an
+// expired session.
+func pairRedeemError(err error) error {
+	withCode := func(e huma.StatusError, code string) error {
+		return huma.ErrorWithHeaders(e, http.Header{"X-Lune-Pair-Error": []string{code}})
+	}
+	switch {
+	case errors.Is(err, auth.ErrPairTicketInvalid):
+		return withCode(huma.Error400BadRequest("This pairing code is invalid, expired, or already used."), "pair_ticket_invalid")
+	case errors.Is(err, auth.ErrPairTicketWrongDevice):
+		return withCode(huma.Error403Forbidden("This pairing code was used by a different device."), "pair_ticket_wrong_device")
+	case errors.Is(err, auth.ErrAccountDisabled):
+		return withCode(huma.Error403Forbidden("This account is disabled."), "account_disabled")
+	}
+	return mapAuthError(err)
 }

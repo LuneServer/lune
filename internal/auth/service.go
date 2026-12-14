@@ -1284,13 +1284,18 @@ func (s *Service) CancelPairTicketForDevice(deviceID string) {
 // passed the Airlock gate. verifyDevice must confirm the requesting gate device is active, belongs
 // to userID, and is the device that used this code: either boundDeviceID, or (if the bind event
 // has not arrived yet) the device whose recorded pairing-code hash equals codeHash. It must return
-// ErrForbidden when the device does not match.
+// ErrForbidden when the device does not match. rateKey scopes failure rate limiting (the gate
+// device ID, so households sharing a CGNAT address don't throttle each other); it falls back to clientIP.
 func (s *Service) RedeemPairTicket(
 	ctx context.Context,
-	rawCode, clientKind, clientName, clientIP, userAgent string,
+	rawCode, clientKind, clientName, clientIP, userAgent, rateKey string,
 	verifyDevice func(userID, boundDeviceID, codeHash string) error,
 ) (AuthResult, PairTicketMeta, error) {
-	rlKey := "pair_ticket:" + clientIP
+	rk := strings.TrimSpace(rateKey)
+	if rk == "" {
+		rk = clientIP
+	}
+	rlKey := "pair_ticket:" + rk
 	if allowed, retryAfter := s.limiter.Check(rlKey, ""); !allowed {
 		return AuthResult{}, PairTicketMeta{}, &RateLimitError{RetryAfter: retryAfter}
 	}

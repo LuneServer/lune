@@ -21,7 +21,9 @@ import (
 )
 
 const (
-	HeaderGateToken          = "X-Lune-Gate-Token"
+	HeaderGateToken = "X-Lune-Gate-Token"
+	// HeaderGateError carries a machine-readable gate status (device_revoked, pending_approval) for token holders.
+	HeaderGateError          = "X-Lune-Gate-Error"
 	HeaderGateStamp          = "X-Lune-Gate-Stamp"
 	HeaderGateCtrl           = "X-Lune-Gate-Ctrl"
 	CookieNameSecure         = "__Host-lune_gate"

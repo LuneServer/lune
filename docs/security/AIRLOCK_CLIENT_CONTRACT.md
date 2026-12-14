@@ -52,12 +52,17 @@ to other hosts.
 | Response | Meaning | Client action |
 |---|---|---|
 | Normal Lune response | Admitted | — |
-| `403 {"error":"pending_approval"}` | Paired, waiting for the server owner | Show a waiting screen; poll every 5–10 s while visible, with backoff. |
-| `401 {"error":"device_revoked"}` | This device was removed (admin revoke, user disabled/deleted, self-forget, or 400 idle days) | Delete the token and go back to the pairing screen. Don't retry. |
+| `403` + `X-Lune-Gate-Error: pending_approval` | Paired, waiting for the server owner | Show a waiting screen; poll `GET /api/v1/system/info` every 5–10 s while visible, with backoff, until it returns `200`. |
+| `410` + `X-Lune-Gate-Error: device_revoked` | This device was removed (admin revoke, user disabled/deleted, self-forget, or 400 idle days) | Delete the token and go back to the pairing screen. Don't retry. Never treat it as an expired session. |
 | `404 page not found` | Unknown token (e.g. server data reset) or wrong server | Treat as "needs pairing" if it repeats on `/api/v1/system/info`; network errors and timeouts are never removal. |
 
+Check the `X-Lune-Gate-Error` header (or the body's `error` field) before any session handling.
+The gate never answers a token holder with `401`, so a `401` always comes from Lune and always
+means the Lune session needs refreshing.
+
 Error shapes differ by layer: the gate replies `{"error": "...", "detail"?: "..."}`; Lune replies
-RFC 9457 Problem Details (`{"status","title","detail"}`).
+RFC 9457 Problem Details (`{"status","title","detail"}`), with a stable code in a header where
+clients need one. `detail` is human-readable text and may change.
 
 ## 4. One-code sign-in
 
@@ -71,16 +76,17 @@ Content-Type: application/json
 {"code":"ABCD-1234","client_kind":"app","client_name":"Living Room TV"}
 ```
 
-| Status | `detail` | Meaning |
+| Status | `X-Lune-Pair-Error` | Meaning |
 |---|---|---|
 | `200` | — | Normal `AuthResponse` (`user`, `session_id`, `access_token`, `refresh_token`, `expires_at`). |
 | `400` | `pair_ticket_invalid` | Unknown, expired or already used. Fall back to normal sign-in; keep the device token. |
 | `403` | `pair_ticket_wrong_device` | Only the device that used this code at `/_gate/pair` can redeem it. |
-| `429` | — | Rate limited; honour `Retry-After`. |
+| `403` | `account_disabled` | The account was disabled. |
+| `429` | — | Too many failed attempts from this device; honour `Retry-After`. |
 
 The ticket lasts as long as the code, or 24 hours when the device is waiting for approval, and
-survives a server restart. Apart from the gate's own `401 device_revoked`, redeem never returns `401`, so a
-failed code can't be confused with an expired session.
+survives a server restart. Redeem never returns `401`, so a failed code can't be confused with an
+expired session. Failed attempts are rate limited per device, not per IP.
 
 ## 5. Playback
 
@@ -98,5 +104,14 @@ DELETE /_gate/device
 X-Lune-Gate-Token: <device_token>
 ```
 
-`204` on success; `404` if the token is unknown or already removed. This frees the slot in the
-user's device limit without needing a Lune session. Then delete the stored token.
+`204` on success; `404` if the token is unknown or already removed; `503` if the server couldn't
+save the change (retry). A valid token is never rate limited here, so a `404` really means "already
+gone". This frees the slot in the user's device limit without needing a Lune session. Then delete
+the stored token.
+
+## 7. Rate limits
+
+`/_gate/*` is rate limited per IP (a burst of about 15 requests, then 2 per second), and an IP
+that enters 10 wrong pairing codes is locked out of pairing for 10 minutes. Both are deliberately
+answered with the stealth `404`, the same as a wrong code, so clients should word the wrong-code
+message as e.g. "Check the code. If you've tried several times, wait 10 minutes."

@@ -429,7 +429,7 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	sibRedeem.Header.Set(gate.HeaderGateToken, momDev2.DeviceToken)
 	sibRec := httptest.NewRecorder()
 	gateH.ServeHTTP(sibRec, sibRedeem)
-	if sibRec.Code != http.StatusForbidden || !strings.Contains(sibRec.Body.String(), "pair_ticket_wrong_device") {
+	if sibRec.Code != http.StatusForbidden || sibRec.Header().Get("X-Lune-Pair-Error") != "pair_ticket_wrong_device" {
 		t.Fatalf("mom's other device redeeming the TV's code expected 403 pair_ticket_wrong_device, got %d %s", sibRec.Code, sibRec.Body.String())
 	}
 
@@ -476,7 +476,7 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	replayAuth.RemoteAddr = "198.51.100.20:3336"
 	replayAuthRec := httptest.NewRecorder()
 	gateH.ServeHTTP(replayAuthRec, replayAuth)
-	if replayAuthRec.Code != http.StatusBadRequest || !strings.Contains(replayAuthRec.Body.String(), "pair_ticket_invalid") {
+	if replayAuthRec.Code != http.StatusBadRequest || replayAuthRec.Header().Get("X-Lune-Pair-Error") != "pair_ticket_invalid" {
 		t.Fatalf("replayed pair ticket expected 400 pair_ticket_invalid, got %d %s", replayAuthRec.Code, replayAuthRec.Body.String())
 	}
 
@@ -494,8 +494,8 @@ func TestAirlockPendingApprovalAndLocalModeAutoDisable(t *testing.T) {
 	afterDis.Header.Set(gate.HeaderGateToken, paired.DeviceToken)
 	afterDisRec := httptest.NewRecorder()
 	gateH.ServeHTTP(afterDisRec, afterDis)
-	if afterDisRec.Code != http.StatusUnauthorized || !strings.Contains(afterDisRec.Body.String(), "device_revoked") {
-		t.Fatalf("disabled user's TV expected 401 device_revoked at gate, got %d %s", afterDisRec.Code, afterDisRec.Body.String())
+	if afterDisRec.Code != http.StatusGone || afterDisRec.Header().Get(gate.HeaderGateError) != "device_revoked" {
+		t.Fatalf("disabled user's TV expected 410 device_revoked at gate, got %d %s", afterDisRec.Code, afterDisRec.Body.String())
 	}
 
 	// Switching edge_mode to local auto-disables airlock_enabled and updates airlock-runtime.env.

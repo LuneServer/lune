@@ -49,19 +49,19 @@ func TestPairTicketsSurviveRestartAndAllowSeveralOpenCodes(t *testing.T) {
 	}
 
 	// The bound ticket is only usable by the device that paired with it.
-	if _, _, err := restarted.RedeemPairTicket(ctx, "aaaa 1111", "app", "", "198.51.100.1", "test", allow("dev-other")); !errors.Is(err, ErrPairTicketWrongDevice) {
+	if _, _, err := restarted.RedeemPairTicket(ctx, "aaaa 1111", "app", "", "198.51.100.1", "test", "", allow("dev-other")); !errors.Is(err, ErrPairTicketWrongDevice) {
 		t.Fatalf("wrong device redeem: got %v, want ErrPairTicketWrongDevice", err)
 	}
-	res, _, err := restarted.RedeemPairTicket(ctx, "aaaa 1111", "app", "", "198.51.100.1", "test", allow("dev-a"))
+	res, _, err := restarted.RedeemPairTicket(ctx, "aaaa 1111", "app", "", "198.51.100.1", "test", "", allow("dev-a"))
 	if err != nil || res.User.ID != "u-mom" {
 		t.Fatalf("redeem after restart: user=%q err=%v", res.User.ID, err)
 	}
-	if _, _, err := restarted.RedeemPairTicket(ctx, "AAAA-1111", "app", "", "198.51.100.1", "test", allow("dev-a")); !errors.Is(err, ErrPairTicketInvalid) {
+	if _, _, err := restarted.RedeemPairTicket(ctx, "AAAA-1111", "app", "", "198.51.100.1", "test", "", allow("dev-a")); !errors.Is(err, ErrPairTicketInvalid) {
 		t.Fatalf("replay: got %v, want ErrPairTicketInvalid", err)
 	}
 
 	// The unbound second ticket (24h pending TTL, as the API requests) is still valid.
-	if _, _, err := restarted.RedeemPairTicket(ctx, "BBBB2222", "app", "", "198.51.100.2", "test", allow("dev-b")); err != nil {
+	if _, _, err := restarted.RedeemPairTicket(ctx, "BBBB2222", "app", "", "198.51.100.2", "test", "", allow("dev-b")); err != nil {
 		t.Fatalf("second open code should survive: %v", err)
 	}
 

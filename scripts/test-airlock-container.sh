@@ -203,8 +203,8 @@ assert_eq "$REPLAY_CODE" "400" "replayed one-code sign-in ticket rejected (400 p
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/_gate/device" || true)" "204" "TV self-forget via DELETE /_gate/device (204)"
 FORGOT_BODY="$(curl -s -w ' %{http_code}' -H "X-Lune-Gate-Token: $TV_TOK" "http://127.0.0.1:18080/api/v1/system/info" || true)"
 case "$FORGOT_BODY" in
-  *device_revoked*" 401") pass "forgotten TV token returns 401 device_revoked" ;;
-  *) fail "forgotten TV token expected 401 device_revoked, got: $FORGOT_BODY" ;;
+  *device_revoked*" 410") pass "forgotten TV token returns 410 device_revoked" ;;
+  *) fail "forgotten TV token expected 410 device_revoked, got: $FORGOT_BODY" ;;
 esac
 assert_eq "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Lune-Gate-Token: not-a-real-token" "http://127.0.0.1:18080/api/v1/system/info" || true)" "404" "unknown device token still gets stealth 404"
 

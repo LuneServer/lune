@@ -662,8 +662,8 @@ func TestDeviceAutoExpiryAndKnockDeviceLimit(t *testing.T) {
 	deadReq.Header.Set(HeaderGateToken, tv.DeviceToken)
 	deadRec := httptest.NewRecorder()
 	h.ServeHTTP(deadRec, deadReq)
-	if deadRec.Code != http.StatusUnauthorized || !strings.Contains(deadRec.Body.String(), "device_revoked") {
-		t.Fatalf("idle 401-day TV expected 401 device_revoked, got %d %s", deadRec.Code, deadRec.Body.String())
+	if deadRec.Code != http.StatusGone || deadRec.Header().Get(HeaderGateError) != "device_revoked" {
+		t.Fatalf("idle 401-day TV expected 410 device_revoked, got %d %s", deadRec.Code, deadRec.Body.String())
 	}
 	if _, err := eng.OpenPair(OpenPairRequest{UserID: "u2", Username: "carol"}); err != nil {
 		t.Fatalf("expected u2 device slot freed after TV auto-expiry, got %v", err)
@@ -786,10 +786,10 @@ func TestPairContractForNativeApps(t *testing.T) {
 		t.Fatalf("code should still work after a slot freed, got %d", rec.Code)
 	}
 
-	// A removed app token gets a distinct 401 device_revoked; strangers still get the stealth 404.
+	// A removed app token gets a distinct 410 device_revoked; strangers still get the stealth 404.
 	rec = do(http.MethodGet, "/api/v1/items", "", tv2.DeviceToken)
-	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"device_revoked"`) {
-		t.Fatalf("revoked token expected 401 device_revoked, got %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusGone || rec.Header().Get(HeaderGateError) != "device_revoked" || !strings.Contains(rec.Body.String(), `"device_revoked"`) {
+		t.Fatalf("revoked token expected 410 device_revoked, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := do(http.MethodGet, "/api/v1/items", "", "made-up-token"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown token expected 404, got %d", rec.Code)
@@ -827,5 +827,17 @@ func TestPairContractForNativeApps(t *testing.T) {
 	eng.mu.Unlock()
 	if n != maxOpenPairingsPerUser || oldestKept {
 		t.Fatalf("open windows for u9 = %d (oldest kept=%v), want %d with oldest dropped", n, oldestKept, maxOpenPairingsPerUser)
+	}
+
+	// Exhaust this IP's /_gate/* rate limit: unknown tokens get the stealth 404, but a valid
+	// self-forget still succeeds, so a client never mistakes a rate-limit 404 for "already removed".
+	for i := 0; i < 40; i++ {
+		do(http.MethodGet, "/_gate/pair/NOPE-0000", "", "")
+	}
+	if rec := do(http.MethodDelete, "/_gate/device", "", "not-a-real-token"); rec.Code != http.StatusNotFound {
+		t.Fatalf("rate-limited unknown-token forget expected 404, got %d", rec.Code)
+	}
+	if rec := do(http.MethodDelete, "/_gate/device", "", tv1.DeviceToken); rec.Code != http.StatusNoContent {
+		t.Fatalf("rate-limited valid self-forget expected 204, got %d", rec.Code)
 	}
 }
