@@ -325,7 +325,7 @@ func (e *Engine) Handler(upstream http.Handler) http.Handler {
 		blockAdmin := e.blockAdmin
 		e.mu.Unlock()
 		if blockAdmin && isAdminPath(cleanPath) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"status": 403, "detail": "admin routes are disabled through Airlock"})
+			writeJSON(w, http.StatusForbidden, map[string]any{"status": 403, "title": "Forbidden", "detail": "admin routes are disabled through Airlock"})
 			return
 		}
 		e.forward(w, r, upstream, devID, clientIP, proto)

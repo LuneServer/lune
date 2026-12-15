@@ -941,6 +941,7 @@ func writeJSONError(w http.ResponseWriter, status int, detail string) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"status": status,
+		"title":  http.StatusText(status),
 		"detail": detail,
 	})
 }
