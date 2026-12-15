@@ -383,6 +383,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	}))
 	r.Use(security.CompressMiddleware)
 	r.Use(adminLANOnlyMiddleware(runtimeNet, ipResolver, edgeGuard))
+	r.Use(defaultDenyAuthMiddleware())
 	r.Use(apiKeyScopeMiddleware())
 	r.Use(csrfMiddleware(runtimeNet))
 	r.Use(totpEnrollmentGateMiddleware())
@@ -392,6 +393,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	if os.Getenv("LUNE_ENABLE_API_DOCS") != "true" {
 		humaCfg.OpenAPIPath = ""
 		humaCfg.DocsPath = ""
+		humaCfg.SchemasPath = ""
 	}
 	api := humachi.New(r, humaCfg)
 

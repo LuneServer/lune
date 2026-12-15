@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -112,6 +113,110 @@ func optionalAuthMiddleware(authSvc *auth.Service, runtimeNet *runtimeNetwork, r
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+// defaultDenyAuthMiddleware enforces fail-closed authentication and administrator
+// authorization across every /api/* route by default.
+//
+// Any /api/* request NOT in the explicit public allowlist (isPublicAPIRoute) MUST carry
+// a validated session or API key (401 otherwise), and any /api/v1/admin/* request MUST
+// belong to an administrator (403 otherwise). Handlers keep their own checks as
+// defense-in-depth, while this middleware guarantees that a new endpoint can never be
+// accidentally exposed without authentication.
+func defaultDenyAuthMiddleware() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reqPath := r.URL.Path
+			cleanPath := path.Clean("/" + reqPath)
+			if !strings.HasPrefix(cleanPath, "/api/") && cleanPath != "/api" {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			if isPublicAPIRoute(r.Method, reqPath) {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			user, _, ok := currentPrincipal(r.Context())
+			if !ok {
+				writeJSONError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+
+			if isAdminAPIRoute(r.Method, cleanPath) && user.Role != "admin" {
+				writeJSONError(w, http.StatusForbidden, "administrator privileges required")
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// isPublicAPIRoute is the single auditable allowlist of /api/* endpoints permitted
+// without an authenticated user session. Non-canonical paths (.. or //) never match.
+func isPublicAPIRoute(method, reqPath string) bool {
+	if strings.Contains(reqPath, "..") || strings.Contains(reqPath, "//") {
+		return false
+	}
+	segs := splitPathSegments(reqPath)
+	switch method {
+	case http.MethodGet, http.MethodHead:
+		return matchSegments(segs, "api", "v1", "system", "info") ||
+			matchSegments(segs, "api", "v1", "invites", "*")
+	case http.MethodPost:
+		return matchSegments(segs, "api", "v1", "setup") ||
+			matchSegments(segs, "api", "v1", "auth", "login") ||
+			matchSegments(segs, "api", "v1", "auth", "refresh") ||
+			matchSegments(segs, "api", "v1", "auth", "device") ||
+			matchSegments(segs, "api", "v1", "auth", "device", "token") ||
+			matchSegments(segs, "api", "v1", "auth", "pair", "redeem") ||
+			matchSegments(segs, "api", "v1", "invites", "*", "accept")
+	default:
+		return false
+	}
+}
+
+func isAdminAPIRoute(method, cleanPath string) bool {
+	if cleanPath == "/api/v1/admin" || strings.HasPrefix(cleanPath, "/api/v1/admin/") {
+		return true
+	}
+	segs := splitPathSegments(cleanPath)
+	switch method {
+	case http.MethodGet, http.MethodHead:
+		return matchSegments(segs, "api", "v1", "metadata", "search") ||
+			matchSegments(segs, "api", "v1", "items", "*", "images") ||
+			matchSegments(segs, "api", "v1", "series", "images")
+	case http.MethodPost:
+		return matchSegments(segs, "api", "v1", "libraries") ||
+			matchSegments(segs, "api", "v1", "libraries", "*", "scan") ||
+			matchSegments(segs, "api", "v1", "items", "*", "refresh") ||
+			matchSegments(segs, "api", "v1", "items", "*", "subtitles", "upload") ||
+			matchSegments(segs, "api", "v1", "series", "refresh") ||
+			matchSegments(segs, "api", "v1", "collections") ||
+			matchSegments(segs, "api", "v1", "collections", "*", "items")
+	case http.MethodPatch:
+		return matchSegments(segs, "api", "v1", "libraries", "*") ||
+			matchSegments(segs, "api", "v1", "items", "*", "metadata") ||
+			matchSegments(segs, "api", "v1", "series", "metadata") ||
+			matchSegments(segs, "api", "v1", "collections", "*")
+	case http.MethodPut:
+		return matchSegments(segs, "api", "v1", "items", "*", "images", "*") ||
+			matchSegments(segs, "api", "v1", "items", "*", "images", "*", "upload") ||
+			matchSegments(segs, "api", "v1", "series", "images", "*") ||
+			matchSegments(segs, "api", "v1", "series", "images", "*", "upload") ||
+			matchSegments(segs, "api", "v1", "collections", "*", "items", "order")
+	case http.MethodDelete:
+		return matchSegments(segs, "api", "v1", "libraries", "*") ||
+			matchSegments(segs, "api", "v1", "items", "*", "images", "*") ||
+			matchSegments(segs, "api", "v1", "items", "*", "subtitles", "*") ||
+			matchSegments(segs, "api", "v1", "series", "images", "*") ||
+			matchSegments(segs, "api", "v1", "collections", "*") ||
+			matchSegments(segs, "api", "v1", "collections", "*", "items", "*")
+	default:
+		return false
 	}
 }
 
