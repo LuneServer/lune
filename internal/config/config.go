@@ -21,6 +21,7 @@ var DefaultTMDBAPIKey string
 type EdgeMode string
 
 const (
+	EdgeModeAuto      EdgeMode = "auto"
 	EdgeModeLocal     EdgeMode = "local"
 	EdgeModeDev       EdgeMode = "dev" // alias for local
 	EdgeModeACME      EdgeMode = "acme"
@@ -88,12 +89,20 @@ type Config struct {
 
 // Load reads configuration from environment variables with safe defaults.
 func Load() (Config, error) {
-	mode := EdgeMode(strings.ToLower(envOr("LUNE_EDGE_MODE", string(EdgeModeLocal))))
-	switch mode {
+	rawMode := strings.ToLower(strings.TrimSpace(os.Getenv("LUNE_EDGE_MODE")))
+	var mode EdgeMode
+	switch EdgeMode(rawMode) {
+	case "", EdgeModeAuto:
+		if DetectContainerTailscale() {
+			mode = EdgeModeTailscale
+		} else {
+			mode = EdgeModeLocal
+		}
 	case EdgeModeLocal, EdgeModeDev, EdgeModeACME, EdgeModeProxy, EdgeModeTailscale:
+		mode = EdgeMode(rawMode)
 	default:
-		return Config{}, fmt.Errorf("invalid LUNE_EDGE_MODE %q: must be one of %q, %q, %q, %q (or %q)",
-			mode, EdgeModeLocal, EdgeModeACME, EdgeModeProxy, EdgeModeTailscale, EdgeModeDev)
+		return Config{}, fmt.Errorf("invalid LUNE_EDGE_MODE %q: must be one of %q, %q, %q, %q, %q (or %q)",
+			rawMode, EdgeModeAuto, EdgeModeLocal, EdgeModeACME, EdgeModeProxy, EdgeModeTailscale, EdgeModeDev)
 	}
 
 	defaultListen := ":5863"
@@ -318,6 +327,33 @@ func (c Config) CertDir() string {
 // TailscaleDir returns the persistent embedded tsnet state directory.
 func (c Config) TailscaleDir() string {
 	return filepath.Join(c.DataDir, "tailscale")
+}
+
+// DetectContainerTailscale reports whether a container orchestrator (such as Unraid's
+// "Use Tailscale" integration) injected Tailscale configuration into this container.
+// Unlike DetectExternalTailscale, it checks only container-scoped env vars so bare-metal
+// hosts with an unrelated system tailscaled do not auto-switch edge mode.
+func DetectContainerTailscale() bool {
+	for _, k := range []string{"TS_SERVE_CONFIG", "TAILSCALE_STATE_DIR", "TS_STATE_DIR", "TAILSCALE_HOSTNAME"} {
+		if strings.TrimSpace(os.Getenv(k)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// DetectExternalTailscale reports whether an external Tailscale daemon (such as
+// Unraid's built-in "Use Tailscale" integration or a container sidecar) appears present.
+func DetectExternalTailscale() bool {
+	if DetectContainerTailscale() {
+		return true
+	}
+	for _, sock := range []string{"/var/run/tailscale/tailscaled.sock", "/tmp/tailscaled.sock"} {
+		if _, err := os.Stat(sock); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // WildcardDomainFor derives the parent wildcard SAN (e.g. "*.example.com") for a

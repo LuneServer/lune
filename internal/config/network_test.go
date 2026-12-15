@@ -69,6 +69,93 @@ func TestDefaultTrustedProxiesForTailscale(t *testing.T) {
 	}
 }
 
+func TestLoadAutoEdgeMode(t *testing.T) {
+	clearTS := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("LUNE_EDGE_MODE", "")
+		t.Setenv("LUNE_TRUSTED_PROXIES", "")
+		t.Setenv("LUNE_TS_ENABLED", "")
+		t.Setenv("LUNE_LISTEN_ADDR", "")
+		t.Setenv("TS_SERVE_CONFIG", "")
+		t.Setenv("TAILSCALE_STATE_DIR", "")
+		t.Setenv("TS_STATE_DIR", "")
+		t.Setenv("TAILSCALE_HOSTNAME", "")
+	}
+
+	t.Run("blank defaults to local without container tailscale", func(t *testing.T) {
+		clearTS(t)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load(): %v", err)
+		}
+		if cfg.EdgeMode != EdgeModeLocal {
+			t.Fatalf("EdgeMode = %q, want %q", cfg.EdgeMode, EdgeModeLocal)
+		}
+		if cfg.TSNetEnabled {
+			t.Fatal("expected TSNetEnabled to be false")
+		}
+	})
+
+	t.Run("auto resolves to local without container tailscale", func(t *testing.T) {
+		clearTS(t)
+		t.Setenv("LUNE_EDGE_MODE", "auto")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load(): %v", err)
+		}
+		if cfg.EdgeMode != EdgeModeLocal {
+			t.Fatalf("EdgeMode = %q, want %q", cfg.EdgeMode, EdgeModeLocal)
+		}
+	})
+
+	t.Run("auto resolves to tailscale when Unraid TAILSCALE_STATE_DIR is set", func(t *testing.T) {
+		clearTS(t)
+		t.Setenv("LUNE_EDGE_MODE", "auto")
+		t.Setenv("TAILSCALE_STATE_DIR", "/config/.tailscale_state")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load(): %v", err)
+		}
+		if cfg.EdgeMode != EdgeModeTailscale {
+			t.Fatalf("EdgeMode = %q, want %q", cfg.EdgeMode, EdgeModeTailscale)
+		}
+		if cfg.TSNetEnabled {
+			t.Fatal("expected built-in TSNetEnabled to stay false when external Tailscale is detected")
+		}
+		if got := FormatCIDRs(cfg.TrustedProxies); got != "127.0.0.0/8,::1/128" {
+			t.Fatalf("TrustedProxies = %q, want loopback default", got)
+		}
+	})
+
+	t.Run("blank resolves to tailscale when TS_SERVE_CONFIG is set", func(t *testing.T) {
+		clearTS(t)
+		t.Setenv("TS_SERVE_CONFIG", "/config/serve.json")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load(): %v", err)
+		}
+		if cfg.EdgeMode != EdgeModeTailscale {
+			t.Fatalf("EdgeMode = %q, want %q", cfg.EdgeMode, EdgeModeTailscale)
+		}
+		if cfg.TSNetEnabled {
+			t.Fatal("expected built-in TSNetEnabled to stay false")
+		}
+	})
+
+	t.Run("explicit local overrides container tailscale detection", func(t *testing.T) {
+		clearTS(t)
+		t.Setenv("LUNE_EDGE_MODE", "local")
+		t.Setenv("TAILSCALE_STATE_DIR", "/config/.tailscale_state")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load(): %v", err)
+		}
+		if cfg.EdgeMode != EdgeModeLocal {
+			t.Fatalf("EdgeMode = %q, want %q", cfg.EdgeMode, EdgeModeLocal)
+		}
+	})
+}
+
 func TestWildcardDomainForAndValidation(t *testing.T) {
 	valid := map[string]string{
 		"lune.example.com":       "*.example.com",

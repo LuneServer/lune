@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"tailscale.com/tsnet"
+
+	"github.com/LuneServer/lune/internal/config"
 )
 
 const (
@@ -87,15 +89,7 @@ func ValidateControlURL(raw string) (string, error) {
 // DetectExternalTailscale reports whether an external Tailscale daemon (such as
 // Unraid's built-in "Use Tailscale" container integration) appears to be present.
 func DetectExternalTailscale() bool {
-	if strings.TrimSpace(os.Getenv("TS_SERVE_CONFIG")) != "" || strings.TrimSpace(os.Getenv("TAILSCALE_STATE_DIR")) != "" {
-		return true
-	}
-	for _, sock := range []string{"/var/run/tailscale/tailscaled.sock", "/tmp/tailscaled.sock"} {
-		if _, err := os.Stat(sock); err == nil {
-			return true
-		}
-	}
-	return false
+	return config.DetectExternalTailscale()
 }
 
 // Service manages the lifecycle of Lune's optional embedded Tailscale node.

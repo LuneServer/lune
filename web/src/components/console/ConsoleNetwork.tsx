@@ -402,6 +402,65 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
     }
   }
 
+  async function persistNetworkConfig(source: NetworkConfig) {
+    setErr('');
+    setSaveState('none');
+    setSaving(true);
+    try {
+      const payload: NetworkConfig = {
+        edge_mode: source.edge_mode,
+        public_url: source.public_url.trim(),
+        trusted_proxies: source.trusted_proxies.trim(),
+        domain: source.domain.trim(),
+        acme_email: source.acme_email.trim(),
+        acme_staging: Boolean(source.acme_staging),
+        acme_wildcard: Boolean(source.acme_wildcard && source.acme_dns_provider === 'cloudflare'),
+        acme_dns_provider: source.acme_dns_provider,
+        cf_api_token: source.cf_api_token.trim(),
+        admin_lan_only: Boolean(source.admin_lan_only),
+        ip_allowlist: (source.ip_allowlist ?? '').trim(),
+        ip_blocklist: (source.ip_blocklist ?? '').trim(),
+        crowdsec_enabled: Boolean(source.crowdsec_enabled),
+        crowdsec_url: (source.crowdsec_url ?? '').trim(),
+        crowdsec_api_key: (source.crowdsec_api_key ?? '').trim(),
+        airlock_enabled:
+          source.edge_mode === 'acme' || source.edge_mode === 'proxy'
+            ? Boolean(source.airlock_enabled)
+            : false,
+        airlock_block_admin: source.airlock_block_admin !== false,
+        airlock_require_approval: Boolean(source.airlock_require_approval),
+        airlock_max_devices_per_user: Math.min(
+          100,
+          Math.max(1, Number(source.airlock_max_devices_per_user) || 8),
+        ),
+        tsnet_enabled: source.edge_mode !== 'local' && Boolean(source.tsnet_enabled),
+        tsnet_hostname: (source.tsnet_hostname ?? 'lune').trim(),
+        tsnet_auth_key: (source.tsnet_auth_key ?? '').trim(),
+        tsnet_control_url: (source.tsnet_control_url ?? '').trim(),
+      };
+      const saved = normalizeNetworkConfig(await api.adminSaveNetworkConfig(payload));
+      setCfg(saved);
+      setSaveState(saved.restart_required ? 'restart' : 'live');
+      onNetworkConfigChange?.(saved);
+      void loadCrowdSecStatus();
+      void loadAirlockState();
+      void loadTailscaleStatus();
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSwitchToTailscaleMode() {
+    await persistNetworkConfig({
+      ...cfg,
+      edge_mode: 'tailscale',
+      airlock_enabled: false,
+      tsnet_enabled: false,
+    });
+  }
+
   async function handleSave(e: FormEvent) {
     e.preventDefault();
     setErr('');
@@ -429,51 +488,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       }
     }
 
-    setSaving(true);
-    try {
-      const payload: NetworkConfig = {
-        edge_mode: cfg.edge_mode,
-        public_url: cfg.public_url.trim(),
-        trusted_proxies: cfg.trusted_proxies.trim(),
-        domain: cfg.domain.trim(),
-        acme_email: cfg.acme_email.trim(),
-        acme_staging: Boolean(cfg.acme_staging),
-        acme_wildcard: Boolean(cfg.acme_wildcard && cfg.acme_dns_provider === 'cloudflare'),
-        acme_dns_provider: cfg.acme_dns_provider,
-        cf_api_token: cfg.cf_api_token.trim(),
-        admin_lan_only: Boolean(cfg.admin_lan_only),
-        ip_allowlist: (cfg.ip_allowlist ?? '').trim(),
-        ip_blocklist: (cfg.ip_blocklist ?? '').trim(),
-        crowdsec_enabled: Boolean(cfg.crowdsec_enabled),
-        crowdsec_url: (cfg.crowdsec_url ?? '').trim(),
-        crowdsec_api_key: (cfg.crowdsec_api_key ?? '').trim(),
-        airlock_enabled:
-          cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy'
-            ? Boolean(cfg.airlock_enabled)
-            : false,
-        airlock_block_admin: cfg.airlock_block_admin !== false,
-        airlock_require_approval: Boolean(cfg.airlock_require_approval),
-        airlock_max_devices_per_user: Math.min(
-          100,
-          Math.max(1, Number(cfg.airlock_max_devices_per_user) || 8),
-        ),
-        tsnet_enabled: cfg.edge_mode !== 'local' && Boolean(cfg.tsnet_enabled),
-        tsnet_hostname: (cfg.tsnet_hostname ?? 'lune').trim(),
-        tsnet_auth_key: (cfg.tsnet_auth_key ?? '').trim(),
-        tsnet_control_url: (cfg.tsnet_control_url ?? '').trim(),
-      };
-      const saved = normalizeNetworkConfig(await api.adminSaveNetworkConfig(payload));
-      setCfg(saved);
-      setSaveState(saved.restart_required ? 'restart' : 'live');
-      onNetworkConfigChange?.(saved);
-      void loadCrowdSecStatus();
-      void loadAirlockState();
-      void loadTailscaleStatus();
-    } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
-    } finally {
-      setSaving(false);
-    }
+    await persistNetworkConfig(cfg);
   }
 
   if (loading) {
@@ -1103,17 +1118,51 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         )}
 
         {cfg.edge_mode === 'local' && (
-          <div className="flex items-start gap-2.5 text-sm text-ink-secondary">
-            <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="text-base font-semibold text-ink">Entirely Local Mode</div>
-              <p className="leading-relaxed">
-                Lune serves plain HTTP directly on port{' '}
-                <span className="font-mono text-ink">:5863</span> for local network access.
-                Forwarded proxy headers are ignored unless explicitly configured, and no TLS
-                certificates are requested.
-              </p>
+          <div className="space-y-3">
+            <div className="flex items-start gap-2.5 text-sm text-ink-secondary">
+              <Info className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="text-base font-semibold text-ink">Entirely Local Mode</div>
+                <p className="leading-relaxed">
+                  Lune serves plain HTTP directly on port{' '}
+                  <span className="font-mono text-ink">:5863</span> for local network access.
+                  Forwarded proxy headers are ignored unless explicitly configured, and no TLS
+                  certificates are requested.
+                </p>
+              </div>
             </div>
+
+            {tsStatus?.external_detected && (
+              <div className="rounded-lg bg-telemetry/10 border border-telemetry/25 px-3.5 py-3 text-sm text-ink-secondary flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Network className="w-4 h-4 text-telemetry shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-ink">
+                      Host or Unraid Tailscale detected on this container
+                    </div>
+                    <p className="text-xs leading-relaxed">
+                      Switch to <strong className="text-ink">Tailscale</strong> mode so Lune trusts
+                      local <span className="font-mono text-ink">tailscale serve</span> headers for
+                      real <span className="font-mono text-ink">100.x.y.z</span> client IPs and
+                      secure HTTPS cookies. Built-in Tailscale stays off to avoid duplicate nodes.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSwitchToTailscaleMode()}
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-telemetry/20 hover:bg-telemetry/30 border border-telemetry/30 px-3 py-1.5 text-xs font-medium text-ink transition-colors disabled:opacity-50"
+                >
+                  {saving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Network className="w-3.5 h-3.5" />
+                  )}
+                  Switch to Tailscale Mode
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
