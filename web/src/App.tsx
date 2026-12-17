@@ -67,7 +67,7 @@ import { BAR_PILL } from './components/detail/DetailTabs';
 import { MyListPage } from './components/MyListPage';
 import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
 import { HomeStage, stageTitleKeys } from './components/home/HomeStage';
-import { discoveryTitleKeys, HomeDiscoveryRows, useHomeDiscovery } from './components/home/HomeDiscovery';
+import { useHomeDiscovery } from './components/home/HomeDiscovery';
 import { itemTitleKeys, markSeen, recentTitleKeys, seenAny } from './components/home/titleKeys';
 import { ItemDetailPage } from './components/ItemDetailPage';
 import { SeriesDetailPage } from './components/SeriesDetailPage';
@@ -448,12 +448,8 @@ export function App() {
 
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
 
-  // Home's discovery rows (and the carousel's fallback). Trending needs TMDB Discover, which the
-  // server only serves when Requests is on and the profile may request; never Kids profiles.
-  const homeTrendingAllowed = Boolean(
-    user && !user.is_kids && systemInfo?.requests_enabled && (user.role === 'admin' || user.can_request !== false),
-  );
-  const homeDiscovery = useHomeDiscovery(Boolean(user) && view.kind === 'home', homeTrendingAllowed, user?.id);
+  // Home's unwatched picks: the carousel's fallback when nothing is in progress.
+  const homeDiscovery = useHomeDiscovery(Boolean(user) && view.kind === 'home', user?.id);
 
   // ⌘K / Ctrl+K anywhere, or "/" outside text fields, opens the command palette (not in the player).
   const isWatchRoute = view.kind === 'watch';
@@ -1606,19 +1602,17 @@ export function App() {
   // Nothing appears twice on Home: each row leaves out what the carousel and the rows above it already
   // show, matching episodes to their series as well as items by id.
   const homeRows = (() => {
-    if (view.kind !== 'home') return { trending: [], watchlist: watchlistItems, recent: homeShelves };
+    if (view.kind !== 'home') return { watchlist: watchlistItems, recent: homeShelves };
     const seen = new Set(
       stageTitleKeys(upNextEntries, homeDiscovery.unwatched, homeDiscovery.unwatchedSettled, homeShelves),
     );
-    const trending = homeDiscovery.trending.filter((t) => !seenAny(seen, discoveryTitleKeys(t)));
-    trending.forEach((t) => markSeen(seen, discoveryTitleKeys(t)));
     const watchlist = watchlistItems.filter((i) => !seenAny(seen, itemTitleKeys(i)));
     watchlist.slice(0, 15).forEach((i) => markSeen(seen, itemTitleKeys(i)));
     const recent = homeShelves.map((sh) => ({
       ...sh,
       entries: sh.entries.filter((e) => !seenAny(seen, recentTitleKeys(e))),
     }));
-    return { trending, watchlist, recent };
+    return { watchlist, recent };
   })();
 
   const pendingTogetherInvites = watchTogetherEnabled
@@ -2097,13 +2091,6 @@ export function App() {
 
           {view.kind === 'home' && !isSearching && (
             <div className="space-y-10">
-              <HomeDiscoveryRows
-                trending={homeRows.trending}
-                loading={homeTrendingAllowed && !homeDiscovery.trendingSettled}
-                onSelectItem={openItem}
-                onSelectSeries={openSeries}
-              />
-
               {homeRows.watchlist.length > 0 && (
                 <MediaShelf
                   itemCount={homeRows.watchlist.length}
