@@ -27,7 +27,7 @@ interface Props {
   onPreview?: (item: MediaItemSummary) => void;
   /** Library wall: this card is the one in the preview. */
   selected?: boolean;
-  /** What follows the year under the poster: the runtime (default) or the score (library wall). */
+  /** What follows the year under the poster: the score (default) or the runtime. */
   caption?: 'runtime' | 'rating';
 }
 
@@ -41,7 +41,7 @@ export function MediaCard({
   removeLabel = 'Remove',
   onPreview,
   selected,
-  caption = 'runtime',
+  caption = 'rating',
 }: Props) {
   const badges = usePosterBadges(posterBadges);
   // Continue Watching shows the time left rather than the full runtime.
