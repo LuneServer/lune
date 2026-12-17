@@ -1607,7 +1607,9 @@ export function App() {
   // show, matching episodes to their series as well as items by id.
   const homeRows = (() => {
     if (view.kind !== 'home') return { trending: [], watchlist: watchlistItems, recent: homeShelves };
-    const seen = new Set(stageTitleKeys(upNextEntries, homeDiscovery.unwatched, homeDiscovery.settled, homeShelves));
+    const seen = new Set(
+      stageTitleKeys(upNextEntries, homeDiscovery.unwatched, homeDiscovery.unwatchedSettled, homeShelves),
+    );
     const trending = homeDiscovery.trending.filter((t) => !seenAny(seen, discoveryTitleKeys(t)));
     trending.forEach((t) => markSeen(seen, discoveryTitleKeys(t)));
     const watchlist = watchlistItems.filter((i) => !seenAny(seen, itemTitleKeys(i)));
@@ -1853,7 +1855,7 @@ export function App() {
             upNext={upNextEntries}
             shelves={homeShelves}
             unwatched={homeDiscovery.unwatched}
-            discoverySettled={homeDiscovery.settled}
+            discoverySettled={homeDiscovery.unwatchedSettled}
             onRemoveUpNext={handleRemoveContinueWatching}
             onPlay={(it) => startPlayback(it)}
             onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
@@ -2097,7 +2099,7 @@ export function App() {
             <div className="space-y-10">
               <HomeDiscoveryRows
                 trending={homeRows.trending}
-                loading={homeTrendingAllowed && !homeDiscovery.settled}
+                loading={homeTrendingAllowed && !homeDiscovery.trendingSettled}
                 onSelectItem={openItem}
                 onSelectSeries={openSeries}
               />

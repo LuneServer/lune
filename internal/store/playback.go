@@ -597,13 +597,16 @@ func (s *Store) CompletedItemIDs(ctx context.Context, userID string, itemIDs []s
 		rows, err := s.reader.QueryContext(ctx, `
 			SELECT m.id
 			FROM media_items m
-			JOIN playback_progress p ON p.user_id = ? AND p.item_id = m.id AND p.completed = 1
+			CROSS JOIN playback_progress p ON p.user_id = ? AND p.item_id = m.id AND p.completed = 1
 			WHERE m.id IN (`+placeholders+`)
 			UNION
 			SELECT m.id
 			FROM media_items m
-			JOIN media_items s ON s.library_id = m.library_id AND s.version_group_key = m.version_group_key
-			JOIN playback_progress p ON p.user_id = ? AND p.item_id = s.id AND p.completed = 1
+			CROSS JOIN media_items s
+				ON s.library_id = m.library_id
+				AND s.version_group_key = m.version_group_key
+				AND s.version_group_key != ''
+			CROSS JOIN playback_progress p ON p.user_id = ? AND p.item_id = s.id AND p.completed = 1
 			WHERE m.id IN (`+placeholders+`) AND m.version_group_key != ''
 		`, args...)
 		if err != nil {
