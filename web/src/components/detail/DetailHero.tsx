@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ChevronDown } from 'lucide-react';
 
 /*
  * Shared pieces of the title pages (film, episode, series): one big picture with the copy and
@@ -104,10 +104,84 @@ export function DetailHeroSkeleton({ backLabel, onBack }: { backLabel: string; o
   );
 }
 
-/** Plain-text synopsis on the picture: three lines, the full text lives in Details. */
+/** Plain-text synopsis on the picture: clamps to three lines and expands inline when truncated. */
 export function HeroSynopsis({ text }: { text?: string }) {
   if (!text) return null;
-  return <p className="text-[15px] sm:text-[17px] leading-relaxed text-white/85 line-clamp-3 max-w-[600px]">{text}</p>;
+  return <ExpandableSynopsis key={text} text={text} />;
+}
+
+function ExpandableSynopsis({ text }: { text: string }) {
+  const id = useId();
+  const pRef = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = pRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      if (expanded) {
+        const lh = parseFloat(getComputedStyle(el).lineHeight);
+        if (Number.isFinite(lh) && lh > 0) {
+          setTruncated(el.scrollHeight > lh * 3 + 2);
+        }
+      } else {
+        setTruncated(el.scrollHeight > el.clientHeight + 1);
+      }
+    };
+
+    measure();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+
+    let cancelled = false;
+    void document.fonts?.ready.then(() => {
+      if (!cancelled) measure();
+    });
+
+    return () => {
+      cancelled = true;
+      ro?.disconnect();
+    };
+  }, [text, expanded]);
+
+  return (
+    <div className="max-w-[600px]">
+      <p
+        id={id}
+        ref={pRef}
+        onClick={
+          truncated && !expanded
+            ? () => {
+                if (!window.getSelection()?.toString()) setExpanded(true);
+              }
+            : undefined
+        }
+        className={`text-[15px] sm:text-[17px] leading-relaxed text-white/85${
+          expanded ? '' : ' line-clamp-3'
+        }${truncated && !expanded ? ' cursor-pointer' : ''}`}
+      >
+        {text}
+      </p>
+      {truncated && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-controls={id}
+          className={`lune-hit mt-1.5 inline-flex items-center gap-1 rounded text-[13px] font-semibold text-white/75 hover:text-white transition-colors cursor-pointer ${FOCUS_RING}`}
+        >
+          <span>{expanded ? 'Less' : 'More'}</span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Certificate / edition box in the meta line. */
