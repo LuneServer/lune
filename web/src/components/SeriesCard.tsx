@@ -20,11 +20,11 @@ interface Props {
   onPreview?: (series: SeriesSummary) => void;
   /** Library wall: this card is the one in the preview. */
   selected?: boolean;
-  /** What follows the year under the poster: seasons (default) or the score (library wall). */
+  /** What follows the year under the poster: the score (default) or seasons. */
   caption?: 'seasons' | 'rating';
 }
 
-export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect, onPreview, selected, caption = 'seasons' }: Props) {
+export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect, onPreview, selected, caption = 'rating' }: Props) {
   const isAnime = series.library_kind === 'anime';
   const badges = usePosterBadges(posterBadges);
   const showSeasons = badges.has('seasons');
