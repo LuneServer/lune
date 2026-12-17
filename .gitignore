@@ -12,3 +12,8 @@
 web/node_modules/
 web/dist/
 web/tsconfig.tsbuildinfo
+
+# Design docs live in LuneServer/lune-brand; local copies (Impeccable working files) stay out of this repo
+.impeccable/
+/DESIGN.md
+/PRODUCT.md

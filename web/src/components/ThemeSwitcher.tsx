@@ -19,14 +19,28 @@ export function ThemeSwitcher({ variant = 'compact', fullWidth = false }: Props)
   const current = OPTIONS.find((o) => o.id === theme) ?? OPTIONS[0];
   const CurrentIcon = current.icon;
 
+  const handleRadioKeyDown = (idx: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % OPTIONS.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIdx = (idx - 1 + OPTIONS.length) % OPTIONS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = OPTIONS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setTheme(OPTIONS[nextIdx].id);
+      const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+      radios?.[nextIdx]?.focus();
+    }
+  };
+
   if (variant === 'labeled') {
     return (
       <div
         role="radiogroup"
         aria-label="Appearance"
-        className={`${fullWidth ? 'grid grid-cols-3 w-full' : 'inline-flex'} items-center rounded-full bg-surface/80 backdrop-blur-xl backdrop-saturate-150 border border-tone/10 p-0.5 gap-0.5`}
+        className={`${fullWidth ? 'grid grid-cols-3 w-full' : 'inline-flex'} items-center rounded-full bg-tone/[0.06] border border-tone/10 p-1 gap-0.5`}
       >
-        {OPTIONS.map((opt) => {
+        {OPTIONS.map((opt, idx) => {
           const Icon = opt.icon;
           const active = theme === opt.id;
           return (
@@ -35,15 +49,17 @@ export function ThemeSwitcher({ variant = 'compact', fullWidth = false }: Props)
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={active ? 0 : -1}
               title={opt.title}
               onClick={() => setTheme(opt.id)}
-              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+              onKeyDown={(e) => handleRadioKeyDown(idx, e)}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-11 px-3 rounded-full text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                 active
-                  ? 'bg-tone/12 text-ink'
+                  ? 'bg-tone/14 text-ink shadow-xs'
                   : 'text-ink-secondary hover:text-ink'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{opt.label}</span>
             </button>
           );
@@ -60,18 +76,18 @@ export function ThemeSwitcher({ variant = 'compact', fullWidth = false }: Props)
         onClick={cycleTheme}
         title={`Appearance: ${current.label} (click to switch)`}
         aria-label={`Appearance: ${current.label}`}
-        className="sm:hidden p-1.5 rounded-full text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
+        className="sm:hidden w-11 h-11 grid place-items-center rounded-full text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
       >
-        <CurrentIcon className="w-4 h-4" />
+        <CurrentIcon className="w-4 h-4" aria-hidden="true" />
       </button>
 
       {/* Desktop 3-way segmented pill */}
       <div
         role="radiogroup"
         aria-label="Appearance"
-        className="hidden sm:inline-flex items-center rounded-full bg-surface/80 border border-tone/10 p-0.5 gap-0.5"
+        className="hidden sm:inline-flex items-center rounded-full bg-tone/[0.06] border border-tone/10 p-1 gap-0.5"
       >
-        {OPTIONS.map((opt) => {
+        {OPTIONS.map((opt, idx) => {
           const Icon = opt.icon;
           const active = theme === opt.id;
           return (
@@ -80,16 +96,18 @@ export function ThemeSwitcher({ variant = 'compact', fullWidth = false }: Props)
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={active ? 0 : -1}
               aria-label={opt.title}
               title={opt.title}
               onClick={() => setTheme(opt.id)}
-              className={`p-1.5 rounded-full transition-colors cursor-pointer ${
+              onKeyDown={(e) => handleRadioKeyDown(idx, e)}
+              className={`w-11 h-11 grid place-items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                 active
-                  ? 'bg-tone/12 text-ink'
-                  : 'text-ink-muted hover:text-ink'
+                  ? 'bg-tone/14 text-ink'
+                  : 'text-ink-secondary hover:text-ink'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           );
         })}

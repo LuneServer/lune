@@ -121,36 +121,45 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
   }
 
   return (
-    <div className="max-w-md mx-auto space-y-6">
-      <div className="rounded-2xl bg-surface border border-tone/10 p-7">
-        <div className="flex items-center gap-3 mb-5">
-          <div className="w-10 h-10 rounded-xl bg-tone/10 border border-tone/15 flex items-center justify-center text-ink">
-            <Tv className="w-5 h-5" />
+    <div className="max-w-lg mx-auto space-y-6">
+      <header className="space-y-1">
+        <h1 className="text-[26px] sm:text-[32px] font-bold tracking-[-0.025em] leading-tight text-ink">
+          Pair a device
+        </h1>
+        <p className="text-sm text-ink-secondary">
+          Approve a sign-in code shown on a TV or mobile app.
+        </p>
+      </header>
+
+      <section className="rounded-[24px] bg-surface border border-tone/10 p-6 sm:p-7 space-y-5">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 shrink-0 rounded-2xl bg-tone/[0.08] border border-tone/12 grid place-items-center text-ink">
+            <Tv className="w-5 h-5" aria-hidden="true" />
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-ink">Pair a TV or Mobile App</h2>
-            <p className="text-xs text-ink-secondary">Enter the 8-character code displayed on your device.</p>
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Approve sign-in code</h2>
+            <p className="text-sm text-ink-secondary">Enter the 8-character code displayed on your device.</p>
           </div>
         </div>
 
         {device ? (
           <div className="space-y-4">
-            <div className="rounded-xl bg-canvas border border-hairline p-4 text-sm">
-              <p className="text-xs text-ink-secondary mb-2">This device is asking to sign in as you:</p>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-                <dt className="text-ink-muted">Device</dt>
+            <div className="rounded-2xl bg-canvas border border-tone/10 p-4 text-sm">
+              <p className="text-xs text-ink-secondary mb-2.5">This device is asking to sign in as you:</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                <dt className="text-ink-secondary">Device</dt>
                 <dd className="text-ink font-medium truncate">{device.client_name || 'Unnamed device'}</dd>
-                <dt className="text-ink-muted">Address</dt>
+                <dt className="text-ink-secondary">Address</dt>
                 <dd className="text-ink font-mono text-xs self-center">{device.client_ip || 'Unknown'}</dd>
-                <dt className="text-ink-muted">Requested</dt>
-                <dd className="text-ink">{new Date(device.requested_at).toLocaleTimeString()}</dd>
-                <dt className="text-ink-muted">Code</dt>
+                <dt className="text-ink-secondary">Requested</dt>
+                <dd className="text-ink tabular-nums">{new Date(device.requested_at).toLocaleTimeString()}</dd>
+                <dt className="text-ink-secondary">Code</dt>
                 <dd className="text-ink font-mono text-xs self-center tracking-wider">{device.user_code}</dd>
               </dl>
             </div>
             {!device.same_network && (
-              <div className="flex items-start gap-2 rounded-lg bg-warning/10 border border-warning/30 p-3 text-xs text-warning">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2.5 rounded-xl bg-warning/10 border border-warning/30 p-3.5 text-xs text-warning leading-relaxed">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   This device is not on your network. Only approve it if it is your own device and you started this
                   sign-in yourself. If someone sent you this code, deny it.
@@ -162,7 +171,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
                 type="button"
                 disabled={busy}
                 onClick={() => void decide(false)}
-                className="flex-1 rounded-lg bg-tone/10 hover:bg-tone/15 disabled:opacity-60 text-ink font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+                className="flex-1 h-12 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] disabled:opacity-60 text-ink font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
                 Deny
               </button>
@@ -170,7 +179,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
                 type="button"
                 disabled={busy}
                 onClick={() => void decide(true)}
-                className="flex-1 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+                className="flex-1 h-12 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
               >
                 Authorize
               </button>
@@ -181,15 +190,16 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
             <input
               type="text"
               required
+              aria-label="8-character pairing code"
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               placeholder="K7MP-4WQX"
-              className="w-full text-center tracking-[0.25em] font-semibold tabular-nums text-xl rounded-xl bg-canvas border border-hairline py-3.5 text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="w-full text-center tracking-[0.25em] font-semibold tabular-nums text-xl rounded-2xl bg-canvas border border-tone/12 py-3.5 px-4 text-ink placeholder:font-normal placeholder:text-ink-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             />
             <button
               type="submit"
               disabled={busy}
-              className="w-full rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm py-2.5 transition-colors cursor-pointer"
+              className="w-full h-12 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-[15px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               Continue
             </button>
@@ -197,58 +207,58 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
         )}
 
         {status === 'ok' && (
-          <div className="mt-4 flex items-start gap-2 rounded-lg bg-healthy/10 border border-healthy/30 p-3 text-xs text-healthy">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          <div role="status" className="flex items-start gap-2.5 rounded-xl bg-healthy/10 border border-healthy/30 p-3.5 text-sm text-healthy">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>{message}</span>
           </div>
         )}
         {status === 'err' && (
-          <div className="mt-4 rounded-lg bg-danger/10 border border-danger/30 p-3 text-xs text-danger">
+          <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 p-3.5 text-sm text-danger">
             {message}
           </div>
         )}
-      </div>
+      </section>
 
       {airlockActive && (
-        <div className="rounded-2xl bg-surface border border-tone/10 p-7 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-telemetry/15 border border-telemetry/25 flex items-center justify-center text-telemetry">
-              <Shield className="w-5 h-5" />
+        <section className="rounded-[24px] bg-surface border border-tone/10 p-6 sm:p-7 space-y-5">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 shrink-0 rounded-2xl bg-tone/[0.08] border border-tone/12 grid place-items-center text-ink">
+              <Shield className="w-5 h-5" aria-hidden="true" />
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-ink">Add a TV or Device (Airlock)</h2>
-              <p className="text-xs text-ink-secondary">
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Add a TV or Device (Airlock)</h2>
+              <p className="text-sm text-ink-secondary mt-0.5 leading-relaxed">
                 Generate a 10-minute code. In a TV or mobile app, one code passes Airlock and signs
-                in automatically; in a web browser, it admits the browser through Airlock (then
-                sign in to Lune as usual).
+                in automatically; in a web browser, it admits the browser through Airlock.
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleOpenAirlockPair} className="flex gap-2">
+          <form onSubmit={handleOpenAirlockPair} className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="text"
+              aria-label="Device name"
               value={pairLabel}
               onChange={(e) => setPairLabel(e.target.value)}
               placeholder="Device name (e.g. Living Room TV)"
-              className="flex-1 rounded-lg bg-canvas border border-hairline h-10 px-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="w-full sm:flex-1 sm:min-w-0 rounded-xl bg-canvas border border-tone/12 h-11 px-4 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             />
             <button
               type="submit"
               disabled={airlockBusy}
-              className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm h-10 px-3.5 cursor-pointer shrink-0"
+              className="rounded-full bg-tone/[0.1] hover:bg-tone/[0.16] disabled:opacity-50 text-ink font-semibold text-sm h-11 px-5 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               Get Code
             </button>
           </form>
 
           {pairWindow && (
-            <div className="rounded-xl bg-healthy/10 border border-healthy/30 p-4 text-center space-y-2">
-              <div className="text-xs text-healthy font-medium">
-                Enter this code in the Lune TV/mobile app (signs in automatically), or tap/share
-                this one-click link to approve a web browser (no typing):
+            <div className="rounded-2xl bg-healthy/10 border border-healthy/30 p-4 text-center space-y-2.5">
+              <div className="text-xs text-healthy font-medium leading-relaxed">
+                Enter this code in the Lune TV/mobile app (signs in automatically), or share this
+                one-click link to approve a web browser:
               </div>
-              <div className="flex items-center justify-center gap-1.5 rounded-lg bg-canvas/80 border border-hairline px-2.5 py-1.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-canvas border border-tone/10 pl-3 pr-1.5 py-1">
                 <span className="font-mono text-xs text-ink truncate">
                   {`${pairBaseOrigin}${pairWindow.pair_path}`}
                 </span>
@@ -260,59 +270,61 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
                       setTimeout(() => setPairUrlCopied(false), 2000);
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded bg-elevated hover:bg-hairline px-2 py-0.5 text-[11px] font-medium text-ink cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-xs font-semibold text-ink transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   {pairUrlCopied ? (
-                    <Check className="w-3 h-3 text-healthy" />
+                    <Check className="w-3.5 h-3.5 text-healthy" aria-hidden="true" />
                   ) : (
-                    <Copy className="w-3 h-3" />
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
                   {pairUrlCopied ? 'Copied' : 'Copy'}
                 </button>
               </div>
-              <div className="font-mono text-2xl font-bold tracking-[0.25em] text-ink">
+              <div className="font-mono text-2xl font-bold tracking-[0.25em] text-ink tabular-nums">
                 {pairWindow.code}
               </div>
-              <div className="text-xs text-ink-secondary">
+              <div className="text-xs text-ink-secondary tabular-nums">
                 Expires at {new Date(pairWindow.expires_at).toLocaleTimeString()} · single use
               </div>
             </div>
           )}
 
           {airlockErr && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 p-3 text-xs text-danger">
+            <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 p-3.5 text-sm text-danger">
               {airlockErr}
             </div>
           )}
 
           {airlockDevices.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-tone/[0.08]">
-              <div className="text-xs font-medium text-ink-secondary">Your Admitted Devices</div>
-              <div className="divide-y divide-tone/[0.06] rounded-lg border border-tone/[0.08] overflow-hidden">
+            <div className="space-y-2.5 pt-3 border-t border-tone/[0.08]">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary">
+                Your Admitted Devices
+              </div>
+              <div className="divide-y divide-tone/[0.06] rounded-2xl border border-tone/[0.08] overflow-hidden">
                 {airlockDevices
                   .filter((d) => !d.revoked_at)
                   .map((d) => (
                     <div
                       key={d.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 bg-canvas/60 text-xs"
+                      className="flex items-center justify-between gap-3 px-4 py-3 bg-canvas text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="font-medium text-ink truncate">
+                        <div className="text-sm font-medium text-ink truncate">
                           {d.label}
                           {d.pending && (
                             <span className="ml-1.5 text-warning">(pending admin approval)</span>
                           )}
                         </div>
-                        <div className="text-ink-muted">
+                        <div className="text-ink-secondary tabular-nums mt-0.5">
                           {d.kind} · seen {new Date(d.last_seen_at).toLocaleDateString()}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => void handleRevokeOwnDevice(d.id)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-elevated hover:bg-danger/15 hover:text-danger text-ink-secondary cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-danger/15 hover:text-danger text-ink-secondary font-semibold transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         Revoke
                       </button>
                     </div>
@@ -320,7 +332,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
               </div>
             </div>
           )}
-        </div>
+        </section>
       )}
     </div>
   );

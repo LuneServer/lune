@@ -25,6 +25,7 @@ import {
   type NotificationProvider,
   type NotificationTestResult,
 } from '../../lib/api';
+import { Switch } from '../Switch';
 
 const PROVIDER_META: Record<
   NotificationProvider,
@@ -46,7 +47,7 @@ const PROVIDER_META: Record<
     icon: Smartphone,
   },
   smtp: {
-    label: 'SMTP / Email',
+    label: 'SMTP / email',
     description: 'Send email alerts via STARTTLS, implicit TLS, or LAN mail relay.',
     icon: Mail,
   },
@@ -278,12 +279,12 @@ export function ConsoleNotifications() {
   const groupedEvents: { category: string; title: string; items: NotificationEventDefinition[] }[] = [
     {
       category: 'requests',
-      title: 'Media Requests',
+      title: 'Media requests',
       items: availableEvents.filter((e) => e.category === 'requests'),
     },
     {
       category: 'library',
-      title: 'Library & Scans',
+      title: 'Library & scans',
       items: availableEvents.filter((e) => e.category === 'library'),
     },
     {
@@ -294,10 +295,10 @@ export function ConsoleNotifications() {
   ].filter((g) => g.items.length > 0);
 
   return (
-    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
+    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-ink">Outbound Notification Channels</h2>
+          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Outbound notification channels</h2>
           <p className="text-sm text-ink-secondary mt-0.5">
             Deliver alerts for media requests, newly added media, scan errors, and EdgeGuard IP bans.
           </p>
@@ -307,16 +308,16 @@ export function ConsoleNotifications() {
           <button
             type="button"
             onClick={openNewChannel}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-9 px-3.5 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-11 px-3.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <Plus className="w-4 h-4" />
-            Add Channel
+            Add channel
           </button>
         )}
       </div>
 
       {err && (
-        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger flex items-center gap-2">
+        <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{err}</span>
         </div>
@@ -329,12 +330,12 @@ export function ConsoleNotifications() {
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-ink">
-              {editor.id ? 'Edit Notification Channel' : 'New Notification Channel'}
+              {editor.id ? 'Edit notification channel' : 'New notification channel'}
             </h3>
             <button
               type="button"
               onClick={() => setEditor(null)}
-              className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
+              className="grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               aria-label="Cancel"
             >
               <X className="w-4 h-4" />
@@ -344,7 +345,7 @@ export function ConsoleNotifications() {
           {/* Provider selector (locked when editing an existing channel) */}
           {!editor.id && (
             <div className="space-y-2">
-              <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">Provider</div>
+              <div className="text-xs font-medium text-ink-secondary">Provider</div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {PROVIDERS.map((p) => {
                   const meta = PROVIDER_META[p];
@@ -371,7 +372,7 @@ export function ConsoleNotifications() {
                             : prev,
                         )
                       }
-                      className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 text-left text-sm font-medium transition-colors cursor-pointer ${
+                      className={`flex items-center gap-2 rounded-2xl border px-3.5 py-3 text-left text-sm font-medium transition-colors cursor-pointer ${
                         active
                           ? 'bg-elevated border-tone/40 text-ink'
                           : 'bg-surface/60 border-tone/[0.08] text-ink-secondary hover:text-ink hover:border-tone/20'
@@ -383,14 +384,14 @@ export function ConsoleNotifications() {
                   );
                 })}
               </div>
-              <p className="text-xs text-ink-muted">{PROVIDER_META[editor.provider].description}</p>
+              <p className="text-xs text-ink-secondary">{PROVIDER_META[editor.provider].description}</p>
             </div>
           )}
 
           {/* Common fields */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <label className="sm:col-span-8 space-y-1">
-              <span className="text-xs font-medium text-ink-secondary">Channel Name</span>
+              <span className="text-xs font-medium text-ink-secondary">Channel name</span>
               <input
                 type="text"
                 required
@@ -398,19 +399,16 @@ export function ConsoleNotifications() {
                 placeholder={`e.g. ${PROVIDER_META[editor.provider].label} Alerts`}
                 value={editor.name}
                 onChange={(e) => setEditor((prev) => (prev ? { ...prev, name: e.target.value } : prev))}
-                className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               />
             </label>
             <div className="sm:col-span-4 flex items-end">
-              <label className="w-full flex items-center justify-between gap-2 rounded-lg bg-surface border border-hairline h-10 px-3 text-sm text-ink cursor-pointer">
-                <span>Enabled</span>
-                <input
-                  type="checkbox"
-                  checked={editor.enabled}
-                  onChange={(e) => setEditor((prev) => (prev ? { ...prev, enabled: e.target.checked } : prev))}
-                  className="accent-accent"
-                />
-              </label>
+              <div className="flex items-start justify-between gap-6 text-sm">
+                <div className="min-w-0">
+                  <span>Enabled</span>
+                </div>
+                <Switch checked={editor.enabled} onChange={(v) => setEditor((prev) => (prev ? { ...prev, enabled: v } : prev))} label="Enabled" />
+              </div>
             </div>
           </div>
 
@@ -432,17 +430,17 @@ export function ConsoleNotifications() {
                   }
                   value={editor.config.webhook_url ?? ''}
                   onChange={(e) => updateEditorConfig({ webhook_url: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
-                <span className="text-xs font-medium text-ink-secondary">Bot Username (optional)</span>
+                <span className="text-xs font-medium text-ink-secondary">Bot username (optional)</span>
                 <input
                   type="text"
                   placeholder="Lune"
                   value={editor.config.username ?? ''}
                   onChange={(e) => updateEditorConfig({ username: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
@@ -452,7 +450,7 @@ export function ConsoleNotifications() {
                   placeholder="https://..."
                   value={editor.config.avatar_url ?? ''}
                   onChange={(e) => updateEditorConfig({ avatar_url: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
             </div>
@@ -468,7 +466,7 @@ export function ConsoleNotifications() {
                   placeholder="https://ntfy.sh"
                   value={editor.config.server_url ?? 'https://ntfy.sh'}
                   onChange={(e) => updateEditorConfig({ server_url: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-5 space-y-1">
@@ -479,7 +477,7 @@ export function ConsoleNotifications() {
                   placeholder="lune-media-alerts"
                   value={editor.config.topic ?? ''}
                   onChange={(e) => updateEditorConfig({ topic: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
@@ -492,7 +490,7 @@ export function ConsoleNotifications() {
                   placeholder={editor.config.has_token ? '•••••••• (unchanged)' : 'tk_...'}
                   value={editor.config.token ?? ''}
                   onChange={(e) => updateEditorConfig({ token: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-3 space-y-1">
@@ -504,7 +502,7 @@ export function ConsoleNotifications() {
                       priority: e.target.value ? Number(e.target.value) : undefined,
                     })
                   }
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <option value="">Auto (3 / 4 alerts)</option>
                   <option value="1">1 — Min</option>
@@ -521,16 +519,16 @@ export function ConsoleNotifications() {
                   placeholder="clapper,bell"
                   value={editor.config.tags ?? ''}
                   onChange={(e) => updateEditorConfig({ tags: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
-                <span className="text-xs font-medium text-ink-secondary">Basic Auth Username (optional)</span>
+                <span className="text-xs font-medium text-ink-secondary">Basic auth username (optional)</span>
                 <input
                   type="text"
                   value={editor.config.username ?? ''}
                   onChange={(e) => updateEditorConfig({ username: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
@@ -543,7 +541,7 @@ export function ConsoleNotifications() {
                   placeholder={editor.config.has_password ? '•••••••• (unchanged)' : ''}
                   value={editor.config.password ?? ''}
                   onChange={(e) => updateEditorConfig({ password: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
             </div>
@@ -559,10 +557,10 @@ export function ConsoleNotifications() {
                   type="password"
                   autoComplete="off"
                   required={!editor.config.has_api_token}
-                  placeholder={editor.config.has_api_token ? '•••••••• (unchanged)' : 'Pushover App Token'}
+                  placeholder={editor.config.has_api_token ? '•••••••• (unchanged)' : 'Pushover app token'}
                   value={editor.config.api_token ?? ''}
                   onChange={(e) => updateEditorConfig({ api_token: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
@@ -573,10 +571,10 @@ export function ConsoleNotifications() {
                   type="password"
                   autoComplete="off"
                   required={!editor.config.has_user_key}
-                  placeholder={editor.config.has_user_key ? '•••••••• (unchanged)' : 'Pushover User Key'}
+                  placeholder={editor.config.has_user_key ? '•••••••• (unchanged)' : 'Pushover user key'}
                   value={editor.config.user_key ?? ''}
                   onChange={(e) => updateEditorConfig({ user_key: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-4 space-y-1">
@@ -586,7 +584,7 @@ export function ConsoleNotifications() {
                   placeholder="All devices"
                   value={editor.config.device ?? ''}
                   onChange={(e) => updateEditorConfig({ device: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-4 space-y-1">
@@ -594,7 +592,7 @@ export function ConsoleNotifications() {
                 <select
                   value={editor.config.priority ?? 0}
                   onChange={(e) => updateEditorConfig({ priority: Number(e.target.value) })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <option value={-2}>-2 — Lowest</option>
                   <option value={-1}>-1 — Low (Quiet)</option>
@@ -609,7 +607,7 @@ export function ConsoleNotifications() {
                   placeholder="pushover"
                   value={editor.config.sound ?? ''}
                   onChange={(e) => updateEditorConfig({ sound: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
             </div>
@@ -618,14 +616,14 @@ export function ConsoleNotifications() {
           {editor.provider === 'smtp' && (
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
               <label className="sm:col-span-6 space-y-1">
-                <span className="text-xs font-medium text-ink-secondary">SMTP Host</span>
+                <span className="text-xs font-medium text-ink-secondary">SMTP host</span>
                 <input
                   type="text"
                   required
                   placeholder="smtp.example.com"
                   value={editor.config.host ?? ''}
                   onChange={(e) => updateEditorConfig({ host: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-3 space-y-1">
@@ -637,7 +635,7 @@ export function ConsoleNotifications() {
                   required
                   value={editor.config.port ?? 587}
                   onChange={(e) => updateEditorConfig({ port: Number(e.target.value) || 587 })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-3 space-y-1">
@@ -647,11 +645,11 @@ export function ConsoleNotifications() {
                   onChange={(e) =>
                     updateEditorConfig({ tls_mode: e.target.value as 'starttls' | 'tls' | 'none' })
                   }
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <option value="starttls">STARTTLS (587)</option>
                   <option value="tls">Implicit TLS (465)</option>
-                  <option value="none">None (LAN Relay)</option>
+                  <option value="none">None (LAN relay)</option>
                 </select>
               </label>
               <label className="sm:col-span-6 space-y-1">
@@ -660,7 +658,7 @@ export function ConsoleNotifications() {
                   type="text"
                   value={editor.config.username ?? ''}
                   onChange={(e) => updateEditorConfig({ username: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
@@ -673,41 +671,38 @@ export function ConsoleNotifications() {
                   placeholder={editor.config.has_password ? '•••••••• (unchanged)' : ''}
                   value={editor.config.password ?? ''}
                   onChange={(e) => updateEditorConfig({ password: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
-                <span className="text-xs font-medium text-ink-secondary">From Email</span>
+                <span className="text-xs font-medium text-ink-secondary">From email</span>
                 <input
                   type="email"
                   required
                   placeholder="lune@example.com"
                   value={editor.config.from ?? ''}
                   onChange={(e) => updateEditorConfig({ from: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <label className="sm:col-span-6 space-y-1">
-                <span className="text-xs font-medium text-ink-secondary">To Recipients (comma-separated)</span>
+                <span className="text-xs font-medium text-ink-secondary">To recipients (comma-separated)</span>
                 <input
                   type="text"
                   required
                   placeholder="admin@example.com, family@example.com"
                   value={editor.config.to ?? ''}
                   onChange={(e) => updateEditorConfig({ to: e.target.value })}
-                  className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </label>
               <div className="sm:col-span-12">
-                <label className="inline-flex items-center gap-2 text-sm text-ink-secondary cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(editor.config.skip_tls_verify)}
-                    onChange={(e) => updateEditorConfig({ skip_tls_verify: e.target.checked })}
-                    className="accent-accent"
-                  />
-                  Allow self-signed TLS certificates (for internal LAN mail servers)
-                </label>
+                <div className="flex items-start justify-between gap-6 text-sm">
+                  <div className="min-w-0">
+                    Allow self-signed TLS certificates (for internal LAN mail servers)
+                  </div>
+                  <Switch checked={Boolean(editor.config.skip_tls_verify)} onChange={(v) => updateEditorConfig({ skip_tls_verify: v })} label="Allow self-signed TLS certificates (for internal LAN mail servers)" />
+                </div>
               </div>
             </div>
           )}
@@ -723,7 +718,7 @@ export function ConsoleNotifications() {
                     placeholder="https://example.com/webhooks/lune"
                     value={editor.config.url ?? ''}
                     onChange={(e) => updateEditorConfig({ url: e.target.value })}
-                    className="w-full rounded-lg bg-surface border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                    className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   />
                 </label>
                 <div className="sm:col-span-12 space-y-1">
@@ -741,12 +736,12 @@ export function ConsoleNotifications() {
                       }
                       value={editor.config.secret ?? ''}
                       onChange={(e) => updateEditorConfig({ secret: e.target.value })}
-                      className="flex-1 rounded-lg bg-surface border border-hairline h-10 px-3 font-mono text-xs text-ink placeholder:text-ink-muted placeholder:font-sans focus:outline-none focus:border-tone/50"
+                      className="flex-1 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 font-mono text-xs text-ink placeholder:text-ink-secondary placeholder:font-sans focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
                     <button
                       type="button"
                       onClick={() => updateEditorConfig({ secret: generateWebhookSecret() })}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline px-3 h-10 text-xs font-medium text-ink transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] px-4 h-11 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       Generate
@@ -757,7 +752,7 @@ export function ConsoleNotifications() {
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-ink-secondary">Custom Headers (optional)</span>
+                  <span className="text-xs font-medium text-ink-secondary">Custom headers (optional)</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -774,7 +769,7 @@ export function ConsoleNotifications() {
                   <div key={idx} className="flex gap-2">
                     <input
                       type="text"
-                      placeholder="Header-Name"
+                      placeholder="Header-name"
                       value={row.key}
                       onChange={(e) =>
                         setEditor((prev) => {
@@ -784,7 +779,7 @@ export function ConsoleNotifications() {
                           return { ...prev, headerRows: next };
                         })
                       }
-                      className="w-1/3 rounded-lg bg-surface border border-hairline h-9 px-2.5 text-sm text-ink focus:outline-none focus:border-tone/50"
+                      className="w-1/3 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
                     <input
                       type="text"
@@ -798,7 +793,7 @@ export function ConsoleNotifications() {
                           return { ...prev, headerRows: next };
                         })
                       }
-                      className="flex-1 rounded-lg bg-surface border border-hairline h-9 px-2.5 text-sm text-ink focus:outline-none focus:border-tone/50"
+                      className="flex-1 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
                     <button
                       type="button"
@@ -809,7 +804,7 @@ export function ConsoleNotifications() {
                             : prev,
                         )
                       }
-                      className="p-2 rounded-lg text-ink-muted hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                      className="grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       aria-label="Remove header"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -822,14 +817,14 @@ export function ConsoleNotifications() {
 
           {/* Event Triggers */}
           <div className="space-y-3">
-            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-              Subscribed Events
+            <div className="text-xs font-medium text-ink-secondary">
+              Subscribed events
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {groupedEvents.map((group) => (
                 <div
                   key={group.category}
-                  className="rounded-lg bg-surface/80 border border-tone/[0.08] p-3 space-y-2.5"
+                  className="rounded-2xl bg-surface/80 border border-tone/[0.08] p-3 space-y-2.5"
                 >
                   <div className="text-xs font-semibold text-ink">{group.title}</div>
                   {group.items.map((ev) => (
@@ -845,7 +840,7 @@ export function ConsoleNotifications() {
                       />
                       <span className="min-w-0">
                         <span className="block font-medium text-ink leading-tight">{ev.label}</span>
-                        <span className="block text-xs text-ink-muted mt-0.5">{ev.description}</span>
+                        <span className="block text-xs text-ink-secondary mt-0.5">{ev.description}</span>
                       </span>
                     </label>
                   ))}
@@ -855,7 +850,7 @@ export function ConsoleNotifications() {
           </div>
 
           {formErr && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+            <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
               {formErr}
             </div>
           )}
@@ -864,17 +859,17 @@ export function ConsoleNotifications() {
             <button
               type="button"
               onClick={() => setEditor(null)}
-              className="rounded-lg bg-surface hover:bg-elevated border border-hairline h-9 px-3.5 text-sm font-medium text-ink transition-colors cursor-pointer"
+              className="rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-3.5 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-9 px-4 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-11 px-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {editor.id ? 'Save Changes' : 'Create Channel'}
+              {editor.id ? 'Save changes' : 'Create channel'}
             </button>
           </div>
         </form>
@@ -887,14 +882,10 @@ export function ConsoleNotifications() {
           Loading notification channels…
         </div>
       ) : channels.length === 0 ? (
-        <div className="rounded-xl bg-canvas/50 border border-dashed border-tone/[0.14] px-5 py-8 text-center space-y-2">
-          <Bell className="w-6 h-6 text-ink-muted mx-auto" />
-          <div className="text-sm font-medium text-ink">No notification channels configured</div>
-          <p className="text-xs text-ink-muted max-w-md mx-auto">
-            Connect Discord, ntfy, Pushover, SMTP email, or a signed webhook to get notified when
-            members request titles, new media lands, scans fail, or EdgeGuard bans an IP.
-          </p>
-        </div>
+        <p className="text-sm text-ink-secondary border-t border-tone/[0.06] pt-4">
+          No channels yet. Add Discord, ntfy, Pushover, email or a signed webhook to hear when someone
+          requests a title, new media lands, a scan fails, or EdgeGuard bans an IP.
+        </p>
       ) : (
         <div className="space-y-3">
           {channels.map((ch) => {
@@ -909,26 +900,26 @@ export function ConsoleNotifications() {
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex items-start gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-elevated border border-tone/[0.08] flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-xl bg-elevated border border-tone/[0.08] flex items-center justify-center shrink-0">
                       <Icon className="w-4 h-4 text-ink" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-ink truncate">{ch.name}</span>
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-elevated text-ink-secondary">
+                        <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-tone/[0.08] text-ink-secondary">
                           {meta.label}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded-full text-xs font-medium ${
                             ch.enabled
                               ? 'bg-success/15 text-success'
-                              : 'bg-tone/10 text-ink-muted'
+                              : 'bg-tone/10 text-ink-secondary'
                           }`}
                         >
                           {ch.enabled ? 'Enabled' : 'Paused'}
                         </span>
                       </div>
-                      <div className="text-xs text-ink-muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <div className="text-xs text-ink-secondary mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                         {ch.provider === 'discord' && ch.config.webhook_url_hint && (
                           <span className="font-mono">{ch.config.webhook_url_hint}</span>
                         )}
@@ -961,7 +952,7 @@ export function ConsoleNotifications() {
                       type="button"
                       disabled={isTesting}
                       onClick={() => void handleTest(ch)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline h-8 px-2.5 text-xs font-medium text-ink transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       {isTesting ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -974,14 +965,14 @@ export function ConsoleNotifications() {
                       type="button"
                       disabled={togglingId === ch.id}
                       onClick={() => void handleToggleEnabled(ch)}
-                      className="inline-flex items-center rounded-lg bg-surface hover:bg-elevated border border-hairline h-8 px-2.5 text-xs font-medium text-ink transition-colors cursor-pointer"
+                      className="inline-flex items-center rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       {ch.enabled ? 'Pause' : 'Enable'}
                     </button>
                     <button
                       type="button"
                       onClick={() => openEditChannel(ch)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-surface hover:bg-elevated border border-hairline h-8 px-2.5 text-xs font-medium text-ink transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       Edit
@@ -990,7 +981,7 @@ export function ConsoleNotifications() {
                       type="button"
                       disabled={deletingId === ch.id}
                       onClick={() => void handleDelete(ch)}
-                      className="inline-flex items-center rounded-lg bg-surface hover:bg-danger/15 border border-hairline hover:border-danger/30 h-8 px-2 text-ink-muted hover:text-danger transition-colors cursor-pointer"
+                      className="inline-flex items-center rounded-full bg-tone/[0.08] hover:bg-danger/15 h-11 px-3.5 text-ink-secondary hover:text-danger transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       aria-label={`Delete ${ch.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1001,7 +992,7 @@ export function ConsoleNotifications() {
                 {/* Subscribed event pills */}
                 <div className="flex flex-wrap gap-1.5">
                   {ch.events.length === 0 ? (
-                    <span className="text-xs text-ink-muted">No events subscribed</span>
+                    <span className="text-xs text-ink-secondary">No events subscribed</span>
                   ) : (
                     ch.events.map((ev) => (
                       <span
@@ -1017,7 +1008,7 @@ export function ConsoleNotifications() {
                 {/* Inline test result or persisted last error */}
                 {testRes && (
                   <div
-                    className={`rounded-lg px-3 py-2 text-xs flex items-center gap-2 ${
+                    className={`rounded-2xl px-3.5 py-2.5 text-xs flex items-center gap-2 ${
                       testRes.ok
                         ? 'bg-success/10 border border-success/30 text-success'
                         : 'bg-danger/10 border border-danger/30 text-danger'
@@ -1041,7 +1032,7 @@ export function ConsoleNotifications() {
                 )}
 
                 {!testRes && ch.last_error && (
-                  <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning flex items-center gap-2">
+                  <div className="rounded-2xl bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning flex items-center gap-2">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">Last error: {ch.last_error}</span>
                   </div>

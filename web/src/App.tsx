@@ -5,23 +5,22 @@ import {
   Home,
   Smartphone,
   ChevronRight,
-  ArrowLeft,
   SlidersHorizontal,
   Bookmark,
   Heart,
   Inbox,
-  LayoutGrid,
-  List,
   Server,
   Users,
+  X,
 } from 'lucide-react';
+import { Ambient } from './components/detail/Ambient';
 import { useTheme } from './lib/theme';
 import { LuneMark } from './components/LuneMark';
 import { AppLink } from './components/AppLink';
 import { AppSidebar } from './components/shell/AppSidebar';
 import { CommandPalette, type PaletteCommand } from './components/shell/CommandPalette';
 import { MobileTabBar, MobileTopBar, MOBILE_TAB_BAR_PADDING } from './components/shell/MobileNav';
-import { LibraryIcon, type ShellNavProps, type ShellTarget } from './components/shell/nav';
+import { LibraryIcon, sortLibraries, type ShellNavProps, type ShellTarget } from './components/shell/nav';
 import { CONSOLE_SECTIONS, type ConsoleBadges } from './components/console/sections';
 import {
   api,
@@ -62,10 +61,14 @@ import { TotpEnrollmentScreen } from './components/TotpEnrollmentScreen';
 import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
-import { LibraryFilterBar, countActiveFilters } from './components/LibraryFilterBar';
+import { LibraryPage, countActiveFilters } from './components/library/LibraryPage';
+import { GridEmpty, GridHeader, SortMenu, ViewToggle } from './components/library/GridPage';
+import { BAR_PILL } from './components/detail/DetailTabs';
+import { MyListPage } from './components/MyListPage';
 import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
-import { BackdropCard, BACKDROP_CARD_CLASS } from './components/home/BackdropCard';
-import { HomeHero, type HeroFeature } from './components/home/HomeHero';
+import { HomeStage, stageTitleKeys } from './components/home/HomeStage';
+import { discoveryTitleKeys, HomeDiscoveryRows, useHomeDiscovery } from './components/home/HomeDiscovery';
+import { itemTitleKeys, markSeen, recentTitleKeys, seenAny } from './components/home/titleKeys';
 import { ItemDetailPage } from './components/ItemDetailPage';
 import { SeriesDetailPage } from './components/SeriesDetailPage';
 import { TheaterPlayer } from './components/TheaterPlayer';
@@ -256,51 +259,6 @@ function pathToView(pathname: string): View {
 
 type ViewMode = 'poster' | 'list';
 
-function ViewModeToggle({
-  mode,
-  onChange,
-}: {
-  mode: ViewMode;
-  onChange: (next: ViewMode) => void;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label="View mode"
-      className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5"
-    >
-      <button
-        type="button"
-        title="Poster view"
-        aria-label="Poster view"
-        aria-pressed={mode === 'poster'}
-        onClick={() => onChange('poster')}
-        className={`inline-flex items-center justify-center h-full aspect-square rounded-md transition-colors cursor-pointer ${
-          mode === 'poster'
-            ? 'bg-tone/12 text-ink'
-            : 'text-ink-secondary hover:text-ink'
-        }`}
-      >
-        <LayoutGrid className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        title="List view"
-        aria-label="List view"
-        aria-pressed={mode === 'list'}
-        onClick={() => onChange('list')}
-        className={`inline-flex items-center justify-center h-full aspect-square rounded-md transition-colors cursor-pointer ${
-          mode === 'list'
-            ? 'bg-tone/12 text-ink'
-            : 'text-ink-secondary hover:text-ink'
-        }`}
-      >
-        <List className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
-}
-
 function serializeFilters(filters: LibraryFilters): string {
   const parts: string[] = [];
   if (filters.genre) parts.push(`g=${filters.genre}`);
@@ -487,17 +445,15 @@ export function App() {
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [consoleBadges, setConsoleBadges] = useState<ConsoleBadges>({});
-  // Home hero follows the Continue Watching card under the pointer or keyboard focus (after a short
-  // pause, like Apple TV's focus debounce) and otherwise features the first up-next entry.
-  const [heroItemId, setHeroItemId] = useState<string | null>(null);
-  const heroTimerRef = useRef<number | undefined>(undefined);
-  const featureInHero = useCallback((item: MediaItemSummary) => {
-    window.clearTimeout(heroTimerRef.current);
-    heroTimerRef.current = window.setTimeout(() => setHeroItemId(item.id), 450);
-  }, []);
-  useEffect(() => () => window.clearTimeout(heroTimerRef.current), []);
 
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+
+  // Home's discovery rows (and the carousel's fallback). Trending needs TMDB Discover, which the
+  // server only serves when Requests is on and the profile may request; never Kids profiles.
+  const homeTrendingAllowed = Boolean(
+    user && !user.is_kids && systemInfo?.requests_enabled && (user.role === 'admin' || user.can_request !== false),
+  );
+  const homeDiscovery = useHomeDiscovery(Boolean(user) && view.kind === 'home', homeTrendingAllowed, user?.id);
 
   // ⌘K / Ctrl+K anywhere, or "/" outside text fields, opens the command palette (not in the player).
   const isWatchRoute = view.kind === 'watch';
@@ -524,6 +480,19 @@ export function App() {
   const scrollPositionsRef = useRef<Map<number, number>>(new Map());
   const nextEntryIdRef = useRef(2);
   const currentEntryIdRef = useRef(1);
+  // Desktop library wall scrolls inside the viewport frame; keep both state (for the pagination
+  // IntersectionObserver) and a ref (for synchronous history scroll save/restore).
+  const [libraryScrollEl, setLibraryScrollEl] = useState<HTMLDivElement | null>(null);
+  const libraryScrollElRef = useRef<HTMLDivElement | null>(null);
+  const handleLibraryScrollContainer = useCallback((el: HTMLDivElement | null) => {
+    libraryScrollElRef.current = el;
+    setLibraryScrollEl((prev) => (prev === el ? prev : el));
+  }, []);
+  const readScrollTop = () => (libraryScrollElRef.current ? libraryScrollElRef.current.scrollTop : window.scrollY);
+  const writeScrollTop = (y: number) => {
+    if (libraryScrollElRef.current) libraryScrollElRef.current.scrollTop = y;
+    else window.scrollTo(0, y);
+  };
 
   useEffect(() => {
     if ('scrollRestoration' in window.history) {
@@ -547,7 +516,7 @@ export function App() {
     }
     const nextPath = viewToPath(nextView);
     const currentPath = window.location.pathname;
-    scrollPositionsRef.current.set(currentEntryIdRef.current, window.scrollY);
+    scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
     if (currentPath !== nextPath) {
       const nextEntryId = nextEntryIdRef.current++;
       window.history.pushState(
@@ -577,7 +546,7 @@ export function App() {
   const goBack = useCallback(
     (fallback: View = { kind: 'home' }) => {
       if (historyDepth > 0) {
-        scrollPositionsRef.current.set(currentEntryIdRef.current, window.scrollY);
+        scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
         window.history.back();
         return;
       }
@@ -585,6 +554,39 @@ export function App() {
     },
     [historyDepth, navigateTo],
   );
+
+  // Label for a title page's Back pill: where Back will actually go (the previous page when there is
+  // one, otherwise the fallback the page navigates to).
+  const backLabelFor = (fallback: View): string => {
+    const prevPath = (window.history.state as LuneHistoryState | null)?.prevPath;
+    const target = historyDepth > 0 && prevPath ? pathToView(prevPath) : fallback;
+    switch (target.kind) {
+      case 'home':
+        return 'Home';
+      case 'mylist':
+        return target.tab === 'favorites' ? 'Favorites' : 'My List';
+      case 'history':
+        return 'History';
+      case 'collections':
+      case 'collection':
+        return 'Collections';
+      case 'requests':
+        return 'Requests';
+      case 'library':
+      case 'recent':
+        return libraries.find((l) => l.id === target.libraryId)?.name ?? 'Library';
+      case 'discover':
+        return target.value;
+      case 'series':
+        return target.title;
+      case 'together':
+        return 'Watch Together';
+      case 'console':
+        return 'Console';
+      default:
+        return 'Back';
+    }
+  };
 
   // From an Insights page to the title in the library.
   const openInsightInLibrary = useCallback(
@@ -605,7 +607,7 @@ export function App() {
       const state = window.history.state as LuneHistoryState | null;
       const prevPath = state?.prevPath;
       const targetPath = viewToPath(target);
-      scrollPositionsRef.current.set(currentEntryIdRef.current, window.scrollY);
+      scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
       if (historyDepth > 0 && prevPath && normalize(prevPath) === normalize(targetPath)) {
         window.history.back();
         return;
@@ -628,7 +630,7 @@ export function App() {
   // Sync view when user clicks browser Back/Forward or swipes back.
   useEffect(() => {
     const onPopState = (e: PopStateEvent) => {
-      scrollPositionsRef.current.set(currentEntryIdRef.current, window.scrollY);
+      scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
       const state = (e.state ?? window.history.state) as LuneHistoryState | null;
       let targetEntryId = typeof state?.entryId === 'number' ? state.entryId : undefined;
       if (targetEntryId === undefined) {
@@ -646,7 +648,7 @@ export function App() {
 
       const savedY = scrollPositionsRef.current.get(targetEntryId) ?? 0;
       window.requestAnimationFrame(() => {
-        window.scrollTo(0, savedY);
+        writeScrollTop(savedY);
       });
     };
     window.addEventListener('popstate', onPopState);
@@ -1195,11 +1197,11 @@ export function App() {
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) loadMoreGridItems();
       },
-      { rootMargin: '1200px 0px' },
+      { root: libraryScrollEl, rootMargin: '1200px 0px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [gridHasMore, loadingMore, loadMoreFailed, loadMoreGridItems]);
+  }, [gridHasMore, loadingMore, loadMoreFailed, loadMoreGridItems, libraryScrollEl]);
 
   useEffect(() => {
     setLoadMoreFailed(false);
@@ -1372,7 +1374,6 @@ export function App() {
     setHomeShelves([]);
     setGridState({ key: '', series: [], items: [] });
     setFacetsState({ libraryId: '', facets: null });
-    setHeroItemId(null);
     setFavoritesOnly(false);
     setSearch('');
     setFilters({});
@@ -1550,21 +1551,22 @@ export function App() {
   const collectionsEnabled = systemInfo.collections_enabled === true;
   const watchTogetherEnabled = systemInfo.watch_together_enabled !== false;
 
-  const activeShellKey: string =
-    view.kind === 'home' ||
-    view.kind === 'mylist' ||
-    view.kind === 'collections' ||
-    view.kind === 'requests' ||
-    view.kind === 'history' ||
-    view.kind === 'together' ||
-    view.kind === 'pair' ||
-    view.kind === 'console'
-      ? view.kind
-      : view.kind === 'collection'
-        ? 'collections'
-        : activeNavLibId
-          ? `library:${activeNavLibId}`
-          : '';
+  const activeShellKey: string = isSearching
+    ? 'search'
+    : view.kind === 'home' ||
+      view.kind === 'mylist' ||
+      view.kind === 'collections' ||
+      view.kind === 'requests' ||
+      view.kind === 'history' ||
+      view.kind === 'together' ||
+      view.kind === 'pair' ||
+      view.kind === 'console'
+        ? view.kind
+        : view.kind === 'collection'
+          ? 'collections'
+          : activeNavLibId
+            ? `library:${activeNavLibId}`
+            : '';
 
   const upNextEntries: { item: MediaItemSummary; progress?: PlaybackProgress; isNextUp: boolean }[] = combineNextUp
     ? combinedContinueEntries.map((e) => ({ item: e.item, progress: e.progress, isNextUp: !e.hasProgress }))
@@ -1584,9 +1586,10 @@ export function App() {
         newEpisodeCount={entry.new_episode_count}
         watched={entry.watched}
         onSelect={openSeries}
+      caption="rating"
       />
     ) : (
-      <MediaCard item={entry.item} watched={entry.watched} onSelect={openItem} />
+      <MediaCard item={entry.item} watched={entry.watched} onSelect={openItem} caption="rating" />
     );
   const renderRecentRow = (entry: RecentlyAddedEntry) =>
     entry.type === 'series' ? (
@@ -1595,21 +1598,26 @@ export function App() {
       <MediaListRow key={recentEntryKey(entry)} item={entry.item} onSelect={openItem} />
     );
 
-  const heroFeature: HeroFeature | null = (() => {
-    const featured = heroItemId ? upNextEntries.find((e) => e.item.id === heroItemId) : undefined;
-    const entry = featured ?? upNextEntries[0];
-    if (entry) return { kind: 'item', item: entry.item, progress: entry.progress, isNextUp: entry.isNextUp };
-    for (const shelf of homeShelves) {
-      const first = shelf.entries[0];
-      if (!first) continue;
-      const eyebrow = `New in ${shelf.library.name}`;
-      return first.type === 'series'
-        ? { kind: 'series', series: first.series, eyebrow }
-        : { kind: 'item', item: first.item, eyebrow };
-    }
-    return null;
+  const showHomeStage =
+    view.kind === 'home' &&
+    !isSearching &&
+    (upNextEntries.length > 0 || watchlistItems.length > 0 || homeShelves.some((sh) => sh.entries.length > 0));
+
+  // Nothing appears twice on Home: each row leaves out what the carousel and the rows above it already
+  // show, matching episodes to their series as well as items by id.
+  const homeRows = (() => {
+    if (view.kind !== 'home') return { trending: [], watchlist: watchlistItems, recent: homeShelves };
+    const seen = new Set(stageTitleKeys(upNextEntries, homeDiscovery.unwatched, homeDiscovery.settled, homeShelves));
+    const trending = homeDiscovery.trending.filter((t) => !seenAny(seen, discoveryTitleKeys(t)));
+    trending.forEach((t) => markSeen(seen, discoveryTitleKeys(t)));
+    const watchlist = watchlistItems.filter((i) => !seenAny(seen, itemTitleKeys(i)));
+    watchlist.slice(0, 15).forEach((i) => markSeen(seen, itemTitleKeys(i)));
+    const recent = homeShelves.map((sh) => ({
+      ...sh,
+      entries: sh.entries.filter((e) => !seenAny(seen, recentTitleKeys(e))),
+    }));
+    return { trending, watchlist, recent };
   })();
-  const showHomeHero = view.kind === 'home' && !isSearching && heroFeature !== null;
 
   const pendingTogetherInvites = watchTogetherEnabled
     ? togetherInvites.filter((i) => i.room_id !== togetherRoom?.id)
@@ -1759,7 +1767,7 @@ export function App() {
         available: systemInfo.available_rating_sources ?? DEFAULT_AVAILABLE_RATING_SOURCES,
       }}
     >
-    <div className="lune-backdrop min-h-dvh flex">
+    <div className="lune-backdrop isolate min-h-dvh flex">
       {!isWatchView && <AppSidebar {...shellNav} />}
 
       <div className={`flex-1 min-w-0 flex flex-col ${isWatchView ? '' : MOBILE_TAB_BAR_PADDING}`}>
@@ -1776,7 +1784,7 @@ export function App() {
               isAdmin={user.role === 'admin'}
               collectionsEnabled={collectionsEnabled}
               refreshKey={detailRefreshKey}
-              backLabel="Back"
+              backLabel={backLabelFor({ kind: 'home' })}
               onBack={() => goBack({ kind: 'home' })}
               onPlay={(it, opts) => startPlayback(it, opts)}
               onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
@@ -1799,8 +1807,10 @@ export function App() {
                 key={view.collectionId}
                 collectionId={view.collectionId}
                 isAdmin={user.role === 'admin'}
+                backLabel={backLabelFor({ kind: 'collections' })}
                 onBack={() => goBack({ kind: 'collections' })}
                 onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                onPlay={(it) => startPlayback(it)}
                 onDeleted={() => navigateTo({ kind: 'collections' })}
               />
             ) : (
@@ -1821,7 +1831,7 @@ export function App() {
               title={view.title}
               initialSeries={view.initialSeries}
               isAdmin={user.role === 'admin'}
-              backLabel="Back"
+              backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
               onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
               onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
               onPlayEpisode={(ep) => startPlayback(ep)}
@@ -1838,9 +1848,13 @@ export function App() {
         </main>
       ) : (
         <>
-        {showHomeHero && heroFeature && (
-          <HomeHero
-            feature={heroFeature}
+        {showHomeStage && (
+          <HomeStage
+            upNext={upNextEntries}
+            shelves={homeShelves}
+            unwatched={homeDiscovery.unwatched}
+            discoverySettled={homeDiscovery.settled}
+            onRemoveUpNext={handleRemoveContinueWatching}
             onPlay={(it) => startPlayback(it)}
             onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
             onOpenSeries={(ser) =>
@@ -1854,7 +1868,11 @@ export function App() {
             // The console is a working surface: let it use the whole window.
             view.kind === 'console' ? '' : 'max-w-[1600px] '
           }${
-            showHomeHero ? 'pt-2 pb-5 sm:pb-8' : 'py-5 sm:py-8'
+            showHomeStage ? 'pt-10 sm:pt-12 pb-5 sm:pb-8' : 'py-5 sm:py-8'
+          }${
+            view.kind === 'library' && activeLibrary && !isSearching && viewMode === 'poster'
+              ? ' xl:h-dvh xl:flex-none xl:flex xl:flex-col xl:pt-7 xl:pb-3'
+              : ''
           }`}
         >
           {view.kind === 'console' && user.role === 'admin' && (
@@ -1925,22 +1943,27 @@ export function App() {
           )}
 
           {view.kind === 'history' && !view.insight && (
-            <div className="space-y-6">
-              <div>
-                <h1 className="text-2xl font-semibold text-ink">Watch history</h1>
-                <p className="text-sm text-ink-secondary mt-1">
-                  What you've watched on this profile, and how much.
-                </p>
-              </div>
-              <WatchInsights scope="me" onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })} />
-            </div>
+            <WatchInsights
+              scope="me"
+              header={
+                <header className="min-w-0">
+                  <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+                    History
+                  </h1>
+                  <p className="mt-2 text-[15px] text-ink-secondary">
+                    What you’ve watched on this profile, and how much.
+                  </p>
+                </header>
+              }
+              onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
+            />
           )}
 
           {view.kind === 'history' && view.insight && (
             <InsightsDetail
               scope="me"
               subject={view.insight}
-              backLabel="Watch history"
+              backLabel="History"
               onBack={() => goToTargetOrBack({ kind: 'history' })}
               onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
               onOpenInLibrary={openInsightInLibrary}
@@ -1970,194 +1993,118 @@ export function App() {
           {view.kind === 'pair' && <DevicePair publicUrl={systemInfo.public_url} />}
 
           {view.kind === 'together' && (
-            <div className="max-w-2xl mx-auto space-y-5">
-              <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
-              <WatchTogetherPendingInvites
-                invites={togetherInvites}
-                onAccept={acceptTogetherInvite}
-                onDecline={declineTogetherInvite}
-              />
-              {systemInfo.watch_together_enabled !== false && <WatchTogetherPeople />}
-            </div>
-          )}
-
-          {isSearching && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h1 className="text-sm font-semibold text-ink">
-                  Search results for <span className="text-ink">“{search.trim()}”</span>
-                  {activeLibrary ? ` in ${activeLibrary.name}` : ''}
+            <div className="relative space-y-7">
+              <header className="min-w-0">
+                <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+                  Watch Together
                 </h1>
-                <div className="flex items-center gap-2.5">
-                  <ViewModeToggle mode={viewMode} onChange={setViewMode} />
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    className="text-xs text-ink-secondary hover:text-ink cursor-pointer"
-                  >
-                    Clear search
-                  </button>
-                </div>
-              </div>
-
-              {libSeries.length === 0 && libItems.length === 0 ? (
-                <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center text-xs text-ink-secondary">
-                  No matching titles found.
-                </div>
-              ) : viewMode === 'list' ? (
-                <div className="flex flex-col gap-2">
-                  {searchEntries.map((entry) =>
-                    entry.kind === 'series' ? (
-                      <SeriesListRow
-                        key={`${entry.series.library_id}:${entry.series.title}`}
-                        series={entry.series}
-                        onSelect={(ser) =>
-                          navigateTo({
-                            kind: 'series',
-                            libraryId: ser.library_id,
-                            title: ser.title,
-                            initialSeries: ser,
-                          })
-                        }
+                <p className="mt-2 text-[15px] text-ink-secondary">
+                  Watch in sync with friends and family, or join a room with a code.
+                </p>
+              </header>
+              {systemInfo.watch_together_enabled !== false ? (
+                <WatchTogetherPeople
+                  lead={
+                    <>
+                      <WatchTogetherPendingInvites
+                        invites={togetherInvites}
+                        onAccept={acceptTogetherInvite}
+                        onDecline={declineTogetherInvite}
                       />
-                    ) : (
-                      <MediaListRow
-                        key={entry.item.id}
-                        item={entry.item}
-                        onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-                      />
-                    ),
-                  )}
-                </div>
+                      <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+                    </>
+                  }
+                />
               ) : (
-                <div className="lune-poster-grid">
-                  {searchEntries.map((entry) =>
-                    entry.kind === 'series' ? (
-                      <SeriesCard
-                        key={`${entry.series.library_id}:${entry.series.title}`}
-                        series={entry.series}
-                        onSelect={(ser) =>
-                          navigateTo({
-                            kind: 'series',
-                            libraryId: ser.library_id,
-                            title: ser.title,
-                            initialSeries: ser,
-                          })
-                        }
-                      />
-                    ) : (
-                      <MediaCard
-                        key={entry.item.id}
-                        item={entry.item}
-                        onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-                      />
-                    ),
-                  )}
+                <div className="max-w-xl space-y-6">
+                  <WatchTogetherPendingInvites
+                    invites={togetherInvites}
+                    onAccept={acceptTogetherInvite}
+                    onDecline={declineTogetherInvite}
+                  />
+                  <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
                 </div>
               )}
             </div>
           )}
+
+          {isSearching && (() => {
+            const count = libSeries.length + libItems.length;
+            const firstPoster = searchEntries
+              .map((e) => (e.kind === 'series' ? e.series.poster_url : e.item.poster_url))
+              .find(Boolean);
+            return (
+              <div className="relative">
+                <Ambient src={firstPoster} />
+                <GridHeader
+                  title={<>“{search.trim()}”</>}
+                  subtitle={
+                    count === 0
+                      ? undefined
+                      : `${count} ${count === 1 ? 'result' : 'results'} ${activeLibrary ? `in ${activeLibrary.name}` : 'across your libraries'}`
+                  }
+                  tools={
+                    <>
+                      {count > 0 && <ViewToggle mode={viewMode} onChange={setViewMode} />}
+                      <button type="button" onClick={() => setSearch('')} className={BAR_PILL}>
+                        <X className="w-4 h-4" aria-hidden="true" />
+                        Clear search
+                      </button>
+                    </>
+                  }
+                />
+                {count === 0 ? (
+                  <GridEmpty
+                    message={`Nothing ${activeLibrary ? `in ${activeLibrary.name}` : 'in your libraries'} matches “${search.trim()}”. Try a shorter word, or a person’s name.`}
+                  />
+                ) : viewMode === 'list' ? (
+                  <div className="relative mt-6 flex flex-col">
+                    {searchEntries.map((entry) =>
+                      entry.kind === 'series' ? (
+                        <SeriesListRow
+                          key={`${entry.series.library_id}:${entry.series.title}`}
+                          series={entry.series}
+                          onSelect={(ser) =>
+                    navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })}
+                        />
+                      ) : (
+                        <MediaListRow key={entry.item.id} item={entry.item} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                      ),
+                    )}
+                  </div>
+                ) : (
+                  <div className="relative mt-7 lune-poster-grid">
+                    {searchEntries.map((entry) =>
+                      entry.kind === 'series' ? (
+                        <SeriesCard
+                          key={`${entry.series.library_id}:${entry.series.title}`}
+                          series={entry.series}
+                          caption="rating"
+                          onSelect={(ser) =>
+                    navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })}
+                        />
+                      ) : (
+                        <MediaCard key={entry.item.id} item={entry.item} caption="rating" onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                      ),
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {view.kind === 'home' && !isSearching && (
             <div className="space-y-10">
-              {combineNextUp ? (
-                combinedContinueEntries.length > 0 && (
-                  <MediaShelf
-                    itemCount={combinedContinueEntries.length}
-                    onLeadingItemChange={(i) => {
-                      const entry = combinedContinueEntries[i];
-                      if (entry) featureInHero(entry.item);
-                    }}
-                    header={
-                      <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-                        Continue Watching
-                      </h2>
-                    }
-                  >
-                    {combinedContinueEntries.map((entry) => (
-                      <div key={entry.item.id} className={BACKDROP_CARD_CLASS}>
-                        <BackdropCard
-                          item={entry.item}
-                          progress={entry.progress}
-                          isNextUp={!entry.hasProgress}
-                          onSelect={(it) =>
-                            navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                          }
-                          onFeature={featureInHero}
-                          onRemove={handleRemoveContinueWatching}
-                          removeLabel="Remove from Continue Watching"
-                        />
-                      </div>
-                    ))}
-                  </MediaShelf>
-                )
-              ) : (
-                <>
-                  {continueItems.length > 0 && (
-                    <MediaShelf
-                      itemCount={continueItems.length}
-                      onLeadingItemChange={(i) => {
-                        const entry = continueItems[i];
-                        if (entry) featureInHero(entry.item);
-                      }}
-                      header={
-                        <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-                          Continue Watching
-                        </h2>
-                      }
-                    >
-                      {continueItems.map((entry) => (
-                        <div key={entry.item.id} className={BACKDROP_CARD_CLASS}>
-                          <BackdropCard
-                            item={entry.item}
-                            progress={entry.progress}
-                            onSelect={(it) =>
-                              navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                            }
-                            onFeature={featureInHero}
-                            onRemove={handleRemoveContinueWatching}
-                            removeLabel="Remove from Continue Watching"
-                          />
-                        </div>
-                      ))}
-                    </MediaShelf>
-                  )}
+              <HomeDiscoveryRows
+                trending={homeRows.trending}
+                loading={homeTrendingAllowed && !homeDiscovery.settled}
+                onSelectItem={openItem}
+                onSelectSeries={openSeries}
+              />
 
-                  {separateNextUpItems.length > 0 && (
-                    <MediaShelf
-                      itemCount={separateNextUpItems.length}
-                      onLeadingItemChange={(i) => {
-                        const entry = separateNextUpItems[i];
-                        if (entry) featureInHero(entry.item);
-                      }}
-                      header={
-                        <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-                          Next Up
-                        </h2>
-                      }
-                    >
-                      {separateNextUpItems.map((entry) => (
-                        <div key={entry.item.id} className={BACKDROP_CARD_CLASS}>
-                          <BackdropCard
-                            item={entry.item}
-                            isNextUp
-                            onSelect={(it) =>
-                              navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                            }
-                            onFeature={featureInHero}
-                            onRemove={handleRemoveContinueWatching}
-                            removeLabel="Remove from Next Up"
-                          />
-                        </div>
-                      ))}
-                    </MediaShelf>
-                  )}
-                </>
-              )}
-
-              {watchlistItems.length > 0 && (
+              {homeRows.watchlist.length > 0 && (
                 <MediaShelf
-                  itemCount={watchlistItems.length}
+                  itemCount={homeRows.watchlist.length}
                   header={
                     <button
                       type="button"
@@ -2169,7 +2116,7 @@ export function App() {
                     </button>
                   }
                 >
-                  {watchlistItems.slice(0, 15).map((item) => (
+                  {homeRows.watchlist.slice(0, 15).map((item) => (
                     <div key={item.id} className={SHELF_CARD_CLASS}>
                       <MediaCard
                         item={item}
@@ -2216,7 +2163,7 @@ export function App() {
                   <span>Loading your library…</span>
                 </div>
               ) : (
-                homeShelves.map(({ library, entries }) => {
+                homeRows.recent.map(({ library, entries }) => {
                   const count = entries.length;
                   if (count === 0) return null;
                   return (
@@ -2246,165 +2193,56 @@ export function App() {
             </div>
           )}
 
-          {view.kind === 'mylist' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-surface border border-tone/10 flex items-center justify-center text-ink">
-                    {view.tab === 'favorites' ? (
-                      <Heart className="w-5 h-5 text-danger" />
-                    ) : (
-                      <Bookmark className="w-5 h-5 text-ink" />
-                    )}
-                  </div>
-                  <div>
-                    <h1 className="text-xl font-semibold text-ink tracking-tight">
-                      {view.tab === 'favorites' ? 'Favorites' : 'My Watchlist'}
-                    </h1>
-                    <div className="text-xs tabular-nums text-ink-secondary">
-                      {(view.tab === 'favorites' ? favoriteItems.length : watchlistItems.length)}{' '}
-                      {(view.tab === 'favorites' ? favoriteItems.length : watchlistItems.length) === 1
-                        ? 'title'
-                        : 'titles'}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <ViewModeToggle mode={viewMode} onChange={setViewMode} />
-
-                  <div className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => navigateTo({ kind: 'mylist', tab: 'watchlist' })}
-                      className={`inline-flex items-center gap-1.5 h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
-                        view.tab === 'watchlist'
-                          ? 'bg-tone/12 text-ink'
-                          : 'text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      <Bookmark className="w-3.5 h-3.5" />
-                      Watchlist
-                      <span className="tabular-nums text-[10px] opacity-70">{watchlistItems.length}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateTo({ kind: 'mylist', tab: 'favorites' })}
-                      className={`inline-flex items-center gap-1.5 h-full px-3 rounded-md font-medium transition-colors cursor-pointer ${
-                        view.tab === 'favorites'
-                          ? 'bg-danger/20 text-ink'
-                          : 'text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      <Heart className="w-3.5 h-3.5" />
-                      Favorites
-                      <span className="tabular-nums text-[10px] opacity-70">{favoriteItems.length}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {(view.tab === 'favorites' ? favoriteItems : watchlistItems).length === 0 ? (
-                <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center flex flex-col items-center">
-                  <div className="w-11 h-11 rounded-2xl bg-elevated flex items-center justify-center text-ink mb-3">
-                    {view.tab === 'favorites' ? (
-                      <Heart className="w-5 h-5 text-danger" />
-                    ) : (
-                      <Bookmark className="w-5 h-5 text-ink" />
-                    )}
-                  </div>
-                  <div className="text-sm font-medium text-ink">
-                    {view.tab === 'favorites' ? 'No favorites yet' : 'Your watchlist is empty'}
-                  </div>
-                  <p className="text-xs text-ink-secondary mt-1 max-w-sm">
-                    {view.tab === 'favorites'
-                      ? 'Mark movies or episodes with the heart button on their detail page to collect your favorites here.'
-                      : 'Add movies or episodes to your watchlist from their detail page to keep track of what you want to watch next.'}
-                  </p>
-                </div>
-              ) : viewMode === 'list' ? (
-                <div className="flex flex-col gap-2">
-                  {(view.tab === 'favorites' ? favoriteItems : watchlistItems).map((item) => (
-                    <MediaListRow
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) =>
-                        navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                      }
-                      onRemove={view.tab === 'favorites' ? handleRemoveFavorite : handleRemoveWatchlist}
-                      removeLabel={
-                        view.tab === 'favorites' ? 'Remove from Favorites' : 'Remove from Watchlist'
-                      }
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="lune-poster-grid">
-                  {(view.tab === 'favorites' ? favoriteItems : watchlistItems).map((item) => (
-                    <MediaCard
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) =>
-                        navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                      }
-                      onRemove={view.tab === 'favorites' ? handleRemoveFavorite : handleRemoveWatchlist}
-                      removeLabel={
-                        view.tab === 'favorites' ? 'Remove from Favorites' : 'Remove from Watchlist'
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {view.kind === 'mylist' && (() => {
+            const firstLib = sortLibraries(libraries)[0];
+            return (
+              <MyListPage
+                tab={view.tab}
+                onTabChange={(tab) => navigateTo({ kind: 'mylist', tab })}
+                watchlistItems={watchlistItems}
+                favoriteItems={favoriteItems}
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                onRemoveWatchlist={handleRemoveWatchlist}
+                onRemoveFavorite={handleRemoveFavorite}
+                browseLabel={firstLib ? `Browse ${firstLib.name}` : undefined}
+                onBrowse={firstLib ? () => navigateTo({ kind: 'library', libraryId: firstLib.id }) : undefined}
+              />
+            );
+          })()}
 
           {view.kind === 'recent' && recentLibrary && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => goBack({ kind: 'home' })}
-                    aria-label="Back"
-                    className="w-9 h-9 rounded-xl bg-surface border border-tone/10 flex items-center justify-center text-ink-secondary hover:text-ink hover:border-accent/45 transition-colors cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <div className="w-10 h-10 rounded-xl bg-surface border border-tone/10 flex items-center justify-center text-ink">
-                    <LibraryIcon kind={recentLibrary.kind} className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h1 className="text-xl font-semibold text-ink tracking-tight">
-                      Recently Added in {recentLibrary.name}
-                    </h1>
-                    <div className="text-xs tabular-nums text-ink-secondary">
-                      Latest {recentEntries.length}{' '}
-                      {recentEntries.length === 1 ? 'addition' : 'additions'}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <ViewModeToggle mode={viewMode} onChange={setViewMode} />
-                  <button
-                    type="button"
-                    onClick={() => navigateTo({ kind: 'library', libraryId: recentLibrary.id })}
-                    className="inline-flex items-center gap-1 rounded-lg bg-surface border border-hairline hover:border-accent/50 px-3 py-1.5 text-xs font-medium text-ink hover:text-ink transition-colors cursor-pointer"
-                  >
-                    <span>Browse all {recentLibrary.name}</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
+            <div className="relative">
+              <Ambient
+                src={recentEntries
+                  .map((e) => (e.type === 'series' ? e.series.poster_url : e.item.poster_url))
+                  .find(Boolean)}
+              />
+              <GridHeader
+                back={{ label: backLabelFor({ kind: 'home' }), onBack: () => goBack({ kind: 'home' }) }}
+                title="Recently added"
+                subtitle={`${recentLibrary.name} · the latest ${recentEntries.length} ${recentEntries.length === 1 ? 'addition' : 'additions'}`}
+                tools={
+                  <>
+                    {recentEntries.length > 0 && <ViewToggle mode={viewMode} onChange={setViewMode} />}
+                    <button
+                      type="button"
+                      onClick={() => navigateTo({ kind: 'library', libraryId: recentLibrary.id })}
+                      className={BAR_PILL}
+                    >
+                      All of {recentLibrary.name}
+                      <ChevronRight className="w-4 h-4 -mr-1" aria-hidden="true" />
+                    </button>
+                  </>
+                }
+              />
               {recentEntries.length === 0 ? (
-                <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center text-xs text-ink-secondary">
-                  No indexed media in {recentLibrary.name} yet. Run a scan in Console.
-                </div>
+                <GridEmpty message={`Nothing has been added to ${recentLibrary.name} yet. A scan from the Console fills it.`} />
               ) : viewMode === 'list' ? (
-                <div className="flex flex-col gap-2">{recentEntries.map(renderRecentRow)}</div>
+                <div className="relative mt-6 flex flex-col">{recentEntries.map(renderRecentRow)}</div>
               ) : (
-                <div className="lune-poster-grid">
+                <div className="relative mt-7 lune-poster-grid">
                   {recentEntries.map((entry) => (
                     <Fragment key={recentEntryKey(entry)}>{renderRecentCard(entry)}</Fragment>
                   ))}
@@ -2413,315 +2251,144 @@ export function App() {
             </div>
           )}
 
-          {view.kind === 'discover' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => goBack({ kind: 'home' })}
-                    aria-label="Back"
-                    className="w-9 h-9 rounded-xl bg-surface border border-tone/10 flex items-center justify-center text-ink-secondary hover:text-ink hover:border-tone/25 transition-colors cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-                      {view.filterKind === 'genre'
-                        ? 'Genre'
-                        : view.filterKind === 'studio'
-                          ? 'Studio'
-                          : 'Cast & Crew'}
-                    </div>
-                    <h1 className="text-xl font-semibold text-ink tracking-tight">{view.value}</h1>
-                    <div className="text-xs tabular-nums text-ink-secondary">
-                      {libSeries.length + libItems.length}
-                      {gridHasMore ? '+' : ''}{' '}
-                      {libSeries.length + libItems.length === 1 && !gridHasMore ? 'title' : 'titles'} in your
-                      library
-                    </div>
+          {view.kind === 'discover' && (() => {
+            const count = libSeries.length + libItems.length;
+            const kindLabel =
+              view.filterKind === 'genre' ? 'Genre' : view.filterKind === 'studio' ? 'Studio' : 'Cast and crew';
+            return (
+              <div className="relative">
+                <Ambient src={[...libItems.map((i) => i.poster_url), ...libSeries.map((x) => x.poster_url)].find(Boolean)} />
+                <GridHeader
+                  back={{ label: backLabelFor({ kind: 'home' }), onBack: () => goBack({ kind: 'home' }) }}
+                  title={view.value}
+                  subtitle={`${kindLabel} · ${count}${gridHasMore ? '+' : ''} ${count === 1 && !gridHasMore ? 'title' : 'titles'} in your libraries`}
+                  tools={
+                    count > 0 ? (
+                      <>
+                        <ViewToggle mode={viewMode} onChange={setViewMode} />
+                        <SortMenu sort={sort} onChange={setSort} />
+                      </>
+                    ) : undefined
+                  }
+                />
+                {count === 0 ? (
+                  <GridEmpty message={`Nothing in your libraries matches “${view.value}”.`} />
+                ) : viewMode === 'list' ? (
+                  <div className="relative mt-6 flex flex-col">
+                    {libSeries.map((x) => (
+                      <SeriesListRow key={`${x.library_id}:${x.title}`} series={x} onSelect={(ser) =>
+                    navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })} />
+                    ))}
+                    {libItems.map((item) => (
+                      <MediaListRow key={item.id} item={item} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                    ))}
                   </div>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <ViewModeToggle mode={viewMode} onChange={setViewMode} />
-                  <select
-                    value={sort}
-                    onChange={(e) => setSort(e.target.value as SortOption)}
-                    aria-label="Sort titles"
-                    className="h-8 rounded-lg bg-surface border border-hairline px-2.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
-                  >
-                    <option value="title">Title (A–Z)</option>
-                    <option value="recent">Recently Added</option>
-                    <option value="year">Release Year</option>
-                    <option value="rating">Highest Rated</option>
-                  </select>
-                </div>
+                ) : (
+                  <div className="relative mt-7 lune-poster-grid">
+                    {libSeries.map((x) => (
+                      <SeriesCard key={`${x.library_id}:${x.title}`} series={x} caption="rating" onSelect={(ser) =>
+                    navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })} />
+                    ))}
+                    {libItems.map((item) => (
+                      <MediaCard key={item.id} item={item} caption="rating" onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                    ))}
+                  </div>
+                )}
+                {gridLoadMoreFooter}
               </div>
+            );
+          })()}
 
-              {libSeries.length === 0 && libItems.length === 0 ? (
-                <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center text-xs text-ink-secondary">
-                  No matching titles found in your libraries.
-                </div>
-              ) : viewMode === 'list' ? (
-                <div className="flex flex-col gap-2">
-                  {libSeries.map((s) => (
-                    <SeriesListRow
-                      key={`${s.library_id}:${s.title}`}
-                      series={s}
-                      onSelect={(ser) =>
-                        navigateTo({
-                          kind: 'series',
-                          libraryId: ser.library_id,
-                          title: ser.title,
-                          initialSeries: ser,
-                        })
-                      }
-                    />
-                  ))}
-                  {libItems.map((item) => (
-                    <MediaListRow
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) =>
-                        navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                      }
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="lune-poster-grid">
-                  {libSeries.map((s) => (
-                    <SeriesCard
-                      key={`${s.library_id}:${s.title}`}
-                      series={s}
-                      onSelect={(ser) =>
-                        navigateTo({
-                          kind: 'series',
-                          libraryId: ser.library_id,
-                          title: ser.title,
-                          initialSeries: ser,
-                        })
-                      }
-                    />
-                  ))}
-                  {libItems.map((item) => (
-                    <MediaCard
-                      key={item.id}
-                      item={item}
-                      onSelect={(it) =>
-                        navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-              {gridLoadMoreFooter}
-            </div>
-          )}
-
-          {view.kind === 'library' && activeLibrary && !isSearching && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-surface border border-tone/10 flex items-center justify-center text-ink">
-                    <LibraryIcon kind={activeLibrary.kind} className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h1 className="text-xl font-semibold text-ink tracking-tight">
-                      {activeLibrary.name}
-                    </h1>
-                    <div className="text-xs tabular-nums text-ink-secondary">
-                      {activeLibrary.kind === 'shows'
-                        ? `${libSeries.length} series · ${activeLibrary.item_count} episodes`
-                        : activeLibrary.kind === 'anime'
-                          ? [
-                              libSeries.length > 0
-                                ? `${libSeries.length} ${libSeries.length === 1 ? 'series' : 'series'}`
-                                : null,
-                              libItems.length > 0
-                                ? (() => {
-                                    const films =
-                                      (gridState.key === activeGridKey
-                                        ? gridState.itemsTotal
-                                        : cachedGrid?.itemsTotal) ?? libItems.length;
-                                    return `${films} ${films === 1 ? 'film' : 'films'}`;
-                                  })()
-                                : null,
-                              `${activeLibrary.item_count} ${activeLibrary.item_count === 1 ? 'file' : 'files'}`,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')
-                          : `${activeLibrary.item_count} ${activeLibrary.item_count === 1 ? 'item' : 'items'}`}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {activeLibrary.kind === 'anime' && libSeries.length > 0 && libItems.length > 0 && (
-                    <div className="inline-flex items-center h-8 rounded-lg bg-surface border border-hairline p-0.5 text-xs">
-                      {(['all', 'series', 'movies'] as const).map((tab) => (
-                        <button
-                          key={tab}
-                          type="button"
-                          onClick={() => setAnimeFilter(tab)}
-                          className={`inline-flex items-center h-full px-2.5 rounded-md font-medium transition-colors cursor-pointer ${
-                            animeFilter === tab
-                              ? 'bg-tone/12 text-ink'
-                              : 'text-ink-secondary hover:text-ink'
-                          }`}
-                        >
-                          {tab === 'all' ? 'All' : tab === 'series' ? 'Series' : 'Films'}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setFavoritesOnly((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                      favoritesOnly
-                        ? 'bg-danger/15 border-danger/50 text-danger'
-                        : 'bg-surface border-hairline text-ink-secondary hover:text-ink hover:border-danger/40'
-                    }`}
-                  >
-                    <Heart className={`w-3.5 h-3.5 ${favoritesOnly ? 'fill-current' : ''}`} />
-                    Favorites
-                  </button>
-
-                  <ViewModeToggle mode={viewMode} onChange={setViewMode} />
-
-                  <select
-                    value={sort}
-                    onChange={(e) => setSort(e.target.value as SortOption)}
-                    aria-label="Sort titles"
-                    className="h-8 rounded-lg bg-surface border border-hairline px-2.5 text-base sm:text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
-                  >
-                    <option value="title">Title (A–Z)</option>
-                    <option value="recent">Recently Added</option>
-                    <option value="year">Release Year</option>
-                    <option value="rating">Highest Rated</option>
-                  </select>
-                </div>
-              </div>
-
-              <LibraryFilterBar
+          {view.kind === 'library' && activeLibrary && !isSearching && (() => {
+            const favIdSet = favoritesOnly ? new Set(favoriteItems.map((f) => f.id)) : null;
+            const favSeriesSet = favoritesOnly
+              ? new Set(
+                  favoriteItems
+                    .filter((f) => f.series_title)
+                    .map((f) => `${f.library_id}:${f.series_title!.toLowerCase()}`),
+                )
+              : null;
+            const visibleSeries =
+              activeLibrary.kind !== 'anime' || animeFilter !== 'movies'
+                ? favSeriesSet
+                  ? libSeries.filter((s) => favSeriesSet.has(`${s.library_id}:${s.title.toLowerCase()}`))
+                  : libSeries
+                : [];
+            const visibleItems =
+              activeLibrary.kind !== 'anime' || animeFilter !== 'series'
+                ? favIdSet
+                  ? libItems.filter((it) => favIdSet.has(it.id))
+                  : libItems
+                : [];
+            const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+            const filmTotal =
+              (gridState.key === activeGridKey ? gridState.itemsTotal : cachedGrid?.itemsTotal) ?? libItems.length;
+            const filtered = countActiveFilters(filters) > 0 || favoritesOnly;
+            // Filtered: how many match, out of the whole library where the total is known.
+            const shownFilms = favoritesOnly ? visibleItems.length : filmTotal;
+            const librarySubtitle = filtered
+              ? activeLibrary.kind === 'movies'
+                ? `${shownFilms} of ${plural(activeLibrary.item_count, 'film', 'films')}`
+                : `Showing ${[
+                    visibleSeries.length > 0 || activeLibrary.kind === 'shows'
+                      ? plural(visibleSeries.length, 'series', 'series')
+                      : null,
+                    activeLibrary.kind !== 'shows' && (visibleItems.length > 0 || visibleSeries.length === 0)
+                      ? activeLibrary.kind === 'anime'
+                        ? plural(shownFilms, 'film', 'films')
+                        : plural(shownFilms, 'title', 'titles')
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}`
+              : activeLibrary.kind === 'shows'
+                ? `${plural(libSeries.length, 'series', 'series')} · ${plural(activeLibrary.item_count, 'episode', 'episodes')}`
+                : activeLibrary.kind === 'anime'
+                  ? [
+                      libSeries.length > 0 ? plural(libSeries.length, 'series', 'series') : null,
+                      libItems.length > 0 ? plural(filmTotal, 'film', 'films') : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : activeLibrary.kind === 'movies'
+                    ? plural(activeLibrary.item_count, 'film', 'films')
+                    : plural(activeLibrary.item_count, 'item', 'items');
+            const activeFilterCount = countActiveFilters(filters);
+            const showAnimeSwitch = activeLibrary.kind === 'anime' && libSeries.length > 0 && libItems.length > 0;
+            return (
+              <LibraryPage
+                library={activeLibrary}
+                subtitle={librarySubtitle}
+                series={visibleSeries}
+                items={visibleItems}
                 facets={activeFacets}
                 filters={filters}
-                onChange={setFilters}
-                onReset={() => setFilters({})}
+                onFiltersChange={setFilters}
+                sort={sort}
+                onSortChange={setSort}
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                favoritesOnly={favoritesOnly}
+                onFavoritesOnlyChange={setFavoritesOnly}
+                animeFilter={showAnimeSwitch ? animeFilter : undefined}
+                onAnimeFilterChange={showAnimeSwitch ? setAnimeFilter : undefined}
+                emptyMessage={
+                  favoritesOnly
+                    ? `No favorites in ${activeLibrary.name} yet.`
+                    : activeFilterCount > 0
+                      ? `Nothing in ${activeLibrary.name} matches these filters.`
+                      : `${activeLibrary.name} is empty. Run a scan in Console to fill it.`
+                }
+                onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                onOpenSeries={(ser) =>
+                  navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
+                }
+                onPlay={(it) => startPlayback(it)}
+                onScrollContainerChange={handleLibraryScrollContainer}
+                footer={gridLoadMoreFooter}
               />
-
-              {(() => {
-                const activeFilterCount = countActiveFilters(filters);
-                const favIdSet = favoritesOnly ? new Set(favoriteItems.map((f) => f.id)) : null;
-                const favSeriesSet = favoritesOnly
-                  ? new Set(
-                      favoriteItems
-                        .filter((f) => f.series_title)
-                        .map((f) => `${f.library_id}:${f.series_title!.toLowerCase()}`),
-                    )
-                  : null;
-                const visibleSeries =
-                  activeLibrary.kind !== 'anime' || animeFilter !== 'movies'
-                    ? favSeriesSet
-                      ? libSeries.filter((s) =>
-                          favSeriesSet.has(`${s.library_id}:${s.title.toLowerCase()}`),
-                        )
-                      : libSeries
-                    : [];
-                const visibleItems =
-                  activeLibrary.kind !== 'anime' || animeFilter !== 'series'
-                    ? favIdSet
-                      ? libItems.filter((it) => favIdSet.has(it.id))
-                      : libItems
-                    : [];
-
-                if (visibleSeries.length === 0 && visibleItems.length === 0) {
-                  return (
-                    <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-3">
-                      <div className="text-xs text-ink-secondary">
-                        {favoritesOnly
-                          ? `No favorites in ${activeLibrary.name} yet.`
-                          : activeFilterCount > 0
-                            ? `No titles match the active filters in ${activeLibrary.name}.`
-                            : `No indexed media in ${activeLibrary.name} yet. Run a scan in Console.`}
-                      </div>
-                      {activeFilterCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setFilters({})}
-                          className="rounded-lg bg-surface border border-hairline hover:border-tone/35 px-3 py-1.5 text-xs font-medium text-ink transition-colors cursor-pointer"
-                        >
-                          Clear filters
-                        </button>
-                      )}
-                    </div>
-                  );
-                }
-
-                if (viewMode === 'list') {
-                  return (
-                    <div className="flex flex-col gap-2">
-                      {visibleSeries.map((s) => (
-                        <SeriesListRow
-                          key={`${s.library_id}:${s.title}`}
-                          series={s}
-                          onSelect={(ser) =>
-                            navigateTo({
-                              kind: 'series',
-                              libraryId: ser.library_id,
-                              title: ser.title,
-                              initialSeries: ser,
-                            })
-                          }
-                        />
-                      ))}
-                      {visibleItems.map((item) => (
-                        <MediaListRow
-                          key={item.id}
-                          item={item}
-                          onSelect={(it) =>
-                            navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                          }
-                        />
-                      ))}
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="lune-poster-grid">
-                    {visibleSeries.map((s) => (
-                      <SeriesCard
-                        key={`${s.library_id}:${s.title}`}
-                        series={s}
-                        onSelect={(ser) =>
-                          navigateTo({
-                            kind: 'series',
-                            libraryId: ser.library_id,
-                            title: ser.title,
-                            initialSeries: ser,
-                          })
-                        }
-                      />
-                    ))}
-                    {visibleItems.map((item) => (
-                      <MediaCard
-                        key={item.id}
-                        item={item}
-                        onSelect={(it) =>
-                          navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
-                        }
-                      />
-                    ))}
-                  </div>
-                );
-              })()}
-              {gridLoadMoreFooter}
-            </div>
-          )}
+            );
+          })()}
         </main>
         </>
       )}
@@ -2760,6 +2427,7 @@ export function App() {
           key={view.itemId}
           itemId={view.itemId}
           initialItem={view.initialItem ?? viewCache.getItemDetail(view.itemId) ?? undefined}
+          animeLibraryIds={new Set(libraries.filter((l) => l.kind === 'anime').map((l) => l.id))}
           launchOptions={view.launchOptions}
           userPreferences={user.preferences}
           onPreferencesSaved={(preferences) =>

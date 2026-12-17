@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Loader2,
   Lock,
   Pencil,
@@ -16,6 +17,7 @@ import { clearAllCaches } from '../lib/cache';
 import { DEFAULT_PROFILE_ICON, resolveProfileIcon } from '../lib/profileIcons';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { ProfileAvatar, ProfileIconPicker } from './ProfileAvatar';
+import { Switch } from './Switch';
 
 const CONTENT_RATINGS: { value: string; label: string }[] = [
   { value: '', label: 'Unrestricted' },
@@ -63,6 +65,13 @@ interface Props {
 
 export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserUpdated }: Props) {
   useBodyScrollLock(true);
+
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    return () => {
+      prev?.focus?.();
+    };
+  }, []);
   const canManage = !currentUser.is_managed && !currentUser.is_kids;
 
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
@@ -466,7 +475,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         aria-modal="true"
         aria-labelledby="profile-switcher-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
       >
         <header className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-tone/[0.08]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -476,18 +485,18 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                 disabled={busy}
                 onClick={returnToGrid}
                 aria-label="Back to profiles"
-                className="p-1.5 -ml-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-elevated cursor-pointer disabled:opacity-50"
+                className="w-11 h-11 -ml-2.5 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               </button>
             ) : (
               <Users className="w-5 h-5 text-ink-secondary shrink-0" aria-hidden="true" />
             )}
             <div className="min-w-0">
-              <h2 id="profile-switcher-title" className="text-base font-semibold text-ink truncate">
+              <h2 id="profile-switcher-title" className="text-lg font-semibold tracking-[-0.02em] text-ink truncate">
                 {headerTitle}
               </h2>
-              {headerSubtitle && <p className="text-xs text-ink-muted">{headerSubtitle}</p>}
+              {headerSubtitle && <p className="text-xs text-ink-secondary">{headerSubtitle}</p>}
             </div>
           </div>
           <button
@@ -495,13 +504,13 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
             disabled={busy}
             onClick={onClose}
             aria-label="Close"
-            className="p-1.5 -mr-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-elevated cursor-pointer disabled:opacity-50"
+            className="w-11 h-11 -mr-2.5 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </header>
 
-        <div className="p-6 max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain">
+        <div className="p-6 max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           {view.kind === 'pin' ? (
             <form onSubmit={handlePinSubmit} className="space-y-5">
               <div className="flex flex-col items-center text-center gap-3">
@@ -519,7 +528,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                 </div>
                 <div>
                   <div className="text-base font-semibold text-ink">{view.profile.display_name}</div>
-                  <p className="text-xs text-ink-muted mt-0.5">
+                  <p className="text-xs text-ink-secondary mt-0.5">
                     {view.mode === 'pin'
                       ? 'This profile is protected with a PIN.'
                       : view.mode === 'owner_pin'
@@ -539,7 +548,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     onChange={(e) => setPin(e.target.value)}
                     placeholder="Account owner's password"
                     aria-label="Account owner's password"
-                    className="w-full rounded-xl bg-canvas border border-hairline px-4 py-3 text-center text-base text-ink placeholder:text-sm placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                    className="w-full h-12 rounded-xl bg-canvas border border-tone/12 px-4 text-center text-base text-ink placeholder:text-sm placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   />
                 ) : (
                   <input
@@ -554,12 +563,12 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     placeholder={view.mode === 'owner_pin' ? "Owner's PIN (4–8 digits)" : 'Enter PIN (4–8 digits)'}
                     aria-label={view.mode === 'owner_pin' ? "Account owner's PIN" : 'Profile PIN'}
-                    className="w-full rounded-xl bg-canvas border border-hairline px-4 py-3 text-center text-lg tracking-[0.35em] tabular-nums text-ink placeholder:tracking-normal placeholder:text-sm placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                    className="w-full h-12 rounded-xl bg-canvas border border-tone/12 px-4 text-center text-lg tracking-[0.35em] tabular-nums text-ink placeholder:tracking-normal placeholder:text-sm placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   />
                 )}
 
                 {pinError && (
-                  <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger text-center">
+                  <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger text-center">
                     {pinError}
                   </div>
                 )}
@@ -569,16 +578,16 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     type="button"
                     disabled={busy}
                     onClick={returnToGrid}
-                    className="px-4 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+                    className="h-11 px-4 rounded-full text-sm font-semibold text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   >
                     Back
                   </button>
                   <button
                     type="submit"
                     disabled={busy || (view.mode === 'owner_password' ? pin.length === 0 : pin.length < 4)}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                   >
-                    {switchingId === view.profile.id && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {switchingId === view.profile.id && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
                     Unlock &amp; Switch
                   </button>
                 </div>
@@ -602,11 +611,11 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="e.g. Kids, Guest, Alex"
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+                  className="w-full h-11 rounded-xl bg-canvas border border-tone/12 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
               </div>
 
-              <div className="rounded-xl bg-canvas/60 border border-tone/[0.08] p-3.5 space-y-2.5">
+              <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-4 space-y-2.5">
                 <div className="text-xs font-medium text-ink-secondary">
                   {view.kind === 'edit' ? 'Profile icon & photo' : 'Profile icon'}
                 </div>
@@ -625,42 +634,46 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
 
               {!editingSelf && (
                 <>
-                  <div className="rounded-xl bg-canvas/60 border border-tone/[0.08] p-3.5 space-y-3">
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
+                  <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-ink">Kids profile</div>
+                        <div className="text-xs text-ink-secondary mt-0.5 leading-relaxed">
+                          Defaults to PG or lower and keeps the interface family-friendly.
+                        </div>
+                      </div>
+                      <Switch
                         checked={formIsKids}
-                        onChange={(e) => {
-                          const next = e.target.checked;
+                        label="Kids profile"
+                        onChange={(next) => {
                           setFormIsKids(next);
                           if (next && !formMaxRating) setFormMaxRating('PG');
                         }}
-                        className="mt-0.5 accent-accent"
                       />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium text-ink">Kids profile</span>
-                        <span className="block text-xs text-ink-muted">
-                          Defaults to PG or lower and keeps the interface family-friendly.
-                        </span>
-                      </span>
-                    </label>
+                    </div>
 
-                    <div className="pt-2.5 border-t border-tone/[0.06] flex items-center justify-between gap-4">
+                    <div className="pt-3 border-t border-tone/[0.06] flex items-center justify-between gap-4">
                       <label htmlFor="profile-max-rating" className="text-sm font-medium text-ink">
                         Max content rating
                       </label>
-                      <select
-                        id="profile-max-rating"
-                        value={formMaxRating}
-                        onChange={(e) => setFormMaxRating(e.target.value)}
-                        className="rounded-lg bg-surface border border-hairline px-3 py-1.5 text-sm text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
-                      >
-                        {CONTENT_RATINGS.map((r) => (
-                          <option key={r.value || 'unrestricted'} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative">
+                        <select
+                          id="profile-max-rating"
+                          value={formMaxRating}
+                          onChange={(e) => setFormMaxRating(e.target.value)}
+                          className="appearance-none h-11 rounded-xl bg-surface border border-tone/12 pl-3.5 pr-10 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 cursor-pointer"
+                        >
+                          {CONTENT_RATINGS.map((r) => (
+                            <option key={r.value || 'unrestricted'} value={r.value}>
+                              {r.label}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-secondary"
+                          aria-hidden="true"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -668,23 +681,22 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor="profile-pin" className="block text-xs font-medium text-ink-secondary">
                         Profile PIN{' '}
-                        <span className="text-ink-muted font-normal">
+                        <span className="text-ink-secondary font-normal">
                           {view.kind === 'edit' && view.profile.has_pin ? '(currently set)' : '(optional)'}
                         </span>
                       </label>
                       {view.kind === 'edit' && view.profile.has_pin && (
-                        <label className="inline-flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer">
-                          <input
-                            type="checkbox"
+                        <div className="inline-flex items-center gap-2 text-xs text-ink-secondary">
+                          <span>Clear PIN</span>
+                          <Switch
                             checked={formClearPin}
-                            onChange={(e) => {
-                              setFormClearPin(e.target.checked);
-                              if (e.target.checked) setFormPin('');
+                            label="Clear PIN"
+                            onChange={(next) => {
+                              setFormClearPin(next);
+                              if (next) setFormPin('');
                             }}
-                            className="accent-accent"
                           />
-                          Clear PIN
-                        </label>
+                        </div>
                       )}
                     </div>
                     <input
@@ -708,14 +720,14 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                             ? 'Enter 4–8 digits to replace PIN'
                             : '4–8 digits (leave blank for none)'
                       }
-                      className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-muted disabled:opacity-50 focus:outline-none focus:border-tone/50"
+                      className="w-full h-11 rounded-xl bg-canvas border border-tone/12 px-3.5 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-secondary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
                   </div>
                 </>
               )}
 
               {formError && (
-                <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+                <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
                   {formError}
                 </div>
               )}
@@ -723,7 +735,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
               {view.kind === 'edit' && !editingSelf && view.profile.is_managed && (
                 <div className="pt-2 border-t border-tone/[0.08]">
                   {confirmDelete ? (
-                    <div className="rounded-xl bg-danger/10 border border-danger/25 p-3.5 space-y-2.5">
+                    <div className="rounded-2xl bg-danger/10 border border-danger/25 p-4 space-y-3">
                       <p className="text-xs text-ink leading-relaxed">
                         Delete <span className="font-semibold">{view.profile.display_name}</span>? Their watch
                         history, preferences, and active sessions will be permanently removed.
@@ -733,7 +745,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                           type="button"
                           disabled={deleting}
                           onClick={() => setConfirmDelete(false)}
-                          className="px-3 py-1.5 rounded-lg text-xs text-ink-secondary hover:text-ink cursor-pointer"
+                          className="h-11 px-4 rounded-full text-xs font-semibold text-ink-secondary hover:text-ink hover:bg-tone/[0.08] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Cancel
                         </button>
@@ -741,9 +753,9 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                           type="button"
                           disabled={deleting}
                           onClick={handleDeleteProfile}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-danger text-white font-semibold text-xs disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-danger text-on-danger font-semibold text-xs disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
-                          {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {deleting && <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />}
                           Delete Profile
                         </button>
                       </div>
@@ -753,9 +765,9 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                       type="button"
                       disabled={busy}
                       onClick={() => setConfirmDelete(true)}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-danger hover:underline cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 h-11 px-3 -ml-3 rounded-full text-xs font-semibold text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       Delete profile
                     </button>
                   )}
@@ -767,35 +779,35 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                   type="button"
                   disabled={busy}
                   onClick={returnToGrid}
-                  className="px-4 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer disabled:opacity-50"
+                  className="h-11 px-5 rounded-full text-sm font-semibold text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={busy || !formName.trim() || pinInvalid}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                 >
-                  {formBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {formBusy && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
                   {view.kind === 'create' ? 'Create Profile' : 'Save Changes'}
                 </button>
               </div>
             </form>
           ) : loading ? (
             <div className="py-10 flex items-center justify-center gap-2.5 text-sm text-ink-secondary">
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
               Loading profiles…
             </div>
           ) : (
             <div className="space-y-4">
               {error && (
-                <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+                <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
                   {error}
                 </div>
               )}
 
               {profiles.length === 0 ? (
-                <p className="py-8 text-center text-sm text-ink-muted">
+                <p className="py-8 text-center text-sm text-ink-secondary">
                   No household profiles are available to switch to.
                 </p>
               ) : (
@@ -809,19 +821,19 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     return (
                       <div
                         key={p.id}
-                        className={`group relative flex flex-col items-center gap-2.5 p-4 rounded-xl border text-center transition-all ${
+                        className={`group relative flex flex-col items-center gap-2.5 p-4 rounded-2xl border text-center transition-colors ${
                           lockedInManage
-                            ? 'bg-canvas/40 border-tone/[0.06] opacity-60'
+                            ? 'bg-canvas/50 border-tone/[0.06] opacity-60'
                             : p.current && !manageMode
-                              ? 'bg-tone/[0.08] border-tone/35'
-                              : 'bg-canvas/60 border-tone/[0.08] hover:border-tone/25 hover:bg-tone/[0.05]'
+                              ? 'bg-tone/[0.08] border-tone/30'
+                              : 'bg-canvas border-tone/[0.08] hover:border-tone/22 hover:bg-tone/[0.04]'
                         }`}
                       >
                         <button
                           type="button"
                           disabled={busy || lockedInManage}
                           onClick={() => handleSelectProfile(p)}
-                          className="flex flex-col items-center gap-2.5 w-full min-w-0 cursor-pointer disabled:cursor-default"
+                          className="flex flex-col items-center gap-2.5 w-full min-w-0 cursor-pointer disabled:cursor-default rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           <div className="relative">
                             <ProfileAvatar
@@ -833,7 +845,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                             />
                             {isSwitching && (
                               <span className="absolute inset-0 rounded-full bg-black/50 grid place-items-center">
-                                <Loader2 className="w-5 h-5 text-white animate-spin" />
+                                <Loader2 className="w-5 h-5 text-white motion-safe:animate-spin" aria-hidden="true" />
                               </span>
                             )}
                             {!isSwitching && editableInManage && (
@@ -866,23 +878,23 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                             <div className="text-sm font-semibold text-ink truncate">{p.display_name}</div>
                             <div className="flex items-center justify-center gap-1 flex-wrap min-h-[18px]">
                               {p.current && !manageMode && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-tone/12 text-[10px] font-medium text-ink-secondary">
+                                <span className="px-2 py-0.5 rounded-full bg-tone/12 text-[11px] font-medium text-ink">
                                   Active
                                 </span>
                               )}
                               {manageMode && !p.is_managed && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-tone/12 text-[10px] font-medium text-ink-secondary">
+                                <span className="px-2 py-0.5 rounded-full bg-tone/12 text-[11px] font-medium text-ink">
                                   Owner
                                 </span>
                               )}
                               {p.is_kids && (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-telemetry/15 text-[10px] font-semibold uppercase tracking-wide text-telemetry">
+                                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-tone/12 text-[11px] font-semibold text-ink">
                                   <Shield className="w-2.5 h-2.5" aria-hidden="true" />
                                   Kids
                                 </span>
                               )}
                               {p.max_content_rating && !p.is_kids && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-elevated border border-tone/10 text-[10px] font-medium tabular-nums text-ink-secondary">
+                                <span className="px-2 py-0.5 rounded-full bg-elevated border border-tone/10 text-[11px] font-medium tabular-nums text-ink-secondary">
                                   ≤ {p.max_content_rating}
                                 </span>
                               )}
@@ -891,14 +903,14 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                         </button>
 
                         {editableInManage && (
-                          <div className="flex items-center gap-1.5 pt-1 border-t border-tone/[0.06] w-full justify-center">
+                          <div className="flex items-center gap-1 pt-1.5 border-t border-tone/[0.06] w-full justify-center">
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => openEditForm(p)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs text-ink-secondary hover:text-ink hover:bg-elevated cursor-pointer"
+                              className="inline-flex items-center gap-1 h-11 px-3 rounded-full text-xs font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
-                              <Pencil className="w-3 h-3" />
+                              <Pencil className="w-3 h-3" aria-hidden="true" />
                               Edit
                             </button>
                             {deletableInManage && (
@@ -907,9 +919,9 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                                 disabled={busy}
                                 onClick={() => openEditForm(p, true)}
                                 aria-label={`Delete ${p.display_name}`}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs text-ink-secondary hover:text-danger hover:bg-danger/10 cursor-pointer"
+                                className="inline-flex items-center gap-1 h-11 px-3 rounded-full text-xs font-medium text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                               >
-                                <Trash2 className="w-3 h-3" />
+                                <Trash2 className="w-3 h-3" aria-hidden="true" />
                                 Delete
                               </button>
                             )}
@@ -929,7 +941,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                         type="button"
                         disabled={busy}
                         onClick={() => setManageMode((v) => !v)}
-                        className="px-3 py-1.5 rounded-lg text-sm font-medium text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer disabled:opacity-50"
+                        className="h-11 px-4 -ml-4 rounded-full text-sm font-semibold text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         {manageMode ? 'Done' : 'Manage profiles'}
                       </button>
@@ -939,9 +951,9 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     type="button"
                     disabled={busy}
                     onClick={openCreateForm}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-tone/[0.1] hover:bg-tone/[0.16] text-sm font-semibold text-ink transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4" aria-hidden="true" />
                     Add profile
                   </button>
                 </div>

@@ -1,15 +1,20 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { FolderKanban, Plus, Search, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import { api, ApiError, type CollectionDetail, type CollectionSummary } from '../lib/api';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { AppLink, collectionPath } from './AppLink';
-import { LuneMark } from './LuneMark';
+import { Ambient } from './detail/Ambient';
 import { FadeInImg } from './FadeInImg';
+import { LuneMark } from './LuneMark';
+import { CollectionsIcon } from './shell/nav';
 
 interface Props {
   isAdmin?: boolean;
   onSelectCollection: (collectionId: string) => void;
 }
+
+const MODAL_INPUT =
+  'w-full rounded-[12px] bg-tone/[0.06] border border-tone/[0.1] focus:border-tone/40 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none transition-colors';
 
 export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) {
   const [collections, setCollections] = useState<CollectionSummary[]>([]);
@@ -18,6 +23,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [tintCol, setTintCol] = useState<CollectionSummary | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,82 +64,85 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
     onSelectCollection(created.id);
   }
 
+  const activeCol =
+    (tintCol && collections.some((c) => c.id === tintCol.id) ? tintCol : null) ?? collections[0] ?? null;
+  const ambientSrc = activeCol?.poster_url || activeCol?.backdrop_url;
+  const showSearch = total > 0 || query.trim() !== '';
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-surface border border-tone/10 flex items-center justify-center text-ink">
-            <FolderKanban className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold text-ink tracking-tight">Collections</h1>
-            <div className="text-xs tabular-nums text-ink-secondary">
-              {loading && collections.length === 0
-                ? 'Loading…'
-                : `${total} ${total === 1 ? 'collection' : 'collections'}`}
-            </div>
-          </div>
+    <div className="relative space-y-7">
+      <Ambient src={ambientSrc} />
+
+      <header className="relative flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+        <div className="min-w-0">
+          <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+            Collections
+          </h1>
+          <p className="mt-2 text-[15px] text-ink-secondary tabular-nums">
+            {loading && collections.length === 0
+              ? 'Loading…'
+              : `${total} ${total === 1 ? 'collection' : 'collections'}`}
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
-            <Search
-              className="w-4 h-4 text-ink-muted pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter collections…"
-              aria-label="Filter collections"
-              className="h-10 w-52 sm:w-64 rounded-full bg-surface border border-hairline focus:border-tone/40 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none transition-colors"
-            />
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          {showSearch && (
+            <div className="relative w-full sm:w-auto">
+              <Search
+                className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter collections…"
+                aria-label="Filter collections"
+                className="h-10 w-full sm:w-64 rounded-full bg-tone/[0.07] border border-tone/[0.12] focus:border-tone/40 pl-10 pr-4 text-sm text-ink placeholder:text-ink-secondary focus:outline-none transition-colors"
+              />
+            </div>
+          )}
 
           {isAdmin && (
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-2 h-10 px-5 rounded-full bg-ink hover:opacity-90 text-canvas font-semibold text-sm whitespace-nowrap transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4" aria-hidden="true" />
               New Collection
             </button>
           )}
         </div>
-      </div>
+      </header>
 
       {error && (
-        <div className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
+        <div role="alert" className="relative rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger">
           {error}
         </div>
       )}
 
       {loading && collections.length === 0 ? (
-        <div className="lune-poster-grid">
+        <div className="relative lune-poster-grid">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div
-              key={i}
-              className="rounded-xl bg-surface border border-tone/[0.08] overflow-hidden animate-pulse"
-            >
-              <div className="aspect-[2/3] w-full bg-elevated" />
-              <div className="p-3 space-y-1.5">
-                <div className="h-4 w-3/4 rounded bg-elevated" />
-                <div className="h-3 w-1/3 rounded bg-elevated" />
+            <div key={i} className="animate-pulse">
+              <div className="aspect-[2/3] w-full rounded-2xl bg-tone/[0.07]" />
+              <div className="pt-2.5 space-y-1.5">
+                <div className="h-4 w-3/4 rounded-full bg-tone/[0.07]" />
+                <div className="h-3 w-1/3 rounded-full bg-tone/[0.06]" />
               </div>
             </div>
           ))}
         </div>
       ) : collections.length === 0 ? (
-        <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-3">
-          <div className="w-11 h-11 rounded-full bg-elevated mx-auto grid place-items-center text-ink-secondary">
-            <FolderKanban className="w-5 h-5" aria-hidden="true" />
+        <div className="relative py-20 flex flex-col items-center text-center">
+          <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
+            <CollectionsIcon className="w-5 h-5" />
           </div>
-          <div className="text-sm font-medium text-ink">
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
             {query.trim() ? 'No matching collections' : 'No collections yet'}
-          </div>
-          <p className="text-xs text-ink-secondary max-w-md mx-auto">
+          </h2>
+          <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
             {query.trim()
               ? 'Try a different filter term.'
               : isAdmin
@@ -142,44 +151,52 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
           </p>
         </div>
       ) : (
-        <div className="lune-poster-grid">
+        <div className="relative lune-poster-grid">
           {collections.map((col) => (
             <AppLink
               key={col.id}
               href={collectionPath(col.id)}
               onNavigate={() => onSelectCollection(col.id)}
-              className="group w-full text-left flex flex-col rounded-xl bg-surface border border-tone/[0.08] hover:border-tone/25 overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.28)] cursor-pointer"
+              onPointerEnter={(e) => e.pointerType === 'mouse' && setTintCol(col)}
+              onFocus={() => setTintCol(col)}
+              className="group block w-full min-w-0 text-left rounded-2xl focus-visible:outline-none cursor-pointer"
             >
-              <div className="relative aspect-[2/3] w-full bg-elevated overflow-hidden">
-                {col.poster_url ? (
-                  <FadeInImg
-                    src={col.poster_url}
-                    alt={col.name}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center">
-                    <LuneMark alt="" className="w-10 h-10 opacity-30 mb-3" />
-                    <span className="text-xs font-medium text-ink-secondary line-clamp-3">
-                      {col.name}
-                    </span>
-                  </div>
-                )}
+              {/* Two-step card-stack silhouette behind the poster so collections read distinctly from single titles in both themes. */}
+              <div className="relative pt-2.5">
+                <div
+                  aria-hidden="true"
+                  className="absolute top-0 inset-x-6 h-4 rounded-t-[10px] bg-tone/[0.1] border border-tone/[0.14] transition-transform duration-300 group-hover:-translate-y-1 motion-reduce:transition-none motion-reduce:transform-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute top-1 inset-x-3 h-5 rounded-t-[13px] bg-tone/[0.15] border border-tone/[0.18] transition-transform duration-300 group-hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:transform-none"
+                />
+                <div className="lune-poster">
+                  {col.poster_url ? (
+                    <FadeInImg
+                      src={col.poster_url}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center">
+                      <LuneMark alt="" className="w-10 h-10 opacity-30 mb-3" />
+                      <span className="text-xs font-medium text-ink-secondary line-clamp-3">
+                        {col.name}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="p-3 flex flex-col gap-0.5">
-                <div className="text-sm font-medium tracking-[-0.01em] text-ink truncate">
+              <div className="pt-2.5 px-0.5 min-w-0">
+                <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
                   {col.name}
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-ink-secondary gap-2 tabular-nums">
-                  <span>
-                    {col.item_count} {col.item_count === 1 ? 'title' : 'titles'}
-                  </span>
-                  {col.source === 'tmdb' && (
-                    <span className="text-[10.5px] text-ink-muted">TMDB</span>
-                  )}
+                <div className="mt-0.5 text-xs text-ink-secondary tabular-nums truncate">
+                  {col.item_count} {col.item_count === 1 ? 'title' : 'titles'}
                 </div>
               </div>
             </AppLink>
@@ -249,22 +266,22 @@ function CreateCollectionModal({
         role="dialog"
         aria-modal="true"
         aria-label="New Collection"
-        className="relative w-full max-w-lg rounded-2xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl overflow-hidden"
+        className="relative w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-tone/[0.08]">
-          <h2 className="text-base font-semibold text-ink">New Collection</h2>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-tone/[0.08]">
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">New Collection</h2>
           <button
             type="button"
             onClick={onClose}
             disabled={saving}
             aria-label="Close"
-            className="w-8 h-8 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+            className="w-11 h-11 -mr-2 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-ink-secondary">Name</span>
             <input
@@ -275,7 +292,7 @@ function CreateCollectionModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. The Lord of the Rings"
-              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className={MODAL_INPUT}
             />
           </label>
 
@@ -289,7 +306,7 @@ function CreateCollectionModal({
               value={sortName}
               onChange={(e) => setSortName(e.target.value)}
               placeholder="Derived automatically from name"
-              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className={MODAL_INPUT}
             />
           </label>
 
@@ -303,12 +320,12 @@ function CreateCollectionModal({
               value={overview}
               onChange={(e) => setOverview(e.target.value)}
               placeholder="A brief description of this collection…"
-              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 resize-y"
+              className={`${MODAL_INPUT} resize-y`}
             />
           </label>
 
           {err && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+            <div role="alert" className="rounded-xl bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
               {err}
             </div>
           )}
@@ -318,14 +335,14 @@ function CreateCollectionModal({
               type="button"
               disabled={saving}
               onClick={onClose}
-              className="rounded-lg px-3.5 py-2 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+              className="h-10 rounded-full px-4 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving || !name.trim()}
-              className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-4 py-2 transition-colors cursor-pointer"
+              className="h-10 rounded-full bg-ink hover:opacity-90 disabled:opacity-45 text-canvas font-semibold text-sm px-5 transition-opacity cursor-pointer"
             >
               {saving ? 'Creating…' : 'Create Collection'}
             </button>

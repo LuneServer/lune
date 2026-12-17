@@ -1,17 +1,18 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, Bookmark, History, FolderKanban, Home, Inbox, Search, Server, Smartphone, Users } from 'lucide-react';
+import { ArrowLeft, Bookmark, History, Home, Inbox, Search, Server, Users } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
 import { NotificationsMenu } from './NotificationsMenu';
 import { CONSOLE_SECTIONS, type ConsoleBadge } from '../console/sections';
-import { isApplePlatform, LibraryIcon, type ShellNavProps, type ShellTarget } from './nav';
+import { CollectionsIcon, isApplePlatform, LibraryIcon, sortLibraries, type ShellNavProps, type ShellTarget } from './nav';
 
 /**
- * Desktop/tablet navigation (md and up): a sticky full-height sidebar in the page's own canvas
- * colour with a hairline edge. Icons only from md, icons and labels from lg. While the Console is
- * open (`consoleNav`), the main list is swapped for "Back to Lune" and the Console's sections.
+ * Desktop/tablet navigation (md and up): a floating glass panel inset from the window edges, sticky
+ * at full height. On Home the artwork tint shows through it; elsewhere it sits over the canvas. Icons only from md, icons and labels from lg.
+ * Places you go (Home, My List, History, Watch Together, Collections) sit above the libraries; Console and the account sit at the foot.
+ * While the Console is open (`consoleNav`), the main list is swapped for "Back to Lune" and the Console's sections.
  */
 export function AppSidebar(props: ShellNavProps) {
   const {
@@ -43,7 +44,8 @@ export function AppSidebar(props: ShellNavProps) {
   );
 
   return (
-    <aside className="hidden md:flex sticky top-0 h-dvh shrink-0 z-40 w-[76px] lg:w-[232px] flex-col gap-5 px-3 lg:px-3.5 py-5 bg-canvas border-r border-tone/[0.08]">
+    <aside className="hidden md:block sticky top-0 h-dvh shrink-0 z-40 w-[88px] lg:w-[256px] p-3">
+      <div className="lune-glass lune-rail h-full flex flex-col gap-5 px-2.5 lg:px-3 py-4 rounded-[26px]">
       <AppLink
         href={hrefFor({ kind: 'home' })}
         onNavigate={() => onNavigate({ kind: 'home' })}
@@ -59,7 +61,7 @@ export function AppSidebar(props: ShellNavProps) {
         aria-label="Search"
         aria-keyshortcuts={isApplePlatform() ? 'Meta+K' : 'Control+K'}
         title={`Search (${shortcut})`}
-        className="shrink-0 flex items-center justify-center lg:justify-start gap-2.5 h-10 px-0 lg:px-3 rounded-[10px] bg-surface border border-tone/[0.08] text-ink-secondary hover:text-ink hover:border-tone/20 transition-colors cursor-pointer"
+        className="shrink-0 flex items-center justify-center lg:justify-start gap-2.5 h-10 px-0 lg:px-3 rounded-[12px] bg-tone/[0.06] border border-tone/[0.08] text-ink-secondary hover:text-ink hover:border-tone/20 transition-colors cursor-pointer"
       >
         <Search className="w-4 h-4" aria-hidden="true" />
         <span className="hidden lg:inline flex-1 text-left text-sm">Search</span>
@@ -109,15 +111,35 @@ export function AppSidebar(props: ShellNavProps) {
               'My List',
             )}
             {link({ kind: 'history' }, 'history', <History className="w-[18px] h-[18px]" aria-hidden="true" />, 'History')}
+            {watchTogetherEnabled &&
+              link(
+                { kind: 'together' },
+                'together',
+                <Users className="w-[18px] h-[18px]" aria-hidden="true" />,
+                'Watch Together',
+                watchTogetherInviteCount > 0 ? (
+                  <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-telemetry/18 text-telemetry text-[11px] font-semibold tabular-nums">
+                    {watchTogetherInviteCount}
+                  </span>
+                ) : undefined,
+                watchTogetherInviteCount > 0 ? (
+                  <span
+                    className="w-2 h-2 rounded-full bg-telemetry"
+                    aria-label={`${watchTogetherInviteCount} pending Watch Together ${watchTogetherInviteCount === 1 ? 'invite' : 'invites'}`}
+                  />
+                ) : undefined,
+              )}
+            {collectionsEnabled &&
+              link({ kind: 'collections' }, 'collections', <CollectionsIcon className="w-[18px] h-[18px]" />, 'Collections')}
           </div>
 
-          {(libraries.length > 0 || collectionsEnabled) && (
+          {libraries.length > 0 && (
             <div className="flex flex-col gap-0.5">
               <div className="hidden lg:block px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
                 Libraries
               </div>
               <div className="lg:hidden mx-3 mb-1.5 border-t border-tone/[0.08]" aria-hidden="true" />
-              {libraries.map((lib) => {
+              {sortLibraries(libraries).map((lib) => {
                 const scanning = lib.scan?.running ?? false;
                 const pct = scanPercent(lib.scan);
                 return link(
@@ -134,13 +156,6 @@ export function AppSidebar(props: ShellNavProps) {
                   scanning ? <span className="w-1.5 h-1.5 rounded-full bg-telemetry" aria-label="Scanning" /> : undefined,
                 );
               })}
-              {collectionsEnabled &&
-                link(
-                  { kind: 'collections' },
-                  'collections',
-                  <FolderKanban className="w-[18px] h-[18px]" aria-hidden="true" />,
-                  'Collections',
-                )}
             </div>
           )}
 
@@ -165,25 +180,6 @@ export function AppSidebar(props: ShellNavProps) {
             <Server className="w-[18px] h-[18px]" aria-hidden="true" />,
             'Console',
           )}
-        {watchTogetherEnabled &&
-          link(
-            { kind: 'together' },
-            'together',
-            <Users className="w-[18px] h-[18px]" aria-hidden="true" />,
-            'Watch Together',
-            watchTogetherInviteCount > 0 ? (
-              <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-telemetry/18 text-telemetry text-[11px] font-semibold tabular-nums">
-                {watchTogetherInviteCount}
-              </span>
-            ) : undefined,
-            watchTogetherInviteCount > 0 ? (
-              <span
-                className="w-2 h-2 rounded-full bg-telemetry"
-                aria-label={`${watchTogetherInviteCount} pending Watch Together ${watchTogetherInviteCount === 1 ? 'invite' : 'invites'}`}
-              />
-            ) : undefined,
-          )}
-        {link({ kind: 'pair' }, 'pair', <Smartphone className="w-[18px] h-[18px]" aria-hidden="true" />, 'Pair a device')}
         <div className="mt-1.5 flex flex-col lg:flex-row lg:items-center gap-1">
           <div className="min-w-0 lg:flex-1 order-2 lg:order-1">
             <AccountMenu variant="rail" {...props} />
@@ -194,6 +190,7 @@ export function AppSidebar(props: ShellNavProps) {
             </div>
           )}
         </div>
+      </div>
       </div>
     </aside>
   );
@@ -223,11 +220,12 @@ function SidebarLink({
       onNavigate={onNavigate}
       aria-current={active ? 'page' : undefined}
       title={label}
-      className={`flex items-center justify-center lg:justify-start gap-3 h-10 px-0 lg:px-3 rounded-[10px] text-sm transition-colors ${
-        active ? 'bg-tone/[0.09] text-ink font-semibold' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
+      className={`flex items-center justify-center lg:justify-start gap-3 h-10 px-0 lg:px-3 rounded-[12px] text-sm transition-colors ${
+        active ? 'bg-tone/[0.12] text-ink font-semibold' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
       }`}
     >
-      <span className="relative shrink-0">
+      {/* The current page's icon is drawn heavier, so the place reads at md where labels are hidden. */}
+      <span className={`relative shrink-0 ${active ? '[&>svg]:stroke-[2.5]' : ''}`}>
         {icon}
         {dot && <span className="lg:hidden absolute -top-0.5 -right-1 flex">{dot}</span>}
       </span>

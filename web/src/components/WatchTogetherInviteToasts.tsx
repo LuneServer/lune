@@ -76,7 +76,7 @@ export function WatchTogetherInviteToasts({
   return (
     <div
       aria-live="polite"
-      className="fixed z-[60] right-3 left-3 sm:left-auto bottom-20 sm:bottom-5 sm:right-5 flex flex-col gap-2.5 sm:w-[380px]"
+      className="fixed z-[60] right-3 left-3 sm:left-auto bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-5 sm:right-5 flex flex-col gap-2.5 sm:w-[380px]"
     >
       {visible.map((inv) => {
         const item = items[inv.item_id];
@@ -84,7 +84,7 @@ export function WatchTogetherInviteToasts({
           <section
             key={inv.room_id}
             aria-label={`Watch Together invite from ${inv.from_display_name}`}
-            className="rounded-2xl bg-[rgba(20,20,23,0.94)] backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-2xl text-white p-4"
+            className="lune-glass lune-popover rounded-[24px] text-ink p-4"
           >
             <div className="flex items-start gap-3">
               <ProfileAvatar
@@ -95,12 +95,12 @@ export function WatchTogetherInviteToasts({
                 decorative
               />
               <div className="min-w-0 flex-1">
-                <p className="text-sm leading-snug">
+                <p className="text-sm leading-snug text-ink">
                   <span className="font-semibold">{inv.from_display_name}</span> invited you to watch{' '}
                   <span className="font-semibold">{togetherItemLabel(item)}</span>
                 </p>
-                <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-white/60">
-                  <Users className="w-3 h-3" aria-hidden="true" />
+                <p className="mt-0.5 inline-flex items-center gap-1.5 text-xs text-ink-secondary tabular-nums">
+                  <Users className="w-3.5 h-3.5 text-telemetry" aria-hidden="true" />
                   {inv.state === 'lobby' ? 'Waiting to start' : 'Already watching'}
                   {inv.member_count > 1 ? ` · ${inv.member_count} in the room` : ''}
                 </p>
@@ -110,27 +110,27 @@ export function WatchTogetherInviteToasts({
                 onClick={() => setHidden((cur) => new Set(cur).add(`${inv.room_id}:${inv.invited_at}`))}
                 aria-label="Hide invite"
                 title="Hide (you can still join from Join Watch Together)"
-                className="-mt-1 -mr-1 w-8 h-8 shrink-0 rounded-full grid place-items-center text-white/55 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="-mt-2 -mr-2 w-11 h-11 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
-            {err?.roomId === inv.room_id && <p className="mt-2 text-xs text-[#FF6961]">{err.message}</p>}
+            {err?.roomId === inv.room_id && <p className="mt-2 text-xs text-danger">{err.message}</p>}
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
                 disabled={busy !== null}
                 onClick={() => void act(inv, 'accept')}
-                className="flex-1 inline-flex items-center justify-center gap-2 h-10 rounded-full bg-white text-[#09090B] text-sm font-semibold hover:bg-white/90 disabled:opacity-60 cursor-pointer"
+                className="flex-1 inline-flex items-center justify-center gap-2 h-11 rounded-full bg-accent text-on-accent text-sm font-semibold hover:bg-accent-hover transition-colors disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
-                {busy === `${inv.room_id}:accept` && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                {busy === `${inv.room_id}:accept` && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
                 Join
               </button>
               <button
                 type="button"
                 disabled={busy !== null}
                 onClick={() => void act(inv, 'decline')}
-                className="flex-1 inline-flex items-center justify-center h-10 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                className="flex-1 inline-flex items-center justify-center h-11 rounded-full bg-tone/[0.09] hover:bg-tone/[0.15] text-ink text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
                 Decline
               </button>

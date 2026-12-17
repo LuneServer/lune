@@ -295,9 +295,9 @@ function PaletteDialog({
         role="dialog"
         aria-modal="true"
         aria-label="Search and go to"
-        className="absolute inset-0 sm:inset-auto sm:left-1/2 sm:top-[12vh] sm:-translate-x-1/2 sm:w-[min(680px,calc(100vw-2rem))] flex flex-col sm:max-h-[72vh] bg-surface/95 backdrop-blur-xl backdrop-saturate-150 sm:rounded-2xl sm:border border-tone/12 shadow-2xl overflow-hidden"
+        className="absolute inset-0 sm:inset-auto sm:left-1/2 sm:top-[12vh] sm:-translate-x-1/2 sm:w-[min(680px,calc(100vw-2rem))] flex flex-col sm:max-h-[72vh] bg-surface sm:rounded-[24px] sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
       >
-        <div className="flex items-center gap-3 h-14 sm:h-15 px-4 sm:px-5 border-b border-tone/[0.08] pt-[env(safe-area-inset-top)] sm:pt-0 box-content sm:box-border">
+        <div className="shrink-0 flex items-center gap-3 h-15 px-4 sm:px-5 border-b border-tone/[0.08] pt-[env(safe-area-inset-top)] sm:pt-0 box-content sm:box-border">
           <Search className="w-[18px] h-[18px] text-ink-secondary shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -313,25 +313,25 @@ function PaletteDialog({
             placeholder="Search titles, episodes, settings…"
             autoComplete="off"
             spellCheck={false}
-            className="flex-1 min-w-0 h-full bg-transparent text-base sm:text-[17px] text-ink placeholder:text-ink-muted focus:outline-none"
+            className="flex-1 min-w-0 h-full bg-transparent text-base sm:text-[17px] text-ink placeholder:text-ink-secondary focus:outline-none"
           />
           {loading && (
             <span
-              className="w-4 h-4 rounded-full border-2 border-tone/20 border-t-tone/70 animate-spin shrink-0"
+              className="w-4 h-4 rounded-full border-2 border-tone/20 border-t-tone/70 motion-safe:animate-spin shrink-0"
               aria-label="Searching"
             />
           )}
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 text-xs px-2 py-1 rounded-md border border-tone/12 text-ink-secondary hover:text-ink cursor-pointer"
+            className="shrink-0 text-xs font-medium h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink-secondary hover:text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <span className="hidden sm:inline">Esc</span>
             <span className="sm:hidden">Cancel</span>
           </button>
         </div>
 
-        <div ref={listRef} id="palette-list" role="listbox" aria-label="Results" className="flex-1 overflow-y-auto p-2">
+        <div ref={listRef} id="palette-list" role="listbox" aria-label="Results" className="flex-1 min-h-0 overflow-y-auto p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-2">
           {rows.length === 0 && (
             <div className="px-3 py-10 text-center text-sm text-ink-secondary">
               {loading ? 'Searching…' : 'Nothing matches.'}
@@ -342,7 +342,7 @@ function PaletteDialog({
               row.group !== lastGroup ? (
                 <div
                   role="presentation"
-                  className="px-3 pt-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted"
+                  className="px-3 pt-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary"
                 >
                   {row.group}
                 </div>
@@ -359,8 +359,8 @@ function PaletteDialog({
                   aria-selected={selected}
                   onMouseMove={() => !selected && setActive(i)}
                   onClick={row.run}
-                  className={`flex items-center gap-3.5 min-h-[52px] px-3 py-1.5 rounded-[10px] cursor-pointer ${
-                    selected ? 'bg-tone/[0.08]' : ''
+                  className={`flex items-center gap-3.5 min-h-[52px] px-3 py-1.5 rounded-xl cursor-pointer transition-colors ${
+                    selected ? 'bg-tone/[0.09]' : ''
                   }`}
                 >
                   <RowLead row={row} />
@@ -368,9 +368,9 @@ function PaletteDialog({
                     <span className="text-sm font-medium text-ink truncate">{row.title}</span>
                     {row.detail && <span className="text-xs text-ink-secondary truncate tabular-nums">{row.detail}</span>}
                   </span>
-                  {row.tag && <span className="ml-auto shrink-0 text-xs text-ink-muted">{row.tag}</span>}
+                  {row.tag && <span className="ml-auto shrink-0 text-xs text-ink-secondary">{row.tag}</span>}
                   {selected && !row.tag && (
-                    <ArrowRight className="ml-auto shrink-0 w-4 h-4 text-ink-muted" aria-hidden="true" />
+                    <ArrowRight className="ml-auto shrink-0 w-4 h-4 text-ink-secondary" aria-hidden="true" />
                   )}
                 </div>
               </div>
@@ -378,7 +378,7 @@ function PaletteDialog({
           })}
         </div>
 
-        <div className="hidden sm:flex items-center gap-4 h-10 px-5 border-t border-tone/[0.08] text-xs text-ink-muted">
+        <div className="shrink-0 hidden sm:flex items-center gap-4 h-10 px-5 border-t border-tone/[0.08] text-xs text-ink-secondary">
           <span>↑ ↓ to move</span>
           <span>↵ to open</span>
         </div>
@@ -403,7 +403,7 @@ function RowLead({ row }: { row: Row }) {
     );
   }
   return (
-    <span className="w-10 h-10 shrink-0 rounded-[10px] bg-elevated grid place-items-center text-ink-secondary">
+    <span className="w-10 h-10 shrink-0 rounded-xl bg-elevated grid place-items-center text-ink-secondary">
       {row.icon}
     </span>
   );

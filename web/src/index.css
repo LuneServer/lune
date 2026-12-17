@@ -21,6 +21,7 @@
   --color-healthy: var(--lune-status-healthy);
   --color-warning: var(--lune-status-warning);
   --color-danger: var(--lune-status-danger);
+  --color-on-danger: var(--lune-text-on-danger);
 
   --font-sans: var(--lune-font-sans);
   --font-display: var(--lune-font-display);
@@ -224,5 +225,546 @@ body {
   .date-field::-webkit-date-and-time-value {
     margin: 0;
     text-align: left;
+  }
+}
+
+/*
+ * Home stage ("one big shelf"). The focused card sits centred at --W wide; its neighbours are the
+ * same card scaled down and turned slightly away, placed by --x (in card widths) from HomeStage.
+ * Cards keep 16:9 on wide screens and go taller on phones so the title and actions have room.
+ */
+.lune-stage {
+  container-type: inline-size;
+  /* The far neighbours run off both window edges; fade them out evenly rather than cutting them. */
+  mask-image: linear-gradient(to right, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%);
+  /* The mask clips at the box edge; extend the box under the rows so the cards' shadow isn't cut off. */
+  padding-bottom: 72px;
+  margin-bottom: -72px;
+  /* That extension overlaps the row below; only the stage's own controls take clicks. */
+  pointer-events: none;
+}
+
+.lune-stage > * {
+  pointer-events: auto;
+}
+
+@media (max-width: 640px) {
+  .lune-stage {
+    mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  }
+}
+
+.lune-stage-track {
+  --W: min(900px, 64cqw);
+  --R: 0.5625;
+  /* Scales how far the neighbours sit from the centre; phones pull them in so a sliver of each peeks out. */
+  --xk: 1;
+  --stage-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  height: calc(var(--W) * var(--R));
+  perspective: 1800px;
+}
+
+@container (max-width: 900px) {
+  .lune-stage-track {
+    --W: 76cqw;
+  }
+}
+
+@container (max-width: 640px) {
+  .lune-stage-track {
+    --W: calc(100cqw - 64px);
+    --R: 1.18;
+    --xk: 0.74;
+  }
+}
+
+.lune-stage-card {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--W);
+  height: calc(var(--W) * var(--R));
+  overflow: hidden;
+  border-radius: 28px;
+  background: var(--lune-bg-elevated);
+  box-shadow: 0 28px 60px -18px rgba(0, 0, 0, 0.55);
+  transform: translateX(-50%) translateX(calc(var(--x) * var(--xk) * var(--W))) rotateY(var(--ry)) scale(var(--s));
+  opacity: var(--o);
+  filter: brightness(0.85);
+  transition:
+    transform 620ms var(--stage-ease),
+    opacity 420ms var(--stage-ease),
+    filter 420ms var(--stage-ease);
+}
+
+.lune-stage-card[data-front] {
+  z-index: 2;
+  filter: none;
+}
+
+/* Over a light canvas, dimmed neighbours read as milky; keep them at full brightness and nearly opaque. */
+[data-theme='light'] .lune-stage-card {
+  opacity: var(--ol);
+  filter: none;
+}
+
+@container (max-width: 640px) {
+  .lune-stage-card {
+    border-radius: 24px;
+  }
+}
+
+/* Eased scrim: strong at the lower left where the copy sits, clear across the rest of the art. */
+.lune-stage-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, rgba(6, 7, 14, 0.72) 0%, rgba(6, 7, 14, 0.42) 34%, rgba(6, 7, 14, 0.12) 62%, transparent 80%),
+    linear-gradient(to top, rgba(6, 7, 14, 0.7) 0%, rgba(6, 7, 14, 0.28) 32%, transparent 58%);
+}
+
+@container (max-width: 640px) {
+  .lune-stage-scrim {
+    background: linear-gradient(to top, rgba(6, 7, 14, 0.88) 0%, rgba(6, 7, 14, 0.55) 38%, transparent 70%);
+  }
+}
+
+/* The copy settles in after the card arrives, so a flick reads as the card moving, not text sliding. */
+.lune-stage-card[data-front] .lune-stage-info {
+  animation: lune-stage-info 520ms var(--stage-ease) 140ms both;
+}
+
+@keyframes lune-stage-info {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(6px);
+  }
+}
+
+.lune-stage-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  color: var(--lune-text-primary);
+  cursor: pointer;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+
+.lune-stage-arrow[data-side='prev'] {
+  left: calc(50% - var(--W) / 2 - 22px);
+}
+
+.lune-stage-arrow[data-side='next'] {
+  right: calc(50% - var(--W) / 2 - 22px);
+}
+
+.lune-stage-arrow:hover {
+  transform: scale(1.06);
+}
+
+.lune-stage-arrow:focus-visible {
+  outline: 2px solid var(--lune-border-focus);
+  outline-offset: 2px;
+}
+
+@media (hover: none) {
+  .lune-stage-arrow {
+    display: none;
+  }
+}
+
+/*
+ * Glass: controls that float over artwork (segmented switch, stage arrows, Details). A real material,
+ * not a decoration: it only appears where something sits on top of a picture.
+ */
+.lune-glass {
+  background: color-mix(in srgb, var(--lune-bg-surface) 42%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lune-tone) 14%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 12%, transparent),
+    0 8px 24px -10px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(24px) saturate(1.7);
+  backdrop-filter: blur(24px) saturate(1.7);
+}
+
+/*
+ * Home's ambient canvas: the focused card's artwork, blurred far past recognition, fixed behind the
+ * whole view. The veil keeps text contrast and fades the tint towards the canvas lower down.
+ */
+.lune-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lune-ambient-art {
+  position: absolute;
+  inset: 0;
+  opacity: 0.85;
+}
+
+.lune-ambient img {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  opacity: 0;
+  filter: blur(80px) saturate(1.6);
+  transition: opacity 700ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.lune-ambient img[data-ready] {
+  opacity: 1;
+}
+
+.lune-ambient-veil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--lune-bg-canvas) 38%, transparent) 0%,
+    color-mix(in srgb, var(--lune-bg-canvas) 62%, transparent) 55%,
+    color-mix(in srgb, var(--lune-bg-canvas) 80%, transparent) 100%
+  );
+}
+
+[data-theme='light'] .lune-ambient-art {
+  opacity: 0.6;
+}
+
+[data-theme='light'] .lune-ambient-veil {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--lune-bg-canvas) 55%, transparent) 0%,
+    color-mix(in srgb, var(--lune-bg-canvas) 78%, transparent) 55%,
+    color-mix(in srgb, var(--lune-bg-canvas) 90%, transparent) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lune-stage-card,
+  .lune-ambient img {
+    transition: none;
+  }
+
+  .lune-stage-card[data-front] .lune-stage-info {
+    animation: none;
+  }
+}
+
+/* Navigation glass (floating sidebar, phone tab bar): a touch more opaque than control glass so
+   labels stay legible over any artwork, with a deeper float shadow. */
+.lune-rail {
+  background: color-mix(in srgb, var(--lune-bg-surface) 58%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent),
+    0 18px 40px -16px rgba(0, 0, 0, 0.5);
+}
+
+/* Floating menus and popovers portaled over artwork/posters: denser frost for crisp legibility. */
+.lune-popover {
+  background: color-mix(in srgb, var(--lune-bg-surface) 84%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 12%, transparent),
+    0 20px 48px -16px rgba(0, 0, 0, 0.55);
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+}
+[data-theme='light'] .lune-popover {
+  background: color-mix(in srgb, var(--lune-bg-surface) 92%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 16px 40px -12px rgba(0, 0, 0, 0.14);
+}
+
+/*
+ * Title pages (film, episode, series): the artwork, its dark text scrim, and an eased fade at its foot
+ * into whatever the page sits on. The fade is a mask, not a colour, so it lands on the ambient wash in
+ * dark and on the light canvas in light without a grey band. The copy ends above the fade.
+ */
+.lune-detail-art {
+  /* Where the copy column starts, measured from the art's own left edge (it runs under the rail). */
+  --cx: 16px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - 64px),
+    rgba(0, 0, 0, 0.72) calc(100% - 38px),
+    rgba(0, 0, 0, 0.28) calc(100% - 16px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - 64px),
+    rgba(0, 0, 0, 0.72) calc(100% - 38px),
+    rgba(0, 0, 0, 0.28) calc(100% - 16px),
+    transparent 100%
+  );
+}
+
+@media (min-width: 640px) {
+  .lune-detail-art {
+    --cx: 24px;
+  }
+}
+
+@media (min-width: 768px) {
+  .lune-detail-art {
+    --cx: 112px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .lune-detail-art {
+    --cx: 304px;
+  }
+}
+
+.lune-detail-scrim {
+  background:
+    linear-gradient(180deg, rgba(8, 9, 12, 0.4) 0, transparent 22%),
+    linear-gradient(0deg, rgba(8, 9, 12, 0.92) 0, rgba(8, 9, 12, 0.72) 34%, rgba(8, 9, 12, 0.18) 64%, transparent 80%);
+}
+
+/* The left scrim follows the copy column, not the window, and eases out early (as the comp does) so
+   the subject keeps its picture; a soft local pool sits behind the copy block itself. */
+@media (min-width: 640px) {
+  .lune-detail-scrim {
+    background:
+      linear-gradient(180deg, rgba(8, 9, 12, 0.4) 0, transparent 20%),
+      radial-gradient(ellipse 760px 380px at calc(var(--cx) + 280px) 74%, rgba(8, 9, 12, 0.5) 0, transparent 72%),
+      linear-gradient(
+        90deg,
+        rgba(8, 9, 12, 0.82) 0,
+        rgba(8, 9, 12, 0.72) calc(var(--cx) + 180px),
+        rgba(8, 9, 12, 0.35) calc(var(--cx) + 560px),
+        rgba(8, 9, 12, 0.1) calc(var(--cx) + 820px),
+        transparent calc(var(--cx) + 1000px)
+      ),
+      linear-gradient(0deg, rgba(8, 9, 12, 0.8) 0, rgba(8, 9, 12, 0.45) 26%, transparent 55%);
+  }
+}
+
+/* Glass tab switch on the title pages: the active segment is the ink colour, so it reads in both themes. */
+.lune-tabs [role='tab'][aria-selected='true'] {
+  background: var(--lune-text-primary);
+  color: var(--lune-bg-canvas);
+}
+
+/*
+ * Light theme: the cinema-dark picture becomes a floating card beside the rail (same radius family)
+ * instead of running under it. Under a light rail the art read as muddy grey with low-contrast
+ * labels, and a mask fade from dark art into the light canvas leaves a smoky band.
+ */
+:root[data-theme='light'] .lune-detail-art {
+  --cx: 8px;
+  inset: 8px 8px 0 8px;
+  border-radius: 24px;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+@media (min-width: 640px) {
+  :root[data-theme='light'] .lune-detail-art {
+    --cx: 16px;
+  }
+}
+
+@media (min-width: 768px) {
+  :root[data-theme='light'] .lune-detail-art {
+    --cx: 24px;
+    inset: 12px 12px 0 0;
+    border-radius: 28px;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root[data-theme='light'] .lune-detail-art {
+    --cx: 48px;
+  }
+}
+
+/* Poster card artwork (library wall, My List, search, collections). Lifts on hover; the card in the
+   library preview, and keyboard focus, get a ring in the page's text colour. */
+.lune-poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--lune-tone) 7%, transparent);
+  box-shadow: 0 14px 28px -16px rgba(0, 0, 0, 0.6);
+  outline: 2.5px solid transparent;
+  outline-offset: 3px;
+  transition:
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    outline-color 160ms ease-out;
+}
+.lune-poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lune-tone) 10%, transparent);
+  pointer-events: none;
+}
+.group:hover .lune-poster {
+  transform: translateY(-4px);
+  box-shadow: 0 22px 36px -16px rgba(0, 0, 0, 0.7);
+}
+[data-selected] > .lune-poster,
+.group:focus-visible .lune-poster {
+  outline-color: var(--lune-text-primary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .group:hover .lune-poster {
+    transform: none;
+  }
+}
+
+/* Library poster wall. */
+.lune-wall {
+  display: grid;
+  gap: 1.5rem 0.875rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
+}
+@media (min-width: 640px) {
+  .lune-wall {
+    gap: 1.75rem 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  }
+}
+
+/* Chip row: fades out at the edge it scrolls past. */
+.lune-chip-row {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+}
+/* The selection ring belongs to the preview beside the wall, which only exists on wide screens. */
+@media (max-width: 1279.98px) {
+  [data-selected] > .lune-poster {
+    outline-color: transparent;
+  }
+}
+/* Beside the preview card the wall runs denser: five columns at 1440. */
+@media (min-width: 1280px) {
+  .lune-wall {
+    gap: 1.5rem 0.875rem;
+    grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  }
+
+  /* On wide screens the poster wall scrolls inside the viewport frame beside the preview card,
+     dissolving softly into the ambient wash at any clipped edge instead of hard-chopping posters. */
+  .lune-wall-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--lune-tone) 22%, transparent) transparent;
+  }
+  .lune-wall-scroll[data-fade-top][data-fade-bottom] {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+  }
+  .lune-wall-scroll[data-fade-top]:not([data-fade-bottom]) {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 100%);
+  }
+  .lune-wall-scroll[data-fade-bottom]:not([data-fade-top]) {
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
+  }
+}
+
+/* Library preview: the picture cross-fades in over the last one; the copy settles in after it. */
+.lune-preview-layer {
+  opacity: 0;
+  transition: opacity 650ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.lune-preview-layer[data-ready] {
+  opacity: 1;
+}
+/* A slow dissolve, like the page's wash: the outgoing picture lingers a beat behind the new one, so
+   colour runs into colour and the card never thins to its glass. */
+.lune-preview-layer[data-leaving] {
+  opacity: 0;
+  transition: opacity 650ms cubic-bezier(0.4, 0, 0.2, 1) 160ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lune-preview-layer,
+  .lune-preview-layer[data-leaving] {
+    transition-duration: 200ms;
+    transition-delay: 0ms;
+  }
+}
+.lune-preview-in {
+  animation: lune-preview-in 380ms cubic-bezier(0.16, 1, 0.3, 1) 70ms both;
+}
+@keyframes lune-preview-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lune-preview-in {
+    animation-name: lune-preview-fade;
+  }
+}
+@keyframes lune-preview-fade {
+  from {
+    opacity: 0;
+  }
+}
+/* The preview picture dissolves into the card's own glass at its foot, where the title sits.
+   --poster-w: with no backdrop, the poster fills the picture's height (inset 16px) on the right. */
+.lune-preview-fade {
+  -webkit-mask-image: linear-gradient(180deg, #000 40%, transparent 96%);
+  mask-image: linear-gradient(180deg, #000 40%, transparent 96%);
+}
+.lune-preview-art {
+  container-type: size;
+  --poster-w: calc((100cqh - 2rem) * 2 / 3);
+}
+:root:not([data-theme='light']) .lune-preview-title {
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55);
+}
+
+/* Console selects: the same chevron as Settings' SelectWrap instead of the browser's arrow. */
+[data-console] select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.5rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 16px 16px;
+}
+
+/*
+ * Touch reach: compact chips, tabs and segments keep their quiet visual size but
+ * answer to at least a 44px square. Layered so positioning utilities still win.
+ */
+@layer components {
+  .lune-hit {
+    position: relative;
+  }
+  .lune-hit::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
   }
 }

@@ -9,7 +9,7 @@ const SOURCE_LABELS: Record<ImportServer['source'], string> = {
 };
 
 const inputClass =
-  'w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50';
+  'w-full rounded-xl bg-canvas border border-tone/12 px-3.5 py-2 text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55';
 
 /**
  * The Plex, Jellyfin and Emby servers members may import watch history from. Lune makes the
@@ -58,9 +58,9 @@ export function ImportServersCard() {
   }
 
   return (
-    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
       <div>
-        <h3 className="text-base font-semibold text-ink">Approved Import Servers</h3>
+        <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Approved import servers</h3>
         <p className="text-sm text-ink-secondary mt-0.5">
           Members can import their watch history straight from these Plex, Jellyfin or Emby servers, signing in with
           their own account. Lune connects to them on the member's behalf, so members can't use any other address.
@@ -68,9 +68,9 @@ export function ImportServersCard() {
       </div>
 
       {loading ? (
-        <p className="text-sm text-ink-muted">Loading…</p>
+        <p className="text-sm text-ink-secondary">Loading…</p>
       ) : servers.length === 0 ? (
-        <p className="text-sm text-ink-muted">
+        <p className="text-sm text-ink-secondary">
           No servers approved. Members can still import a Lune JSON export, and you can import for them from their
           account below.
         </p>
@@ -78,11 +78,11 @@ export function ImportServersCard() {
         <ul className="divide-y divide-tone/[0.08]">
           {servers.map((s, i) => (
             <li key={`${s.source}-${s.url}`} className="flex items-center gap-3 py-2.5">
-              <Server className="w-4 h-4 text-ink-muted shrink-0" />
+              <Server className="w-4 h-4 text-ink-secondary shrink-0" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm text-ink truncate">
                   {s.label || SOURCE_LABELS[s.source]}{' '}
-                  <span className="text-ink-muted">· {SOURCE_LABELS[s.source]}</span>
+                  <span className="text-ink-secondary">· {SOURCE_LABELS[s.source]}</span>
                 </p>
                 <p className="text-xs font-mono text-ink-secondary truncate">{s.url}</p>
               </div>
@@ -90,7 +90,7 @@ export function ImportServersCard() {
                 type="button"
                 disabled={saving}
                 onClick={() => void save(servers.filter((_, j) => j !== i))}
-                className="p-2 rounded-lg text-ink-muted hover:text-danger hover:bg-danger/10 disabled:opacity-50 cursor-pointer"
+                className="grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 aria-label={`Remove ${s.url}`}
               >
                 <Trash2 className="w-4 h-4" />
@@ -129,14 +129,14 @@ export function ImportServersCard() {
         <button
           type="submit"
           disabled={saving || loading}
-          className="md:col-span-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm py-2 transition-colors cursor-pointer"
+          className="md:col-span-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm py-2 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
         >
           Approve
         </button>
       </form>
 
       {error && (
-        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">{error}</div>
+        <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">{error}</div>
       )}
     </div>
   );

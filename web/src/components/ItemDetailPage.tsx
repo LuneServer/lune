@@ -1,20 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   Play,
   RotateCcw,
   Check,
-  Volume2,
   Subtitles,
   RefreshCw,
   Bookmark,
   BookmarkCheck,
   Heart,
-  ExternalLink,
-  Languages,
-  Settings,
   Search,
-  MoreHorizontal,
   Download,
   Link2,
   Info,
@@ -24,7 +18,6 @@ import {
   Trash2,
   Pencil,
   ImageIcon,
-  Layers,
   FolderKanban,
   Users,
   Loader2,
@@ -54,10 +47,7 @@ import {
 import { viewCache } from '../lib/cache';
 import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
 import { RatingBadges, hasVisibleRating } from './RatingBadges';
-import { CastShelf } from './CastShelf';
 import { IdentifyModal } from './IdentifyModal';
-import { LuneMark } from './LuneMark';
-import { MediaCard } from './MediaCard';
 import { MediaInfoModal } from './MediaInfoModal';
 import { ImageEditorModal } from './ImageEditorModal';
 import { SubtitleManagerModal } from './SubtitleManagerModal';
@@ -70,10 +60,31 @@ import {
   parseListField,
   type MetadataFieldDef,
 } from './MetadataEditorModal';
-import { MediaShelf, SHELF_CARD_CLASS } from './MediaShelf';
-import { SeriesCard } from './SeriesCard';
 import { MetaLine } from './MetaLine';
-import { ExternalLinkChip } from './ExternalLinkChip';
+import { Ambient } from './detail/Ambient';
+import {
+  DetailHero,
+  DetailHeroSkeleton,
+  GLASS_CHIP,
+  GLASS_PILL_LABELLED,
+  HeroSynopsis,
+  MetaBox,
+  PRIMARY_PILL,
+  PillProgress,
+  heroTitleClass,
+} from './detail/DetailHero';
+import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
+import { BAR_PILL, DetailTabs, type DetailTab } from './detail/DetailTabs';
+import { EPISODE_GRID, EpisodeCard } from './detail/EpisodeCard';
+import {
+  CastPanel,
+  DetailBlock,
+  ExternalChip,
+  FactList,
+  DiscoverLinks,
+  SOFT_CHIP,
+  SimilarPanel,
+} from './detail/DetailPanels';
 
 const ITEM_EDITOR_FIELDS: MetadataFieldDef<ItemEditableField>[] = [
   { key: 'title', label: 'Title', kind: 'text' },
@@ -254,37 +265,32 @@ function ChapterCard({
     <button
       type="button"
       onClick={onSelect}
-      className="group w-[228px] sm:w-[252px] shrink-0 snap-start text-left flex flex-col rounded-xl bg-surface border border-tone/[0.08] hover:border-tone/25 hover:-translate-y-0.5 overflow-hidden transition-all duration-200 cursor-pointer"
+      className="group min-w-0 text-left cursor-pointer rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
     >
-      <div className="relative aspect-video w-full bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden">
+      <div className="relative aspect-video w-full rounded-[18px] overflow-hidden bg-tone/[0.06] shadow-[0_14px_30px_-14px_rgba(0,0,0,0.5)]">
         {showImage ? (
-          <>
-            <img
-              src={src}
-              alt={title}
-              loading="lazy"
-              decoding="async"
-              onError={() => setImgError(true)}
-              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-            />
-            <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[10px] font-medium text-white tabular-nums">
-              {timecode}
-            </span>
-          </>
+          <img
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setImgError(true)}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+          />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-canvas/70 text-ink-secondary">
-            <Play className="w-4 h-4 fill-current opacity-60 group-hover:opacity-100 transition-opacity" />
-            <span className="text-xs font-medium tabular-nums text-ink">{timecode}</span>
+          <div className="w-full h-full grid place-items-center text-ink-secondary">
+            <Play className="w-5 h-5 fill-current opacity-60 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
           </div>
         )}
         {kindBadge && (
-          <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/12 text-[10px] font-semibold tracking-wider text-telemetry">
+          <span data-theme="dark" className="lune-glass absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[11px] font-semibold tracking-wide text-ink">
             {kindBadge}
           </span>
         )}
       </div>
-      <div className="p-2.5">
-        <div className="text-xs font-medium text-ink truncate">{title}</div>
+      <div className="mt-2.5 flex items-baseline gap-2 min-w-0">
+        <span className="text-sm font-semibold text-ink truncate group-hover:underline underline-offset-4 decoration-1">{title}</span>
+        <span className="ml-auto text-[13px] tabular-nums text-ink-muted shrink-0">{timecode}</span>
       </div>
     </button>
   );
@@ -330,7 +336,6 @@ export function ItemDetailPage({
 
   // Menus & modals
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [showAdminMenu, setShowAdminMenu] = useState(false);
   const [showMediaInfo, setShowMediaInfo] = useState(false);
   const [showRematch, setShowRematch] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
@@ -349,14 +354,13 @@ export function ItemDetailPage({
     return () => controller.abort();
   }, [showEditor, editorLibraryId]);
   const [copiedStreamURL, setCopiedStreamURL] = useState(false);
+  const [tab, setTab] = useState('');
+  const [showTracks, setShowTracks] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [artBust, setArtBust] = useState(0);
 
   const [refreshing, setRefreshing] = useState(false);
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'watched' | null>(null);
-
-  const moreMenuRef = useRef<HTMLDivElement>(null);
-  const adminMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const cached = viewCache.getItemDetail(itemId) ?? null;
@@ -375,35 +379,10 @@ export function ItemDetailPage({
       );
     }
     setShowMoreMenu(false);
-    setShowAdminMenu(false);
     setShowMediaInfo(false);
     setShowRematch(false);
     setCopiedStreamURL(false);
   }, [itemId, initialItem]);
-
-  useEffect(() => {
-    if (!showAdminMenu && !showMoreMenu) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (showAdminMenu && adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
-        setShowAdminMenu(false);
-      }
-      if (showMoreMenu && moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
-        setShowMoreMenu(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowAdminMenu(false);
-        setShowMoreMenu(false);
-      }
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [showAdminMenu, showMoreMenu]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -496,7 +475,7 @@ export function ItemDetailPage({
   }, [seriesDetail, itemId]);
 
   async function handleQuickRefresh() {
-    setShowAdminMenu(false);
+    setShowMoreMenu(false);
     setRefreshing(true);
     setError('');
     try {
@@ -708,26 +687,17 @@ export function ItemDetailPage({
   const activeItem = detail ?? initialItem;
 
   if (loading && !activeItem) {
-    return (
-      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-16 text-center text-xs text-ink-secondary">
-        Loading media details…
-      </div>
-    );
+    return <DetailHeroSkeleton backLabel={backLabel} onBack={onBack} />;
   }
 
   if (!activeItem) {
     return (
-      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-16 text-center space-y-4">
-        <div className="text-sm text-danger">{error || 'Media item not found.'}</div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-surface text-xs text-ink cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          {backLabel}
-        </button>
-      </div>
+      <DetailHero backLabel={backLabel} onBack={onBack}>
+        <h1 className="text-3xl sm:text-5xl font-bold tracking-[-0.035em]">This title isn’t available</h1>
+        <p role="alert" className="text-[15px] text-white/80 max-w-[560px]">
+          {error || 'It may have been removed from the library, or you no longer have access to it.'}
+        </p>
+      </DetailHero>
     );
   }
 
@@ -750,21 +720,25 @@ export function ItemDetailPage({
         })
       : '';
 
+  const isEpisode = activeItem.kind === 'episode';
   const formattedRelease = formatReleaseDate(detail?.release_date);
   const directors = detail?.directors ?? [];
   const writers = detail?.writers ?? [];
   const studios = detail?.studios ?? [];
+  const genres = detail?.genres ?? [];
   const cast = detail?.cast ?? [];
+  const chapters = detail?.chapters ?? [];
   const audioTracks = detail?.audio_tracks ?? [];
   const subtitleTracks = detail?.subtitles ?? [];
   const tmdbURL = detail?.tmdb_id
-    ? activeItem.kind === 'episode'
+    ? isEpisode
       ? `https://www.themoviedb.org/tv/${detail.tmdb_id}`
       : `https://www.themoviedb.org/movie/${detail.tmdb_id}`
     : '';
   const imdbURL = detail?.imdb_id ? `https://www.imdb.com/title/${detail.imdb_id}/` : '';
 
   const resLabel = formatResolution(activeItem.video_width, activeItem.video_height, true);
+  const hdrLabel = formatHDRLabel(activeItem.video_hdr);
 
   const similarItems = similar?.items ?? [];
   const similarSeries = similar?.series ?? [];
@@ -774,47 +748,60 @@ export function ItemDetailPage({
   const posterSrc = activeItem.poster_url ? withCacheBust(activeItem.poster_url, artBust) : '';
   const backdropSrc = activeItem.backdrop_url ? withCacheBust(activeItem.backdrop_url, artBust) : '';
 
+  const seasonEpisodes = currentSeason?.episodes ?? [];
+  const seasonName = currentSeason
+    ? currentSeason.season_number === 0
+      ? 'Specials'
+      : `Season ${currentSeason.season_number}`
+    : '';
+  const episodeCode =
+    activeItem.season_number != null && activeItem.episode_number != null
+      ? `S${activeItem.season_number} E${activeItem.episode_number}`
+      : '';
+
+  // The hero shows three lines of synopsis; Details repeats it only when that cut it short.
+  const longOverview = (activeItem.overview?.length ?? 0) > 240;
+
+  const tabs: DetailTab[] = [];
+  if (isEpisode && seasonEpisodes.length > 1) tabs.push({ id: 'episodes', label: 'Episodes' });
+  if (cast.length > 0 || directors.length > 0 || writers.length > 0) tabs.push({ id: 'cast', label: 'Cast & crew' });
+  if (hasSimilar) tabs.push({ id: 'similar', label: 'More like this' });
+  if (chapters.length > 0) tabs.push({ id: 'chapters', label: 'Chapters', count: chapters.length });
+  tabs.push({ id: 'details', label: 'Details' });
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
+
+  const lockedMeta = detail?.locked_fields?.filter((f) => !isImageLock(f)).length ?? 0;
+  const lockedImages = detail?.locked_fields?.filter(isImageLock).length ?? 0;
+  const closeMenuThen = (fn: () => void) => () => {
+    setShowMoreMenu(false);
+    fn();
+  };
+
+  const hasTrackChoice = Boolean(detail && ((detail.versions?.length ?? 0) > 1 || audioTracks.length > 1 || subtitleTracks.length > 0));
+  const trackSelectClass =
+    'appearance-none w-full h-10 rounded-[12px] bg-white/10 hover:bg-white/15 pl-3 pr-9 text-base sm:text-sm text-ink tabular-nums truncate transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 [&>option]:bg-[#1c1d22] [&>option]:text-white';
+
   return (
     <div className="relative">
-      {/* Hero band: backdrop, title, actions. Cinema-dark in both themes (a light fade over dark
-          artwork turns it a muddy grey); credits and shelves below follow the theme. */}
-      <div data-theme="dark" className="bg-canvas text-ink">
-      {/* Full-bleed Widescreen Backdrop Banner */}
-      <div className="relative h-[42vh] min-h-[280px] sm:h-[64vh] sm:min-h-[440px] sm:max-h-[660px] w-full overflow-hidden">
-        {backdropSrc ? (
-          <img
-            src={backdropSrc}
-            alt=""
-            className="w-full h-full object-cover object-[50%_20%]"
-          />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-br from-elevated/60 via-surface/40 to-canvas" />
-        )}
-        <div className="absolute inset-0 lune-scrim-bottom" />
-        <div className="absolute inset-0 bg-gradient-to-b from-canvas/45 via-transparent via-25% to-transparent" />
-        <div className="absolute inset-0 hidden sm:block lune-scrim-left-soft" />
+      <Ambient src={backdropSrc || (isEpisode ? seriesDetail?.backdrop_url : posterSrc) || undefined} />
 
-        <div className="absolute top-4 sm:top-6 inset-x-0 max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-2 h-8 px-3 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            {backLabel}
-          </button>
-
-          {(prevEpisode || nextEpisode) && (
-            <div className="flex items-center gap-1.5">
+      <DetailHero
+        art={[backdropSrc, isEpisode ? seriesDetail?.backdrop_url : undefined]}
+        backLabel={backLabel}
+        onBack={onBack}
+        topRight={
+          (prevEpisode || nextEpisode) && (
+            <div className="flex items-center gap-2">
               {prevEpisode && (
                 <button
                   type="button"
                   onClick={() => onSelectItem(prevEpisode)}
                   title={`Previous: ${prevEpisode.title}`}
-                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink-secondary hover:text-ink hover:border-tone/30 transition-colors cursor-pointer"
+                  aria-label={`Previous episode: ${prevEpisode.title}`}
+                  className={GLASS_CHIP}
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Prev</span>
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Previous</span>
                 </button>
               )}
               {nextEpisode && (
@@ -822,865 +809,502 @@ export function ItemDetailPage({
                   type="button"
                   onClick={() => onSelectItem(nextEpisode)}
                   title={`Next: ${nextEpisode.title}`}
-                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink-secondary hover:text-ink hover:border-tone/30 transition-colors cursor-pointer"
+                  aria-label={`Next episode: ${nextEpisode.title}`}
+                  className={GLASS_CHIP}
                 >
                   <span className="hidden sm:inline">Next</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
             </div>
+          )
+        }
+      >
+        <div>
+          <h1 className={heroTitleClass(activeItem.title)}>{activeItem.title}</h1>
+          {activeItem.original_title && activeItem.original_title !== activeItem.title && (
+            <div className="mt-1 text-sm text-white/70">{activeItem.original_title}</div>
           )}
         </div>
-      </div>
 
-      {/* Main Content Overlapping Hero */}
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-28 sm:-mt-72 pb-8 sm:pb-10">
-        <div className="flex flex-col sm:flex-row gap-5 sm:gap-8 items-start">
-          {/* Poster */}
-          <div className="relative sm:hidden w-36 shrink-0 aspect-[2/3] rounded-2xl overflow-hidden bg-surface border border-tone/12 shadow-[0_20px_50px_rgba(0,0,0,0.35)] flex items-center justify-center">
-            {posterSrc ? (
-              <img src={posterSrc} alt={activeItem.title} className="w-full h-full object-cover" />
-            ) : (
-              <LuneMark alt="Lune" className="w-14 h-14 opacity-40" />
-            )}
-            {isWatched && (
-              <div
-                title="Watched"
-                className="absolute top-3 right-3 w-7 h-7 rounded-full bg-black/65 border border-white/25 text-white flex items-center justify-center shadow-md"
-              >
-                <Check className="w-4 h-4 stroke-[3]" />
-              </div>
-            )}
-            {progressPct > 0 && (
-              <div className="absolute bottom-0 inset-x-0 h-1.5 bg-black/65">
-                <div className="h-full bg-white" style={{ width: `${progressPct}%` }} />
-              </div>
-            )}
-          </div>
-
-          {/* Primary Metadata & Actions */}
-          <div className="w-full sm:w-auto flex-1 pt-2 sm:pt-0 space-y-5 min-w-0">
-            <div>
-              {activeItem.series_title && (
-                <button
-                  type="button"
-                  onClick={() => onSelectSeries(activeItem.library_id, activeItem.series_title!)}
-                  className="inline-flex items-center gap-1 text-xs tabular-nums font-semibold uppercase tracking-[0.06em] text-ink-secondary hover:text-ink mb-2 cursor-pointer"
-                >
-                  <span>{activeItem.series_title}</span>
-                  {activeItem.season_number != null && activeItem.episode_number != null && (
-                    <span>
-                      · S{String(activeItem.season_number).padStart(2, '0')}E
-                      {String(activeItem.episode_number).padStart(2, '0')}
-                    </span>
-                  )}
-                </button>
-              )}
-              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold text-ink tracking-[-0.03em] leading-[1.04] break-words">
-                {activeItem.title}
-              </h1>
-              {activeItem.original_title && activeItem.original_title !== activeItem.title && (
-                <div className="text-xs text-ink-secondary/80 mt-0.5">{activeItem.original_title}</div>
-              )}
-              {detail?.tagline && (
-                <p className="text-sm italic text-ink-secondary mt-1.5">{detail.tagline}</p>
-              )}
-
-              {(() => {
-                const metaParts: ReactNode[] = [];
-                if (hasVisibleRating(activeItem.rating, activeItem.external_ratings, activeRatingSources, {
-                    votes: activeItem.rating_votes,
-                    episode: isEpisodeItem(activeItem),
-                  })) {
-                  metaParts.push(
-                    <RatingBadges
-                      key="rating"
-                      rating={activeItem.rating}
-                      externalRatings={activeItem.external_ratings}
-                      ratingVotes={activeItem.rating_votes}
-                      episode={isEpisodeItem(activeItem)}
-                      sources={activeRatingSources}
-                    />,
-                  );
-                }
-                if (detail?.content_rating) {
-                  metaParts.push(
-                    <span
-                      key="cert"
-                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[13px] font-semibold text-ink tracking-wide"
-                    >
-                      {detail.content_rating}
-                    </span>,
-                  );
-                }
-                if (activeItem.edition) {
-                  metaParts.push(
-                    <span
-                      key="edition"
-                      className="px-2 py-0.5 rounded bg-surface/90 border border-tone/22 text-[12px] font-semibold text-ink tracking-wide"
-                    >
-                      {activeItem.edition}
-                    </span>,
-                  );
-                }
-                if (activeItem.year) {
-                  metaParts.push(<span key="year">{activeItem.year}</span>);
-                }
-                if (activeItem.duration_ms > 0) {
-                  metaParts.push(<span key="dur">{formatDuration(activeItem.duration_ms)}</span>);
-                }
-                if (endsAt) {
-                  metaParts.push(<span key="ends">Ends at {endsAt}</span>);
-                }
-                if (resLabel) {
-                  metaParts.push(
-                    <span
-                      key="res"
-                      className="px-1.5 py-0.5 rounded bg-surface border border-tone/14 text-[11px] font-semibold text-ink"
-                    >
-                      {resLabel}
-                    </span>,
-                  );
-                }
-                const hdrLabel = formatHDRLabel(activeItem.video_hdr);
-                if (hdrLabel) {
-                  metaParts.push(
-                    <span
-                      key="hdr"
-                      className="px-1.5 py-0.5 rounded bg-surface border border-tone/18 text-[11px] font-semibold text-ink"
-                    >
-                      {hdrLabel}
-                    </span>,
-                  );
-                }
-                if (activeItem.dual_audio) {
-                  metaParts.push(
-                    <span
-                      key="dual"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-telemetry/12 border border-telemetry/30 text-[11px] font-semibold text-telemetry"
-                    >
-                      <Languages className="w-3 h-3" />
-                      DUAL
-                    </span>,
-                  );
-                }
-                if (metaParts.length === 0) return null;
-                return <MetaLine className="mt-3 text-sm tabular-nums text-ink-secondary" items={metaParts} />;
-              })()}
-
-              {((detail?.genres?.length ?? 0) > 0 || imdbURL || tmdbURL) && (
-                <div className="flex flex-wrap gap-2 mt-3.5">
-                  {(detail?.genres ?? []).map((g) => (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => onDiscover({ kind: 'genre', value: g })}
-                      className="px-2.5 py-0.5 rounded-full bg-surface hover:bg-elevated border border-tone/10 hover:border-tone/25 text-sm text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-                    >
-                      {g}
-                    </button>
-                  ))}
-                  {imdbURL && <ExternalLinkChip href={imdbURL} label="IMDb" />}
-                  {tmdbURL && <ExternalLinkChip href={tmdbURL} label="TMDB" />}
-                </div>
-              )}
-            </div>
-
-            {activeItem.overview && (
-              <p className="text-base text-ink-secondary leading-relaxed max-w-3xl">{activeItem.overview}</p>
-            )}
-
-            {/* Primary Action Row */}
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+        <MetaLine
+          className="text-[15px] tabular-nums text-white/80"
+          items={[
+            isEpisode && activeItem.series_title && (
               <button
                 type="button"
-                onClick={() => launchPlayback()}
-                className="inline-flex items-center gap-2 max-w-full min-w-0 rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer tabular-nums"
+                onClick={() => onSelectSeries(activeItem.library_id, activeItem.series_title!)}
+                className="font-semibold text-ink hover:underline underline-offset-4 decoration-1 cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current shrink-0" />
-                <span className="truncate">
-                  {hasResume ? `Resume · ${formatTimeLeft(remainingMS)}` : 'Play'}
-                </span>
+                {activeItem.series_title}
+                {episodeCode && <span className="font-medium text-white/80"> {episodeCode}</span>}
               </button>
+            ),
+            hasVisibleRating(activeItem.rating, activeItem.external_ratings, activeRatingSources, {
+              votes: activeItem.rating_votes,
+              episode: isEpisodeItem(activeItem),
+            }) && (
+              <RatingBadges
+                rating={activeItem.rating}
+                externalRatings={activeItem.external_ratings}
+                ratingVotes={activeItem.rating_votes}
+                episode={isEpisodeItem(activeItem)}
+                sources={activeRatingSources}
+              />
+            ),
+            !isEpisode && activeItem.year && <span>{activeItem.year}</span>,
+            !isEpisode && genres.length > 0 && <DiscoverLinks names={genres.slice(0, 2)} kind="genre" onDiscover={onDiscover} />,
+            activeItem.duration_ms > 0 && <span>{formatDuration(activeItem.duration_ms)}</span>,
+            endsAt && <span>Ends at {endsAt}</span>,
+            detail?.content_rating && <MetaBox>{detail.content_rating}</MetaBox>,
+            activeItem.edition && <MetaBox>{activeItem.edition}</MetaBox>,
+          ]}
+        />
 
-              {hasResume && (
-                <button
-                  type="button"
-                  onClick={() => launchPlayback(0)}
-                  title="Play from the beginning"
-                  className="inline-flex items-center gap-1.5 rounded-full bg-surface hover:bg-elevated border border-hairline hover:border-tone/25 text-sm font-medium text-ink px-4 h-12 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Start Over</span>
-                </button>
+        <HeroSynopsis text={activeItem.overview} />
+
+        {/* Phones: Play, tracks and More on one line; Watch Together and Watchlist share the next. */}
+        <div className="flex flex-wrap items-center gap-2.5 mt-1 sm:mt-2">
+          <span aria-hidden="true" className="hidden max-sm:block max-sm:order-5 basis-full h-0 -my-[5px]" />
+          <button type="button" onClick={() => launchPlayback()} className={`${PRIMARY_PILL} max-sm:order-1 max-sm:flex-1 max-sm:justify-center`}>
+            <Play className="w-[17px] h-[17px] fill-current shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {hasResume ? 'Resume' : 'Play'}
+              {hasResume && <span className="hidden sm:inline font-medium text-[#0c0d12]/60"> · {formatTimeLeft(remainingMS)}</span>}
+            </span>
+            <PillProgress pct={progressPct} />
+          </button>
+
+          {onWatchTogether && (
+            <button
+              type="button"
+              disabled={togetherBusy}
+              onClick={() => void launchTogether(hasResume && progress ? progress.position_ms : 0)}
+              title="Watch in sync with other people on this server"
+              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+            >
+              {togetherBusy ? (
+                <Loader2 className="w-[18px] h-[18px] animate-spin" aria-hidden="true" />
+              ) : (
+                <Users className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
+              Watch Together
+            </button>
+          )}
 
-              {onWatchTogether && (
-                <button
-                  type="button"
-                  disabled={togetherBusy}
-                  onClick={() => void launchTogether(hasResume && progress ? progress.position_ms : 0)}
-                  title="Watch in sync with other people on this server"
-                  className="inline-flex items-center gap-2 rounded-full bg-surface hover:bg-elevated border border-hairline hover:border-tone/25 disabled:opacity-60 text-sm font-medium text-ink px-4 h-12 transition-colors cursor-pointer"
-                >
-                  {togetherBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
-                  <span className="hidden sm:inline">Watch Together</span>
-                </button>
+          {detail && (
+            <button
+              type="button"
+              disabled={togglingMark === 'watchlist'}
+              onClick={toggleWatchlist}
+              aria-pressed={detail.in_watchlist}
+              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+            >
+              {detail.in_watchlist ? (
+                <BookmarkCheck className="w-[18px] h-[18px]" aria-hidden="true" />
+              ) : (
+                <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
+              {detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}
+            </button>
+          )}
 
-              {detail && (
-                <>
-                  <button
-                    type="button"
-                    disabled={togglingMark === 'watchlist'}
-                    onClick={toggleWatchlist}
-                    className={`inline-flex items-center gap-2 rounded-full border text-sm font-medium px-4 h-12 transition-colors cursor-pointer ${
-                      detail.in_watchlist
-                        ? 'bg-tone/12 border-tone/35 text-ink'
-                        : 'bg-surface border-hairline hover:border-tone/30 text-ink'
-                    }`}
-                  >
-                    {detail.in_watchlist ? (
-                      <BookmarkCheck className="w-4 h-4 text-ink" />
-                    ) : (
-                      <Bookmark className="w-4 h-4" />
-                    )}
-                    <span className="hidden sm:inline">{detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={togglingMark === 'favorite'}
-                    onClick={toggleFavorite}
-                    title={detail.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    className={`inline-flex items-center gap-2 rounded-full border text-sm font-medium px-4 h-12 transition-colors cursor-pointer ${
-                      detail.is_favorite
-                        ? 'bg-danger/15 border-danger/50 text-danger'
-                        : 'bg-surface border-hairline hover:border-danger/50 text-ink'
-                    }`}
-                  >
-                    <Heart className={`w-4 h-4 ${detail.is_favorite ? 'fill-current' : ''}`} />
-                    <span className="hidden md:inline">{detail.is_favorite ? 'Favorited' : 'Favorite'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={togglingMark === 'watched'}
-                    onClick={toggleWatched}
-                    title={isWatched ? 'Mark as unwatched' : 'Mark as watched'}
-                    aria-label={isWatched ? 'Mark as unwatched' : 'Mark as watched'}
-                    aria-pressed={isWatched}
-                    className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
-                      isWatched
-                        ? 'bg-tone/12 border-tone/35 text-ink'
-                        : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
-                    }`}
-                  >
-                    <Check className="w-4 h-4" />
-                  </button>
-
-                  {/* User More Menu (Media Info, Download, Copy Stream URL) */}
-                  <div ref={moreMenuRef} className="relative">
-                    <button
-                      type="button"
-                      aria-label="More options"
-                      aria-expanded={showMoreMenu}
-                      title="More options"
-                      onClick={() => {
-                        setShowAdminMenu(false);
-                        setShowMoreMenu((v) => !v);
-                      }}
-                      className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
-                        showMoreMenu
-                          ? 'bg-tone/12 border-tone/30 text-ink'
-                          : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      <MoreHorizontal className="w-4 h-4" />
-                    </button>
-
-                    {showMoreMenu && (
-                      <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-14 z-50 sm:z-30 sm:w-56 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5 space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowMoreMenu(false);
-                            setShowMediaInfo(true);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                        >
-                          <Info className="w-3.5 h-3.5 text-ink-secondary" />
-                          Media Info
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction === 'download'}
-                          onClick={handleDownloadOriginal}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          <Download className="w-3.5 h-3.5 text-ink-secondary" />
-                          Download Original
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction === 'copy'}
-                          onClick={handleCopyStreamURL}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          {copiedStreamURL ? (
-                            <Check className="w-3.5 h-3.5 text-healthy" />
-                          ) : (
-                            <Link2 className="w-3.5 h-3.5 text-ink-secondary" />
-                          )}
-                          {copiedStreamURL ? 'Stream URL Copied' : 'Copy Stream URL'}
-                        </button>
-                        {hasResume && (
-                          <>
-                            <div className="my-1 border-t border-tone/[0.08]" />
-                            <button
-                              type="button"
-                              onClick={handleClearResume}
-                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              Reset Watch Progress
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {isAdmin && (
-                <div ref={adminMenuRef} className="relative">
-                  <button
-                    type="button"
-                    aria-label="Admin options"
-                    aria-expanded={showAdminMenu}
-                    title="Admin options"
-                    onClick={() => {
-                      setShowMoreMenu(false);
-                      setShowAdminMenu((v) => !v);
-                    }}
-                    className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
-                      showAdminMenu || showRematch || showEditor || showImages
-                        ? 'bg-tone/12 border-tone/30 text-ink'
-                        : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
-                    }`}
-                  >
-                    <Settings className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-                  </button>
-
-                  {showAdminMenu && (
-                    <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-14 z-50 sm:z-30 sm:w-52 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5 space-y-0.5">
-                      <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-                        Admin Options
-                      </div>
-                      <button
-                        type="button"
-                        disabled={refreshing}
-                        onClick={handleQuickRefresh}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 text-ink-secondary ${refreshing ? 'animate-spin' : ''}`} />
-                        Refresh Metadata
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAdminMenu(false);
-                          setShowRematch((v) => !v);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                      >
-                        <Search className="w-3.5 h-3.5 text-ink-secondary" />
-                        Re-Match Metadata
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!detail}
-                        onClick={() => {
-                          setShowAdminMenu(false);
-                          setShowEditor(true);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-ink-secondary" />
-                        Edit Metadata
-                        {(detail?.locked_fields?.filter((f) => !isImageLock(f)).length ?? 0) > 0 && (
-                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
-                            {detail?.locked_fields?.filter((f) => !isImageLock(f)).length} locked
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!detail}
-                        onClick={() => {
-                          setShowAdminMenu(false);
-                          setShowImages(true);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5 text-ink-secondary" />
-                        Edit Images
-                        {(detail?.locked_fields?.filter(isImageLock).length ?? 0) > 0 && (
-                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
-                            {detail?.locked_fields?.filter(isImageLock).length} locked
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!detail}
-                        onClick={() => {
-                          setShowAdminMenu(false);
-                          setShowSubtitles(true);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <Subtitles className="w-3.5 h-3.5 text-ink-secondary" />
-                        Manage Subtitles
-                        {subtitleTracks.length > 0 && (
-                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
-                            {subtitleTracks.length}
-                          </span>
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            {togetherErr && (
-              <p role="alert" className="text-sm text-danger">
-                {togetherErr}
-              </p>
-            )}
-
-            {/* Pre-play version, audio & subtitle choice: one compact row, only when there is a choice to make */}
-            {detail && ((detail.versions?.length ?? 0) > 1 || audioTracks.length > 1 || subtitleTracks.length > 0) && (
-              <div className="flex flex-wrap items-center gap-2.5">
+          {hasTrackChoice && detail && (
+            <DetailMenu
+              open={showTracks}
+              onOpenChange={setShowTracks}
+              popup="dialog"
+              label="Audio and subtitles"
+              icon={<Subtitles className="w-[18px] h-[18px]" aria-hidden="true" />}
+              className="max-sm:order-3"
+            >
+              <div className="p-2.5 space-y-3.5">
                 {detail.versions && detail.versions.length > 1 && (
-                  <label className="relative inline-flex items-center">
-                    <span className="sr-only">Version or Edition</span>
-                    <Layers className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
-                    <select
-                      aria-label="Version or Edition"
-                      value={detail.id}
-                      onChange={(e) => {
-                        const target = detail.versions?.find((v) => v.id === e.target.value);
-                        if (!target || target.id === detail.id) return;
-                        onSelectItem({
-                          ...activeItem,
-                          id: target.id,
-                          edition: target.edition,
-                          version_label: target.version_label,
-                          container: target.container ?? activeItem.container,
-                          video_codec: target.video_codec ?? activeItem.video_codec,
-                          video_width: target.video_width ?? activeItem.video_width,
-                          video_height: target.video_height ?? activeItem.video_height,
-                          video_hdr: target.video_hdr ?? activeItem.video_hdr,
-                          audio_codec: target.audio_codec ?? activeItem.audio_codec,
-                          audio_channels: target.audio_channels ?? activeItem.audio_channels,
-                          duration_ms: target.duration_ms ?? activeItem.duration_ms,
-                        });
-                      }}
-                      className="appearance-none h-10 max-w-[20rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
-                    >
-                      {detail.versions.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.version_label || v.edition || formatResolution(v.video_width, v.video_height, true) || 'Default'}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3" aria-hidden="true" />
+                  <label className="block">
+                    <span className="block mb-1.5 text-[13px] text-ink-muted">Version</span>
+                    <span className="relative block">
+                      <select
+                        value={detail.id}
+                        onChange={(e) => {
+                          const target = detail.versions?.find((v) => v.id === e.target.value);
+                          if (!target || target.id === detail.id) return;
+                          onSelectItem({
+                            ...activeItem,
+                            id: target.id,
+                            edition: target.edition,
+                            version_label: target.version_label,
+                            container: target.container ?? activeItem.container,
+                            video_codec: target.video_codec ?? activeItem.video_codec,
+                            video_width: target.video_width ?? activeItem.video_width,
+                            video_height: target.video_height ?? activeItem.video_height,
+                            video_hdr: target.video_hdr ?? activeItem.video_hdr,
+                            audio_codec: target.audio_codec ?? activeItem.audio_codec,
+                            audio_channels: target.audio_channels ?? activeItem.audio_channels,
+                            duration_ms: target.duration_ms ?? activeItem.duration_ms,
+                          });
+                        }}
+                        className={trackSelectClass}
+                      >
+                        {detail.versions.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.version_label || v.edition || formatResolution(v.video_width, v.video_height, true) || 'Default'}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    </span>
                   </label>
                 )}
                 {audioTracks.length > 1 && (
-                  <label className="relative inline-flex items-center">
-                    <span className="sr-only">Audio</span>
-                    <Volume2 className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
-                    <select
-                      value={selectedAudioIdx ?? audioTracks[0].index}
-                      onChange={(e) => {
-                        const nextIdx = Number(e.target.value);
-                        setSelectedAudioIdx(nextIdx);
-                        if (detail?.kind === 'episode' && detail.series_title) {
-                          const tr = audioTracks.find((t) => t.index === nextIdx);
-                          if (tr) {
-                            api
-                              .setSeriesTrackPreference({
-                                library_id: detail.library_id,
-                                series_title: detail.series_title,
-                                audio_language: tr.language ?? '',
-                                audio_title: tr.title ?? '',
-                              })
-                              .catch(() => {});
-                          }
-                        }
-                      }}
-                      className="appearance-none h-10 max-w-[18rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
-                    >
-                      {audioTracks.map((tr) => (
-                        <option key={tr.index} value={tr.index}>
-                          {formatAudioTrackLabel(tr)}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3" aria-hidden="true" />
-                  </label>
-                )}
-                {subtitleTracks.length > 0 && (
-                  <label className="relative inline-flex items-center">
-                    <span className="sr-only">Subtitles</span>
-                    <Subtitles className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5" aria-hidden="true" />
-                    <select
-                      value={selectedSubIdx === null ? '' : String(selectedSubIdx)}
-                      onChange={(e) => {
-                        const nextIdx = e.target.value === '' ? null : Number(e.target.value);
-                        setSelectedSubIdx(nextIdx);
-                        if (detail?.kind === 'episode' && detail.series_title) {
-                          if (nextIdx === null) {
-                            api
-                              .setSeriesTrackPreference({
-                                library_id: detail.library_id,
-                                series_title: detail.series_title,
-                                subtitle_mode: 'off',
-                              })
-                              .catch(() => {});
-                          } else {
-                            const sub = subtitleTracks.find((s) => s.index === nextIdx);
-                            if (sub) {
+                  <label className="block">
+                    <span className="block mb-1.5 text-[13px] text-ink-muted">Audio</span>
+                    <span className="relative block">
+                      <select
+                        value={selectedAudioIdx ?? audioTracks[0].index}
+                        onChange={(e) => {
+                          const nextIdx = Number(e.target.value);
+                          setSelectedAudioIdx(nextIdx);
+                          if (detail?.kind === 'episode' && detail.series_title) {
+                            const tr = audioTracks.find((t) => t.index === nextIdx);
+                            if (tr) {
                               api
                                 .setSeriesTrackPreference({
                                   library_id: detail.library_id,
                                   series_title: detail.series_title,
-                                  subtitle_mode: 'track',
-                                  subtitle_language: sub.language ?? '',
-                                  subtitle_title: sub.label ?? '',
-                                  subtitle_forced: Boolean(sub.forced),
+                                  audio_language: tr.language ?? '',
+                                  audio_title: tr.title ?? '',
                                 })
                                 .catch(() => {});
                             }
                           }
-                        }
-                      }}
-                      className="appearance-none h-10 max-w-[18rem] rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 pl-10 pr-9 text-base sm:text-sm text-ink tabular-nums truncate focus:outline-none focus:border-tone/45 transition-colors cursor-pointer"
-                    >
-                      <option value="">Subtitles off</option>
-                      {subtitleTracks.map((sub) => (
-                        <option key={sub.index} value={String(sub.index)}>
-                          {sub.label}
-                          {sub.requires_burn_in ? ' (burned in)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3" aria-hidden="true" />
+                        }}
+                        className={trackSelectClass}
+                      >
+                        {audioTracks.map((tr) => (
+                          <option key={tr.index} value={tr.index}>
+                            {formatAudioTrackLabel(tr)}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    </span>
+                  </label>
+                )}
+                {subtitleTracks.length > 0 && (
+                  <label className="block">
+                    <span className="block mb-1.5 text-[13px] text-ink-muted">Subtitles</span>
+                    <span className="relative block">
+                      <select
+                        value={selectedSubIdx === null ? '' : String(selectedSubIdx)}
+                        onChange={(e) => {
+                          const nextIdx = e.target.value === '' ? null : Number(e.target.value);
+                          setSelectedSubIdx(nextIdx);
+                          if (detail?.kind === 'episode' && detail.series_title) {
+                            if (nextIdx === null) {
+                              api
+                                .setSeriesTrackPreference({
+                                  library_id: detail.library_id,
+                                  series_title: detail.series_title,
+                                  subtitle_mode: 'off',
+                                })
+                                .catch(() => {});
+                            } else {
+                              const sub = subtitleTracks.find((s) => s.index === nextIdx);
+                              if (sub) {
+                                api
+                                  .setSeriesTrackPreference({
+                                    library_id: detail.library_id,
+                                    series_title: detail.series_title,
+                                    subtitle_mode: 'track',
+                                    subtitle_language: sub.language ?? '',
+                                    subtitle_title: sub.label ?? '',
+                                    subtitle_forced: Boolean(sub.forced),
+                                  })
+                                  .catch(() => {});
+                              }
+                            }
+                          }
+                        }}
+                        className={trackSelectClass}
+                      >
+                        <option value="">Subtitles off</option>
+                        {subtitleTracks.map((sub) => (
+                          <option key={sub.index} value={String(sub.index)}>
+                            {sub.label}
+                            {sub.requires_burn_in ? ' (burned in)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    </span>
                   </label>
                 )}
               </div>
-            )}
+            </DetailMenu>
+          )}
 
-            {error && (
-              <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
-                {error}
-              </div>
-            )}
 
-          </div>
-        </div>
-      </div>
-      </div>
-
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-8 sm:pt-10 pb-16 space-y-8 sm:space-y-10">
-          <div className="space-y-5 min-w-0 empty:hidden">
-            {/* Key Credits Summary (Clickable Directors, Writers, Studios, Release Date) */}
-            {(directors.length > 0 || writers.length > 0 || studios.length > 0 || formattedRelease) && (
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 max-w-3xl pt-1 text-sm">
-                {directors.length > 0 && (
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-                      {directors.length === 1 ? 'Director' : 'Directors'}
-                    </dt>
-                    <dd className="text-ink/90 leading-snug flex flex-wrap gap-x-1.5 gap-y-0.5">
-                      {directors.map((name, i) => (
-                        <span key={name} className="inline-flex items-baseline">
-                          <button
-                            type="button"
-                            onClick={() => onDiscover({ kind: 'person', value: name })}
-                            className="hover:underline cursor-pointer"
-                          >
-                            {name}
-                          </button>
-                          {i < directors.length - 1 && (
-                            <span className="text-ink-muted" aria-hidden="true">,</span>
-                          )}
-                        </span>
-                      ))}
-                    </dd>
-                  </div>
+          {detail && (
+            <DetailMenu open={showMoreMenu} onOpenChange={setShowMoreMenu} busy={refreshing} className="max-sm:order-4">
+              {hasResume && (
+                <MenuGroup>
+                  <MenuItem icon={<RotateCcw />} onSelect={closeMenuThen(() => launchPlayback(0))}>
+                    Play from the beginning
+                  </MenuItem>
+                </MenuGroup>
+              )}
+              <MenuGroup>
+                <MenuItem
+                  icon={<Heart className={detail.is_favorite ? 'fill-current' : ''} />}
+                  disabled={togglingMark === 'favorite'}
+                  onSelect={closeMenuThen(() => void toggleFavorite())}
+                >
+                  {detail.is_favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                </MenuItem>
+                <MenuItem icon={<Check />} disabled={togglingMark === 'watched'} onSelect={() => void toggleWatched()}>
+                  {isWatched ? 'Mark as unwatched' : 'Mark as watched'}
+                </MenuItem>
+                {hasResume && (
+                  <MenuItem icon={<Trash2 />} tone="quiet" onSelect={() => void handleClearResume()}>
+                    Reset watch progress
+                  </MenuItem>
                 )}
-                {writers.length > 0 && (
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-                      {writers.length === 1 ? 'Writer' : 'Writers'}
-                    </dt>
-                    <dd className="text-ink/90 leading-snug flex flex-wrap gap-x-1.5 gap-y-0.5">
-                      {writers.map((name, i) => (
-                        <span key={name} className="inline-flex items-baseline">
-                          <button
-                            type="button"
-                            onClick={() => onDiscover({ kind: 'person', value: name })}
-                            className="hover:underline cursor-pointer"
-                          >
-                            {name}
-                          </button>
-                          {i < writers.length - 1 && (
-                            <span className="text-ink-muted" aria-hidden="true">,</span>
-                          )}
-                        </span>
-                      ))}
-                    </dd>
-                  </div>
-                )}
-                {studios.length > 0 && (
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-                      {studios.length === 1 ? 'Studio' : 'Studios'}
-                    </dt>
-                    <dd className="text-ink/90 leading-snug flex flex-wrap gap-x-1.5 gap-y-0.5">
-                      {studios.map((name, i) => (
-                        <span key={name} className="inline-flex items-baseline">
-                          <button
-                            type="button"
-                            onClick={() => onDiscover({ kind: 'studio', value: name })}
-                            className="hover:underline cursor-pointer"
-                          >
-                            {name}
-                          </button>
-                          {i < studios.length - 1 && (
-                            <span className="text-ink-muted" aria-hidden="true">,</span>
-                          )}
-                        </span>
-                      ))}
-                    </dd>
-                  </div>
-                )}
-                {formattedRelease && (
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-                      {activeItem.kind === 'episode' ? 'Aired' : 'Released'}
-                    </dt>
-                    <dd className="text-ink/90 leading-snug tabular-nums">{formattedRelease}</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-
-            {/* Collections (only when Collections are enabled and item belongs to 1+) */}
-            {collectionsEnabled && detail?.collections && detail.collections.length > 0 && onSelectCollection && (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted mr-1">
-                  Part of
-                </span>
-                {detail.collections.map((col) => (
-                  <button
-                    key={col.id}
-                    type="button"
-                    onClick={() => onSelectCollection(col.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface hover:bg-elevated border border-tone/12 hover:border-tone/25 text-xs font-medium text-ink transition-colors cursor-pointer"
+              </MenuGroup>
+              <MenuGroup>
+                <MenuItem icon={<Info />} onSelect={closeMenuThen(() => setShowMediaInfo(true))}>
+                  Media info
+                </MenuItem>
+                <MenuItem icon={<Download />} disabled={busyAction === 'download'} onSelect={() => void handleDownloadOriginal()}>
+                  Download original
+                </MenuItem>
+                <MenuItem
+                  icon={copiedStreamURL ? <Check className="text-healthy" /> : <Link2 />}
+                  disabled={busyAction === 'copy'}
+                  onSelect={() => void handleCopyStreamURL()}
+                >
+                  {copiedStreamURL ? 'Stream URL copied' : 'Copy stream URL'}
+                </MenuItem>
+              </MenuGroup>
+              {isAdmin && (
+                <MenuGroup label="Admin">
+                  <MenuItem
+                    icon={<RefreshCw className={refreshing ? 'animate-spin' : ''} />}
+                    disabled={refreshing}
+                    onSelect={() => void handleQuickRefresh()}
                   >
-                    <FolderKanban className="w-3.5 h-3.5 text-ink-secondary" aria-hidden="true" />
-                    <span>{col.name}</span>
-                    <span className="text-ink-muted tabular-nums">({col.item_count})</span>
-                  </button>
+                    Refresh metadata
+                  </MenuItem>
+                  <MenuItem icon={<Search />} onSelect={closeMenuThen(() => setShowRematch(true))}>
+                    Re-match metadata
+                  </MenuItem>
+                  <MenuItem
+                    icon={<Pencil />}
+                    trailing={lockedMeta > 0 ? `${lockedMeta} locked` : undefined}
+                    onSelect={closeMenuThen(() => setShowEditor(true))}
+                  >
+                    Edit metadata
+                  </MenuItem>
+                  <MenuItem
+                    icon={<ImageIcon />}
+                    trailing={lockedImages > 0 ? `${lockedImages} locked` : undefined}
+                    onSelect={closeMenuThen(() => setShowImages(true))}
+                  >
+                    Edit images
+                  </MenuItem>
+                  <MenuItem
+                    icon={<Subtitles />}
+                    trailing={subtitleTracks.length > 0 ? subtitleTracks.length : undefined}
+                    onSelect={closeMenuThen(() => setShowSubtitles(true))}
+                  >
+                    Manage subtitles
+                  </MenuItem>
+                </MenuGroup>
+              )}
+            </DetailMenu>
+          )}
+        </div>
+
+        {(togetherErr || error) && (
+          <p role="alert" className="text-sm font-medium text-[#ff8a80]">
+            {togetherErr || error}
+          </p>
+        )}
+      </DetailHero>
+
+      <div className="relative px-4 sm:px-6 lg:px-12 pt-2 [:root[data-theme='light']_&]:pt-7 pb-16">
+        <DetailTabs
+          tabs={tabs}
+          active={activeTab}
+          onChange={setTab}
+          right={
+            activeTab === 'episodes' &&
+            seriesDetail && (
+              <button
+                type="button"
+                onClick={() => onSelectSeries(seriesDetail.library_id, seriesDetail.title)}
+                className={BAR_PILL}
+              >
+                {seasonName}
+                <span className="text-ink-muted font-medium">· All seasons</span>
+                <ChevronRight className="w-4 h-4 text-ink-muted" aria-hidden="true" />
+              </button>
+            )
+          }
+        >
+          {activeTab === 'episodes' && (
+            <div className={EPISODE_GRID}>
+              {seasonEpisodes.map(({ item: ep, progress: epProg }) => {
+                const isCurrent = ep.id === itemId;
+                return (
+                  <EpisodeCard
+                    key={ep.id}
+                    ep={ep}
+                    progress={epProg}
+                    current={isCurrent}
+                    tag={isCurrent ? 'Now viewing' : seriesDetail?.next_up?.id === ep.id ? 'Up next' : undefined}
+                    onPlay={() => (isCurrent ? launchPlayback() : onPlay(ep))}
+                    onOpen={() => onSelectItem(ep)}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {activeTab === 'cast' && (
+            <CastPanel
+              cast={cast}
+              onDiscover={onDiscover}
+              crew={[
+                {
+                  label: directors.length === 1 ? 'Director' : 'Directors',
+                  value: directors.length > 0 && <DiscoverLinks names={directors} kind="person" onDiscover={onDiscover} />,
+                },
+                {
+                  label: writers.length === 1 ? 'Writer' : 'Writers',
+                  value: writers.length > 0 && <DiscoverLinks names={writers} kind="person" onDiscover={onDiscover} />,
+                },
+              ]}
+            />
+          )}
+
+          {activeTab === 'similar' && (
+            <SimilarPanel
+              items={similarItems}
+              series={similarSeries}
+              onSelectItem={onSelectItem}
+              onSelectSeries={onSelectSeries}
+            />
+          )}
+
+          {activeTab === 'chapters' &&
+            (chapters.some((ch) => Boolean(ch.thumbnail_url)) ? (
+              <div className="grid gap-x-5 gap-y-6 grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))]">
+                {chapters.map((ch) => (
+                  <ChapterCard key={ch.index} chapter={ch} bustSuffix={bustSuffix} onSelect={() => launchPlayback(ch.start_ms)} />
                 ))}
               </div>
-            )}
-
-            {/* Media Info Modal Trigger */}
-            {detail && (
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowMediaInfo(true)}
-                  className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-                >
-                  <Info className="w-3.5 h-3.5" aria-hidden="true" />
-                  Media Info
-                </button>
-              </div>
-            )}
-          </div>
-
-        {/* Clickable MKV Chapters (Jump straight to timestamp) */}
-        {detail?.chapters && detail.chapters.length > 0 && (
-          detail.chapters.some((ch) => Boolean(ch.thumbnail_url)) ? (
-            <MediaShelf
-              itemCount={detail.chapters.length}
-              header={
-                <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-                  Chapters{' '}
-                  <span className="text-sm font-normal text-ink-muted tabular-nums ml-1">
-                    {detail.chapters.length}
-                  </span>
-                </h2>
-              }
-            >
-              {detail.chapters.map((ch) => (
-                <ChapterCard
-                  key={ch.index}
-                  chapter={ch}
-                  bustSuffix={bustSuffix}
-                  onSelect={() => launchPlayback(ch.start_ms)}
-                />
-              ))}
-            </MediaShelf>
-          ) : (
-            <section className="space-y-3">
-              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-                Chapters{' '}
-                <span className="text-sm font-normal text-ink-muted tabular-nums ml-1">
-                  {detail.chapters.length}
-                </span>
-              </h2>
+            ) : (
               <div className="flex flex-wrap gap-2">
-                {detail.chapters.map((ch) => (
+                {chapters.map((ch) => (
                   <button
                     key={ch.index}
                     type="button"
                     onClick={() => launchPlayback(ch.start_ms)}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface hover:bg-elevated border border-tone/[0.08] hover:border-tone/25 text-sm tabular-nums transition-colors cursor-pointer"
+                    className={`${SOFT_CHIP} tabular-nums`}
                   >
-                    <Play className="w-3 h-3 fill-current text-ink-secondary" />
-                    <span className="font-medium text-ink">{ch.title || `Chapter ${ch.index + 1}`}</span>
-                    <span className="text-ink-muted">{formatDuration(ch.start_ms)}</span>
+                    <Play className="w-3 h-3 fill-current text-ink-secondary" aria-hidden="true" />
+                    {ch.title || `Chapter ${ch.index + 1}`}
+                    <span className="text-ink-muted font-normal">{formatDuration(ch.start_ms)}</span>
                   </button>
                 ))}
               </div>
-            </section>
-          )
-        )}
+            ))}
 
-        {/* More from This Season Shelf (Episodes Only) */}
-        {currentSeason && currentSeason.episodes.length > 1 && seriesDetail && (
-          <MediaShelf
-            itemCount={currentSeason.episodes.length}
-            startIndex={currentSeason.episodes.findIndex((e) => e.item.id === itemId)}
-            header={
-              <button
-                type="button"
-                onClick={() => onSelectSeries(seriesDetail.library_id, seriesDetail.title)}
-                className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
-              >
-                <span>
-                  More from {seriesDetail.title}{' '}
-                  {currentSeason.season_number === 0 ? 'Specials' : `Season ${currentSeason.season_number}`}
-                </span>
-                <ChevronRight className="w-4 h-4 text-ink-secondary group-hover:translate-x-0.5 transition-transform" />
-              </button>
-            }
-          >
-            {currentSeason.episodes.map(({ item: ep, progress: epProg }) => {
-              const isCurrent = ep.id === itemId;
-              const epWatched = Boolean(epProg?.completed);
-              const epPct =
-                epProg && epProg.duration_ms > 0
-                  ? Math.min(100, Math.round((epProg.position_ms / epProg.duration_ms) * 100))
-                  : 0;
-              return (
-                <button
-                  key={ep.id}
-                  type="button"
-                  onClick={() => (isCurrent ? launchPlayback() : onSelectItem(ep))}
-                  className={`group w-[228px] sm:w-[252px] shrink-0 snap-start text-left flex flex-col rounded-xl bg-surface border overflow-hidden transition-all duration-200 cursor-pointer ${
-                    isCurrent
-                      ? 'border-tone/40 ring-1 ring-tone/20'
-                      : 'border-tone/[0.08] hover:border-tone/25 hover:-translate-y-0.5'
-                  }`}
-                >
-                  <div className="relative aspect-video w-full bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden">
-                    {ep.backdrop_url ? (
-                      <img
-                        src={ep.backdrop_url}
-                        alt={ep.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center">
-                        <LuneMark alt="" className="w-8 h-8 opacity-30" />
-                      </div>
+          {activeTab === 'details' && (
+            <div className="grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+              <div className="space-y-10 min-w-0">
+                {(detail?.tagline || longOverview) && (
+                  <DetailBlock title={isEpisode ? 'About this episode' : 'About'}>
+                    {detail?.tagline && <p className="text-xl font-semibold tracking-[-0.015em] text-ink">{detail.tagline}</p>}
+                    {longOverview && (
+                      <p className="text-[15px] leading-relaxed text-ink-secondary max-w-[68ch]">{activeItem.overview}</p>
                     )}
-                    {isCurrent && (
-                      <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-white text-[#09090B] text-[11px] font-semibold">
-                        Viewing
-                      </span>
-                    )}
-                    {epWatched && (
-                      <span
-                        title="Watched"
-                        className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 border border-white/20 text-[13px] font-semibold text-white backdrop-blur-md"
-                      >
-                        <Check className="w-3 h-3" strokeWidth={3} aria-hidden="true" />
-                        Watched
-                      </span>
-                    )}
-                    {epPct > 0 && !epWatched && (
-                      <div className="absolute bottom-0 inset-x-0 h-1 bg-black/65">
-                        <div className="h-full bg-white" style={{ width: `${epPct}%` }} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="p-2.5 space-y-0.5">
-                    <div className="text-sm font-medium text-ink truncate">
-                      {ep.episode_number != null ? `${ep.episode_number}. ${ep.title}` : ep.title}
-                    </div>
-                    <div className="text-[13px] text-ink-muted tabular-nums">
-                      {ep.duration_ms > 0 ? formatDuration(ep.duration_ms) : ''}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </MediaShelf>
-        )}
-
-        {/* Cast & Crew Horizontal Shelf */}
-        {cast.length > 0 && (
-          <CastShelf
-            title="Cast"
-            people={cast}
-            onSelectPerson={(name) => onDiscover({ kind: 'person', value: name })}
-          />
-        )}
-
-        {/* Local "More Like This" Shelf */}
-        {hasSimilar && (
-          <MediaShelf
-            itemCount={similarSeries.length + similarItems.length}
-            header={
-              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">More Like This</h2>
-            }
-          >
-            {similarSeries.map((s) => (
-              <div key={`${s.library_id}:${s.title}`} className={SHELF_CARD_CLASS}>
-                <SeriesCard
-                  series={s}
-                  onSelect={(ser) => onSelectSeries(ser.library_id, ser.title, ser)}
+                  </DetailBlock>
+                )}
+                <FactList
+                  facts={[
+                    { label: isEpisode ? 'Aired' : 'Released', value: formattedRelease },
+                    {
+                      label: studios.length === 1 ? 'Studio' : 'Studios',
+                      value: studios.length > 0 && <DiscoverLinks names={studios} kind="studio" onDiscover={onDiscover} />,
+                    },
+                    {
+                      label: 'Genres',
+                      value: (isEpisode ? genres.length > 0 : genres.length > 2) && (
+                        <DiscoverLinks names={genres} kind="genre" onDiscover={onDiscover} />
+                      ),
+                    },
+                  ]}
                 />
+                {collectionsEnabled && detail?.collections && detail.collections.length > 0 && onSelectCollection && (
+                  <DetailBlock title="Part of">
+                    <div className="flex flex-wrap gap-2">
+                      {detail.collections.map((col) => (
+                        <button key={col.id} type="button" onClick={() => onSelectCollection(col.id)} className={SOFT_CHIP}>
+                          <FolderKanban className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+                          {col.name}
+                          <span className="text-ink-muted font-normal tabular-nums">{col.item_count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </DetailBlock>
+                )}
               </div>
-            ))}
-            {similarItems.map((it) => (
-              <div key={it.id} className={SHELF_CARD_CLASS}>
-                <MediaCard item={it} onSelect={onSelectItem} />
+
+              <div className="space-y-10 min-w-0">
+                <DetailBlock title="Video & audio">
+                  <FactList
+                    className="sm:grid-cols-2 lg:grid-cols-1"
+                    facts={[
+                      {
+                        label: 'Video',
+                        value: [resLabel, hdrLabel, activeItem.video_codec?.toUpperCase()].filter(Boolean).join(' · '),
+                      },
+                      {
+                        label: 'Audio',
+                        value:
+                          audioTracks.length > 0
+                            ? audioTracks.length === 1
+                              ? formatAudioTrackLabel(audioTracks[0])
+                              : `${audioTracks.length} tracks${activeItem.dual_audio ? ' · Dual audio' : ''}`
+                            : [activeItem.audio_codec?.toUpperCase(), activeItem.dual_audio ? 'Dual audio' : ''].filter(Boolean).join(' · '),
+                      },
+                      {
+                        label: 'Subtitles',
+                        value: subtitleTracks.length > 0 && `${subtitleTracks.length} ${subtitleTracks.length === 1 ? 'track' : 'tracks'}`,
+                      },
+                      { label: 'Container', value: activeItem.container?.toUpperCase() },
+                    ]}
+                  />
+                  {detail && (
+                    <button type="button" onClick={() => setShowMediaInfo(true)} className={SOFT_CHIP}>
+                      <Info className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+                      Full media info
+                    </button>
+                  )}
+                </DetailBlock>
+                {(imdbURL || tmdbURL) && (
+                  <DetailBlock title="Elsewhere">
+                    <div className="flex flex-wrap gap-2">
+                      {imdbURL && <ExternalChip href={imdbURL} label="IMDb" />}
+                      {tmdbURL && <ExternalChip href={tmdbURL} label="TMDB" />}
+                    </div>
+                  </DetailBlock>
+                )}
               </div>
-            ))}
-          </MediaShelf>
-        )}
+            </div>
+          )}
+        </DetailTabs>
       </div>
 
       {showMediaInfo && detail && (
@@ -1707,7 +1331,7 @@ export function ItemDetailPage({
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal
-          eyebrow="Edit Metadata"
+          eyebrow="Edit metadata"
           heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
           subtitle="Edited fields are locked so library scans and TMDB refreshes keep your values."
           fields={ITEM_EDITOR_FIELDS}

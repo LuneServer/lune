@@ -1,9 +1,10 @@
-import { Check, Layers, Sparkles } from 'lucide-react';
+import { Layers, Sparkles } from 'lucide-react';
+import { CaptionScore, POSTER_PILL, WatchedBadge } from './MediaCard';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
 import { useActiveRatingSources } from '../lib/ratingSources';
-import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
+import { hasVisibleRating, PosterRatingBadge, usePrimaryScore } from './RatingBadges';
 import { AppLink, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 import { FadeInImg } from './FadeInImg';
@@ -15,9 +16,15 @@ interface Props {
   newEpisodeCount?: number;
   watched?: boolean;
   onSelect: (series: SeriesSummary) => void;
+  /** Library wall: the pointer or keyboard focus rested on this card (shows it in the preview). */
+  onPreview?: (series: SeriesSummary) => void;
+  /** Library wall: this card is the one in the preview. */
+  selected?: boolean;
+  /** What follows the year under the poster: seasons (default) or the score (library wall). */
+  caption?: 'seasons' | 'rating';
 }
 
-export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect }: Props) {
+export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect, onPreview, selected, caption = 'seasons' }: Props) {
   const isAnime = series.library_kind === 'anime';
   const badges = usePosterBadges(posterBadges);
   const showSeasons = badges.has('seasons');
@@ -32,22 +39,39 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
     badges.has('rating') && hasVisibleRating(series.rating, series.external_ratings, activeSources, {
       votes: series.rating_votes,
     });
-  const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || showRating);
+  const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || (showRating && caption !== 'rating'));
+  const score = usePrimaryScore(series.rating, series.external_ratings, { votes: series.rating_votes });
+
+  const meta = [
+    series.year ? String(series.year) : null,
+    caption === 'rating' && !newEpisodeCount
+      ? null
+      : newEpisodeCount
+      ? `${newEpisodeCount} new`
+      : series.season_count > 1
+        ? `${series.season_count} seasons`
+        : `${series.episode_count} ${series.episode_count === 1 ? 'episode' : 'episodes'}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <AppLink
       href={seriesPath(series.library_id, series.title)}
       onNavigate={() => onSelect(series)}
-      className="group w-full text-left flex flex-col rounded-xl bg-surface border border-tone/[0.08] hover:border-tone/25 overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.28)] cursor-pointer"
+      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(series) : undefined}
+      onFocus={onPreview ? () => onPreview(series) : undefined}
+      data-selected={selected || undefined}
+      className="group block w-full min-w-0 text-left rounded-2xl focus-visible:outline-none cursor-pointer"
     >
-      <div className="relative aspect-[2/3] w-full bg-elevated overflow-hidden">
+      <div className="lune-poster">
         {series.poster_url ? (
           <FadeInImg
             src={series.poster_url}
-            alt={series.title}
+            alt=""
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+            className="w-full h-full object-cover"
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center">
@@ -59,27 +83,15 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
         {hasBadges && (
           <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 flex-wrap pr-8">
             {showSeasons && (
-              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
+              <span className={`${POSTER_PILL} inline-flex items-center gap-1`}>
                 {isAnime ? <Sparkles className="w-2.5 h-2.5" /> : <Layers className="w-2.5 h-2.5" />}
                 {series.season_count} {series.season_count === 1 ? 'Season' : 'Seasons'}
-              </div>
-            )}
-            {resBadge && (
-              <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-                {resBadge}
               </span>
             )}
-            {hdrBadge && (
-              <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/25 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-                {hdrBadge}
-              </span>
-            )}
-            {showDual && (
-              <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-[#64D2FF]/40 tabular-nums text-[10px] font-semibold tracking-wide text-[#64D2FF]">
-                DUAL
-              </span>
-            )}
-            {showRating && (
+            {resBadge && <span className={POSTER_PILL}>{resBadge}</span>}
+            {hdrBadge && <span className={POSTER_PILL}>{hdrBadge}</span>}
+            {showDual && <span className={`${POSTER_PILL} !text-[#64D2FF]`}>DUAL</span>}
+            {showRating && caption !== 'rating' && (
               <PosterRatingBadge
                 rating={series.rating}
                 externalRatings={series.external_ratings}
@@ -89,36 +101,14 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
           </div>
         )}
 
-        {watched && (
-          <span
-            title="Watched"
-            aria-label="Watched"
-            className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/65 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-sm"
-          >
-            <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
-          </span>
-        )}
+        {watched && <WatchedBadge />}
       </div>
 
-      <div className="p-3 flex flex-col gap-0.5">
-        <div className="text-sm font-medium tracking-[-0.01em] text-ink truncate">{series.title}</div>
-        <div className="flex items-center justify-between text-[11px] text-ink-secondary tabular-nums">
-          {/* No year: the season count, not the library name, so the line still says something. */}
-          <span>
-            {series.year ??
-              (series.season_count > 0
-                ? `${series.season_count} ${series.season_count === 1 ? 'season' : 'seasons'}`
-                : '')}
-          </span>
-          {newEpisodeCount ? (
-            <span className="tabular-nums text-[10.5px] font-medium text-ink">
-              {newEpisodeCount} new
-            </span>
-          ) : (
-            <span className="tabular-nums text-[10.5px] text-ink-muted">
-              {series.episode_count} {series.episode_count === 1 ? 'ep' : 'eps'}
-            </span>
-          )}
+      <div className="pt-2.5 px-0.5 min-w-0">
+        <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">{series.title}</div>
+        <div className={`mt-0.5 text-xs tabular-nums truncate ${newEpisodeCount ? 'text-ink' : 'text-ink-secondary'}`}>
+          {meta}
+          {caption === 'rating' && score && <CaptionScore {...score} lead={Boolean(meta)} />}
         </div>
       </div>
     </AppLink>

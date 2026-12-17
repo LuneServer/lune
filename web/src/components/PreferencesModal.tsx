@@ -10,6 +10,7 @@ import {
 import {
   ArrowLeftRight,
   Check,
+  ChevronDown,
   Copy,
   Info,
   KeyRound,
@@ -121,9 +122,21 @@ const SECTIONS: { id: SectionId; label: string; description: string; icon: Lucid
 ];
 
 const selectClass =
-  'w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50 cursor-pointer';
+  'appearance-none w-full h-11 rounded-xl bg-surface border border-tone/12 pl-3.5 pr-10 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 cursor-pointer';
 const inputClass =
-  'rounded-lg bg-surface border border-hairline px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50';
+  'h-11 rounded-xl bg-surface border border-tone/12 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55';
+
+function SelectWrap({ className = '', children }: { className?: string; children: ReactNode }) {
+  return (
+    <div className={`relative ${className}`}>
+      {children}
+      <ChevronDown
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-secondary"
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
 
 /** 2FA fields live inside the preferences form; Enter there must not save preferences. */
 function noSubmitOnEnter(e: ReactKeyboardEvent<HTMLInputElement>) {
@@ -135,10 +148,10 @@ function SettingsGroup({ title, footer, children }: { title?: string; footer?: R
   return (
     <section className="space-y-2">
       {title && (
-        <h3 className="px-1 text-[11px] font-semibold uppercase tracking-widest text-ink-secondary">{title}</h3>
+        <h3 className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary">{title}</h3>
       )}
-      <div className="rounded-xl bg-canvas/50 border border-tone/[0.08] divide-y divide-tone/[0.06]">{children}</div>
-      {footer && <p className="px-1 text-xs text-ink-muted leading-relaxed">{footer}</p>}
+      <div className="rounded-2xl bg-canvas border border-tone/[0.08] divide-y divide-tone/[0.06]">{children}</div>
+      {footer && <p className="px-1 text-xs text-ink-secondary leading-relaxed">{footer}</p>}
     </section>
   );
 }
@@ -168,7 +181,7 @@ function SettingRow({
       >
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-ink">{title}</div>
-          {description && <div className="text-xs text-ink-muted mt-0.5 leading-relaxed">{description}</div>}
+          {description && <div className="text-xs text-ink-secondary mt-0.5 leading-relaxed">{description}</div>}
         </div>
         {control && <div className="shrink-0">{control}</div>}
       </div>
@@ -192,7 +205,7 @@ function ToggleRow({
     <div className="px-4 py-3.5 flex items-center justify-between gap-6">
       <div className="min-w-0">
         <div className="text-sm font-medium text-ink">{title}</div>
-        <div className="text-xs text-ink-muted mt-0.5 leading-relaxed">{description}</div>
+        <div className="text-xs text-ink-secondary mt-0.5 leading-relaxed">{description}</div>
       </div>
       <Switch checked={checked} onChange={onChange} label={title} />
     </div>
@@ -215,17 +228,17 @@ function PresetCard({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+      className={`rounded-2xl border px-4 py-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
         active
-          ? 'bg-tone/12 border-tone/40 text-ink'
-          : 'bg-canvas/70 border-hairline text-ink-secondary hover:text-ink'
+          ? 'bg-tone/12 border-tone/35 text-ink'
+          : 'bg-surface border-tone/[0.08] text-ink-secondary hover:text-ink hover:bg-tone/[0.04]'
       }`}
     >
       <div className="text-sm font-semibold flex items-center justify-between gap-2">
         <span>{title}</span>
-        {active && <Check className="w-4 h-4 text-ink shrink-0" />}
+        {active && <Check className="w-4 h-4 text-ink shrink-0" aria-hidden="true" />}
       </div>
-      <div className="text-xs text-ink-muted mt-0.5">{detail}</div>
+      <div className="text-xs text-ink-secondary mt-0.5">{detail}</div>
     </button>
   );
 }
@@ -337,6 +350,7 @@ export function PreferencesModal({
   const [showManualKey, setShowManualKey] = useState(false);
   const totpSectionRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
 
   // Profile PIN state
   const [hasPin, setHasPin] = useState(false);
@@ -363,7 +377,22 @@ export function PreferencesModal({
   const activeSection = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
 
   useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    return () => {
+      prev?.focus?.();
+    };
+  }, []);
+
+  useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
+    const scrollActiveTab = () => {
+      navRef.current
+        ?.querySelector<HTMLElement>('[aria-selected="true"]')
+        ?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    };
+    scrollActiveTab();
+    window.addEventListener('resize', scrollActiveTab);
+    return () => window.removeEventListener('resize', scrollActiveTab);
   }, [section]);
 
   useEffect(() => {
@@ -517,7 +546,7 @@ export function PreferencesModal({
         setPinPassword('');
         setPinError('');
       }}
-      className="text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer"
+      className="inline-flex items-center min-h-11 px-2 -ml-2 rounded-full text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
     >
       {pinUsePassword ? 'Use current PIN instead' : 'Forgot your PIN? Use your password'}
     </button>
@@ -646,17 +675,33 @@ export function PreferencesModal({
   }
 
   const skipSelect = (label: string, value: AutoSkipMode, setValue: (v: AutoSkipMode) => void) => (
-    <select
-      value={value}
-      onChange={(e) => setValue(e.target.value as AutoSkipMode)}
-      aria-label={label}
-      className={`${selectClass} sm:w-56`}
-    >
-      <option value="off">Off</option>
-      <option value="countdown">After {SKIP_COUNTDOWN_SECONDS} seconds</option>
-      <option value="instant">Instantly</option>
-    </select>
+    <SelectWrap className="w-full sm:w-56">
+      <select
+        value={value}
+        onChange={(e) => setValue(e.target.value as AutoSkipMode)}
+        aria-label={label}
+        className={selectClass}
+      >
+        <option value="off">Off</option>
+        <option value="countdown">After {SKIP_COUNTDOWN_SECONDS} seconds</option>
+        <option value="instant">Instantly</option>
+      </select>
+    </SelectWrap>
   );
+
+  const handleTabKeyDown = (idx: number, e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % SECTIONS.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIdx = (idx - 1 + SECTIONS.length) % SECTIONS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = SECTIONS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setSection(SECTIONS[nextIdx].id);
+      const tabs = navRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+      tabs?.[nextIdx]?.focus();
+    }
+  };
 
   return (
     <div
@@ -669,44 +714,51 @@ export function PreferencesModal({
         aria-labelledby="prefs-title"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-dvh sm:h-[min(900px,88dvh)] sm:max-w-4xl flex flex-col sm:flex-row overflow-hidden sm:rounded-2xl bg-surface/90 backdrop-blur-xl backdrop-saturate-150 sm:border border-tone/12 shadow-2xl"
+        className="w-full h-dvh sm:h-[min(900px,88dvh)] sm:max-w-4xl flex flex-col sm:flex-row overflow-hidden sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)]"
       >
         {/* Section rail (sm+) / tab strip (mobile) */}
-        <aside className="shrink-0 sm:w-60 border-b sm:border-b-0 sm:border-r border-tone/[0.08] bg-canvas/30 flex flex-col">
-          <div className="flex items-center justify-between px-4 pt-4 pb-3 sm:px-5 sm:pt-6 sm:pb-4">
+        <aside className="shrink-0 sm:w-60 border-b sm:border-b-0 sm:border-r border-tone/[0.08] bg-canvas/40 flex flex-col">
+          <div className="flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-5 sm:pt-6 sm:pb-4">
             <div className="min-w-0">
-              <h2 id="prefs-title" className="text-lg font-semibold text-ink">
+              <h2 id="prefs-title" className="text-[22px] font-bold tracking-[-0.025em] text-ink">
                 Settings
               </h2>
-              <p className="text-xs text-ink-muted truncate">{name.trim() || displayName}</p>
+              <p className="text-xs text-ink-secondary truncate mt-0.5">{name.trim() || displayName}</p>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="sm:hidden p-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-elevated cursor-pointer"
+              className="sm:hidden w-11 h-11 -mr-1.5 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
           <nav
+            ref={navRef}
+            role="tablist"
             aria-label="Preference sections"
-            className="flex sm:flex-col gap-1 overflow-x-auto overscroll-contain no-scrollbar px-3 pb-3 sm:pb-4"
+            className="lune-chip-row sm:[mask-image:none]! sm:[-webkit-mask-image:none]! flex sm:flex-col gap-1 overflow-x-auto overscroll-contain no-scrollbar pl-3 pr-10 sm:px-3 pb-3 sm:pb-4"
           >
-            {SECTIONS.map((s) => {
+            {SECTIONS.map((s, idx) => {
               const Icon = s.icon;
               const active = s.id === section;
               return (
                 <button
                   key={s.id}
+                  id={`prefs-tab-${s.id}`}
                   type="button"
-                  aria-current={active ? 'page' : undefined}
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls="prefs-panel"
+                  tabIndex={active ? 0 : -1}
                   onClick={() => setSection(s.id)}
-                  className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    active ? 'bg-tone/12 text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
+                  onKeyDown={(e) => handleTabKeyDown(idx, e)}
+                  className={`flex items-center gap-2.5 px-3 min-h-11 rounded-xl text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                    active ? 'bg-tone/12 text-ink font-semibold' : 'font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-ink-muted'}`} />
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-ink-secondary'}`} aria-hidden="true" />
                   {s.label}
                 </button>
               );
@@ -718,21 +770,24 @@ export function PreferencesModal({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <header className="hidden sm:flex items-start justify-between gap-4 px-8 pt-6 pb-4">
             <div>
-              <h3 className="text-base font-semibold text-ink">{activeSection.label}</h3>
+              <h3 className="text-lg font-semibold tracking-[-0.02em] text-ink">{activeSection.label}</h3>
               <p className="text-sm text-ink-secondary mt-0.5">{activeSection.description}</p>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="p-1.5 -mr-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-elevated cursor-pointer"
+              className="w-11 h-11 -mr-2 -mt-1 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </header>
 
           <div
             ref={contentRef}
+            id="prefs-panel"
+            role="tabpanel"
+            aria-labelledby={`prefs-tab-${section}`}
             className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-8 sm:pt-2 sm:pb-6 space-y-6"
           >
             {section === 'playback' && (
@@ -780,17 +835,19 @@ export function PreferencesModal({
                       title="Who can invite you"
                       description="Controls who can send you Watch Together room invites."
                       control={
-                        <select
-                          value={togetherPolicy ?? 'everyone'}
-                          disabled={togetherPolicy === null || togetherPolicyBusy}
-                          onChange={(e) => void handleTogetherPolicyChange(e.target.value as TogetherInvitePolicy)}
-                          aria-label="Who can invite you to Watch Together"
-                          className={`${selectClass} sm:w-56`}
-                        >
-                          <option value="everyone">Anyone on this server</option>
-                          <option value="favourites">Only my favourites</option>
-                          <option value="nobody">Nobody</option>
-                        </select>
+                        <SelectWrap className="w-full sm:w-56">
+                          <select
+                            value={togetherPolicy ?? 'everyone'}
+                            disabled={togetherPolicy === null || togetherPolicyBusy}
+                            onChange={(e) => void handleTogetherPolicyChange(e.target.value as TogetherInvitePolicy)}
+                            aria-label="Who can invite you to Watch Together"
+                            className={selectClass}
+                          >
+                            <option value="everyone">Anyone on this server</option>
+                            <option value="favourites">Only my favourites</option>
+                            <option value="nobody">Nobody</option>
+                          </select>
+                        </SelectWrap>
                       }
                     >
                       {togetherPolicyError && (
@@ -805,7 +862,7 @@ export function PreferencesModal({
                           <button
                             type="button"
                             onClick={onOpenWatchTogether}
-                            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-tone/[0.08] hover:bg-tone/[0.14] border border-hairline text-sm font-medium text-ink cursor-pointer"
+                            className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                           >
                             <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                             Open Watch Together
@@ -849,35 +906,39 @@ export function PreferencesModal({
                         : 'Plays whichever track the file marks as default, usually the original language.'
                     }
                     control={
-                      <select
-                        value={audioLang}
-                        onChange={(e) => setAudioLang(e.target.value)}
-                        aria-label="Preferred audio language"
-                        className={`${selectClass} sm:w-64`}
-                      >
-                        {LANGUAGES.map((l) => (
-                          <option key={l.code || 'auto'} value={l.code}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
+                      <SelectWrap className="w-full sm:w-64">
+                        <select
+                          value={audioLang}
+                          onChange={(e) => setAudioLang(e.target.value)}
+                          aria-label="Preferred audio language"
+                          className={selectClass}
+                        >
+                          {LANGUAGES.map((l) => (
+                            <option key={l.code || 'auto'} value={l.code}>
+                              {l.label}
+                            </option>
+                          ))}
+                        </select>
+                      </SelectWrap>
                     }
                   />
                   <SettingRow
                     title="Subtitle language"
                     control={
-                      <select
-                        value={subLang}
-                        onChange={(e) => setSubLang(e.target.value)}
-                        aria-label="Preferred subtitle language"
-                        className={`${selectClass} sm:w-64`}
-                      >
-                        {LANGUAGES.filter((l) => l.code !== '').map((l) => (
-                          <option key={l.code} value={l.code}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
+                      <SelectWrap className="w-full sm:w-64">
+                        <select
+                          value={subLang}
+                          onChange={(e) => setSubLang(e.target.value)}
+                          aria-label="Preferred subtitle language"
+                          className={selectClass}
+                        >
+                          {LANGUAGES.filter((l) => l.code !== '').map((l) => (
+                            <option key={l.code} value={l.code}>
+                              {l.label}
+                            </option>
+                          ))}
+                        </select>
+                      </SelectWrap>
                     }
                   />
                   <ToggleRow
@@ -941,7 +1002,7 @@ export function PreferencesModal({
                         <button
                           type="button"
                           onClick={() => setRatingSources([])}
-                          className="text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer"
+                          className="inline-flex items-center min-h-11 px-2.5 -mr-2.5 rounded-full text-xs font-medium text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Hide all
                         </button>
@@ -961,15 +1022,15 @@ export function PreferencesModal({
                                 prev.includes(opt.id) ? prev.filter((r) => r !== opt.id) : [...prev, opt.id],
                               )
                             }
-                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm transition-colors cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-full border text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                               active
-                                ? 'bg-tone/12 border-tone/40 text-ink font-medium'
-                                : 'bg-canvas/70 border-hairline text-ink-secondary hover:text-ink'
+                                ? 'bg-tone/12 border-tone/35 text-ink font-semibold'
+                                : 'bg-surface border-tone/10 text-ink-secondary hover:text-ink'
                             }`}
                           >
-                            {active && <Check className="w-3.5 h-3.5 text-ink shrink-0" />}
+                            {active && <Check className="w-3.5 h-3.5 text-ink shrink-0" aria-hidden="true" />}
                             <span>{opt.label}</span>
-                            <span className="text-xs text-ink-muted tabular-nums">{opt.example}</span>
+                            <span className="text-xs text-ink-secondary tabular-nums">{opt.example}</span>
                           </button>
                         );
                       })}
@@ -981,7 +1042,7 @@ export function PreferencesModal({
                       if (active.length === 0 || active.includes('tmdb')) return null;
                       const primary = RATING_SOURCE_OPTIONS.find((o) => o.id === active[0])?.label ?? active[0];
                       return (
-                        <p className="mt-3 text-xs leading-relaxed text-ink-muted">
+                        <p className="mt-3 text-xs leading-relaxed text-ink-secondary">
                           New titles often have no score from your sources yet. Their TMDB score is shown
                           instead once enough people have rated it (50 votes, or 10 for an episode), and
                           your source takes over as soon as it has one. Filters and Top Rated use{' '}
@@ -1002,7 +1063,7 @@ export function PreferencesModal({
                         <button
                           type="button"
                           onClick={() => setPosterBadges([])}
-                          className="text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer"
+                          className="inline-flex items-center min-h-11 px-2.5 -mr-2.5 rounded-full text-xs font-medium text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Clear all
                         </button>
@@ -1022,15 +1083,15 @@ export function PreferencesModal({
                                 prev.includes(opt.id) ? prev.filter((b) => b !== opt.id) : [...prev, opt.id],
                               )
                             }
-                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm transition-colors cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-full border text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                               active
-                                ? 'bg-tone/12 border-tone/40 text-ink font-medium'
-                                : 'bg-canvas/70 border-hairline text-ink-secondary hover:text-ink'
+                                ? 'bg-tone/12 border-tone/35 text-ink font-semibold'
+                                : 'bg-surface border-tone/10 text-ink-secondary hover:text-ink'
                             }`}
                           >
-                            {active && <Check className="w-3.5 h-3.5 text-ink shrink-0" />}
+                            {active && <Check className="w-3.5 h-3.5 text-ink shrink-0" aria-hidden="true" />}
                             <span>{opt.label}</span>
-                            <span className="text-xs text-ink-muted tabular-nums">{opt.example}</span>
+                            <span className="text-xs text-ink-secondary tabular-nums">{opt.example}</span>
                           </button>
                         );
                       })}
@@ -1053,7 +1114,7 @@ export function PreferencesModal({
                         maxLength={64}
                         onChange={(e) => setName(e.target.value)}
                         aria-label="Display name"
-                        className={`${inputClass} w-full sm:w-64 bg-canvas`}
+                        className={`${inputClass} w-full sm:w-64`}
                       />
                     }
                   />
@@ -1081,7 +1142,7 @@ export function PreferencesModal({
                     <SettingRow
                       title={
                         <span className="flex items-center gap-2">
-                          <Users className="w-4 h-4 text-ink-secondary" />
+                          <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                           Household Profiles
                         </span>
                       }
@@ -1090,7 +1151,7 @@ export function PreferencesModal({
                         <button
                           type="button"
                           onClick={onOpenProfiles}
-                          className="px-3.5 py-2 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer"
+                          className="h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Manage Profiles…
                         </button>
@@ -1103,7 +1164,7 @@ export function PreferencesModal({
                   <SettingRow
                     title={
                       <span className="flex items-center gap-2">
-                        <KeyRound className="w-4 h-4 text-ink-secondary" />
+                        <KeyRound className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                         Profile PIN
                       </span>
                     }
@@ -1130,7 +1191,7 @@ export function PreferencesModal({
                               setPinError('');
                               setPinNotice('');
                             }}
-                            className="px-3.5 py-2 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer"
+                            className="h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                           >
                             {hasPin ? 'Change PIN' : 'Set PIN'}
                           </button>
@@ -1144,7 +1205,7 @@ export function PreferencesModal({
                                 setPinError('');
                                 setPinNotice('');
                               }}
-                              className="px-3.5 py-2 rounded-lg bg-danger/10 hover:bg-danger/20 border border-danger/30 text-sm font-medium text-danger transition-colors cursor-pointer"
+                              className="h-11 px-4 rounded-full bg-danger/10 hover:bg-danger/20 border border-danger/30 text-sm font-semibold text-danger transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
                               Clear PIN
                             </button>
@@ -1154,7 +1215,7 @@ export function PreferencesModal({
                     }
                   >
                     {pinMode === 'set' && (
-                      <div className="rounded-xl bg-canvas/80 border border-tone/10 p-4 space-y-3">
+                      <div className="rounded-xl bg-surface border border-tone/10 p-4 space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {hasPin && pinProofInput('')}
                           <input
@@ -1177,7 +1238,7 @@ export function PreferencesModal({
                               setPinError('');
                               resetPinProof();
                             }}
-                            className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+                            className="h-11 px-4 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.06] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                           >
                             Cancel
                           </button>
@@ -1185,7 +1246,7 @@ export function PreferencesModal({
                             type="button"
                             disabled={pinBusy || pinNew.trim().length < 4 || !pinProofReady}
                             onClick={handleSavePIN}
-                            className="px-3.5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm cursor-pointer"
+                            className="h-11 px-4 rounded-full bg-tone/[0.12] hover:bg-tone/[0.18] disabled:opacity-50 text-ink font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                           >
                             {pinBusy ? 'Saving…' : 'Save PIN'}
                           </button>
@@ -1194,7 +1255,7 @@ export function PreferencesModal({
                     )}
 
                     {pinMode === 'clear' && (
-                      <div className="rounded-xl bg-canvas/80 border border-danger/25 p-4 space-y-3">
+                      <div className="rounded-xl bg-surface border border-danger/25 p-4 space-y-3">
                         <div className="text-xs text-ink-secondary">
                           Confirm your current PIN to remove PIN protection from this profile.
                         </div>
@@ -1208,7 +1269,7 @@ export function PreferencesModal({
                               setPinError('');
                               resetPinProof();
                             }}
-                            className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+                            className="h-11 px-4 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.06] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                           >
                             Cancel
                           </button>
@@ -1216,7 +1277,7 @@ export function PreferencesModal({
                             type="button"
                             disabled={pinBusy || !pinProofReady}
                             onClick={handleClearPIN}
-                            className="px-3.5 py-2 rounded-lg bg-danger text-white font-semibold text-sm disabled:opacity-50 cursor-pointer"
+                            className="h-11 px-4 rounded-full bg-danger text-on-danger font-semibold text-sm disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                           >
                             {pinBusy ? 'Clearing…' : 'Confirm Clear PIN'}
                           </button>
@@ -1242,7 +1303,10 @@ export function PreferencesModal({
                       <SettingRow
                       title={
                         <span className="flex items-center gap-2">
-                          <ShieldCheck className="w-4 h-4 text-healthy" />
+                          <ShieldCheck
+                            className={`w-4 h-4 ${totpEnabled ? 'text-healthy' : 'text-ink-secondary'}`}
+                            aria-hidden="true"
+                          />
                           Two-factor authentication
                         </span>
                       }
@@ -1258,7 +1322,7 @@ export function PreferencesModal({
                               type="button"
                               disabled={totpBusy}
                               onClick={handleStartTOTP}
-                              className="px-3.5 py-2 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer"
+                              className="h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
                               Enable 2FA
                             </button>
@@ -1272,7 +1336,7 @@ export function PreferencesModal({
                                 setTotpPassword('');
                                 setTotpCode('');
                               }}
-                              className="px-3.5 py-2 rounded-lg bg-danger/10 hover:bg-danger/20 border border-danger/30 text-sm font-medium text-danger transition-colors cursor-pointer"
+                              className="h-11 px-4 rounded-full bg-danger/10 hover:bg-danger/20 border border-danger/30 text-sm font-semibold text-danger transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
                               Disable 2FA
                             </button>
@@ -1286,7 +1350,7 @@ export function PreferencesModal({
                       }
                     >
                       {totpSetup && (
-                        <div className="rounded-xl bg-canvas/80 border border-tone/10 p-4 space-y-4">
+                        <div className="rounded-xl bg-surface border border-tone/10 p-4 space-y-4">
                           <div className="text-xs text-ink-secondary leading-relaxed">
                             Scan this QR code with your authenticator app (1Password, Apple Passwords, Bitwarden,
                             Google Authenticator), then confirm with your password and a 6-digit code.
@@ -1316,7 +1380,7 @@ export function PreferencesModal({
                                 <button
                                   type="button"
                                   onClick={() => setShowManualKey((v) => !v)}
-                                  className="text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer"
+                                  className="inline-flex items-center min-h-11 px-3 rounded-full text-xs text-ink-secondary hover:text-ink underline underline-offset-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                                 >
                                   {showManualKey ? 'Hide setup key' : "Can't scan? Show setup key"}
                                 </button>
@@ -1326,7 +1390,7 @@ export function PreferencesModal({
                             <div className="flex-1 min-w-0 space-y-2.5">
                               {showManualKey && (
                                 <div className="flex items-center gap-2">
-                                  <code className="flex-1 rounded-lg bg-surface border border-hairline px-3 py-2 text-xs font-mono text-ink break-all select-all">
+                                  <code className="flex-1 rounded-lg bg-canvas border border-tone/12 px-3 py-2 text-xs font-mono text-ink break-all select-all">
                                     {totpSetup.secret}
                                   </code>
                                   <button
@@ -1336,13 +1400,14 @@ export function PreferencesModal({
                                       setCopiedSecret(true);
                                       setTimeout(() => setCopiedSecret(false), 1800);
                                     }}
-                                    className="p-2 rounded-lg bg-elevated hover:bg-hairline text-ink-secondary hover:text-ink cursor-pointer"
+                                    aria-label="Copy setup secret"
+                                    className="w-11 h-11 shrink-0 rounded-full grid place-items-center bg-tone/[0.08] hover:bg-tone/[0.14] text-ink-secondary hover:text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                                     title="Copy secret"
                                   >
                                     {copiedSecret ? (
-                                      <Check className="w-4 h-4 text-healthy" />
+                                      <Check className="w-4 h-4 text-healthy" aria-hidden="true" />
                                     ) : (
-                                      <Copy className="w-4 h-4" />
+                                      <Copy className="w-4 h-4" aria-hidden="true" />
                                     )}
                                   </button>
                                 </div>
@@ -1373,7 +1438,7 @@ export function PreferencesModal({
                                     setTotpSetup(null);
                                     setTotpError('');
                                   }}
-                                  className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+                                  className="h-11 px-4 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.06] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                                 >
                                   Cancel
                                 </button>
@@ -1381,7 +1446,7 @@ export function PreferencesModal({
                                   type="button"
                                   disabled={totpBusy || !totpPassword || totpCode.trim().length < 6}
                                   onClick={handleEnableTOTP}
-                                  className="px-3.5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm cursor-pointer"
+                                  className="h-11 px-4 rounded-full bg-tone/[0.12] hover:bg-tone/[0.18] disabled:opacity-50 text-ink font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                                 >
                                   {totpBusy ? 'Verifying…' : 'Verify & Enable'}
                                 </button>
@@ -1392,7 +1457,7 @@ export function PreferencesModal({
                       )}
 
                       {totpDisabling && (
-                        <div className="rounded-xl bg-canvas/80 border border-danger/25 p-4 space-y-3">
+                        <div className="rounded-xl bg-surface border border-danger/25 p-4 space-y-3">
                           <div className="text-xs text-ink-secondary">
                             Confirm your password and a current authenticator (or recovery) code to disable 2FA.
                           </div>
@@ -1423,7 +1488,7 @@ export function PreferencesModal({
                                 setTotpDisabling(false);
                                 setTotpError('');
                               }}
-                              className="px-3 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+                              className="h-11 px-4 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.06] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
                               Cancel
                             </button>
@@ -1431,7 +1496,7 @@ export function PreferencesModal({
                               type="button"
                               disabled={totpBusy || !totpPassword || !totpCode.trim()}
                               onClick={handleDisableTOTP}
-                              className="px-3.5 py-2 rounded-lg bg-danger text-white font-semibold text-sm disabled:opacity-50 cursor-pointer"
+                              className="h-11 px-4 rounded-full bg-danger text-on-danger font-semibold text-sm disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
                               {totpBusy ? 'Disabling…' : 'Confirm Disable'}
                             </button>
@@ -1452,7 +1517,7 @@ export function PreferencesModal({
                             {recoveryCodes.map((c) => (
                               <div
                                 key={c}
-                                className="rounded bg-canvas/80 border border-hairline px-2 py-1.5 text-center select-all"
+                                className="rounded-lg bg-surface border border-tone/12 px-2 py-1.5 text-center select-all"
                               >
                                 {c}
                               </div>
@@ -1475,8 +1540,8 @@ export function PreferencesModal({
                   <SettingRow
                     title={
                       <span className="flex items-center gap-2">
-                        <ArrowLeftRight className="w-4 h-4 text-ink-secondary" />
-                        Import &amp; Export Watch State
+                        <ArrowLeftRight className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+                        Import and export watch state
                       </span>
                     }
                     description="Bring watched progress, favorites, and watchlist from Plex, Jellyfin, Emby, or a JSON backup."
@@ -1484,7 +1549,7 @@ export function PreferencesModal({
                       <button
                         type="button"
                         onClick={() => setShowImporter(true)}
-                        className="px-3.5 py-2 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-sm font-medium text-ink transition-colors cursor-pointer"
+                        className="h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         Import / Export…
                       </button>
@@ -1545,7 +1610,7 @@ export function PreferencesModal({
                       This product uses the TMDB API but is not endorsed or certified by TMDB.
                     </p>
                   </div>
-                  <div className="px-4 py-3.5 border-t border-hairline/70 space-y-1.5">
+                  <div className="px-4 py-3.5 space-y-1.5">
                     <div className="text-xs font-semibold text-ink">IMDb</div>
                     <p className="text-xs text-ink-secondary leading-relaxed">
                       Information courtesy of IMDb (
@@ -1565,19 +1630,19 @@ export function PreferencesModal({
             )}
           </div>
 
-          <footer className="shrink-0 flex items-center justify-end gap-3 px-4 pt-3 sm:px-8 sm:py-4 border-t border-tone/[0.08] bg-canvas/30 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <footer className="shrink-0 flex items-center justify-end gap-3 px-4 pt-3 sm:px-8 sm:py-4 border-t border-tone/[0.08] bg-canvas/40 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {error && <div className="mr-auto min-w-0 text-sm text-danger truncate">{error}</div>}
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg text-sm text-ink-secondary hover:text-ink cursor-pointer"
+              className="h-11 px-5 rounded-full text-sm font-semibold text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm transition-colors cursor-pointer"
+              className="h-11 px-6 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-[15px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               {saving ? 'Saving…' : 'Save'}
             </button>

@@ -18,7 +18,9 @@ import {
   VolumeX,
   Maximize,
   Minimize,
+  Minus,
   PictureInPicture2,
+  Plus,
   Info,
   Check,
   Languages,
@@ -76,6 +78,8 @@ import {
 interface Props {
   itemId: string;
   initialItem?: MediaItemSummary;
+  /** Library IDs whose kind is 'anime'; gates the quick SUB/DUB anime toggle. */
+  animeLibraryIds?: ReadonlySet<string>;
   launchOptions?: PlaybackLaunchOptions;
   userPreferences?: UserPreferences;
   /** Called after the player saves a preference (e.g. subtitle style) to the server. */
@@ -176,6 +180,7 @@ function readStoredMuted(): boolean {
 export function TheaterPlayer({
   itemId,
   initialItem,
+  animeLibraryIds,
   launchOptions,
   userPreferences,
   onPreferencesSaved,
@@ -2086,7 +2091,7 @@ export function TheaterPlayer({
     subStyleSaveTimerRef.current = window.setTimeout(flushSubStyle, 600);
   }
 
-  // Dual-audio quick Sub / Dub toggle detection (Japanese + English audio tracks)
+  // Dual-audio quick Sub / Dub toggle detection (Japanese + English audio tracks on anime titles)
   const jpAudioTrack = useMemo(
     () => (plan?.audio_tracks ?? []).find((tr) => normalizeLangCode(tr.language) === 'ja') ?? null,
     [plan],
@@ -2095,7 +2100,13 @@ export function TheaterPlayer({
     () => (plan?.audio_tracks ?? []).find((tr) => normalizeLangCode(tr.language) === 'en') ?? null,
     [plan],
   );
-  const isDualAudioAnime = Boolean(jpAudioTrack && enAudioTrack);
+  const isAnimeTitle = useMemo(() => {
+    if (activeItem?.library_id && animeLibraryIds && animeLibraryIds.size > 0) {
+      return animeLibraryIds.has(activeItem.library_id);
+    }
+    return (activeItem?.genres ?? []).some((g) => g.toLowerCase() === 'anime');
+  }, [activeItem?.library_id, activeItem?.genres, animeLibraryIds]);
+  const isDualAudioAnime = Boolean(jpAudioTrack && enAudioTrack && isAnimeTitle);
   const activeAudioTrack = useMemo(() => {
     const tracks = plan?.audio_tracks ?? [];
     if (selectedAudioIdx !== undefined) {
@@ -2383,7 +2394,7 @@ export function TheaterPlayer({
     const bottom = sh - videoRect.top - videoRect.height;
     return {
       transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
-      clipPath: `inset(${videoRect.top}px ${right}px ${bottom}px ${videoRect.left}px round ${14 / scale}px)`,
+      clipPath: `inset(${videoRect.top}px ${right}px ${bottom}px ${videoRect.left}px round ${(phone ? 18 : 24) / scale}px)`,
     };
   }, [upNextActive, stageSize.width, stageSize.height, videoRect]);
 
@@ -2397,7 +2408,7 @@ export function TheaterPlayer({
       letterboxBottom = Math.max(0, Math.round((stageSize.height - renderedH) / 2));
     }
     const insideFrame = letterboxBottom + 32;
-    return osdVisible ? Math.max(112, insideFrame) : Math.max(48, insideFrame);
+    return osdVisible ? Math.max(120, insideFrame) : Math.max(48, insideFrame);
   }, [
     decodedResolution?.width,
     decodedResolution?.height,
@@ -2409,6 +2420,22 @@ export function TheaterPlayer({
     stageSize.height,
     osdVisible,
   ]);
+
+  const activeChapter = useMemo(
+    () => (activeChapterIndex !== null ? chapters.find((ch) => ch.index === activeChapterIndex) ?? null : null),
+    [chapters, activeChapterIndex],
+  );
+
+  const showPauseStage =
+    !playing &&
+    !loading &&
+    !buffering &&
+    !error &&
+    !upNextActive &&
+    openMenu === 'none' &&
+    !(activeTogether && togetherRoom?.state === 'lobby') &&
+    !needsGesture &&
+    Boolean(activeItem);
 
   const modeBadgeLabel = useMemo(() => {
     if (!plan) return '';
@@ -2445,17 +2472,17 @@ export function TheaterPlayer({
       >
         {/* Up Next: the next episode's backdrop fills the stage while this one plays on in a corner card */}
         {upNextActive && nextItem && (
-          <div aria-hidden="true" className="absolute inset-0 z-0 bg-black">
+          <div aria-hidden="true" className="absolute inset-0 z-0 bg-[#06070e]">
             {nextItem.backdrop_url && (
               <img src={nextItem.backdrop_url} alt="" className="w-full h-full object-cover object-top" />
             )}
-            <div className="absolute inset-0 bg-gradient-to-r from-black via-black/80 via-35% to-transparent to-75%" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 via-35% to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#06070e] via-[#06070e]/78 via-38% to-transparent to-76%" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#06070e] via-[#06070e]/35 via-36% to-transparent" />
           </div>
         )}
         <video
           ref={videoRef}
-          className={`w-full h-full object-contain origin-top-left transition-[transform,clip-path] duration-500 ease-out ${
+          className={`w-full h-full object-contain origin-top-left transition-[transform,clip-path] duration-500 ease-out motion-reduce:transition-none ${
             upNextActive ? 'relative z-10 cursor-pointer' : ''
           }`}
           style={upNextVideoStyle}
@@ -2474,19 +2501,19 @@ export function TheaterPlayer({
         {/* Loading / Buffering / Error State */}
         {(loading || buffering) && !error && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="rounded-full bg-canvas/70 backdrop-blur-md border border-white/12 p-3.5 shadow-2xl">
-              <Loader2 className="w-6 h-6 text-ink animate-spin" />
+            <div className="lune-glass lune-rail rounded-full p-3.5">
+              <Loader2 className="w-6 h-6 text-ink motion-safe:animate-spin" aria-hidden="true" />
             </div>
           </div>
         )}
         {error && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 flex items-center justify-center bg-black/80 p-6"
+            className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 p-6"
           >
-            <div className="max-w-md rounded-xl bg-surface border border-danger/40 p-5 text-center space-y-3">
-              <div className="text-sm font-semibold text-danger">{error}</div>
-              <div className="flex items-center justify-center gap-2">
+            <div className="max-w-md w-full rounded-[24px] bg-surface border border-danger/35 p-6 text-center space-y-4 shadow-2xl">
+              <div className="text-[15px] font-semibold text-danger leading-snug">{error}</div>
+              <div className="flex items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() =>
@@ -2496,15 +2523,15 @@ export function TheaterPlayer({
                       }),
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold px-4 py-2 text-xs cursor-pointer"
+                  className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-4 h-4" aria-hidden="true" />
                   Retry
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg bg-elevated px-4 py-2 text-xs text-ink cursor-pointer"
+                  className="inline-flex items-center h-11 px-5 rounded-full bg-white/10 hover:bg-white/16 text-white font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                 >
                   Back to Library
                 </button>
@@ -2513,11 +2540,68 @@ export function TheaterPlayer({
           </div>
         )}
 
+        {/* Soft Screen-Lit Room pause stage: settles in gently on the lower-left when paused */}
+        {showPauseStage && activeItem && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[12] transition-opacity duration-300 motion-reduce:transition-none"
+          >
+            <div className="absolute inset-0 bg-gradient-to-r from-[#06070e]/78 via-[#06070e]/36 via-38% to-transparent to-70%" />
+            <div
+              className={`absolute left-4 right-4 sm:left-8 sm:right-auto sm:max-w-[460px] flex flex-col gap-2 text-white transition-[bottom] duration-200 motion-reduce:transition-none ${
+                activeCueText
+                  ? activeSkipChapter
+                    ? 'bottom-[216px] sm:bottom-48'
+                    : 'bottom-44 sm:bottom-48'
+                  : activeSkipChapter
+                    ? 'bottom-[184px] sm:bottom-36'
+                    : 'bottom-36 sm:bottom-36'
+              }`}
+            >
+              <p className="text-[13px] sm:text-sm text-white/75 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="font-semibold text-white">Paused</span>
+                {isEpisode && episodeCode(activeItem) && (
+                  <>
+                    <span className="text-white/45">·</span>
+                    <span>{episodeCode(activeItem)}</span>
+                  </>
+                )}
+                {!isEpisode && activeItem.year ? (
+                  <>
+                    <span className="text-white/45">·</span>
+                    <span>{activeItem.year}</span>
+                  </>
+                ) : null}
+                {activeChapter?.title && (
+                  <>
+                    <span className="text-white/45">·</span>
+                    <span className="truncate max-w-[220px]">{activeChapter.title}</span>
+                  </>
+                )}
+                {remainingSec > 60 && (
+                  <>
+                    <span className="text-white/45">·</span>
+                    <span>{formatRuntime(remainingSec * 1000)} left</span>
+                  </>
+                )}
+              </p>
+              <h2 className="text-2xl sm:text-[40px] font-bold tracking-[-0.035em] leading-[1.06] pb-[0.16em] line-clamp-2 text-white">
+                {activeItem.title}
+              </h2>
+              {activeItem.overview && (
+                <p className="max-sm:hidden text-[15px] leading-relaxed text-white/80 line-clamp-2">
+                  {activeItem.overview}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Positioned cues (ASS signs, top-aligned lines). Each box is translated by its own
             position percentage, so it always stays inside the picture even when anchored at an edge. */}
         {!upNextActive && activeSubs.placed.length > 0 && videoRect.width > 0 && (
           <div
-            className="absolute pointer-events-none"
+            className="absolute z-[14] pointer-events-none"
             style={{ left: videoRect.left, top: videoRect.top, width: videoRect.width, height: videoRect.height }}
           >
             {activeSubs.placed.map((c, i) => (
@@ -2536,7 +2620,7 @@ export function TheaterPlayer({
         {!upNextActive && activeCueText && (
           <div
             style={{ bottom: `${subtitleBottomPx}px` }}
-            className="absolute inset-x-6 pointer-events-none flex justify-center transition-[bottom] duration-200"
+            className="absolute z-[14] inset-x-6 pointer-events-none flex justify-center transition-[bottom] duration-200 motion-reduce:transition-none"
           >
             <div className={subtitleBoxClass(subStyle)} style={subtitleTextStyle(subStyle)}>
               {renderFormattedSubtitle(activeCueText)}
@@ -2548,16 +2632,19 @@ export function TheaterPlayer({
         {showStats && plan && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-14 sm:top-16 right-3 sm:right-5 w-[min(20rem,calc(100vw-1.5rem))] max-h-[calc(100%-8rem)] overflow-y-auto rounded-xl bg-canvas/82 backdrop-blur-xl backdrop-saturate-150 border border-white/14 p-4 tabular-nums text-[11px] text-ink-secondary space-y-1.5 shadow-2xl"
+            className={`lune-glass lune-rail absolute z-30 top-[76px] w-[min(21rem,calc(100vw-2rem))] max-h-[calc(100%-10rem)] overflow-y-auto rounded-[24px] p-4 tabular-nums text-xs text-ink-secondary space-y-1.5 ${
+              openMenu !== 'none' ? 'left-4 sm:left-6' : 'right-4 sm:right-6'
+            }`}
           >
-            <div className="flex items-center justify-between text-ink font-semibold pb-1 border-b border-white/[0.08]">
-              <span>Playback Telemetry</span>
+            <div className="flex items-center justify-between text-ink font-semibold pb-2 mb-1 border-b border-white/[0.08]">
+              <span className="text-sm">Playback Telemetry</span>
               <button
                 type="button"
                 onClick={() => setShowStats(false)}
-                className="text-ink-secondary hover:text-white cursor-pointer"
+                aria-label="Close telemetry"
+                className="w-11 h-11 -mr-2 -my-2 rounded-full grid place-items-center text-white/80 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
-                ✕
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
             <div>
@@ -2673,19 +2760,19 @@ export function TheaterPlayer({
         )}
 
         {/* Skip Intro / Recap / Credits pill. During an auto-skip countdown a ring runs down on it and
-            "Watch" cancels (so does Esc). */}
-        {activeSkipChapter && !upNextActive && (
+            "Watch" cancels (so does Esc). Hidden while a popover is open so it never collides with subtitles or menus. */}
+        {activeSkipChapter && !upNextActive && openMenu === 'none' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`absolute z-20 right-4 sm:right-8 flex items-center gap-2 transition-all duration-200 ${
-              osdVisible ? 'bottom-32 sm:bottom-36' : 'bottom-10'
-            } ${openMenu !== 'none' ? 'sm:right-[440px]' : ''}`}
+            className={`absolute z-20 right-4 sm:right-6 flex items-center gap-2 transition-all duration-200 motion-reduce:transition-none ${
+              osdVisible ? 'bottom-[124px]' : 'bottom-10'
+            }`}
           >
             {skipState.countdown !== null && (
               <button
                 type="button"
                 onClick={cancelAutoSkip}
-                className="inline-flex items-center h-10 px-4 rounded-full bg-black/45 hover:bg-black/65 text-white/90 hover:text-white border border-white/25 backdrop-blur-xl text-sm font-medium transition-colors cursor-pointer"
+                className="lune-glass inline-flex items-center h-11 px-4 rounded-full text-white hover:bg-white/20 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
                 Watch
               </button>
@@ -2697,24 +2784,24 @@ export function TheaterPlayer({
               aria-label={
                 skipState.countdown !== null ? countdownLabel(activeSkipChapter, skipState.countdown) : undefined
               }
-              className="inline-flex items-center gap-2.5 h-12 pl-3.5 pr-5 rounded-full bg-white hover:bg-white/90 text-[#09090B] text-[15px] font-semibold shadow-2xl transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2.5 h-11 sm:h-12 pl-4 pr-5 rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] text-[15px] font-semibold shadow-2xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
             >
               {skipState.countdown !== null ? (
-                <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
-                  <circle cx="12" cy="12" r="10" fill="none" stroke="rgba(9,9,11,0.15)" strokeWidth="3" />
+                <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0 -ml-0.5">
+                  <circle cx="12" cy="12" r="10" fill="none" stroke="rgba(12,13,18,0.16)" strokeWidth="3" />
                   <circle
                     cx="12"
                     cy="12"
                     r="10"
                     fill="none"
-                    stroke="#09090B"
+                    stroke="#0c0d12"
                     strokeWidth="3"
                     strokeLinecap="round"
                     strokeDasharray={`${(2 * Math.PI * 10 * skipState.countdown) / SKIP_COUNTDOWN_SECONDS} ${2 * Math.PI * 10}`}
                     transform="rotate(-90 12 12)"
                     style={{ transition: 'stroke-dasharray 0.9s linear' }}
                   />
-                  <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="700" fill="#09090B">
+                  <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="700" fill="#0c0d12">
                     {skipState.countdown}
                   </text>
                 </svg>
@@ -2729,32 +2816,38 @@ export function TheaterPlayer({
           <section
             aria-label="Up next"
             onClick={(e) => e.stopPropagation()}
-            className="absolute z-20 left-4 right-4 sm:left-8 sm:right-auto bottom-8 sm:bottom-14 sm:max-w-[620px] flex flex-col gap-3 sm:gap-4 text-white"
+            className="absolute z-20 left-4 right-4 sm:left-8 sm:right-auto bottom-8 sm:bottom-14 sm:max-w-[600px] flex flex-col gap-3 sm:gap-4 text-white"
           >
-            <div className="text-xs font-semibold uppercase tracking-[0.06em] text-white/70 tabular-nums">
-              Up next
-              {nextItem.season_number != null && nextItem.episode_number != null
-                ? ` · S${String(nextItem.season_number).padStart(2, '0')}E${String(nextItem.episode_number).padStart(2, '0')}`
-                : ''}
-            </div>
-            <h2 className="text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.1] pb-[0.06em] line-clamp-2">
+            <p className="text-sm text-white/80 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-white">Up next</span>
+              {nextItem.season_number != null && nextItem.episode_number != null && (
+                <>
+                  <span className="text-white/45">·</span>
+                  <span>{`S${String(nextItem.season_number).padStart(2, '0')}E${String(nextItem.episode_number).padStart(2, '0')}`}</span>
+                </>
+              )}
+              {nextItem.duration_ms > 0 && (
+                <>
+                  <span className="text-white/45">·</span>
+                  <span>{formatRuntime(nextItem.duration_ms)}</span>
+                </>
+              )}
+            </p>
+            <h2 className="text-3xl sm:text-5xl font-bold tracking-[-0.035em] leading-[1.06] pb-[0.16em] line-clamp-2">
               {nextItem.title}
             </h2>
-            {nextItem.duration_ms > 0 && (
-              <div className="text-sm text-white/70 tabular-nums">{formatRuntime(nextItem.duration_ms)}</div>
-            )}
             {nextItem.overview && (
               <p className="max-sm:hidden text-base leading-relaxed text-white/80 line-clamp-3">{nextItem.overview}</p>
             )}
-            <div className="flex flex-wrap items-center gap-2.5 mt-1">
+            <div className="flex flex-wrap items-center gap-3 mt-1">
               <button
                 type="button"
                 onClick={() => advanceToNext(nextItem)}
-                className="relative overflow-hidden inline-flex items-center gap-2.5 h-12 pl-5 pr-6 rounded-full bg-white hover:bg-white/90 text-[#09090B] text-[15px] font-semibold transition-colors cursor-pointer"
+                className="relative overflow-hidden inline-flex items-center gap-2.5 h-12 pl-5 pr-6 rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] text-[15px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
               >
                 <span
                   aria-hidden="true"
-                  className="absolute inset-y-0 left-0 bg-black/10"
+                  className="absolute inset-y-0 left-0 bg-[#0c0d12]/12"
                   style={{
                     width: `${Math.min(100, ((upNextTotal - (upNextCountdown ?? upNextTotal)) / upNextTotal) * 100)}%`,
                     transition: 'width 0.9s linear',
@@ -2766,7 +2859,7 @@ export function TheaterPlayer({
               <button
                 type="button"
                 onClick={dismissUpNext}
-                className="inline-flex items-center h-12 px-5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[15px] font-semibold transition-colors cursor-pointer"
+                className="lune-glass inline-flex items-center h-12 px-5 rounded-full text-white hover:bg-white/20 text-[15px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
                 {creditsStartSec !== null && currentTime < duration - 1 ? 'Watch credits' : 'Cancel'}
               </button>
@@ -2800,15 +2893,15 @@ export function TheaterPlayer({
           if (!text) text = togetherNotice;
           if (!text) return null;
           return (
-            <div className="pointer-events-none absolute z-30 top-[72px] sm:top-[88px] inset-x-0 flex justify-center px-4">
+            <div className="pointer-events-none absolute z-30 top-[76px] sm:top-[84px] inset-x-0 flex justify-center px-4">
               <div
                 role="status"
-                className="inline-flex items-center gap-2 max-w-full h-10 px-4 rounded-full bg-[rgba(20,20,23,0.85)] backdrop-blur-xl backdrop-saturate-150 border border-white/12 shadow-lg text-sm font-medium text-white"
+                className="lune-glass lune-rail inline-flex items-center gap-2 max-w-full h-10 px-4 rounded-full text-sm font-medium text-white"
               >
                 {spinner ? (
-                  <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+                  <Loader2 className="w-4 h-4 shrink-0 text-telemetry motion-safe:animate-spin" aria-hidden="true" />
                 ) : (
-                  <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <Users className="w-4 h-4 shrink-0 text-telemetry" aria-hidden="true" />
                 )}
                 <span className="truncate">{text}</span>
               </div>
@@ -2827,7 +2920,7 @@ export function TheaterPlayer({
         )}
 
         {needsGesture && activeTogether && (
-          <div className="absolute z-30 inset-0 grid place-items-center bg-black/40">
+          <div className="absolute z-30 inset-0 grid place-items-center bg-black/45">
             <button
               type="button"
               onClick={(e) => {
@@ -2835,7 +2928,7 @@ export function TheaterPlayer({
                 setNeedsGesture(false);
                 videoRef.current?.play().catch(() => {});
               }}
-              className="inline-flex items-center gap-2 h-12 px-6 rounded-full bg-white text-[#09090B] text-[15px] font-semibold shadow-2xl cursor-pointer"
+              className="inline-flex items-center gap-2.5 h-12 px-6 rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] text-[15px] font-semibold shadow-2xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
             >
               <Play className="w-5 h-5 fill-current" aria-hidden="true" />
               Join playback
@@ -2846,7 +2939,7 @@ export function TheaterPlayer({
         {/* Top OSD Bar */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute z-20 top-0 inset-x-0 px-3 sm:px-6 py-3 sm:py-5 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-2 sm:gap-4 transition-opacity duration-300 ${
+          className={`absolute z-20 top-0 inset-x-0 px-3 sm:px-6 pt-3 sm:pt-5 pb-10 bg-gradient-to-b from-[#06070e]/70 via-[#06070e]/24 to-transparent flex items-center justify-between gap-2 sm:gap-4 transition-opacity duration-300 motion-reduce:transition-none ${
             osdVisible && !upNextActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
@@ -2854,46 +2947,280 @@ export function TheaterPlayer({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Back"
-              className="w-11 h-11 shrink-0 rounded-full grid place-items-center bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
+              aria-label={isEpisode && activeItem?.series_title ? `Back to ${activeItem.series_title}` : 'Back'}
+              className="lune-glass h-11 px-3.5 sm:pl-3 sm:pr-4 shrink-0 rounded-full inline-flex items-center gap-2 text-sm font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               title="Back (Esc)"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="max-sm:hidden truncate max-w-[180px]">
+                {isEpisode && activeItem?.series_title ? activeItem.series_title : 'Back'}
+              </span>
             </button>
             {isEpisode && activeItem ? (
-              <span className="flex flex-col min-w-0 leading-tight">
-                <span className="text-[13px] text-white/75 truncate">{activeItem.series_title}</span>
-                <span className="text-base sm:text-[17px] font-semibold text-white truncate tabular-nums">
+              <span
+                className={`flex flex-col min-w-0 leading-tight transition-opacity duration-200 motion-reduce:transition-none ${
+                  showPauseStage ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <span className="text-base sm:text-[18px] font-bold tracking-[-0.02em] text-white truncate tabular-nums">
                   {[episodeCode(activeItem), activeItem.title].filter(Boolean).join(' · ')}
                 </span>
+                {(activeChapter?.title || activeItem.series_title) && (
+                  <span className="text-xs sm:text-[13px] text-white/70 truncate">
+                    {activeChapter?.title || activeItem.series_title}
+                  </span>
+                )}
               </span>
             ) : (
-              <span className="text-base sm:text-[17px] font-semibold text-white truncate">{titleText}</span>
+              <span
+                className={`flex flex-col min-w-0 leading-tight transition-opacity duration-200 motion-reduce:transition-none ${
+                  showPauseStage ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <span className="text-base sm:text-[18px] font-bold tracking-[-0.02em] text-white truncate">
+                  {activeItem?.title ?? titleText}
+                </span>
+                {(activeChapter?.title || activeItem?.year) && (
+                  <span className="text-xs sm:text-[13px] text-white/70 truncate tabular-nums">
+                    {[activeItem?.year, activeChapter?.title].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+              </span>
             )}
           </div>
 
           <button
             type="button"
             onClick={() => setShowStats((v) => !v)}
+            aria-label="Playback telemetry"
+            aria-pressed={showStats}
             title="Playback Telemetry (I)"
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-              showStats ? 'bg-white/15 text-ink' : 'text-ink/80 hover:text-white hover:bg-white/10'
+            className={`lune-glass w-11 h-11 shrink-0 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+              showStats ? 'bg-white/22 text-white' : 'text-white/90 hover:text-white hover:bg-white/20'
             }`}
           >
-            <Info className="w-4 h-4" />
+            <Info className="w-[18px] h-[18px]" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Bottom OSD Control Deck */}
+        {/* Bottom OSD: Twin Corner Capsules over Whisper Edge Chapter Scrubber */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute z-20 bottom-0 inset-x-0 px-3 sm:px-8 pb-3 sm:pb-6 pt-10 sm:pt-16 bg-gradient-to-t from-black/90 via-black/60 to-transparent transition-opacity duration-300 ${
-            osdVisible && !upNextActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          className={`absolute z-20 bottom-0 inset-x-0 px-2 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5 pt-12 sm:pt-16 bg-gradient-to-t from-[#06070e]/82 via-[#06070e]/34 to-transparent transition-opacity duration-300 motion-reduce:transition-none ${
+            osdVisible && !upNextActive
+              ? openMenu !== 'none'
+                ? 'max-sm:opacity-0 max-sm:pointer-events-none opacity-100'
+                : 'opacity-100'
+              : 'opacity-0 pointer-events-none'
           }`}
         >
-          {/* Scrubber Row */}
-          <div className="flex items-center gap-2 sm:gap-3 mb-2 sm:mb-2.5">
-            <span className="tabular-nums text-[11px] sm:text-xs text-ink w-11 sm:w-14 text-right shrink-0">
+          {/* Twin Corner Capsules Row — leaves centre channel open for dialogue subtitles */}
+          <div className="flex items-center justify-between gap-1.5 sm:gap-2 mb-2.5 sm:mb-3">
+            {/* Left Transport Capsule */}
+            <div className="lune-glass lune-rail h-[56px] sm:h-[58px] pl-1.5 pr-1.5 sm:pr-4 rounded-full inline-flex items-center gap-0 sm:gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={playing ? 'Pause' : 'Play'}
+                title="Play / Pause (Space / K)"
+                className="w-11 h-11 shrink-0 grid place-items-center rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+              >
+                {playing ? (
+                  <Pause className="w-[18px] h-[18px] fill-current" aria-hidden="true" />
+                ) : (
+                  <Play className="w-[18px] h-[18px] fill-current ml-0.5" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => seekBy(-10)}
+                aria-label="Back 10 seconds"
+                title="Back 10s (← / J)"
+                className="w-11 h-11 shrink-0 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => seekBy(30)}
+                aria-label="Forward 30 seconds"
+                title="Forward 30s (→ / L)"
+                className="w-11 h-11 shrink-0 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              >
+                <RotateCw className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {nextItem && (
+                <button
+                  type="button"
+                  onClick={() => selectItem(nextItem)}
+                  aria-label={`Next: ${nextItem.title}`}
+                  title={`Next: ${nextItem.title}`}
+                  className="hidden sm:grid w-11 h-11 shrink-0 place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                >
+                  <SkipForward className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+
+              {/* Volume (desktop/tablet; phones use hardware volume keys so the left capsule stays uncrowded) */}
+              <div className="hidden sm:flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  title="Mute (M)"
+                  aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
+                  className="w-11 h-11 shrink-0 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                >
+                  {muted || volume === 0 ? (
+                    <VolumeX className="w-[18px] h-[18px]" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="w-[18px] h-[18px]" aria-hidden="true" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  aria-label="Volume"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => applyVolume(Number(e.target.value))}
+                  className="hidden md:block w-20 accent-white cursor-pointer"
+                />
+              </div>
+
+              {/* Elapsed / Total Clock */}
+              <span className="hidden sm:inline-flex items-baseline gap-1 pl-1.5 text-[13px] tabular-nums whitespace-nowrap">
+                <span className="font-semibold text-white">{formatClock(currentTime)}</span>
+                <span className="text-white/50">/</span>
+                <span className="text-white/75">{formatClock(duration)}</span>
+              </span>
+
+              {endsAtLabel && (
+                <span className="hidden xl:inline text-xs text-white/70 ml-2 tabular-nums whitespace-nowrap">
+                  {endsAtLabel}
+                </span>
+              )}
+            </div>
+
+            {/* Right Quick Tools Capsule */}
+            <div className="lune-glass lune-rail h-[56px] sm:h-[58px] px-1 sm:px-2 rounded-full inline-flex items-center gap-0 sm:gap-1 shrink-0">
+              {isDualAudioAnime && (
+                <button
+                  type="button"
+                  onClick={handleToggleSubDub}
+                  aria-label={isCurrentlyJapanese ? 'Japanese audio with subtitles; switch to English dub' : 'English dub; switch to Japanese audio'}
+                  title={
+                    isCurrentlyJapanese
+                      ? 'Switch to English Dub (with Signs & Songs)'
+                      : 'Switch to Japanese Subbed (with Full Subtitles)'
+                  }
+                  className={`${activeTogether ? 'hidden sm:inline-flex' : 'inline-flex'} items-center justify-center gap-1.5 min-w-11 h-11 px-2 sm:px-3 rounded-full text-[13px] font-semibold tabular-nums text-white/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70`}
+                >
+                  <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden xl:inline">{isCurrentlyJapanese ? 'SUB · JP' : 'DUB · EN'}</span>
+                </button>
+              )}
+
+              {activeTogether && (
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(openMenu === 'together' ? 'none' : 'together')}
+                  aria-pressed={openMenu === 'together'}
+                  aria-label="Watch Together"
+                  title="Watch Together"
+                  className={panelButtonClass(openMenu === 'together')}
+                >
+                  <span className="relative">
+                    <Users className="w-[18px] h-[18px]" aria-hidden="true" />
+                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-telemetry" aria-hidden="true" />
+                  </span>
+                  <span className="hidden xl:inline tabular-nums">
+                    {togetherRoom ? `Together · ${togetherRoom.members.length}` : 'Together'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'playback' ? 'none' : 'playback')}
+                aria-pressed={openMenu === 'playback'}
+                aria-label="Audio and subtitles"
+                title="Audio & Subtitles (C toggles subtitles)"
+                className={panelButtonClass(openMenu === 'playback')}
+              >
+                <span className="relative">
+                  <Captions className="w-[18px] h-[18px]" aria-hidden="true" />
+                  {selectedSubIdx !== null && (
+                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-white" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="hidden xl:inline">Audio &amp; Subs</span>
+              </button>
+
+              {(chapters.length > 0 || isEpisode) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (openMenu !== 'episodes') setEpisodesTab(isEpisode ? 'episodes' : 'chapters');
+                    setOpenMenu(openMenu === 'episodes' ? 'none' : 'episodes');
+                  }}
+                  aria-pressed={openMenu === 'episodes'}
+                  aria-label={isEpisode ? 'Episodes and chapters' : 'Chapters'}
+                  className={panelButtonClass(openMenu === 'episodes')}
+                >
+                  <ListVideo className="w-[18px] h-[18px]" aria-hidden="true" />
+                  <span className="hidden xl:inline">{isEpisode ? 'Episodes' : 'Chapters'}</span>
+                </button>
+              )}
+
+              {/* Settings: quality and playback speed */}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'settings' ? 'none' : 'settings')}
+                aria-pressed={openMenu === 'settings'}
+                aria-label="Settings: quality and speed"
+                title="Settings (quality and speed)"
+                className={`w-11 h-11 grid place-items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+                  openMenu === 'settings' ? 'bg-white/20 text-white' : 'text-white/90 hover:text-white hover:bg-white/12'
+                }`}
+              >
+                <Settings className="w-[18px] h-[18px]" aria-hidden="true" />
+              </button>
+
+              {/* Picture-in-Picture */}
+              <button
+                type="button"
+                onClick={togglePiP}
+                aria-label="Picture in Picture"
+                title="Picture in Picture"
+                className="hidden sm:grid w-11 h-11 place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              >
+                <PictureInPicture2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {/* Fullscreen */}
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                title="Fullscreen (F)"
+                className="w-11 h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Maximize className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Whisper Edge Scrubber Row */}
+          <div className="flex items-center gap-2 sm:gap-0 px-0.5">
+            <span className="sm:hidden tabular-nums text-[11px] font-medium text-white w-10 text-right shrink-0">
               {formatClock(currentTime)}
             </span>
 
@@ -2914,12 +3241,12 @@ export function TheaterPlayer({
                 const chTitle = hoveredChapter?.title || (hoveredChapter ? `Chapter ${hoveredChapter.index + 1}` : '');
                 if (hoveredTrickplay && trickplay) {
                   // Scale the sheet so one tile fills the preview box exactly.
-                  const boxW = 176;
+                  const boxW = 184;
                   const scale = boxW / trickplay.thumb_width;
                   const boxH = Math.round(trickplay.thumb_height * scale);
                   return (
                     <div
-                      className="absolute bottom-7 -translate-x-1/2 rounded-lg bg-canvas/92 backdrop-blur-xl border border-white/15 overflow-hidden shadow-2xl pointer-events-none"
+                      className="lune-glass lune-rail absolute bottom-8 -translate-x-1/2 rounded-2xl overflow-hidden pointer-events-none"
                       style={{ left: `${Math.min(88, Math.max(12, scrubPreviewPct))}%`, width: boxW }}
                     >
                       <div
@@ -2931,9 +3258,9 @@ export function TheaterPlayer({
                           backgroundPosition: `-${hoveredTrickplay.col * trickplay.thumb_width * scale}px -${hoveredTrickplay.row * trickplay.thumb_height * scale}px`,
                         }}
                       />
-                      <div className="px-2 py-1.5 flex items-center justify-between gap-2 text-[11px] leading-tight">
-                        <span className="text-ink truncate">{chTitle}</span>
-                        <span className="tabular-nums text-ink-secondary shrink-0">
+                      <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs leading-tight">
+                        <span className="text-white font-medium truncate">{chTitle}</span>
+                        <span className="tabular-nums text-white/75 shrink-0">
                           {formatClock(scrubPreviewSec)}
                         </span>
                       </div>
@@ -2943,7 +3270,7 @@ export function TheaterPlayer({
                 if (showThumb && thumbUrl) {
                   return (
                     <div
-                      className="absolute bottom-7 -translate-x-1/2 w-40 sm:w-44 rounded-lg bg-canvas/92 backdrop-blur-xl border border-white/15 overflow-hidden shadow-2xl pointer-events-none"
+                      className="lune-glass lune-rail absolute bottom-8 -translate-x-1/2 w-44 sm:w-48 rounded-2xl overflow-hidden pointer-events-none"
                       style={{ left: `${Math.min(88, Math.max(12, scrubPreviewPct))}%` }}
                     >
                       <div className="aspect-video w-full bg-surface overflow-hidden">
@@ -2954,9 +3281,9 @@ export function TheaterPlayer({
                           className="w-full h-full object-cover"
                         />
                       </div>
-                      <div className="px-2 py-1.5 flex items-center justify-between gap-2 text-[11px] leading-tight">
-                        <span className="text-ink truncate">{chTitle}</span>
-                        <span className="tabular-nums text-ink-secondary shrink-0">
+                      <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs leading-tight">
+                        <span className="text-white font-medium truncate">{chTitle}</span>
+                        <span className="tabular-nums text-white/75 shrink-0">
                           {formatClock(scrubPreviewSec)}
                         </span>
                       </div>
@@ -2965,8 +3292,8 @@ export function TheaterPlayer({
                 }
                 return (
                   <div
-                    className="absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-canvas/90 border border-white/15 tabular-nums text-[11px] text-ink shadow-lg pointer-events-none whitespace-nowrap"
-                    style={{ left: `${Math.min(97, Math.max(3, scrubPreviewPct))}%` }}
+                    className="lune-glass lune-rail absolute -top-9 -translate-x-1/2 px-2.5 py-1 rounded-full tabular-nums text-xs font-medium text-white pointer-events-none whitespace-nowrap"
+                    style={{ left: `${Math.min(96, Math.max(4, scrubPreviewPct))}%` }}
                   >
                     {chTitle ? `${chTitle} · ${formatClock(scrubPreviewSec)}` : formatClock(scrubPreviewSec)}
                   </div>
@@ -2989,7 +3316,7 @@ export function TheaterPlayer({
                         key={seg.key}
                         className={`relative rounded-full overflow-hidden transition-[height] duration-150 ${
                           hovered ? 'h-2' : 'h-1 group-hover:h-1.5'
-                        } ${seg.skippable ? 'bg-white/12' : 'bg-white/25'}`}
+                        } ${seg.skippable ? 'bg-white/14' : 'bg-white/24'}`}
                         style={{ flexGrow: span, flexBasis: 0 }}
                       >
                         <div className="absolute inset-y-0 left-0 bg-white/25" style={{ width: `${buffered}%` }} />
@@ -3000,7 +3327,7 @@ export function TheaterPlayer({
                 </div>
               ) : (
                 <>
-                  <div className="w-full h-1 group-hover:h-1.5 transition-all rounded-full bg-white/20 overflow-hidden">
+                  <div className="w-full h-1 group-hover:h-1.5 transition-all rounded-full bg-white/22 overflow-hidden">
                     <div className="h-full bg-white/30 transition-all" style={{ width: `${bufferedPct}%` }} />
                   </div>
                   <div
@@ -3015,188 +3342,9 @@ export function TheaterPlayer({
               />
             </div>
 
-            <span className="tabular-nums text-[11px] sm:text-xs text-ink-secondary w-11 sm:w-14 shrink-0">
+            <span className="sm:hidden tabular-nums text-[11px] text-white/70 w-11 shrink-0">
               -{formatClock(remainingSec)}
             </span>
-          </div>
-
-          {/* Transport + Modifiable Menus Row */}
-          <div className="relative flex items-center justify-between gap-1 sm:gap-4">
-            {/* Left Transport Controls */}
-            <div className="flex items-center gap-0.5 sm:gap-2.5">
-              <button
-                type="button"
-                onClick={() => seekBy(-10)}
-                title="Back 10s (← / J)"
-                className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={togglePlay}
-                title="Play / Pause (Space / K)"
-                className="w-11 h-11 sm:w-12 sm:h-12 grid place-items-center rounded-full text-white hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                {playing ? <Pause className="w-6 h-6 fill-current" /> : <Play className="w-6 h-6 fill-current" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => seekBy(30)}
-                title="Forward 30s"
-                className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <RotateCw className="w-4 h-4" />
-              </button>
-
-              {nextItem && (
-                <button
-                  type="button"
-                  onClick={() => selectItem(nextItem)}
-                  title={`Next: ${nextItem.title}`}
-                  className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  <SkipForward className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* Volume */}
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  title="Mute (M)"
-                  aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
-                  className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-                </button>
-                <input
-                  type="range"
-                  aria-label="Volume"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => applyVolume(Number(e.target.value))}
-                  className="hidden sm:block w-24 accent-white cursor-pointer"
-                />
-              </div>
-
-              {endsAtLabel && (
-                <span className="hidden sm:inline text-xs text-ink-secondary ml-3 tabular-nums">
-                  {endsAtLabel}
-                </span>
-              )}
-            </div>
-
-            {/* Right Controls: Sub/Dub, CC, Volume, Settings, PiP, Fullscreen */}
-            <div className="flex items-center gap-0.5 sm:gap-2">
-              {isDualAudioAnime && (
-                <button
-                  type="button"
-                  onClick={handleToggleSubDub}
-                  title={
-                    isCurrentlyJapanese
-                      ? 'Switch to English Dub (with Signs & Songs)'
-                      : 'Switch to Japanese Subbed (with Full Subtitles)'
-                  }
-                  className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg bg-surface/80 hover:bg-elevated border border-white/18 text-[11px] tabular-nums text-ink hover:text-ink transition-colors cursor-pointer"
-                >
-                  <Languages className="w-3.5 h-3.5 text-telemetry" />
-                  <span className="hidden sm:inline">{isCurrentlyJapanese ? 'SUB · JP' : 'DUB · EN'}</span>
-                  <span className="sm:hidden">{isCurrentlyJapanese ? 'JP' : 'EN'}</span>
-                </button>
-              )}
-
-              {activeTogether && (
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu(openMenu === 'together' ? 'none' : 'together')}
-                  aria-pressed={openMenu === 'together'}
-                  aria-label="Watch Together"
-                  title="Watch Together"
-                  className={panelButtonClass(openMenu === 'together')}
-                >
-                  <span className="relative">
-                    <Users className="w-[18px] h-[18px]" aria-hidden="true" />
-                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-telemetry" aria-hidden="true" />
-                  </span>
-                  <span className="hidden md:inline">
-                    {togetherRoom ? `Together · ${togetherRoom.members.length}` : 'Watch Together'}
-                  </span>
-                </button>
-              )}
-
-              {(chapters.length > 0 || isEpisode) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (openMenu !== 'episodes') setEpisodesTab(isEpisode ? 'episodes' : 'chapters');
-                    setOpenMenu(openMenu === 'episodes' ? 'none' : 'episodes');
-                  }}
-                  aria-pressed={openMenu === 'episodes'}
-                  aria-label={isEpisode ? 'Episodes and chapters' : 'Chapters'}
-                  className={panelButtonClass(openMenu === 'episodes')}
-                >
-                  <ListVideo className="w-[18px] h-[18px]" aria-hidden="true" />
-                  <span className="hidden md:inline">{isEpisode ? 'Episodes' : 'Chapters'}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setOpenMenu(openMenu === 'playback' ? 'none' : 'playback')}
-                aria-pressed={openMenu === 'playback'}
-                aria-label="Audio and subtitles"
-                title="Audio & Subtitles (C toggles subtitles)"
-                className={panelButtonClass(openMenu === 'playback')}
-              >
-                <span className="relative">
-                  <Captions className="w-[18px] h-[18px]" aria-hidden="true" />
-                  {selectedSubIdx !== null && (
-                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-telemetry" aria-hidden="true" />
-                  )}
-                </span>
-                <span className="hidden md:inline">Audio &amp; Subtitles</span>
-              </button>
-
-              {/* Settings: quality and playback speed */}
-              <button
-                type="button"
-                onClick={() => setOpenMenu(openMenu === 'settings' ? 'none' : 'settings')}
-                aria-pressed={openMenu === 'settings'}
-                aria-label="Settings: quality and speed"
-                title="Settings (quality and speed)"
-                className={`w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full transition-colors cursor-pointer ${
-                  openMenu === 'settings' ? 'bg-white/20 text-white' : 'text-white/90 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Settings className="w-[18px] h-[18px]" aria-hidden="true" />
-              </button>
-
-              {/* Picture-in-Picture */}
-              <button
-                type="button"
-                onClick={togglePiP}
-                title="Picture in Picture"
-                className="hidden sm:grid w-11 h-11 place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <PictureInPicture2 className="w-4 h-4" />
-              </button>
-
-              {/* Fullscreen */}
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                title="Fullscreen (F)"
-                className="w-10 h-10 sm:w-11 sm:h-11 grid place-items-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
-              </button>
-            </div>
           </div>
         </div>
         {/* Watch Together panel */}
@@ -3210,6 +3358,8 @@ export function TheaterPlayer({
         {openMenu === 'playback' && (
           <PlayerPanel title="Audio &amp; Subtitles" onClose={() => setOpenMenu('none')}>
             <PanelTabs
+              idPrefix="player-playback"
+              label="Audio and subtitles"
               tabs={[
                 { id: 'tracks', label: 'Tracks' },
                 { id: 'look', label: 'Subtitle look' },
@@ -3217,7 +3367,12 @@ export function TheaterPlayer({
               active={playbackTab}
               onChange={(id) => setPlaybackTab(id as typeof playbackTab)}
             />
-            <div className="flex-1 overflow-y-auto px-2.5 pb-5 pt-1">
+            <div
+              role="tabpanel"
+              id={`player-playback-panel-${playbackTab}`}
+              aria-labelledby={`player-playback-tab-${playbackTab}`}
+              className="flex-1 overflow-y-auto px-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1"
+            >
               {playbackTab === 'tracks' && (
                 <>
                   {(plan?.audio_tracks ?? []).length > 0 && (
@@ -3261,65 +3416,68 @@ export function TheaterPlayer({
                     />
                   ))}
                   {(plan?.subtitles ?? []).length === 0 && (
-                    <p className="px-3 py-2 text-[13px] text-white/60">No subtitles in this file.</p>
+                    <p className="px-3 py-2 text-[13px] text-white/70">No subtitles in this file.</p>
                   )}
                   {subStatus === 'loading' && (
-                    <div className="mx-3 mt-2 flex items-center gap-2 text-[13px] text-white/70">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-telemetry shrink-0" />
+                    <div className="mx-3 mt-2 flex items-center gap-2 text-[13px] text-white/75">
+                      <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-telemetry shrink-0" aria-hidden="true" />
                       Extracting subtitles…
                     </div>
                   )}
                   {subStatus === 'error' && (
-                    <div className="mx-3 mt-2 flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-warning/10 border border-warning/25 text-[13px] text-warning">
+                    <div className="mx-3 mt-2 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-warning/10 border border-warning/25 text-[13px] text-warning">
                       <span>Couldn’t load these subtitles.</span>
                       <button
                         type="button"
                         onClick={() => setSubRetryNonce((n) => n + 1)}
-                        className="underline hover:text-white shrink-0 cursor-pointer"
+                        className="underline hover:text-white shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 rounded"
                       >
                         Retry
                       </button>
+                    </div>
+                  )}
+                  {selectedSubIdx !== null && (
+                    <div className="mx-2 mt-4 flex items-center justify-between gap-2 rounded-2xl bg-white/[0.06] px-3.5 py-2">
+                      <span className="flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[13px] font-semibold text-white">Timing</span>
+                        <span className="text-xs text-white/70">Nudge in 0.25s steps</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          aria-label="Show subtitles earlier"
+                          onClick={() => setSubOffsetSec((o) => Math.round((o - 0.25) * 100) / 100)}
+                          className="w-11 h-11 rounded-full grid place-items-center bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                        >
+                          <Minus className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Reset timing"
+                          aria-label={`Subtitle offset ${subOffsetSec >= 0 ? `+${subOffsetSec.toFixed(2)}` : subOffsetSec.toFixed(2)} seconds, click to reset`}
+                          onClick={() => setSubOffsetSec(0)}
+                          className="min-w-[60px] h-11 px-1.5 rounded-full text-[13px] font-semibold tabular-nums text-white hover:bg-white/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                        >
+                          {subOffsetSec >= 0 ? `+${subOffsetSec.toFixed(2)}` : subOffsetSec.toFixed(2)} s
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Show subtitles later"
+                          onClick={() => setSubOffsetSec((o) => Math.round((o + 0.25) * 100) / 100)}
+                          className="w-11 h-11 rounded-full grid place-items-center bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                        >
+                          <Plus className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </span>
                     </div>
                   )}
                 </>
               )}
 
               {playbackTab === 'look' && (
-                <div className="px-3 pt-3 space-y-6">
+                <div className="px-3 pt-3 space-y-5">
                   <SubtitleStyleControls value={subStyle} onChange={handleSubStyleChange} compact />
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="flex flex-col gap-0.5">
-                      <span className="text-sm font-medium text-white">Timing</span>
-                      <span className="text-xs text-white/60">Nudge if subtitles are early or late</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label="Show subtitles earlier"
-                        onClick={() => setSubOffsetSec((o) => Math.round((o - 0.25) * 100) / 100)}
-                        className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-lg cursor-pointer"
-                      >
-                        −
-                      </button>
-                      <button
-                        type="button"
-                        title="Reset timing"
-                        onClick={() => setSubOffsetSec(0)}
-                        className="min-w-[64px] h-9 rounded-full text-sm font-semibold tabular-nums text-white hover:bg-white/10 cursor-pointer"
-                      >
-                        {subOffsetSec >= 0 ? `+${subOffsetSec.toFixed(2)}` : subOffsetSec.toFixed(2)} s
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Show subtitles later"
-                        onClick={() => setSubOffsetSec((o) => Math.round((o + 0.25) * 100) / 100)}
-                        className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-lg cursor-pointer"
-                      >
-                        +
-                      </button>
-                    </span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-white/55">Size and colour sync to your other devices.</p>
+                  <p className="text-xs leading-relaxed text-white/70">Size and colour sync to your other devices.</p>
                 </div>
               )}
             </div>
@@ -3329,7 +3487,7 @@ export function TheaterPlayer({
         {/* Settings panel: quality and playback speed */}
         {openMenu === 'settings' && (
           <PlayerPanel title="Settings" onClose={() => setOpenMenu('none')}>
-            <div className="flex-1 overflow-y-auto px-2.5 pb-5 pt-1">
+            <div className="flex-1 overflow-y-auto px-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1">
               <PanelHeading>
                 Quality
                 {plan && !plan.transcode_enabled ? ' · this server only plays the original' : ''}
@@ -3345,7 +3503,7 @@ export function TheaterPlayer({
                 />
               ))}
               <PanelHeading>Speed</PanelHeading>
-              <div role="group" aria-label="Playback speed" className="mx-3 flex gap-1 p-[3px] rounded-xl bg-white/[0.06]">
+              <div role="group" aria-label="Playback speed" className="mx-3 flex gap-1 p-1 rounded-full bg-white/[0.06]">
                 {SPEEDS.map((spd) => (
                   <button
                     key={spd}
@@ -3353,8 +3511,8 @@ export function TheaterPlayer({
                     aria-pressed={playbackRate === spd}
                     disabled={Boolean(activeTogether)}
                     onClick={() => handleSpeedChange(spd)}
-                    className={`flex-1 h-9 rounded-[9px] text-[13px] font-semibold tabular-nums cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                      playbackRate === spd ? 'bg-white text-[#09090B]' : 'text-white/80 hover:text-white'
+                    className={`flex-1 min-h-11 rounded-full text-[13px] font-semibold tabular-nums transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+                      playbackRate === spd ? 'bg-white text-[#0c0d12]' : 'text-white/80 hover:text-white'
                     }`}
                   >
                     {spd}×
@@ -3362,7 +3520,7 @@ export function TheaterPlayer({
                 ))}
               </div>
               {activeTogether && (
-                <p className="mx-3 mt-2 text-xs text-white/60">Speed stays at 1× during Watch Together.</p>
+                <p className="mx-3 mt-2 text-xs text-white/70">Speed stays at 1× during Watch Together.</p>
               )}
             </div>
           </PlayerPanel>
@@ -3382,6 +3540,8 @@ export function TheaterPlayer({
           >
             {isEpisode && chapters.length > 0 && (
               <PanelTabs
+                idPrefix="player-episodes"
+                label="Episodes and chapters"
                 tabs={[
                   { id: 'chapters', label: 'Chapters' },
                   { id: 'episodes', label: 'Episodes' },
@@ -3390,7 +3550,12 @@ export function TheaterPlayer({
                 onChange={(id) => setEpisodesTab(id as typeof episodesTab)}
               />
             )}
-            <div className="flex-1 overflow-y-auto px-2.5 pb-5 pt-1 flex flex-col gap-0.5">
+            <div
+              role={isEpisode && chapters.length > 0 ? 'tabpanel' : undefined}
+              id={isEpisode && chapters.length > 0 ? `player-episodes-panel-${episodesTab}` : undefined}
+              aria-labelledby={isEpisode && chapters.length > 0 ? `player-episodes-tab-${episodesTab}` : undefined}
+              className="flex-1 overflow-y-auto px-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1 flex flex-col gap-0.5"
+            >
               {(episodesTab === 'chapters' || !isEpisode) &&
                 chapters.map((ch) => {
                   const isCurrent = activeChapterIndex === ch.index;
@@ -3429,7 +3594,7 @@ export function TheaterPlayer({
               {isEpisode && episodesTab === 'episodes' && (
                 <>
                   {seasonEpisodes?.key !== seasonKey && (
-                    <div className="px-3 py-6 text-center text-[13px] text-white/60">Loading episodes…</div>
+                    <div className="px-3 py-6 text-center text-[13px] text-white/70">Loading episodes…</div>
                   )}
                   {seasonEpisodes?.key === seasonKey &&
                     seasonEpisodes.episodes.map(({ item: ep, progress }) => {
@@ -3474,27 +3639,27 @@ export function TheaterPlayer({
 const UP_NEXT_CREDITS_SECONDS = 10;
 
 function panelButtonClass(active: boolean): string {
-  return `inline-flex items-center gap-2 h-10 px-2.5 md:px-3.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
-    active ? 'bg-white/20 text-white' : 'text-white/90 hover:text-white hover:bg-white/10'
+  return `inline-flex items-center justify-center gap-2 min-w-11 h-11 px-2.5 xl:px-3.5 rounded-full text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+    active ? 'bg-white/20 text-white' : 'text-white/90 hover:text-white hover:bg-white/12'
   }`;
 }
 
-/** Frosted side panel inside the player (bottom sheet on phones). Clicks inside never reach the stage. */
+/** Anchored navigation-glass popover docked above the right capsule on desktop; opaque bottom sheet on phones. */
 function PlayerPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <aside
       aria-label={title}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="absolute z-30 inset-x-0 bottom-0 max-h-[78%] sm:inset-x-auto sm:top-4 sm:right-4 sm:bottom-[120px] sm:max-h-none sm:w-[400px] flex flex-col overflow-hidden rounded-t-[20px] sm:rounded-[20px] bg-[rgba(20,20,23,0.9)] backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-2xl text-white"
+      className="lune-glass lune-rail max-sm:bg-surface! max-sm:backdrop-blur-none! max-sm:border-x-0 max-sm:border-b-0 max-sm:border-t max-sm:border-white/[0.12] max-sm:shadow-2xl absolute z-30 inset-x-0 bottom-0 max-h-[78%] sm:inset-x-auto sm:right-6 sm:bottom-[124px] sm:max-h-[min(560px,calc(100%-196px))] sm:w-[376px] flex flex-col overflow-hidden rounded-t-[24px] sm:rounded-[24px] text-white"
     >
-      <div className="flex items-center justify-between pl-5 pr-3 pt-4 pb-3">
-        <h2 className="text-[17px] font-semibold">{title}</h2>
+      <div className="flex items-center justify-between pl-5 pr-2.5 pt-3.5 pb-2.5">
+        <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{title}</h2>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-9 h-9 rounded-full grid place-items-center bg-white/[0.08] hover:bg-white/15 cursor-pointer"
+          className="w-11 h-11 rounded-full grid place-items-center text-white/80 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -3505,37 +3670,60 @@ function PlayerPanel({ title, onClose, children }: { title: string; onClose: () 
 }
 
 function PanelTabs({
+  idPrefix,
+  label,
   tabs,
   active,
   onChange,
 }: {
+  idPrefix: string;
+  label: string;
   tabs: { id: string; label: string }[];
   active: string;
   onChange: (id: string) => void;
 }) {
   return (
-    <div role="tablist" className="mx-4 mb-2 flex gap-1 p-[3px] rounded-full bg-white/[0.06]">
-      {tabs.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          role="tab"
-          aria-selected={active === t.id}
-          onClick={() => onChange(t.id)}
-          className={`flex-1 h-[34px] rounded-full text-[13px] font-semibold whitespace-nowrap cursor-pointer ${
-            active === t.id ? 'bg-white text-[#09090B]' : 'text-white/75 hover:text-white'
-          }`}
-        >
-          {t.label}
-        </button>
-      ))}
+    <div role="tablist" aria-label={label} className="mx-4 mb-2 flex gap-1 p-1 rounded-full bg-white/[0.08]">
+      {tabs.map((t, idx) => {
+        const selected = active === t.id;
+        return (
+          <button
+            key={t.id}
+            id={`${idPrefix}-tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-controls={`${idPrefix}-panel-${t.id}`}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(t.id)}
+            onKeyDown={(e) => {
+              let nextIdx: number | null = null;
+              if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = tabs.length - 1;
+              if (nextIdx !== null) {
+                e.preventDefault();
+                onChange(tabs[nextIdx].id);
+                const buttons = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                buttons?.[nextIdx]?.focus();
+              }
+            }}
+            className={`flex-1 min-h-11 rounded-full text-[13px] font-semibold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+              selected ? 'bg-white text-[#0c0d12]' : 'text-white/75 hover:text-white'
+            }`}
+          >
+            {t.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
 function PanelHeading({ children }: { children: ReactNode }) {
   return (
-    <div className="px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">{children}</div>
+    <div className="px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">{children}</div>
   );
 }
 
@@ -3558,14 +3746,16 @@ function PanelOption({
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className="w-full flex items-center gap-3 min-h-12 px-3 py-1.5 rounded-xl text-left hover:bg-white/[0.06] disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+      className={`w-full flex items-center gap-3 min-h-11 px-3 py-1.5 rounded-xl text-left transition-colors disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+        active ? 'bg-white/[0.10]' : 'bg-transparent hover:bg-white/[0.06]'
+      }`}
     >
       <span className={`w-5 shrink-0 grid place-items-center ${active ? 'opacity-100' : 'opacity-0'}`} aria-hidden="true">
-        <Check className="w-4 h-4" strokeWidth={3} />
+        <Check className="w-4 h-4" strokeWidth={2.75} />
       </span>
       <span className="flex flex-col gap-0.5 min-w-0">
         <span className="text-sm font-medium text-white truncate">{label}</span>
-        {detail && <span className="text-xs text-white/60 tabular-nums truncate">{detail}</span>}
+        {detail && <span className="text-xs text-white/70 tabular-nums truncate">{detail}</span>}
       </span>
     </button>
   );
@@ -3592,8 +3782,8 @@ function PanelMediaRow({
       type="button"
       aria-current={current ? 'true' : undefined}
       onClick={onClick}
-      className={`w-full flex items-center gap-3.5 p-2 rounded-[14px] text-left border cursor-pointer transition-colors ${
-        current ? 'bg-white/[0.07] border-white/20' : 'border-transparent hover:bg-white/[0.06]'
+      className={`w-full flex items-center gap-3.5 p-2 rounded-xl text-left border cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+        current ? 'bg-white/[0.09] border-white/20' : 'border-transparent hover:bg-white/[0.06]'
       }`}
     >
       {thumb !== undefined && (
@@ -3608,7 +3798,7 @@ function PanelMediaRow({
       )}
       <span className="flex flex-col gap-0.5 min-w-0">
         <span className="text-sm font-semibold text-white truncate">{title}</span>
-        {detail && <span className="text-xs text-white/60 tabular-nums truncate">{detail}</span>}
+        {detail && <span className="text-xs text-white/70 tabular-nums truncate">{detail}</span>}
       </span>
     </button>
   );

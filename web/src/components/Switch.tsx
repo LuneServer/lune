@@ -36,7 +36,7 @@ export function Switch({
         aria-disabled="true"
         aria-busy="true"
         aria-label={label}
-        className={`inline-block shrink-0 rounded-full bg-tone/10 animate-pulse ${track}`}
+        className={`inline-block shrink-0 rounded-full bg-tone/10 motion-safe:animate-pulse ${track}`}
       />
     );
   }
@@ -49,13 +49,13 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex shrink-0 items-center rounded-full p-0.5 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tone/60 ${track} ${
+      className={`relative inline-flex shrink-0 items-center rounded-full p-0.5 transition-colors motion-reduce:transition-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface before:content-[''] before:absolute before:-inset-y-2.5 before:-inset-x-1 ${track} ${
         checked ? 'bg-accent' : 'bg-tone/20 hover:bg-tone/25'
       }`}
     >
       <span
         aria-hidden="true"
-        className={`inline-block rounded-full shadow-sm transition-transform ${knob} ${
+        className={`inline-block rounded-full shadow-sm transition-transform motion-reduce:transition-none ${knob} ${
           checked ? `${shift} bg-on-accent` : 'translate-x-0 bg-white'
         }`}
       />

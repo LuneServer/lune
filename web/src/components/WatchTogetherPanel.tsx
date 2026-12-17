@@ -56,10 +56,10 @@ function RoomDetails({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-2.5 pb-5 pt-1">
+    <div className="flex-1 overflow-y-auto px-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1">
       {/* Invite */}
       <div className="mx-2.5 rounded-2xl bg-white/[0.06] px-4 py-4">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">Room code</div>
+        <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">Room code</div>
         <div className="mt-1 flex items-center justify-between gap-3">
           <span className="text-[28px] font-semibold tracking-[0.12em] tabular-nums select-all">
             {formatTogetherCode(room.code)}
@@ -72,13 +72,13 @@ function RoomDetails({
                 window.setTimeout(() => setCopied(false), 2000);
               }
             }}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-[13px] font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-white/[0.12] hover:bg-white/[0.18] text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
           >
             {copied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
             {copied ? 'Copied' : 'Copy link'}
           </button>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-white/60">
+        <p className="mt-2 text-xs leading-relaxed text-white/75">
           {room.locked
             ? 'The room is locked: only people the host invites can join.'
             : 'Anyone with an account on this server can join with the link, or by entering the code under Join Watch Together.'}
@@ -86,13 +86,13 @@ function RoomDetails({
       </div>
 
       {/* Invite people */}
-      <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">
+      <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">
         Invite people
       </div>
       <WatchTogetherInvite session={session} room={room} />
 
       {/* People */}
-      <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">
+      <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">
         Watching · {room.members.length} of {room.max_participants}
       </div>
       <ul>
@@ -107,18 +107,20 @@ function RoomDetails({
           />
         ))}
         {room.invited.map((inv) => (
-          <li key={inv.user_id} className="flex items-center gap-3 min-h-12 px-3 py-1.5 rounded-xl opacity-70">
-            <ProfileAvatar
-              size="sm"
-              displayName={inv.display_name}
-              avatarUrl={inv.avatar_url}
-              avatarIcon={inv.avatar_icon}
-              decorative
-            />
+          <li key={inv.user_id} className="flex items-center gap-3 min-h-12 px-3 py-1.5 rounded-xl">
+            <span className="opacity-65 shrink-0">
+              <ProfileAvatar
+                size="sm"
+                displayName={inv.display_name}
+                avatarUrl={inv.avatar_url}
+                avatarIcon={inv.avatar_icon}
+                decorative
+              />
+            </span>
             <span className="flex flex-col gap-0.5 min-w-0 flex-1">
-              <span className="text-sm font-medium text-white truncate">{inv.display_name}</span>
-              <span className="inline-flex items-center gap-1 text-xs text-white/60 truncate">
-                <Clock className="w-3 h-3" aria-hidden="true" />
+              <span className="text-sm font-medium text-white/90 truncate">{inv.display_name}</span>
+              <span className="inline-flex items-center gap-1 text-xs text-white/70 truncate">
+                <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
                 Invited by {inv.invited_by}
               </span>
             </span>
@@ -129,7 +131,7 @@ function RoomDetails({
       {/* Host settings */}
       {isHost ? (
         <>
-          <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">
+          <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">
             Room settings
           </div>
           <SettingRow
@@ -153,17 +155,17 @@ function RoomDetails({
         </>
       ) : (
         room.control_mode === 'host' && (
-          <p className="px-3 pt-4 text-xs text-white/60">Only the host can control playback in this room.</p>
+          <p className="px-3 pt-4 text-xs text-white/70">Only the host can control playback in this room.</p>
         )
       )}
 
-      {err && <p className="px-3 pt-3 text-sm text-[#FF6961]">{err}</p>}
+      {err && <p className="px-3 pt-3 text-sm text-danger">{err}</p>}
 
       <div className="px-2.5 pt-5">
         <button
           type="button"
           onClick={onLeave}
-          className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-sm font-semibold cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
           <LogOut className="w-4 h-4" aria-hidden="true" />
           Leave room
@@ -205,8 +207,8 @@ function MemberRow({
     !member.can_watch || member.status === 'away'
       ? 'bg-white/30'
       : (lobby ? member.start_ready : member.status === 'ready')
-        ? 'bg-[#30D158]'
-        : 'bg-[#FFD60A]';
+        ? 'bg-healthy'
+        : 'bg-warning';
   return (
     <li className="flex items-center gap-3 min-h-12 px-3 py-1.5 rounded-xl">
       <span className="relative shrink-0">
@@ -222,10 +224,10 @@ function MemberRow({
       <span className="flex flex-col gap-0.5 min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-sm font-medium text-white truncate">
           {member.display_name}
-          {isMe && <span className="text-white/55 font-normal">(you)</span>}
-          {member.is_host && <Crown className="w-3.5 h-3.5 text-white/70 shrink-0" aria-label="Host" />}
+          {isMe && <span className="text-white/70 font-normal">(you)</span>}
+          {member.is_host && <Crown className="w-3.5 h-3.5 text-white/75 shrink-0" aria-label="Host" />}
         </span>
-        <span className="text-xs text-white/60 truncate">{statusLabel(member, lobby)}</span>
+        <span className="text-xs text-white/70 truncate">{statusLabel(member, lobby)}</span>
       </span>
       {canRemove && (
         <button
@@ -233,7 +235,7 @@ function MemberRow({
           onClick={onRemove}
           aria-label={`Remove ${member.display_name}`}
           title="Remove from room"
-          className="w-8 h-8 shrink-0 rounded-full grid place-items-center text-white/60 hover:text-white hover:bg-white/10 cursor-pointer"
+          className="w-11 h-11 shrink-0 rounded-full grid place-items-center text-white/75 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
           <UserMinus className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -257,7 +259,7 @@ function SettingRow({
     <div className="flex items-start justify-between gap-4 px-3 py-2.5">
       <div className="min-w-0">
         <div className="text-sm font-medium text-white">{title}</div>
-        <div className="text-xs leading-relaxed text-white/60">{detail}</div>
+        <div className="text-xs leading-relaxed text-white/70">{detail}</div>
       </div>
       <Switch checked={checked} onChange={onChange} label={title} size="sm" />
     </div>

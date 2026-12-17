@@ -82,6 +82,36 @@ export function buildConsoleAlerts(params: {
   return alerts;
 }
 
+const EVENT_WORDS: Record<string, string> = {
+  'auth.login': 'Signed in',
+  'auth.logout': 'Signed out',
+  'auth.device_login': 'Signed in on a device',
+  'auth.device_approved': 'Device approved',
+  'auth.device_denied': 'Device denied',
+  'auth.invite_accepted': 'Invite accepted',
+  'auth.other_sessions_revoked': 'Signed out other sessions',
+  'auth.pair_ticket_redeemed': 'Device paired',
+  'setup.completed': 'Server set up',
+  'admin.ip_unbanned': 'IP address unbanned',
+  'admin.totp_reset': 'Two-factor reset',
+  'admin.totp_policy_updated': 'Two-factor policy changed',
+  'admin.pin_set': 'PIN set',
+  'admin.pin_cleared': 'PIN cleared',
+};
+
+/** "admin.user_role_changed" → "User role changed": audit codes in words, with hand-written ones for the common sign-in events. */
+export function humanizeEvent(eventType: string): string {
+  if (EVENT_WORDS[eventType]) return EVENT_WORDS[eventType];
+  const tail = eventType.includes('.') ? eventType.slice(eventType.indexOf('.') + 1) : eventType;
+  const words = tail
+    .replace(/[._]+/g, ' ')
+    .replace(/\bapi\b/g, 'API')
+    .replace(/\bip\b/g, 'IP')
+    .replace(/\bconfig\b/g, 'settings')
+    .trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : eventType;
+}
+
 export function getEventMeta(eventType: string): EventMeta {
   switch (eventType) {
     case 'auth.rate_limited':
@@ -108,29 +138,29 @@ export function getEventMeta(eventType: string): EventMeta {
     case 'auth.invite_accepted':
     case 'setup.completed':
       return {
-        label: eventType,
+        label: humanizeEvent(eventType),
         category: 'auth',
-        badgeClass: 'bg-healthy/15 text-healthy',
+        badgeClass: 'bg-tone/[0.08] text-ink',
       };
     default:
       if (eventType.startsWith('admin.')) {
         return {
-          label: eventType,
+          label: humanizeEvent(eventType),
           category: 'admin',
-          badgeClass: 'bg-tone/12 text-ink',
+          badgeClass: 'bg-tone/[0.08] text-ink',
         };
       }
       if (eventType.startsWith('user.')) {
         return {
-          label: eventType,
+          label: humanizeEvent(eventType),
           category: 'user',
-          badgeClass: 'bg-telemetry/15 text-telemetry',
+          badgeClass: 'bg-tone/[0.08] text-ink',
         };
       }
       return {
-        label: eventType,
+        label: humanizeEvent(eventType),
         category: 'auth',
-        badgeClass: 'bg-elevated text-ink',
+        badgeClass: 'bg-tone/[0.08] text-ink',
       };
   }
 }

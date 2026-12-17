@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Loader2, Users } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { api, ApiError, type TogetherRoomResponse } from '../lib/api';
 
 function normalizeCode(raw: string): string {
@@ -12,7 +12,7 @@ function displayCode(code: string): string {
 
 /**
  * Join a Watch Together room by code. Opened from an invite link (`/together/K7Q2MX`, which
- * joins straight away) or from the command palette (empty code).
+ * joins straight away) or from the sidebar / command palette (empty code).
  */
 export function WatchTogetherJoin({
   initialCode,
@@ -59,18 +59,18 @@ export function WatchTogetherJoin({
   }
 
   return (
-    <div className="rounded-2xl bg-surface border border-tone/10 p-5 sm:p-6">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="w-10 h-10 rounded-xl bg-tone/10 border border-tone/15 flex items-center justify-center text-ink">
-          <Users className="w-5 h-5" />
-        </div>
-        <div>
-          <h2 className="text-base font-semibold text-ink">Join Watch Together</h2>
-          <p className="text-xs text-ink-secondary">Enter the 6-character code from the host’s player.</p>
-        </div>
-      </div>
+    <section
+      aria-labelledby="wt-join"
+      className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6"
+    >
+      <h2 id="wt-join" className="text-[18px] font-semibold tracking-[-0.02em] text-ink">
+        Join a room
+      </h2>
+      <p className="mt-1 text-sm text-ink-secondary">
+        Enter the 6-character code from the host’s player.
+      </p>
 
-      <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
+      <form onSubmit={handleSubmit} className="mt-5 flex flex-col sm:flex-row gap-3">
         <input
           type="text"
           required
@@ -84,21 +84,23 @@ export function WatchTogetherJoin({
             if (err) setErr('');
           }}
           placeholder="K7Q-2MX"
-          className="flex-1 min-w-0 text-center tracking-[0.25em] font-semibold tabular-nums text-lg rounded-xl bg-canvas border border-hairline h-12 px-4 text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+          className="w-full sm:flex-1 sm:min-w-0 text-center tracking-[0.25em] font-semibold tabular-nums text-lg rounded-[14px] bg-tone/[0.06] border border-tone/[0.12] focus:border-tone/40 h-12 px-4 text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 transition-colors"
         />
         <button
           type="submit"
           disabled={busy}
-          className="sm:w-44 shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-12 px-5 transition-colors cursor-pointer"
+          className="sm:w-40 shrink-0 inline-flex items-center justify-center gap-2 rounded-full bg-ink hover:opacity-90 disabled:opacity-55 text-canvas font-semibold text-[15px] h-12 px-6 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
         >
-          {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+          {busy && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
           {busy ? 'Joining…' : 'Join room'}
         </button>
       </form>
 
       {err && (
-        <div className="mt-4 rounded-lg bg-danger/10 border border-danger/30 p-3 text-xs text-danger">{err}</div>
+        <div role="alert" className="mt-4 rounded-xl bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
+          {err}
+        </div>
       )}
-    </div>
+    </section>
   );
 }

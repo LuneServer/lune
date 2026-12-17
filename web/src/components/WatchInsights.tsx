@@ -6,16 +6,12 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   CalendarDays,
-  CheckCircle2,
   Clock,
-  Film,
   Globe,
   Home,
   Loader2,
-  Play,
   Search,
   SlidersHorizontal,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +37,10 @@ import {
   modeBadgeClass,
   videoSummary,
 } from '../lib/playbackFormat';
+import { Ambient } from './detail/Ambient';
+import { DetailMenu } from './detail/DetailMenu';
+import { BAR_PILL } from './detail/DetailTabs';
+import { MetaLine } from './MetaLine';
 import { Poster } from './Poster';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -68,11 +68,20 @@ const STATUS_DOT: Record<HistoryStatus, string> = {
 };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const SEGMENT_COLORS = ['bg-ink-secondary', 'bg-ink-muted', 'bg-telemetry', 'bg-healthy', 'bg-warning'];
+const SEGMENT_COLORS = ['bg-ink/75', 'bg-ink/45', 'bg-ink/25', 'bg-healthy', 'bg-warning'];
 
-const card = 'rounded-xl bg-surface border border-tone/[0.08]';
-const selectClass =
-  'w-full rounded-lg bg-canvas border border-hairline h-9 px-2.5 text-sm text-ink focus:outline-none focus:border-tone/50';
+const PANEL_CLASS = 'rounded-[24px] bg-surface border border-tone/[0.08]';
+/** Non-glass pill for controls on opaque panels or flat canvas (Console, empty state, inside Sessions). */
+const CANVAS_PILL =
+  'relative inline-flex items-center gap-2 h-10 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] border border-tone/[0.1] text-sm font-semibold text-ink disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
+const FILTER_CHIP =
+  'inline-flex items-center gap-1.5 h-8 px-3.5 shrink-0 rounded-full border text-sm whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
+const FILTER_CHIP_OFF = 'bg-tone/[0.07] border-tone/[0.08] text-ink/80 font-medium hover:bg-tone/[0.13] hover:text-ink';
+const FILTER_CHIP_ON = 'bg-ink border-transparent text-canvas font-semibold';
+
+function filterChip(on: boolean) {
+  return `${FILTER_CHIP} ${on ? FILTER_CHIP_ON : FILTER_CHIP_OFF}`;
+}
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -102,47 +111,47 @@ function changePts(cur: number, prev: number | undefined): { text: string; up: b
 const rate = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0);
 const pctLabel = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 100)}%` : '–');
 
-interface TileSpec {
-  icon: ReactNode;
+interface MetricSpec {
   label: string;
   value: string;
   delta?: { text: string; up: boolean | null };
 }
 
-function Tile({ icon, label, value, delta, prior }: TileSpec & { prior: string }) {
+function Metric({ label, value, delta, prior }: MetricSpec & { prior: string }) {
   const Arrow = delta?.up === true ? ArrowUpRight : delta?.up === false ? ArrowDownRight : null;
   return (
-    <div className={`${card} px-4 py-3.5 flex items-center gap-3.5`}>
-      <span className="w-10 h-10 rounded-lg bg-tone/[0.06] text-ink-secondary flex items-center justify-center shrink-0">
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <div className="text-2xl font-semibold text-ink tabular-nums leading-tight">{value}</div>
-        <div className="text-sm text-ink-secondary">{label}</div>
-        {delta && prior && (
-          <div className="text-xs text-ink-muted tabular-nums inline-flex items-center gap-0.5 mt-0.5">
-            {Arrow && <Arrow className="w-3 h-3" aria-hidden="true" />}
-            {delta.text} vs {prior}
-          </div>
-        )}
+    <div className="min-w-0">
+      <div className="text-[30px] sm:text-[36px] font-bold tracking-[-0.035em] text-ink tabular-nums leading-none">
+        {value}
       </div>
+      <div className="mt-2 text-sm font-medium text-ink-secondary">{label}</div>
+      {delta && prior && (
+        <div className="mt-0.5 text-xs text-ink-secondary tabular-nums inline-flex items-center gap-0.5">
+          {Arrow && <Arrow className="w-3 h-3" aria-hidden="true" />}
+          {delta.text} vs {prior}
+        </div>
+      )}
     </div>
   );
 }
 
-function Chip({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Panel({
+  title,
+  aside,
+  children,
+  className = '',
+}: {
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className="rounded-lg bg-tone/[0.04] border border-tone/[0.06] px-3 py-2 min-w-[8.5rem]" title={hint}>
-      <div className="text-[11px] uppercase tracking-[0.06em] text-ink-muted">{label}</div>
-      <div className="text-base font-semibold text-ink tabular-nums mt-0.5">{value}</div>
-    </div>
-  );
-}
-
-function Panel({ title, children, className = '' }: { title: string; children: ReactNode; className?: string }) {
-  return (
-    <section className={`${card} p-5 space-y-3 min-w-0 ${className}`}>
-      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+    <section className={`${PANEL_CLASS} p-5 sm:p-6 space-y-4 min-w-0 ${className}`}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-[16px] font-semibold tracking-[-0.02em] text-ink">{title}</h3>
+        {aside}
+      </div>
       {children}
     </section>
   );
@@ -160,10 +169,10 @@ interface BarRow {
 }
 
 /** Ranked rows with a thin neutral bar; an optional poster or avatar leads each row. */
-function Bars({ rows }: { rows: BarRow[] }) {
+function Bars({ rows, columns = 1 }: { rows: BarRow[]; columns?: 1 | 2 }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
-    <ul className="space-y-3">
+    <ul className={columns === 2 ? 'grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4' : 'space-y-3.5'}>
       {rows.map((r) => (
         <li key={r.key} className="flex items-center gap-3">
           {r.lead}
@@ -175,19 +184,19 @@ function Bars({ rows }: { rows: BarRow[] }) {
                     type="button"
                     onClick={r.onSelect}
                     title={r.selectHint}
-                    className="block max-w-full text-ink truncate text-left hover:underline cursor-pointer"
+                    className="block max-w-full font-medium text-ink truncate text-left hover:underline underline-offset-4 cursor-pointer"
                   >
                     {r.label}
                   </button>
                 ) : (
-                  <span className="block text-ink truncate">{r.label}</span>
+                  <span className="block font-medium text-ink truncate">{r.label}</span>
                 )}
-                {r.sub && <span className="block text-xs text-ink-muted truncate">{r.sub}</span>}
+                {r.sub && <span className="block text-xs text-ink-secondary truncate">{r.sub}</span>}
               </div>
-              <span className="text-ink-secondary tabular-nums shrink-0">{r.detail}</span>
+              <span className="text-xs text-ink-secondary tabular-nums shrink-0">{r.detail}</span>
             </div>
-            <div className="h-1 rounded-full bg-tone/[0.08] mt-1.5 overflow-hidden">
-              <div className="h-full rounded-full bg-ink-secondary/60" style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} />
+            <div className="h-1 rounded-full bg-tone/[0.08] mt-2 overflow-hidden">
+              <div className="h-full rounded-full bg-ink/55" style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} />
             </div>
           </div>
         </li>
@@ -203,8 +212,8 @@ function Stacked({ title, parts }: { title: string; parts: { label: string; valu
   const shown = parts.filter((p) => p.value > 0);
   return (
     <div>
-      <div className="text-xs text-ink-muted mb-1.5">{title}</div>
-      <div className="flex h-2.5 rounded-full overflow-hidden bg-tone/[0.08] gap-px" role="img" aria-label={title}>
+      <div className="text-xs font-medium text-ink-secondary mb-2">{title}</div>
+      <div className="flex h-2 rounded-full overflow-hidden bg-tone/[0.08] gap-px" role="img" aria-label={title}>
         {shown.map((p, i) => (
           <div
             key={p.label}
@@ -214,7 +223,7 @@ function Stacked({ title, parts }: { title: string; parts: { label: string; valu
           />
         ))}
       </div>
-      <div className="flex flex-wrap gap-x-3.5 gap-y-1 mt-1.5 text-xs text-ink-secondary">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-ink-secondary">
         {shown.map((p, i) => (
           <span key={p.label} className="inline-flex items-center gap-1.5 tabular-nums">
             <span className={`w-2 h-2 rounded-full ${p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}`} />
@@ -266,10 +275,12 @@ function WatchTimeChart({ daily }: { daily: PlaybackStats['daily'] }) {
   const edge = (day: string) =>
     dayDate(day).toLocaleDateString(undefined, unit === 'month' ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
   return (
-    <Panel title={`Watch time per ${unit}`}>
-      <div className="text-xs text-ink-muted tabular-nums">Peak {formatWatched(peak?.watched_ms ?? 0)}</div>
+    <Panel
+      title={`Watch time per ${unit}`}
+      aside={<span className="text-xs text-ink-secondary tabular-nums">Peak {formatWatched(peak?.watched_ms ?? 0)}</span>}
+    >
       <div
-        className="flex items-end gap-[2px] h-28 border-b border-tone/[0.08]"
+        className="flex items-end gap-[3px] h-32 border-b border-tone/[0.08]"
         role="img"
         aria-label={`Watch time per ${unit}, peaking at ${formatWatched(peak?.watched_ms ?? 0)} (${peak?.label ?? ''})`}
       >
@@ -278,13 +289,13 @@ function WatchTimeChart({ daily }: { daily: PlaybackStats['daily'] }) {
             key={b.key}
             title={`${b.label}: ${formatWatched(b.watched_ms)} · ${plural(b.plays, 'play')}`}
             className={`flex-1 min-w-[2px] rounded-t-sm transition-colors ${
-              b.watched_ms > 0 ? 'bg-ink-secondary/45 hover:bg-telemetry' : 'bg-transparent'
+              b.watched_ms > 0 ? 'bg-ink/35 hover:bg-ink/85' : 'bg-transparent'
             }`}
-            style={{ height: b.watched_ms > 0 ? `${Math.max(3, (b.watched_ms / max) * 100)}%` : 0 }}
+            style={{ height: b.watched_ms > 0 ? `${Math.max(4, (b.watched_ms / max) * 100)}%` : 0 }}
           />
         ))}
       </div>
-      <div className="flex justify-between text-[11px] text-ink-muted tabular-nums">
+      <div className="flex justify-between text-xs text-ink-secondary tabular-nums">
         <span>{daily[0] && edge(daily[0].day)}</span>
         <span>{daily.length > 0 && edge(daily[daily.length - 1].day)}</span>
       </div>
@@ -297,23 +308,23 @@ function Heatmap({ grid }: { grid: number[][] }) {
   return (
     <div className="overflow-x-auto">
       <div className="min-w-[300px]">
-        <div className="grid gap-[3px]" style={{ gridTemplateColumns: '2rem repeat(24, minmax(0, 1fr))' }}>
+        <div className="grid gap-[3px]" style={{ gridTemplateColumns: '2.25rem repeat(24, minmax(0, 1fr))' }}>
           {grid.map((row, d) => (
             <div key={DAYS[d]} className="contents">
-              <span className="text-[11px] text-ink-muted self-center">{DAYS[d]}</span>
+              <span className="text-xs text-ink-secondary self-center">{DAYS[d]}</span>
               {row.map((n, h) => (
                 <div
                   key={h}
                   title={`${DAYS[d]} ${String(h).padStart(2, '0')}:00 — ${plural(n, 'play')}`}
-                  className={`aspect-square rounded-[3px] ${n > 0 ? 'bg-telemetry' : 'bg-tone/[0.06]'}`}
-                  style={n > 0 ? { opacity: 0.18 + 0.82 * (n / max) } : undefined}
+                  className={`aspect-square rounded-[4px] ${n > 0 ? 'bg-ink' : 'bg-tone/[0.06]'}`}
+                  style={n > 0 ? { opacity: 0.16 + 0.76 * (n / max) } : undefined}
                 />
               ))}
             </div>
           ))}
           <span />
           {Array.from({ length: 24 }, (_, h) => (
-            <span key={h} className="text-[10px] text-ink-muted text-center tabular-nums">
+            <span key={h} className="text-[11px] text-ink-secondary text-center tabular-nums pt-0.5">
               {h % 6 === 0 ? h : ''}
             </span>
           ))}
@@ -332,124 +343,177 @@ interface FilterState {
 }
 const NO_FILTERS: FilterState = { user_id: '', mode: '', kind: '', status: '', client: '' };
 
+function FilterGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label}>
+      <div className="px-1 pb-2 text-[13px] font-medium text-ink-secondary">{label}</div>
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </div>
+  );
+}
+
 function FiltersMenu({
   value,
   onChange,
   options,
   showUser,
   showKind,
+  overWash,
 }: {
   value: FilterState;
   onChange: (v: FilterState) => void;
   options: HistoryOptions | null;
   showUser: boolean;
   showKind: boolean;
+  overWash: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
   const active = Object.values(value).filter(Boolean).length;
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
   const set = (patch: Partial<FilterState>) => onChange({ ...value, ...patch });
-  const field = (label: string, control: ReactNode) => (
-    <label className="block">
-      <span className="block text-xs text-ink-muted mb-1">{label}</span>
-      {control}
-    </label>
-  );
 
   return (
-    <div className="relative" ref={ref}>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className="inline-flex items-center gap-2 h-10 px-3.5 rounded-lg bg-canvas border border-hairline text-sm text-ink hover:border-tone/40 cursor-pointer"
-      >
-        <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-        Filters
-        {active > 0 && (
-          <span className="min-w-5 h-5 px-1.5 rounded-full bg-tone/[0.1] text-ink text-xs font-medium inline-flex items-center justify-center tabular-nums">
-            {active}
-          </span>
-        )}
-      </button>
-      {open && (
-        <div className="absolute z-20 left-0 sm:right-0 sm:left-auto mt-2 w-72 rounded-xl bg-elevated border border-tone/[0.12] shadow-xl p-4 space-y-3">
-          {showUser &&
-            field(
-              'User',
-              <select className={selectClass} value={value.user_id} onChange={(e) => set({ user_id: e.target.value })}>
-                <option value="">All users</option>
-                {options?.users?.map((u) => (
-                  <option key={u.user_id} value={u.user_id}>
-                    {u.display_name || u.username || 'Deleted user'}
-                  </option>
-                ))}
-              </select>,
-            )}
-          {field(
-            'Playback type',
-            <select className={selectClass} value={value.mode} onChange={(e) => set({ mode: e.target.value })}>
-              <option value="">Any</option>
-              <option value="direct">Direct Play</option>
-              <option value="remux">Direct Stream</option>
-              <option value="transcode">Transcode</option>
-            </select>,
-          )}
-          {showKind &&
-            field(
-              'Content',
-              <select className={selectClass} value={value.kind} onChange={(e) => set({ kind: e.target.value })}>
-                <option value="">Anything</option>
-                <option value="movie">Movies</option>
-                <option value="episode">Episodes</option>
-              </select>,
-            )}
-          {field(
-            'Outcome',
-            <select className={selectClass} value={value.status} onChange={(e) => set({ status: e.target.value })}>
-              <option value="">Any</option>
-              <option value="watched">{STATUS_LABEL.watched} (90%+)</option>
-              <option value="engaged">{STATUS_LABEL.engaged}</option>
-              <option value="abandoned">{STATUS_LABEL.abandoned} (under 25%)</option>
-            </select>,
-          )}
-          {field(
-            'Device',
-            <select className={selectClass} value={value.client} onChange={(e) => set({ client: e.target.value })}>
-              <option value="">Any</option>
-              {options?.clients.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>,
-          )}
+    <DetailMenu
+      open={open}
+      onOpenChange={setOpen}
+      popup="dialog"
+      label="History filters"
+      align="end"
+      panelClassName="sm:w-[340px]"
+      trigger={
+        <>
+          <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+          Filters
           {active > 0 && (
+            <span className="min-w-5 h-5 px-1.5 -mr-1 rounded-full bg-ink text-canvas text-[11px] font-bold tabular-nums grid place-items-center">
+              {active}
+            </span>
+          )}
+        </>
+      }
+      triggerClassName={`${overWash ? BAR_PILL : CANVAS_PILL} ${open ? 'bg-tone/12' : ''}`}
+    >
+      <div className="p-2.5 flex flex-col gap-4">
+        {showUser && options?.users && options.users.length > 0 && (
+          <FilterGroup label="User">
             <button
               type="button"
-              onClick={() => onChange(NO_FILTERS)}
-              className="inline-flex items-center gap-1.5 text-sm text-ink-secondary hover:text-ink cursor-pointer"
+              aria-pressed={!value.user_id}
+              onClick={() => set({ user_id: '' })}
+              className={filterChip(!value.user_id)}
             >
-              <X className="w-3.5 h-3.5" aria-hidden="true" /> Clear filters
+              All
             </button>
-          )}
-        </div>
-      )}
-    </div>
+            {options.users.map((u) => {
+              const name = u.display_name || u.username || 'Deleted user';
+              return (
+                <button
+                  key={u.user_id}
+                  type="button"
+                  aria-pressed={value.user_id === u.user_id}
+                  onClick={() => set({ user_id: value.user_id === u.user_id ? '' : u.user_id })}
+                  className={filterChip(value.user_id === u.user_id)}
+                >
+                  {name}
+                </button>
+              );
+            })}
+          </FilterGroup>
+        )}
+
+        {showKind && (
+          <FilterGroup label="Content">
+            {([
+              ['', 'Anything'],
+              ['movie', 'Movies'],
+              ['episode', 'Episodes'],
+            ] as const).map(([v, label]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={value.kind === v}
+                onClick={() => set({ kind: v })}
+                className={filterChip(value.kind === v)}
+              >
+                {label}
+              </button>
+            ))}
+          </FilterGroup>
+        )}
+
+        <FilterGroup label="Outcome">
+          {([
+            ['', 'Any'],
+            ['watched', STATUS_LABEL.watched],
+            ['engaged', STATUS_LABEL.engaged],
+            ['abandoned', STATUS_LABEL.abandoned],
+          ] as const).map(([v, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={value.status === v}
+              onClick={() => set({ status: v })}
+              className={filterChip(value.status === v)}
+            >
+              {label}
+            </button>
+          ))}
+        </FilterGroup>
+
+        <FilterGroup label="Playback">
+          {([
+            ['', 'Any'],
+            ['direct', 'Direct Play'],
+            ['remux', 'Direct Stream'],
+            ['transcode', 'Transcode'],
+          ] as const).map(([v, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={value.mode === v}
+              onClick={() => set({ mode: v })}
+              className={filterChip(value.mode === v)}
+            >
+              {label}
+            </button>
+          ))}
+        </FilterGroup>
+
+        {options && options.clients.length > 0 && (
+          <FilterGroup label="Device">
+            <button
+              type="button"
+              aria-pressed={!value.client}
+              onClick={() => set({ client: '' })}
+              className={filterChip(!value.client)}
+            >
+              Any
+            </button>
+            {options.clients.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-pressed={value.client === c}
+                onClick={() => set({ client: value.client === c ? '' : c })}
+                className={filterChip(value.client === c)}
+              >
+                {c}
+              </button>
+            ))}
+          </FilterGroup>
+        )}
+
+        {active > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange(NO_FILTERS)}
+            className="self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+            Clear all filters
+          </button>
+        )}
+      </div>
+    </DetailMenu>
   );
 }
 
@@ -464,7 +528,7 @@ function SortHeader({
   sort: { field: HistorySortField; order: 'asc' | 'desc' };
   onSort: (f: HistorySortField) => void;
 }) {
-  const base = 'py-3 px-3 font-medium uppercase tracking-[0.06em] text-[11px]';
+  const base = 'py-3 px-4 font-medium text-xs text-ink-secondary';
   if (!field) return <th className={base}>{label}</th>;
   const on = sort.field === field;
   const Icon = !on ? ArrowUpDown : sort.order === 'asc' ? ArrowUp : ArrowDown;
@@ -473,10 +537,10 @@ function SortHeader({
       <button
         type="button"
         onClick={() => onSort(field)}
-        className={`inline-flex items-center gap-1.5 uppercase tracking-[0.06em] cursor-pointer hover:text-ink ${on ? 'text-ink' : ''}`}
+        className={`inline-flex items-center gap-1.5 cursor-pointer hover:text-ink transition-colors ${on ? 'text-ink font-semibold' : ''}`}
       >
         {label}
-        <Icon className={`w-3 h-3 ${on ? '' : 'opacity-50'}`} aria-hidden="true" />
+        <Icon className={`w-3 h-3 ${on ? '' : 'opacity-45'}`} aria-hidden="true" />
       </button>
     </th>
   );
@@ -515,12 +579,14 @@ function entrySubject(e: PlaybackHistoryEntry, current?: InsightSubject): Insigh
 
 function HistoryRow({
   e,
+  admin,
   showUser,
   subject,
   onOpenTitle,
   onOpenUser,
 }: {
   e: PlaybackHistoryEntry;
+  admin: boolean;
   showUser: boolean;
   subject?: InsightSubject;
   onOpenTitle?: (s: InsightSubject) => void;
@@ -541,19 +607,19 @@ function HistoryRow({
   const userName = e.display_name || e.username || 'Deleted user';
 
   return (
-    <tr className="border-t border-tone/[0.06] hover:bg-tone/[0.03]">
-      <td className="py-3 px-3 whitespace-nowrap align-middle">
+    <tr className="border-t border-tone/[0.06] hover:bg-tone/[0.03] transition-colors">
+      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
         <div className="text-sm text-ink">{when.day}</div>
-        <div className="text-xs text-ink-muted tabular-nums">{when.time}</div>
+        <div className="text-xs text-ink-secondary tabular-nums">{when.time}</div>
       </td>
       {showUser && (
-        <td className="py-3 px-3 align-middle">
+        <td className="py-3.5 px-4 align-middle">
           {onOpenUser && e.user_id ? (
             <button
               type="button"
               onClick={() => onOpenUser(e.user_id)}
               title={`View ${userName}'s insights`}
-              className="flex items-center gap-2 text-left rounded-md hover:bg-tone/[0.06] -mx-1 px-1 py-0.5 cursor-pointer"
+              className="flex items-center gap-2 text-left rounded-full hover:bg-tone/[0.06] -mx-1.5 px-1.5 py-0.5 cursor-pointer transition-colors"
             >
               <ProfileAvatar displayName={e.display_name} username={e.username} avatarUrl={e.avatar_url} avatarIcon={e.avatar_icon} size="sm" />
               <span className="text-sm text-ink truncate max-w-[8rem]">{userName}</span>
@@ -566,53 +632,59 @@ function HistoryRow({
           )}
         </td>
       )}
-      <td className="py-3 px-3 align-middle min-w-[16rem]">
+      <td className="py-3.5 px-4 align-middle min-w-[16rem]">
         <div className="flex items-center gap-3">
-          <Poster itemId={e.item_id} className="w-8 aspect-[2/3]" />
+          <Poster itemId={e.item_id} className="w-9 aspect-[2/3] !rounded-lg" />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               {open ? (
-                <button type="button" onClick={open} className="text-sm font-medium text-ink hover:underline text-left cursor-pointer">
+                <button type="button" onClick={open} className="text-sm font-semibold text-ink hover:underline underline-offset-4 text-left cursor-pointer">
                   {name}
                 </button>
               ) : (
-                <span className="text-sm font-medium text-ink">{name}</span>
+                <span className="text-sm font-semibold text-ink">{name}</span>
               )}
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-tone/[0.06] px-1.5 py-0.5 text-[11px] text-ink-secondary">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.06] px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
                 <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[e.status]}`} />
                 {STATUS_LABEL[e.status]}
               </span>
             </div>
-            {sub && <div className="text-xs text-ink-secondary truncate max-w-[22rem]">{sub}</div>}
+            {sub && <div className="text-xs text-ink-secondary truncate max-w-[22rem] mt-0.5">{sub}</div>}
           </div>
         </div>
       </td>
-      <td className="py-3 px-3 align-middle whitespace-nowrap">
+      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
         <div className="text-sm text-ink">{e.client_name || 'Unknown'}</div>
         {e.network && (
-          <div className="flex items-center gap-1 text-xs text-ink-muted tabular-nums" title={e.network === 'local' ? 'Local network' : 'Remote'}>
+          <div className="flex items-center gap-1 text-xs text-ink-secondary tabular-nums" title={e.network === 'local' ? 'Local network' : 'Remote'}>
             {e.network === 'local' ? <Home className="w-3 h-3" aria-hidden="true" /> : <Globe className="w-3 h-3" aria-hidden="true" />}
             {e.client_ip || (e.network === 'local' ? 'Local' : 'Remote')}
           </div>
         )}
       </td>
-      <td className="py-3 px-3 align-middle whitespace-nowrap">
+      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
         {e.mode ? (
-          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${modeBadgeClass(e.mode)}`}>{MODE_LABEL[e.mode] ?? e.mode}</span>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${
+              !admin && e.mode === 'remux' ? 'bg-tone/[0.08] text-ink-secondary' : modeBadgeClass(e.mode)
+            }`}
+          >
+            {MODE_LABEL[e.mode] ?? e.mode}
+          </span>
         ) : (
-          <span className="text-sm text-ink-muted">–</span>
+          <span className="text-sm text-ink-secondary">–</span>
         )}
         {(video || e.bitrate) && (
-          <div className="text-xs text-ink-muted mt-1 tabular-nums">{[video, mbps(e.bitrate)].filter(Boolean).join(' · ')}</div>
+          <div className="text-xs text-ink-secondary mt-1 tabular-nums">{[video, mbps(e.bitrate)].filter(Boolean).join(' · ')}</div>
         )}
       </td>
-      <td className="py-3 px-3 align-middle whitespace-nowrap text-sm text-ink tabular-nums">{formatSession(e.watched_ms)}</td>
-      <td className="py-3 px-3 align-middle whitespace-nowrap">
-        <div className="flex items-center gap-2" title={e.duration_ms > 0 ? `${clock(e.position_ms)} / ${clock(e.duration_ms)}` : undefined}>
+      <td className="py-3.5 px-4 align-middle whitespace-nowrap text-sm text-ink tabular-nums">{formatSession(e.watched_ms)}</td>
+      <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+        <div className="flex items-center gap-2.5" title={e.duration_ms > 0 ? `${clock(e.position_ms)} / ${clock(e.duration_ms)}` : undefined}>
           <div className="h-1.5 w-20 rounded-full bg-tone/[0.1] overflow-hidden">
-            <div className="h-full rounded-full bg-ink-secondary/70" style={{ width: `${pct}%` }} />
+            <div className="h-full rounded-full bg-ink/70" style={{ width: `${pct}%` }} />
           </div>
-          <span className="text-sm text-ink-secondary tabular-nums w-9 text-right">{pct}%</span>
+          <span className="text-xs text-ink-secondary tabular-nums w-8 text-right">{pct}%</span>
         </div>
       </td>
     </tr>
@@ -640,6 +712,8 @@ function titleRow(t: PlaybackTitleStat, inSeries: boolean): { label: string; sub
 interface Props {
   /** `admin` reads server-wide data; `me` reads the signed-in profile only. */
   scope: 'admin' | 'me';
+  /** Optional page heading rendered inline beside the time-range switch on desktop. */
+  header?: ReactNode;
   /** Pins the view to one user or title (the drill-down pages). */
   subject?: InsightSubject;
   /** Opens a user's insights page (admin). */
@@ -648,9 +722,11 @@ interface Props {
   onOpenTitle?: (subject: InsightSubject) => void;
 }
 
-/** Playback history and statistics, filterable and searchable. Shared by Console › Insights, the
- * personal History page and their per-user and per-title drill-downs. */
-export function WatchInsights({ scope, subject, onOpenUser, onOpenTitle }: Props) {
+/**
+ * Playback history and statistics, filterable and searchable. Shared by Console › Insights, the
+ * personal History page and their per-user and per-title drill-downs.
+ */
+export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle }: Props) {
   const admin = scope === 'admin';
   const userPage = subject?.kind === 'user';
   const titlePage = subject?.kind === 'item' || subject?.kind === 'series';
@@ -773,40 +849,34 @@ export function WatchInsights({ scope, subject, onOpenUser, onOpenTitle }: Props
   const finishedRate = stats ? rate(stats.completed_plays, stats.plays) : 0;
   const prevFinishedRate = prev ? rate(prev.completed_plays, prev.plays) : undefined;
 
-  const tiles: TileSpec[] = useMemo(() => {
+  const metrics: MetricSpec[] = useMemo(() => {
     if (!stats) return [];
-    const plays: TileSpec = {
-      icon: <Play className="w-5 h-5" />,
+    const plays: MetricSpec = {
       label: 'Plays',
       value: String(stats.plays),
       delta: change(stats.plays, prev?.plays),
     };
-    const watched: TileSpec = {
-      icon: <Clock className="w-5 h-5" />,
+    const watched: MetricSpec = {
       label: 'Watch time',
       value: formatWatched(stats.watched_ms),
       delta: change(stats.watched_ms, prev?.watched_ms),
     };
-    const titles: TileSpec = {
-      icon: <Film className="w-5 h-5" />,
+    const titles: MetricSpec = {
       label: subject?.kind === 'series' ? 'Episodes' : 'Titles',
       value: String(stats.unique_items),
       delta: change(stats.unique_items, prev?.unique_items),
     };
-    const people: TileSpec = {
-      icon: <Users className="w-5 h-5" />,
+    const people: MetricSpec = {
       label: titlePage ? 'Viewers' : 'Active users',
       value: String(stats.unique_users),
       delta: change(stats.unique_users, prev?.unique_users),
     };
-    const finished: TileSpec = {
-      icon: <CheckCircle2 className="w-5 h-5" />,
+    const finished: MetricSpec = {
       label: 'Finished',
       value: pctLabel(stats.completed_plays, stats.plays),
       delta: stats.plays > 0 && prev && prev.plays > 0 ? changePts(finishedRate, prevFinishedRate) : undefined,
     };
-    const avg: TileSpec = {
-      icon: <Clock className="w-5 h-5" />,
+    const avg: MetricSpec = {
       label: 'Avg. play',
       value: formatWatched(stats.avg_session_ms),
       delta: change(stats.avg_session_ms, prev?.avg_session_ms),
@@ -825,225 +895,325 @@ export function WatchInsights({ scope, subject, onOpenUser, onOpenTitle }: Props
   const err = statsErr || listErr;
   const inSeries = subject?.kind === 'series';
 
-  return (
-    <div className="space-y-6">
-      {/* Headline numbers */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {stats
-          ? tiles.map((t) => <Tile key={t.label} {...t} prior={prior} />)
-          : Array.from({ length: 4 }, (_, i) => <div key={i} className={`${card} h-[4.75rem] animate-pulse`} />)}
-      </div>
+  // On the personal History page (not Console or a detail drill-down which paints its own tint),
+  // tint the room gently with the top-watched or most recent poster.
+  const leadItemId = !admin && !subject ? (stats?.top_titles[0]?.item_id || entries[0]?.item_id) : undefined;
+  const ambientSrc = leadItemId ? `/api/v1/items/${encodeURIComponent(leadItemId)}/artwork/poster` : undefined;
+  // Glass controls only float where an ambient artwork wash sits behind them (not on flat canvas or Console).
+  const overWash = !admin && Boolean(ambientSrc || subject);
 
-      {/* Range, search, filters */}
-      <div className={`${card} p-4 flex flex-wrap items-center gap-3`}>
-        <div className="inline-flex rounded-lg bg-canvas border border-hairline p-0.5" role="group" aria-label="Time range">
-          {RANGES.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => setRange(r.id)}
-              aria-pressed={range === r.id}
-              className={`px-3 h-9 text-sm rounded-md transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                range === r.id ? 'bg-tone/[0.1] text-ink font-medium' : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              {r.id === 'custom' && <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />}
-              {r.label}
-            </button>
-          ))}
-        </div>
-        {range === 'custom' && (
-          <div className="inline-flex items-center gap-2 text-sm text-ink-secondary">
-            <input
-              type="date"
-              value={from}
-              max={to || undefined}
-              onChange={(e) => setFrom(e.target.value)}
-              aria-label="From date"
-              className="h-10 rounded-lg bg-canvas border border-hairline px-2.5 text-sm text-ink"
-            />
-            –
-            <input
-              type="date"
-              value={to}
-              min={from || undefined}
-              onChange={(e) => setTo(e.target.value)}
-              aria-label="To date"
-              className="h-10 rounded-lg bg-canvas border border-hairline px-2.5 text-sm text-ink"
-            />
-          </div>
-        )}
-        <div className="relative flex-1 min-w-[14rem]">
-          <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-          <input
-            type="search"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={showUsers ? 'Search titles, users, devices, IPs' : 'Search titles, devices'}
-            aria-label="Search history"
-            className="w-full h-10 rounded-lg bg-canvas border border-hairline pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
-          />
-        </div>
-        <FiltersMenu value={filter} onChange={setFilter} options={options} showUser={showUsers} showKind={!titlePage} />
-        {busy && <Loader2 className="w-4 h-4 animate-spin text-ink-muted" aria-label="Loading" />}
+  const rangeSwitcher = (
+    <div
+      className={`${overWash ? 'lune-glass' : 'bg-tone/[0.07] border border-tone/[0.08]'} inline-flex items-center gap-0.5 p-1 rounded-full`}
+      role="group"
+      aria-label="Time range"
+    >
+      {RANGES.map((r) => (
+        <button
+          key={r.id}
+          type="button"
+          onClick={() => setRange(r.id)}
+          aria-pressed={range === r.id}
+          className={`h-8 px-3.5 text-sm rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+            range === r.id ? 'bg-ink text-canvas font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
+          }`}
+        >
+          {r.id === 'custom' && <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />}
+          {r.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const customDates = range === 'custom' && (
+    <div className="inline-flex items-center gap-2 text-sm text-ink-secondary">
+      <input
+        type="date"
+        value={from}
+        max={to || undefined}
+        onChange={(e) => setFrom(e.target.value)}
+        aria-label="From date"
+        className="date-field h-10 rounded-full bg-tone/[0.07] border border-tone/[0.12] px-3.5 text-sm text-ink focus:outline-none focus:border-tone/40"
+      />
+      <span aria-hidden="true">–</span>
+      <input
+        type="date"
+        value={to}
+        min={from || undefined}
+        onChange={(e) => setTo(e.target.value)}
+        aria-label="To date"
+        className="date-field h-10 rounded-full bg-tone/[0.07] border border-tone/[0.12] px-3.5 text-sm text-ink focus:outline-none focus:border-tone/40"
+      />
+    </div>
+  );
+
+  const searchAndFilters = (
+    <div className="flex flex-wrap items-center gap-2.5 flex-1 sm:flex-initial justify-end">
+      <div className="relative flex-1 sm:flex-initial sm:w-64 min-w-[12rem]">
+        <Search className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+        <input
+          type="search"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder={showUsers ? 'Search titles, users, devices…' : 'Search titles, devices…'}
+          aria-label="Search history"
+          className="w-full h-10 rounded-full bg-tone/[0.07] border border-tone/[0.12] focus:border-tone/40 pl-10 pr-4 text-sm text-ink placeholder:text-ink-secondary focus:outline-none transition-colors"
+        />
       </div>
+      <FiltersMenu value={filter} onChange={setFilter} options={options} showUser={showUsers} showKind={!titlePage} overWash={overWash} />
+      {busy && <Loader2 className="w-4 h-4 animate-spin text-ink-secondary shrink-0" aria-label="Loading" />}
+    </div>
+  );
+
+  const secondaryStats: ReactNode[] = stats
+    ? [
+        subject?.kind !== 'item' ? (
+          <span key="avg" title="Mean watch time of a play">
+            Avg. play <span className="text-ink font-medium">{formatWatched(stats.avg_session_ms)}</span>
+          </span>
+        ) : null,
+        serverWide ? (
+          <span key="fin" title="Plays that reached 90% or were marked watched">
+            Finished <span className="text-ink font-medium">{pctLabel(stats.completed_plays, stats.plays)}</span>
+          </span>
+        ) : null,
+        serverWide ? (
+          <span key="peak" title="Most simultaneous streams in this range">
+            Peak concurrent <span className="text-ink font-medium">{stats.peak_concurrent}</span>
+          </span>
+        ) : null,
+        admin ? (
+          <span key="rem" title="Plays from outside the local network (Tailscale counts as local)">
+            Remote <span className="text-ink font-medium">{pctLabel(stats.remote_plays, stats.local_plays + stats.remote_plays)}</span>
+          </span>
+        ) : null,
+        stats.last_played_at ? (
+          <span key="last">
+            Last played{' '}
+            <span className="text-ink font-medium">
+              {new Date(stats.last_played_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+            </span>
+          </span>
+        ) : null,
+      ]
+    : [];
+
+  return (
+    <div className="relative space-y-7">
+      {ambientSrc && <Ambient src={ambientSrc} />}
+
+      {header ? (
+        <div className="relative z-20 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+            {header}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {rangeSwitcher}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {customDates ? <div>{customDates}</div> : <span className="hidden sm:block" />}
+            {searchAndFilters}
+          </div>
+        </div>
+      ) : (
+        <div className="relative z-20 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {rangeSwitcher}
+            {customDates}
+          </div>
+          {searchAndFilters}
+        </div>
+      )}
 
       {err && (
-        <div className="text-sm text-danger" role="alert">
+        <div className="relative rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger" role="alert">
           {err}
         </div>
       )}
 
       {empty ? (
-        <div className={`${card} p-10 text-center space-y-1`}>
-          <div className="text-sm font-medium text-ink">{hasFilters || range !== 'all' ? 'No plays match' : 'Nothing watched yet'}</div>
-          <p className="text-sm text-ink-secondary">
+        <div className="relative py-20 flex flex-col items-center text-center">
+          <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
+            <Clock className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
+            {hasFilters || range !== 'all' ? 'No plays match' : 'Nothing watched yet'}
+          </h2>
+          <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
             {hasFilters || range !== 'all'
-              ? 'Try a wider time range or clear the filters.'
-              : 'Playback will appear here as soon as someone watches something.'}
+              ? 'Try a wider time range or clear your filters.'
+              : 'Your watch history and personal insights appear here once you play something.'}
           </p>
+          {(hasFilters || range !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setRange('all');
+                setSearchInput('');
+                setFilter(NO_FILTERS);
+              }}
+              className={`${CANVAS_PILL} mt-6`}
+            >
+              Show all history
+            </button>
+          )}
         </div>
       ) : (
         <>
-          {stats && (
-            <div className={`space-y-4 transition-opacity ${statsLoading ? 'opacity-60' : ''}`}>
-              <div className="flex flex-wrap gap-3">
-                <Chip label="Avg. play" value={formatWatched(stats.avg_session_ms)} hint="Mean watch time of a play" />
-                {serverWide && <Chip label="Finished" value={pctLabel(stats.completed_plays, stats.plays)} hint="Plays that reached 90% or were marked watched" />}
-                {serverWide && <Chip label="Peak concurrent" value={String(stats.peak_concurrent)} hint="Most simultaneous streams in this range" />}
-                {admin && (
-                  <Chip
-                    label="Remote"
-                    value={pctLabel(stats.remote_plays, stats.local_plays + stats.remote_plays)}
-                    hint="Plays from outside the local network (Tailscale counts as local)"
-                  />
-                )}
-                {stats.last_played_at && (
-                  <Chip
-                    label="Last played"
-                    value={new Date(stats.last_played_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-                  />
-                )}
+          {/* Headline figures: calm editorial strip, no boxed icon-tile grid */}
+          {stats ? (
+            <div className={`relative space-y-5 transition-opacity ${statsLoading ? 'opacity-60' : ''}`}>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-6 py-2">
+                {metrics.map((m) => (
+                  <Metric key={m.label} {...m} prior={prior} />
+                ))}
               </div>
-
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {stats.daily.length > 1 && <WatchTimeChart daily={stats.daily} />}
-                {stats.heatmap.some((r) => r.some((n) => n > 0)) && (
-                  <Panel title="When it gets watched">
-                    <Heatmap grid={stats.heatmap} />
-                  </Panel>
-                )}
-                {subject?.kind !== 'item' && stats.top_titles.length > 0 && (
-                  <Panel title={inSeries ? 'Most watched episodes' : 'Most watched'}>
-                    <Bars
-                      rows={stats.top_titles.map((t) => {
-                        const target = titleStatSubject(t);
-                        const { label, sub } = titleRow(t, inSeries);
-                        return {
-                          key: `${t.kind}:${t.library_id}:${t.item_id}:${t.title}`,
-                          label,
-                          sub,
-                          value: t.watched_ms,
-                          detail: `${formatWatched(t.watched_ms)} · ${plural(t.plays, 'play')}`,
-                          lead: <Poster itemId={t.item_id} className="w-8 aspect-[2/3]" />,
-                          onSelect: onOpenTitle && !sameSubject(target, subject) ? () => onOpenTitle(target) : undefined,
-                          selectHint: `View insights for ${label}`,
-                        };
-                      })}
-                    />
-                  </Panel>
-                )}
-                {showUsers && stats.by_user && stats.by_user.length > 0 && (
-                  <Panel title={titlePage ? 'Who watched' : 'Most active users'}>
-                    <Bars
-                      rows={stats.by_user.slice(0, 8).map((u) => {
-                        const name = u.display_name || u.username || 'Deleted user';
-                        return {
-                          key: u.user_id,
-                          label: name,
-                          value: u.watched_ms,
-                          detail: `${formatWatched(u.watched_ms)} · ${plural(u.plays, 'play')}`,
-                          lead: (
-                            <ProfileAvatar displayName={u.display_name} username={u.username} avatarUrl={u.avatar_url} avatarIcon={u.avatar_icon} size="sm" />
-                          ),
-                          onSelect: onOpenUser && u.user_id ? () => onOpenUser(u.user_id) : undefined,
-                          selectHint: `View ${name}'s insights`,
-                        };
-                      })}
-                    />
-                  </Panel>
-                )}
-                {admin && stats.by_client.length > 0 && (
-                  <Panel title="Devices">
-                    <Bars
-                      rows={stats.by_client.map((c) => ({
-                        key: c.client,
-                        label: c.client,
-                        value: c.plays,
-                        detail: `${plural(c.plays, 'play')} · ${formatWatched(c.watched_ms)}`,
-                      }))}
-                    />
-                  </Panel>
-                )}
-                {admin && (
-                  <Panel title="Stream mix">
-                    <div className="space-y-4">
-                      <Stacked
-                        title="Playback type"
-                        parts={stats.by_mode.map((m) => ({
-                          label: MODE_LABEL[m.mode] ?? m.mode,
-                          value: m.plays,
-                          color:
-                            m.mode === 'direct'
-                              ? 'bg-healthy'
-                              : m.mode === 'remux'
-                                ? 'bg-telemetry'
-                                : m.mode === 'transcode'
-                                  ? 'bg-warning'
-                                  : 'bg-ink-muted',
-                        }))}
-                      />
-                      <Stacked title="Video quality" parts={stats.quality.map((x) => ({ label: x.label, value: x.plays }))} />
-                      <Stacked
-                        title="Network"
-                        parts={[
-                          { label: 'Local', value: stats.local_plays, color: 'bg-ink-secondary' },
-                          { label: 'Remote', value: stats.remote_plays, color: 'bg-ink-muted' },
-                        ]}
-                      />
-                      {modePlays > 0 && (
-                        <p className="text-xs text-ink-muted tabular-nums">
-                          {pctLabel(modeCount('direct'), modePlays)} of plays needed no transcode or remux.
-                        </p>
-                      )}
-                    </div>
-                  </Panel>
-                )}
-              </div>
+              {secondaryStats.some(Boolean) && (
+                <MetaLine className="text-sm text-ink-secondary tabular-nums" items={secondaryStats} />
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-8 py-2">
+              {Array.from({ length: 4 }, (_, i) => (
+                <div key={i} className="space-y-2 animate-pulse">
+                  <div className="h-9 w-20 rounded-xl bg-tone/[0.08]" />
+                  <div className="h-4 w-24 rounded-full bg-tone/[0.06]" />
+                </div>
+              ))}
             </div>
           )}
 
-          {/* History table */}
-          <section className={`${card} overflow-hidden`}>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3">
+          {stats && (() => {
+            const showDaily = stats.daily.length > 1;
+            const showHeatmap = stats.heatmap.some((r) => r.some((n) => n > 0));
+            const showTopTitles = subject?.kind !== 'item' && stats.top_titles.length > 0;
+            const showTopUsers = showUsers && Boolean(stats.by_user && stats.by_user.length > 0);
+            const showDevices = admin && stats.by_client.length > 0;
+            const showStreamMix = admin;
+            const panelCount = [showDaily, showHeatmap, showTopTitles, showTopUsers, showDevices, showStreamMix].filter(Boolean).length;
+            const wideTopTitles = showTopTitles && panelCount % 2 === 1 && !showTopUsers && !showDevices && !showStreamMix;
+            return (
+            <div className={`relative grid grid-cols-1 gap-4 lg:grid-cols-2 transition-opacity ${statsLoading ? 'opacity-60' : ''}`}>
+              {showDaily && <WatchTimeChart daily={stats.daily} />}
+              {showHeatmap && (
+                <Panel title="When it gets watched">
+                  <Heatmap grid={stats.heatmap} />
+                </Panel>
+              )}
+              {showTopTitles && (
+                <Panel
+                  title={inSeries ? 'Most watched episodes' : 'Most watched'}
+                  className={wideTopTitles ? 'lg:col-span-2' : ''}
+                >
+                  <Bars
+                    columns={wideTopTitles ? 2 : 1}
+                    rows={stats.top_titles.map((t) => {
+                      const target = titleStatSubject(t);
+                      const { label, sub } = titleRow(t, inSeries);
+                      return {
+                        key: `${t.kind}:${t.library_id}:${t.item_id}:${t.title}`,
+                        label,
+                        sub,
+                        value: t.watched_ms,
+                        detail: `${formatWatched(t.watched_ms)} · ${plural(t.plays, 'play')}`,
+                        lead: <Poster itemId={t.item_id} className="w-9 aspect-[2/3] !rounded-lg" />,
+                        onSelect: onOpenTitle && !sameSubject(target, subject) ? () => onOpenTitle(target) : undefined,
+                        selectHint: `View insights for ${label}`,
+                      };
+                    })}
+                  />
+                </Panel>
+              )}
+              {showTopUsers && stats.by_user && (
+                <Panel title={titlePage ? 'Who watched' : 'Most active users'}>
+                  <Bars
+                    rows={stats.by_user.slice(0, 8).map((u) => {
+                      const name = u.display_name || u.username || 'Deleted user';
+                      return {
+                        key: u.user_id,
+                        label: name,
+                        value: u.watched_ms,
+                        detail: `${formatWatched(u.watched_ms)} · ${plural(u.plays, 'play')}`,
+                        lead: (
+                          <ProfileAvatar displayName={u.display_name} username={u.username} avatarUrl={u.avatar_url} avatarIcon={u.avatar_icon} size="sm" />
+                        ),
+                        onSelect: onOpenUser && u.user_id ? () => onOpenUser(u.user_id) : undefined,
+                        selectHint: `View ${name}'s insights`,
+                      };
+                    })}
+                  />
+                </Panel>
+              )}
+              {showDevices && (
+                <Panel title="Devices">
+                  <Bars
+                    rows={stats.by_client.map((c) => ({
+                      key: c.client,
+                      label: c.client,
+                      value: c.plays,
+                      detail: `${plural(c.plays, 'play')} · ${formatWatched(c.watched_ms)}`,
+                    }))}
+                  />
+                </Panel>
+              )}
+              {showStreamMix && (
+                <Panel title="Stream mix">
+                  <div className="space-y-4">
+                    <Stacked
+                      title="Playback type"
+                      parts={stats.by_mode.map((m) => ({
+                        label: MODE_LABEL[m.mode] ?? m.mode,
+                        value: m.plays,
+                        color:
+                          m.mode === 'direct'
+                            ? 'bg-healthy'
+                            : m.mode === 'remux'
+                              ? 'bg-ink/70'
+                              : m.mode === 'transcode'
+                                ? 'bg-warning'
+                                : 'bg-ink/35',
+                      }))}
+                    />
+                    <Stacked title="Video quality" parts={stats.quality.map((x) => ({ label: x.label, value: x.plays }))} />
+                    <Stacked
+                      title="Network"
+                      parts={[
+                        { label: 'Local', value: stats.local_plays, color: 'bg-ink/75' },
+                        { label: 'Remote', value: stats.remote_plays, color: 'bg-ink/30' },
+                      ]}
+                    />
+                    {modePlays > 0 && (
+                      <p className="text-xs text-ink-muted tabular-nums">
+                        {pctLabel(modeCount('direct'), modePlays)} of plays needed no transcode or remux.
+                      </p>
+                    )}
+                  </div>
+                </Panel>
+              )}
+            </div>
+            );
+          })()}
+
+          {/* Sessions table */}
+          <section className={`relative ${PANEL_CLASS} overflow-hidden`}>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3.5">
               <div className="flex items-baseline gap-3">
-                <h3 className="text-sm font-semibold text-ink">History</h3>
-                <span className="text-xs text-ink-muted tabular-nums">{plural(total, showShort ? 'session' : 'play')}</span>
+                <h3 className="text-[16px] font-semibold tracking-[-0.02em] text-ink">Sessions</h3>
+                <span className="text-xs text-ink-secondary tabular-nums">{plural(total, showShort ? 'session' : 'play')}</span>
               </div>
-              <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showShort}
-                  onChange={(e) => setShowShort(e.target.checked)}
-                  className="accent-[var(--color-ink-secondary)]"
-                />
-                Show short sessions
-              </label>
+              <button
+                type="button"
+                aria-pressed={showShort}
+                onClick={() => setShowShort((s) => !s)}
+                className={filterChip(showShort)}
+              >
+                Short sessions
+              </button>
             </div>
             <div className={`overflow-x-auto transition-opacity ${listLoading ? 'opacity-60' : ''}`}>
               <table className="w-full text-left min-w-[56rem]">
-                <thead className="text-ink-muted">
-                  <tr className="border-t border-tone/[0.08] bg-tone/[0.03]">
+                <thead>
+                  <tr className="border-t border-tone/[0.08]">
                     <SortHeader label="Date" field="date" sort={sort} onSort={toggleSort} />
                     {showUsers && <SortHeader label="User" field="user" sort={sort} onSort={toggleSort} />}
                     <SortHeader label="Content" field="content" sort={sort} onSort={toggleSort} />
@@ -1058,6 +1228,7 @@ export function WatchInsights({ scope, subject, onOpenUser, onOpenTitle }: Props
                     <HistoryRow
                       key={e.id}
                       e={e}
+                      admin={admin}
                       showUser={showUsers}
                       subject={subject}
                       onOpenTitle={onOpenTitle}
@@ -1068,17 +1239,17 @@ export function WatchInsights({ scope, subject, onOpenUser, onOpenTitle }: Props
               </table>
             </div>
             {entries.length === 0 && !listLoading && (
-              <div className="px-5 py-8 text-center text-sm text-ink-secondary">
+              <div className="px-6 py-10 text-center text-sm text-ink-secondary">
                 {showShort ? 'No sessions match.' : 'No plays match. Short sessions are hidden.'}
               </div>
             )}
             {entries.length < total && (
-              <div className="px-5 py-3 border-t border-tone/[0.06]">
+              <div className="px-6 py-4 border-t border-tone/[0.06]">
                 <button
                   type="button"
                   onClick={() => void loadMore()}
                   disabled={loadingMore}
-                  className="text-sm text-ink-secondary hover:text-ink disabled:opacity-60 cursor-pointer"
+                  className={CANVAS_PILL}
                 >
                   {loadingMore ? 'Loading…' : `Show more (${total - entries.length})`}
                 </button>

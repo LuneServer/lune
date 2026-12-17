@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Music, Sparkles, Tv } from 'lucide-react';
+import { Clapperboard, Flower2, FolderOpen, GalleryVerticalEnd, Music, Tv } from 'lucide-react';
 import type { Library, TogetherInvite, User, UserNotification } from '../../lib/api';
 import type { ConsoleBadges, ConsoleSection } from '../console/sections';
 
@@ -56,16 +56,31 @@ export interface ShellNavProps {
 export function LibraryIcon({ kind, className = 'w-3.5 h-3.5' }: { kind: Library['kind']; className?: string }) {
   switch (kind) {
     case 'movies':
-      return <Film className={className} aria-hidden="true" />;
+      return <Clapperboard className={className} aria-hidden="true" />;
     case 'shows':
       return <Tv className={className} aria-hidden="true" />;
     case 'anime':
-      return <Sparkles className={className} aria-hidden="true" />;
+      return <Flower2 className={className} aria-hidden="true" />;
     case 'music':
       return <Music className={className} aria-hidden="true" />;
     default:
       return <FolderOpen className={className} aria-hidden="true" />;
   }
+}
+
+/** Collections: titles grouped across libraries, drawn as a stack of cards. */
+export function CollectionsIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return <GalleryVerticalEnd className={className} aria-hidden="true" />;
+}
+
+const LIBRARY_KIND_RANK: Record<string, number> = { movies: 0, shows: 1, anime: 2, music: 3 };
+
+/** Libraries in the order people reach for them: films, TV, anime, music, then anything else; by name within a kind. */
+export function sortLibraries(libraries: Library[]): Library[] {
+  return [...libraries].sort(
+    (a, b) =>
+      (LIBRARY_KIND_RANK[a.kind] ?? 9) - (LIBRARY_KIND_RANK[b.kind] ?? 9) || a.name.localeCompare(b.name),
+  );
 }
 
 /** True on Apple platforms, where the palette shortcut is shown as ⌘K instead of Ctrl K. */

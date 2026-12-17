@@ -29,25 +29,58 @@ export function hasVisibleRating(
 }
 
 /** The yellow IMDb logo chip. */
-function ImdbMark() {
+function SourceMark({ label, onPoster = false }: { label: string; onPoster?: boolean }) {
   return (
-    <span className="px-1 py-[1px] rounded-[4px] bg-[#F5C518] text-[#09090B] text-[10px] font-extrabold tracking-tight leading-none">
-      IMDb
+    <span
+      aria-hidden="true"
+      className={`inline-flex items-center h-4 px-1 rounded-[5px] text-[10px] font-bold tracking-[0.02em] leading-none ${
+        onPoster ? 'bg-white/20 text-white' : 'bg-tone/[0.14] text-ink/90'
+      }`}
+    >
+      {label}
     </span>
   );
 }
 
-/** The TMDB logo chip (TMDB's green-to-blue gradient), the TMDB twin of `ImdbMark`. */
-function TmdbMark() {
-  return (
-    <span className="px-1 py-[1px] rounded-[4px] bg-gradient-to-r from-[#90CEA1] to-[#01B4E4] text-[#0D253F] text-[10px] font-extrabold tracking-tight leading-none">
-      TMDB
-    </span>
-  );
+/** Rating source marks: one quiet label style for every source, so a row of scores reads as one thing. */
+function ImdbMark({ onPoster }: { onPoster?: boolean }) {
+  return <SourceMark label="IMDb" onPoster={onPoster} />;
 }
 
-function metacriticClass(score: number) {
-  return score >= 61 ? 'bg-[#66CC33] text-[#09090B]' : score >= 40 ? 'bg-[#FFCC33] text-[#09090B]' : 'bg-[#FF0000] text-white';
+function TmdbMark({ onPoster }: { onPoster?: boolean }) {
+  return <SourceMark label="TMDB" onPoster={onPoster} />;
+}
+
+/** Colour only where it carries meaning: Metacritic's green / yellow / red bands. */
+function metacriticDot(score: number) {
+  return score >= 61 ? 'bg-[#66CC33]' : score >= 40 ? 'bg-[#FFCC33]' : 'bg-[#FF453A]';
+}
+
+/**
+ * The first active source's score as short text ("7.9", "92%"), or its TMDB fallback; null when the
+ * title has neither. Used in poster captions on the library wall.
+ */
+export function usePrimaryScore(
+  rating: number | undefined,
+  externalRatings: ExternalRatings | undefined,
+  opts: { votes?: number; episode?: boolean } = {},
+): { label: string; value: string } | null {
+  const active = useActiveRatingSources();
+  const source = effectiveRatingSources(rating, externalRatings, active, opts)[0];
+  if (!source) return null;
+  const ext = externalRatings;
+  switch (source) {
+    case 'imdb':
+      return ext?.imdb ? { label: 'IMDb', value: ext.imdb.toFixed(1) } : null;
+    case 'rt_critic':
+      return ext?.rt_critic ? { label: 'Rotten Tomatoes', value: `${ext.rt_critic}%` } : null;
+    case 'rt_audience':
+      return ext?.rt_audience ? { label: 'Audience', value: `${ext.rt_audience}%` } : null;
+    case 'metacritic':
+      return ext?.metacritic ? { label: 'Metacritic', value: String(ext.metacritic) } : null;
+    default:
+      return rating ? { label: 'TMDB', value: rating.toFixed(1) } : null;
+  }
 }
 
 /**
@@ -73,35 +106,43 @@ export function PosterRatingBadge({
   let value: string;
   let title: string;
   if (source === 'imdb') {
-    mark = <ImdbMark />;
+    mark = <ImdbMark onPoster />;
     value = ext?.imdb?.toFixed(1) ?? '';
     title = `IMDb ${value}`;
   } else if (source === 'rt_critic') {
     const score = ext?.rt_critic ?? 0;
-    mark = <span aria-hidden="true" className={`w-2 h-2 rounded-full ${score >= 60 ? 'bg-[#FA320A]' : 'bg-[#6CC24A]'}`} />;
+    mark = (
+      <>
+        <SourceMark label="RT" onPoster />
+        <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${score >= 60 ? 'bg-[#FA320A]' : 'bg-[#6CC24A]'}`} />
+      </>
+    );
     value = `${score}%`;
     title = `Rotten Tomatoes Critics: ${value}`;
   } else if (source === 'rt_audience') {
     const score = ext?.rt_audience ?? 0;
-    mark = <span aria-hidden="true" className={`w-2 h-2 rounded-full ${score >= 60 ? 'bg-warning' : 'bg-ink-muted'}`} />;
+    mark = <SourceMark label="Audience" onPoster />;
     value = `${score}%`;
     title = `Rotten Tomatoes Audience: ${value}`;
   } else if (source === 'metacritic') {
     const score = ext?.metacritic ?? 0;
     mark = (
-      <span className={`px-1 py-[1px] rounded-[4px] text-[10px] font-bold leading-none ${metacriticClass(score)}`}>MC</span>
+      <>
+        <SourceMark label="MC" onPoster />
+        <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${metacriticDot(score)}`} />
+      </>
     );
     value = String(score);
     title = `Metacritic: ${value}`;
   } else {
-    mark = <TmdbMark />;
+    mark = <TmdbMark onPoster />;
     value = rating?.toFixed(1) ?? '';
     title = `TMDB ${value}`;
   }
   return (
     <span
       title={title}
-      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white"
+      className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[11px] font-semibold text-white"
     >
       {mark}
       <span>{value}</span>
@@ -161,17 +202,16 @@ export function RatingBadges({
                 : `Rotten Tomatoes Critics: ${externalRatings.rt_critic}%`
             }
           >
+            <SourceMark label="RT" />
             <span
               aria-hidden="true"
-              className={`w-2 h-2 rounded-full ${fresh ? 'bg-[#FA320A]' : 'bg-[#6CC24A]'}`}
+              className={`w-1.5 h-1.5 rounded-full ${fresh ? 'bg-[#FA320A]' : 'bg-[#6CC24A]'}`}
             />
-            <span className="text-[11px] font-medium text-ink-secondary">RT</span>
             <span className="font-semibold">{externalRatings.rt_critic}%</span>
           </span>
         ),
       });
     } else if (src === 'rt_audience' && externalRatings?.rt_audience != null && externalRatings.rt_audience > 0) {
-      const positive = externalRatings.rt_audience >= 60;
       items.push({
         key: 'rt_audience',
         node: (
@@ -179,26 +219,20 @@ export function RatingBadges({
             className="inline-flex items-center gap-1 text-ink tabular-nums"
             title={`Rotten Tomatoes Audience: ${externalRatings.rt_audience}%`}
           >
-            <span
-              aria-hidden="true"
-              className={`w-2 h-2 rounded-full ${positive ? 'bg-warning' : 'bg-ink-muted'}`}
-            />
-            <span className="text-[11px] font-medium text-ink-secondary">Audience</span>
+            <SourceMark label="Audience" />
             <span className="font-semibold">{externalRatings.rt_audience}%</span>
           </span>
         ),
       });
     } else if (src === 'metacritic' && externalRatings?.metacritic != null && externalRatings.metacritic > 0) {
       const score = externalRatings.metacritic;
-      const bg = metacriticClass(score);
       items.push({
         key: 'metacritic',
         node: (
           <span className="inline-flex items-center gap-1 text-ink tabular-nums" title={`Metacritic: ${score}`}>
-            <span className={`px-1 py-[1px] rounded-[4px] text-[10px] font-bold leading-none ${bg}`}>
-              {score}
-            </span>
-            <span className="text-[11px] font-medium text-ink-secondary">MC</span>
+            <SourceMark label="MC" />
+            <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${metacriticDot(score)}`} />
+            <span className="font-semibold">{score}</span>
           </span>
         ),
       });

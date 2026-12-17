@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Check, Loader2, Pencil, Plus, Star, Trash2, Users, X } from 'lucide-react';
 import {
   api,
@@ -16,16 +16,18 @@ const MAX_GROUP = 15;
 
 const POLICIES: { value: TogetherInvitePolicy; label: string; detail: string }[] = [
   { value: 'everyone', label: 'Anyone on this server', detail: 'Anyone who knows your username.' },
-  { value: 'favourites', label: 'Only my favourites', detail: 'People you’ve starred below.' },
+  { value: 'favourites', label: 'Only my favourites', detail: 'People you’ve starred in your list.' },
   { value: 'nobody', label: 'Nobody', detail: 'No one can invite you, including your household.' },
 ];
 
-const sectionTitle = 'text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary';
-const card = 'rounded-2xl bg-surface border border-tone/10 p-5 sm:p-6';
-const input =
-  'w-full min-w-0 h-10 px-3.5 rounded-lg bg-canvas border border-hairline text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50';
-const secondaryButton =
-  'inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-tone/[0.08] hover:bg-tone/[0.14] border border-hairline text-[13px] font-medium text-ink disabled:opacity-50 cursor-pointer';
+const SECTION_HEADING = 'text-[18px] font-semibold tracking-[-0.02em] text-ink';
+const PANEL = 'rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6';
+const PILL_INPUT =
+  'w-full min-w-0 h-10 px-4 rounded-full bg-tone/[0.06] border border-tone/[0.12] focus:border-tone/40 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 transition-colors';
+const SECONDARY_PILL =
+  'inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] border border-tone/[0.1] text-sm font-semibold text-ink disabled:opacity-45 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
+const PRIMARY_PILL_SM =
+  'inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-full bg-ink hover:opacity-90 text-canvas text-sm font-semibold disabled:opacity-45 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
 
 /** Invites waiting for you, with Join and Decline. */
 export function WatchTogetherPendingInvites({
@@ -53,13 +55,18 @@ export function WatchTogetherPendingInvites({
     }
   };
   return (
-    <section className={card} aria-labelledby="wt-invites">
-      <h2 id="wt-invites" className={sectionTitle}>
-        Invites
-      </h2>
-      <ul className="mt-3 divide-y divide-hairline">
+    <section className={PANEL} aria-labelledby="wt-invites">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="wt-invites" className={SECTION_HEADING}>
+          Invites
+        </h2>
+        <span className="text-xs font-medium tabular-nums text-ink-secondary">
+          {invites.length} waiting
+        </span>
+      </div>
+      <ul className="mt-4 divide-y divide-tone/[0.08]">
         {invites.map((inv) => (
-          <li key={inv.room_id} className="flex items-center gap-3 py-3">
+          <li key={inv.room_id} className="flex flex-wrap sm:flex-nowrap items-center gap-3 py-3.5 first:pt-0 last:pb-0">
             <ProfileAvatar
               size="sm"
               displayName={inv.from_display_name}
@@ -72,41 +79,54 @@ export function WatchTogetherPendingInvites({
                 <span className="font-semibold">{inv.from_display_name}</span> ·{' '}
                 {togetherItemLabel(items[inv.item_id])}
               </p>
-              <p className="text-xs text-ink-secondary">
+              <p className="text-xs text-ink-secondary mt-0.5 tabular-nums">
                 {inv.state === 'lobby' ? 'Waiting to start' : 'Already watching'} · {inv.member_count} in the room
               </p>
             </div>
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void act(inv, true)}
-              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[13px] font-semibold disabled:opacity-60 cursor-pointer"
-            >
-              {busy === inv.room_id && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
-              Join
-            </button>
-            <button type="button" disabled={busy !== null} onClick={() => void act(inv, false)} className={secondaryButton}>
-              Decline
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act(inv, true)}
+                className={PRIMARY_PILL_SM}
+              >
+                {busy === inv.room_id && <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />}
+                Join
+              </button>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act(inv, false)}
+                className={SECONDARY_PILL}
+              >
+                Decline
+              </button>
+            </div>
           </li>
         ))}
       </ul>
-      {err && <p className="mt-2 text-xs text-danger">{err}</p>}
+      {err && (
+        <p role="alert" className="mt-3 text-sm text-danger">
+          {err}
+        </p>
+      )}
     </section>
   );
 }
 
 /**
  * Your Watch Together people: who can invite you, favourites (added by exact username) and saved
- * groups for inviting several people at once.
+ * groups for inviting several people at once. Optionally wraps `lead` (pending invites + Join by
+ * code) into a balanced two-column desktop grid.
  */
-export function WatchTogetherPeople() {
+export function WatchTogetherPeople({ lead }: { lead?: ReactNode }) {
   const [data, setData] = useState<TogetherPeople | null>(null);
   const [loadErr, setLoadErr] = useState('');
   const [err, setErr] = useState('');
   const [username, setUsername] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<TogetherGroup | 'new' | null>(null);
+  const policyGroupRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
     api
@@ -152,54 +172,87 @@ export function WatchTogetherPeople() {
     }
   };
 
-  if (!data) {
-    return (
-      <section className={card}>
-        <p className="text-sm text-ink-secondary">{loadErr || 'Loading your people…'}</p>
-      </section>
-    );
-  }
+  const selectPolicy = (nextPolicy: TogetherInvitePolicy) => {
+    if (!data || data.invite_policy === nextPolicy) return;
+    setData({ ...data, invite_policy: nextPolicy });
+    void run(() => api.setTogetherInvitePolicy(nextPolicy));
+  };
 
-  return (
-    <>
-      <section className={card} aria-labelledby="wt-policy">
-        <h2 id="wt-policy" className={sectionTitle}>
-          Who can invite you
-        </h2>
-        <div role="radiogroup" aria-labelledby="wt-policy" className="mt-3 grid gap-2 sm:grid-cols-3">
-          {POLICIES.map((p) => {
-            const on = data.invite_policy === p.value;
-            return (
-              <button
-                key={p.value}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => {
-                  setData({ ...data, invite_policy: p.value });
-                  void run(() => api.setTogetherInvitePolicy(p.value));
-                }}
-                className={`flex flex-col justify-start text-left rounded-xl border px-3.5 py-3 cursor-pointer transition-colors ${
-                  on ? 'border-tone/45 bg-tone/[0.1]' : 'border-hairline hover:border-tone/25'
+  const onPolicyKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!data) return;
+    const idx = POLICIES.findIndex((p) => p.value === data.invite_policy);
+    let next = -1;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % POLICIES.length;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (idx - 1 + POLICIES.length) % POLICIES.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = POLICIES.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    selectPolicy(POLICIES[next].value);
+    policyGroupRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+  };
+
+  const policySection = data ? (
+    <section className={PANEL} aria-labelledby="wt-policy">
+      <h2 id="wt-policy" className={SECTION_HEADING}>
+        Who can invite you
+      </h2>
+      <div
+        ref={policyGroupRef}
+        role="radiogroup"
+        aria-labelledby="wt-policy"
+        onKeyDown={onPolicyKeyDown}
+        className="mt-4 space-y-2"
+      >
+        {POLICIES.map((p) => {
+          const on = data.invite_policy === p.value;
+          return (
+            <button
+              key={p.value}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              tabIndex={on ? 0 : -1}
+              onClick={() => selectPolicy(p.value)}
+              className={`w-full flex items-center justify-between gap-4 text-left rounded-[16px] border px-4 py-3.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+                on
+                  ? 'border-tone/35 bg-tone/[0.09]'
+                  : 'border-tone/[0.08] hover:border-tone/20 hover:bg-tone/[0.04]'
+              }`}
+            >
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-ink">{p.label}</span>
+                <span className="block mt-0.5 text-xs text-ink-secondary">{p.detail}</span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={`w-6 h-6 shrink-0 rounded-full grid place-items-center transition-colors ${
+                  on ? 'bg-ink text-canvas' : 'border border-tone/20'
                 }`}
               >
-                <span className="w-full flex items-center justify-between gap-2 text-sm font-medium text-ink">
-                  {p.label}
-                  {on && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
-                </span>
-                <span className="block mt-0.5 text-xs text-ink-secondary">{p.detail}</span>
-              </button>
-            );
-          })}
-        </div>
-        <p className="mt-3 text-xs text-ink-secondary">Profiles in your own household can invite you unless set to Nobody.</p>
-      </section>
+                {on && <Check className="w-3.5 h-3.5" strokeWidth={2.75} />}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-3.5 text-xs text-ink-secondary leading-relaxed">
+        Profiles in your own household can invite you unless set to Nobody.
+      </p>
+    </section>
+  ) : null;
 
-      <section className={card} aria-labelledby="wt-people">
-        <h2 id="wt-people" className={sectionTitle}>
+  const rightColumn = !data ? (
+    <section className={PANEL}>
+      <p className="text-sm text-ink-secondary">{loadErr || 'Loading your people…'}</p>
+    </section>
+  ) : (
+    <>
+      <section className={PANEL} aria-labelledby="wt-people">
+        <h2 id="wt-people" className={SECTION_HEADING}>
           People
         </h2>
-        <form onSubmit={onAdd} className="mt-3 flex gap-2">
+        <form onSubmit={onAdd} className="mt-4 flex gap-2.5">
           <input
             type="text"
             value={username}
@@ -210,22 +263,26 @@ export function WatchTogetherPeople() {
             autoCapitalize="none"
             spellCheck={false}
             maxLength={64}
-            className={input}
+            className={PILL_INPUT}
           />
-          <button type="submit" disabled={!username.trim() || adding} className={secondaryButton}>
-            {adding ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Plus className="w-3.5 h-3.5" aria-hidden="true" />}
+          <button type="submit" disabled={!username.trim() || adding} className={`${SECONDARY_PILL} shrink-0`}>
+            {adding ? <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" /> : <Plus className="w-4 h-4" aria-hidden="true" />}
             Add
           </button>
         </form>
-        {err && <p className="mt-2 text-xs text-danger">{err}</p>}
+        {err && (
+          <p role="alert" className="mt-2.5 text-sm text-danger">
+            {err}
+          </p>
+        )}
         {data.people.length === 0 ? (
-          <p className="mt-4 text-sm text-ink-secondary">
+          <p className="mt-4 text-sm text-ink-secondary leading-relaxed">
             People you watch with show up here, so you can invite them again in one tap.
           </p>
         ) : (
-          <ul className="mt-3 divide-y divide-hairline">
+          <ul className="mt-4 divide-y divide-tone/[0.06]">
             {data.people.map((p) => (
-              <li key={p.user_id} className="flex items-center gap-3 py-2.5">
+              <li key={p.user_id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
                 <ProfileAvatar size="sm" displayName={p.display_name} avatarUrl={p.avatar_url} avatarIcon={p.avatar_icon} decorative />
                 <span className="flex flex-col min-w-0 flex-1">
                   <span className="text-sm font-medium text-ink truncate">{p.display_name}</span>
@@ -240,14 +297,14 @@ export function WatchTogetherPeople() {
         )}
       </section>
 
-      <section className={card} aria-labelledby="wt-groups">
+      <section className={PANEL} aria-labelledby="wt-groups">
         <div className="flex items-center justify-between gap-3">
-          <h2 id="wt-groups" className={sectionTitle}>
+          <h2 id="wt-groups" className={SECTION_HEADING}>
             Groups
           </h2>
           {editing === null && data.people.length > 0 && (
-            <button type="button" onClick={() => setEditing('new')} className={secondaryButton}>
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <button type="button" onClick={() => setEditing('new')} className={SECONDARY_PILL}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
               New group
             </button>
           )}
@@ -266,16 +323,16 @@ export function WatchTogetherPeople() {
           />
         )}
         {data.groups.length === 0 && editing === null ? (
-          <p className="mt-3 text-sm text-ink-secondary">
+          <p className="mt-3 text-sm text-ink-secondary leading-relaxed">
             {data.people.length > 0
               ? 'Save a few people as a group to invite them all at once.'
               : 'Once you have people, you can save them as groups.'}
           </p>
         ) : (
-          <ul className="mt-3 divide-y divide-hairline">
+          <ul className="mt-4 divide-y divide-tone/[0.06]">
             {data.groups.map((g) => (
-              <li key={g.id} className="flex items-center gap-3 py-2.5">
-                <span className="w-8 h-8 shrink-0 rounded-full grid place-items-center bg-tone/[0.08] text-ink">
+              <li key={g.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                <span className="w-9 h-9 shrink-0 rounded-full grid place-items-center bg-tone/[0.08] text-ink">
                   <Users className="w-4 h-4" aria-hidden="true" />
                 </span>
                 <span className="flex flex-col min-w-0 flex-1">
@@ -289,7 +346,7 @@ export function WatchTogetherPeople() {
                   onClick={() => setEditing(g)}
                   aria-label={`Edit ${g.name}`}
                   title="Edit"
-                  className="w-8 h-8 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 cursor-pointer"
+                  className="w-11 h-11 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
                 >
                   <Pencil className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -298,7 +355,7 @@ export function WatchTogetherPeople() {
                   onClick={() => void run(() => api.deleteTogetherGroup(g.id))}
                   aria-label={`Delete ${g.name}`}
                   title="Delete"
-                  className="w-8 h-8 rounded-full grid place-items-center text-ink-secondary hover:text-danger hover:bg-danger/10 cursor-pointer"
+                  className="w-11 h-11 rounded-full grid place-items-center text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
                 >
                   <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -308,6 +365,16 @@ export function WatchTogetherPeople() {
         )}
       </section>
     </>
+  );
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] gap-6 items-start">
+      <div className="space-y-6">
+        {lead}
+        {policySection}
+      </div>
+      <div className="space-y-6">{rightColumn}</div>
+    </div>
   );
 }
 
@@ -319,8 +386,8 @@ function FavouriteButton({ person, onToggle }: { person: TogetherPerson; onToggl
       aria-pressed={person.favourite}
       aria-label={person.favourite ? `Remove ${person.display_name} from favourites` : `Add ${person.display_name} to favourites`}
       title={person.favourite ? 'Favourite' : 'Add to favourites'}
-      className={`w-9 h-9 rounded-full grid place-items-center hover:bg-tone/10 cursor-pointer ${
-        person.favourite ? 'text-[#FF9F0A]' : 'text-ink-secondary hover:text-ink'
+      className={`w-11 h-11 rounded-full grid place-items-center hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+        person.favourite ? 'text-warning' : 'text-ink-secondary hover:text-ink'
       }`}
     >
       <Star className={`w-4 h-4 ${person.favourite ? 'fill-current' : ''}`} aria-hidden="true" />
@@ -363,7 +430,7 @@ function GroupEditor({
     }
   };
   return (
-    <form onSubmit={submit} className="mt-3 rounded-xl border border-hairline p-4 space-y-3">
+    <form onSubmit={submit} className="mt-4 rounded-[18px] bg-tone/[0.04] border border-tone/[0.08] p-4 space-y-3.5">
       <input
         type="text"
         value={name}
@@ -372,9 +439,9 @@ function GroupEditor({
         aria-label="Group name"
         maxLength={60}
         autoFocus
-        className={input}
+        className={PILL_INPUT}
       />
-      <div className="text-xs text-ink-secondary">
+      <div className="text-xs text-ink-secondary tabular-nums px-1">
         {ids.size} of up to {MAX_GROUP} people
       </div>
       <ul className="max-h-64 overflow-y-auto -mx-1">
@@ -382,7 +449,7 @@ function GroupEditor({
           const on = ids.has(p.user_id);
           return (
             <li key={p.user_id}>
-              <label className="flex items-center gap-3 px-1 py-1.5 rounded-lg hover:bg-tone/[0.05] cursor-pointer">
+              <label className="flex items-center gap-3 px-2 py-2 rounded-[12px] hover:bg-tone/[0.06] cursor-pointer transition-colors">
                 <input
                   type="checkbox"
                   checked={on}
@@ -397,18 +464,18 @@ function GroupEditor({
           );
         })}
       </ul>
-      {err && <p className="text-xs text-danger">{err}</p>}
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className={secondaryButton}>
-          <X className="w-3.5 h-3.5" aria-hidden="true" />
+      {err && (
+        <p role="alert" className="text-sm text-danger">
+          {err}
+        </p>
+      )}
+      <div className="flex justify-end gap-2 pt-1">
+        <button type="button" onClick={onCancel} className={SECONDARY_PILL}>
+          <X className="w-4 h-4" aria-hidden="true" />
           Cancel
         </button>
-        <button
-          type="submit"
-          disabled={busy || !name.trim()}
-          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-[13px] font-semibold disabled:opacity-60 cursor-pointer"
-        >
-          {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+        <button type="submit" disabled={busy || !name.trim()} className={PRIMARY_PILL_SM}>
+          {busy && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
           Save group
         </button>
       </div>

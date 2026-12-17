@@ -26,16 +26,17 @@ import {
   type MaintenanceTask,
 } from '../../lib/api';
 import { Switch } from '../Switch';
+import { PANEL, PanelHeader, StatusDot, TONAL_PILL } from './ui';
 
 const TASK_LABELS: Record<MaintenanceTask, string> = {
-  artwork: 'Orphaned Artwork',
-  transcode_cache: 'Transcode & Sub Cache',
-  audit: 'Audit Log Pruning',
-  chapter_thumbnails: 'Chapter Stills',
-  trickplay: 'Scrubbing Previews',
+  artwork: 'Orphaned artwork',
+  transcode_cache: 'Transcode and subtitle cache',
+  audit: 'Audit log pruning',
+  chapter_thumbnails: 'Chapter stills',
+  trickplay: 'Scrubbing previews',
   optimize_db: 'SQLite Optimization',
-  ratings: 'External Ratings',
-  backup: 'Database Backup',
+  ratings: 'External ratings',
+  backup: 'Database backup',
 };
 
 function taskLabel(task: string): string {
@@ -99,7 +100,7 @@ const TRICKPLAY_WIDTHS: { px: number; label: string }[] = [
 const INTERVAL_PRESETS: { label: string; hours: number }[] = [
   { label: '12h', hours: 12 },
   { label: 'Daily', hours: 24 },
-  { label: '3 Days', hours: 72 },
+  { label: '3 days', hours: 72 },
   { label: 'Weekly', hours: 168 },
 ];
 
@@ -483,7 +484,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
   if (loading) {
     return (
-      <div className="rounded-xl bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-sm text-ink-secondary">
+      <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-8 flex items-center justify-center gap-2 text-sm text-ink-secondary">
         <Loader2 className="w-4 h-4 animate-spin" />
         Loading maintenance settings…
       </div>
@@ -495,13 +496,13 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
       <div className="rounded-xl bg-surface border border-danger/30 p-6 flex flex-col items-center justify-center gap-3 text-center">
         <AlertTriangle className="w-5 h-5 text-danger" />
         <div className="space-y-1">
-          <div className="text-base font-semibold text-ink">Unable to load maintenance settings</div>
+          <div className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Unable to load maintenance settings</div>
           <p className="text-sm text-danger">{loadErr || 'Please check server connectivity and try again.'}</p>
         </div>
         <button
           type="button"
           onClick={() => void loadInitial()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold h-11 px-3.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
         >
           Retry
         </button>
@@ -539,7 +540,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             type="button"
             disabled={cancelingRestore}
             onClick={() => void handleCancelStagedRestore()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-warning/15 hover:bg-warning/25 border border-warning/30 disabled:opacity-50 text-warning text-[13px] font-semibold h-8 px-3 transition-colors cursor-pointer shrink-0 self-start"
+            className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 hover:bg-warning/25 border-warning/30 disabled:opacity-50 text-warning text-sm font-semibold h-11 px-4 transition-colors cursor-pointer shrink-0 self-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             {cancelingRestore ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -554,11 +555,11 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
       {/* Status & Manual Run Card */}
       <div
         ref={statusCardRef}
-        className="scroll-mt-20 rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4"
+        className="scroll-mt-20 rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-ink">Housekeeping Status</h2>
+            <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Housekeeping status</h2>
             <p className="text-sm text-ink-secondary mt-0.5">
               Lightweight background maintenance keeps cached artwork, transcode leftovers, audit
               logs, and SQLite tidy without interrupting playback.
@@ -569,55 +570,42 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             type="button"
             disabled={runningNow || status?.running}
             onClick={() => void handleRunNow()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-11 px-3.5 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             {runningNow || status?.running ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Play className="w-3.5 h-3.5 fill-current" />
             )}
-            {runningNow || status?.running ? 'Running…' : 'Run Maintenance Now'}
+            {runningNow || status?.running ? 'Running…' : 'Run maintenance now'}
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-lg bg-canvas/70 border border-tone/[0.06] px-3.5 py-2.5">
-            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-              Schedule
-            </div>
-            <div className="mt-1 text-base font-semibold text-ink tabular-nums">
-              {status?.config.enabled
+        <dl className="divide-y divide-tone/[0.06] text-sm border-t border-tone/[0.06]">
+          {([
+            [
+              'Schedule',
+              status?.config.enabled
                 ? status.config.schedule_time
                   ? `Every ${status.config.interval_hours}h at ${status.config.schedule_time}`
                   : `Every ${status.config.interval_hours}h`
-                : 'Paused'}
+                : 'Paused',
+            ],
+            ['Next run', status?.config.enabled ? formatTimestamp(status.next_run_at) : 'Not scheduled'],
+            [
+              'Last run',
+              lastRun ? `${formatTimestamp(lastRun.finished_at)} · took ${lastRun.duration_ms}ms` : 'Never',
+            ],
+          ] as [string, string][]).map(([label, value]) => (
+            <div key={label} className="flex items-baseline justify-between gap-6 py-2.5">
+              <dt className="text-ink-secondary">{label}</dt>
+              <dd className="text-ink font-medium tabular-nums text-right">{value}</dd>
             </div>
-          </div>
-
-          <div className="rounded-lg bg-canvas/70 border border-tone/[0.06] px-3.5 py-2.5">
-            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-              Next Scheduled Run
-            </div>
-            <div className="mt-1 text-base font-semibold text-ink tabular-nums flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-              {status?.config.enabled ? formatTimestamp(status.next_run_at) : 'Disabled'}
-            </div>
-          </div>
-
-          <div className="rounded-lg bg-canvas/70 border border-tone/[0.06] px-3.5 py-2.5">
-            <div className="text-xs font-medium uppercase tracking-wider text-ink-muted">
-              Last Run
-            </div>
-            <div className="mt-1 text-base font-semibold text-ink tabular-nums">
-              {lastRun
-                ? `${formatTimestamp(lastRun.finished_at)} (${lastRun.duration_ms}ms)`
-                : 'Never run'}
-            </div>
-          </div>
-        </div>
+          ))}
+        </dl>
 
         {(status?.running || runningNow) && (
-          <div className="rounded-lg bg-canvas/70 border border-tone/[0.1] p-3.5 space-y-2">
+          <div className="rounded-2xl bg-canvas border border-tone/[0.1] p-3.5 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <div className="flex items-center gap-2 min-w-0">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-telemetry shrink-0" />
@@ -625,7 +613,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   {status?.progress?.label ?? 'Running housekeeping pass…'}
                 </span>
                 {status?.progress && status.progress.total_steps > 0 && (
-                  <span className="text-[13px] text-ink-muted tabular-nums shrink-0">
+                  <span className="text-[13px] text-ink-secondary tabular-nums shrink-0">
                     Step {status.progress.step} of {status.progress.total_steps}
                   </span>
                 )}
@@ -638,7 +626,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={canceling}
                   onClick={handleCancelRun}
-                  className="inline-flex items-center gap-1 rounded-md bg-danger/15 hover:bg-danger/25 border border-danger/30 disabled:opacity-50 text-danger text-[13px] font-semibold px-2.5 py-1 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full bg-danger/15 hover:bg-danger/25 border-danger/30 disabled:opacity-50 text-danger text-sm font-semibold px-4 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
                   {canceling ? 'Canceling…' : 'Cancel'}
@@ -652,7 +640,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               />
             </div>
             {status?.progress?.detail && (
-              <div className="text-[13px] text-ink-muted truncate tabular-nums">
+              <div className="text-[13px] text-ink-secondary truncate tabular-nums">
                 {status.progress.detail}
               </div>
             )}
@@ -660,7 +648,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         )}
 
         {lastRun && (
-          <div className="rounded-lg bg-canvas/50 border border-tone/[0.06] p-3.5 space-y-2">
+          <div className="rounded-2xl bg-canvas border border-tone/[0.06] p-3.5 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-secondary">
               <span className="font-medium text-ink">
                 Last Pass Summary ({lastRun.trigger === 'manual'
@@ -690,13 +678,13 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   </span>
                 )}
                 {lastRun.ratings_synced && (
-                  <span className="text-ink-muted tabular-nums">
+                  <span className="text-ink-secondary tabular-nums">
                     Ratings synced (IMDb {lastRun.ratings_imdb_matched ?? 0}
                     {lastRun.ratings_mdblist_fetched ? ` · MDBList ${lastRun.ratings_mdblist_fetched}` : ''})
                   </span>
                 )}
                 {(lastRun.trickplay_total ?? 0) > 0 && (
-                  <span className="text-ink-muted tabular-nums">
+                  <span className="text-ink-secondary tabular-nums">
                     Scrubbing previews {lastRun.trickplay_existing ?? 0}/{lastRun.trickplay_total}
                     {(lastRun.trickplay_generated ?? 0) > 0 ? ` (+${lastRun.trickplay_generated} new)` : ''}
                     {(lastRun.trickplay_bytes ?? 0) > 0 ? ` · ${formatBytes(lastRun.trickplay_bytes ?? 0)} on disk` : ''}
@@ -722,7 +710,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-sm tabular-nums">
               <div>
-                <span className="text-ink-muted block text-xs">Orphaned Artwork</span>
+                <span className="text-ink-secondary block text-xs">Orphaned artwork</span>
                 <span className="text-ink font-medium">
                   {lastRun.artwork_files_removed} files
                   {lastRun.artwork_bytes_freed > 0
@@ -731,7 +719,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                 </span>
               </div>
               <div>
-                <span className="text-ink-muted block text-xs">Transcode &amp; Sub Cache</span>
+                <span className="text-ink-secondary block text-xs">Transcode and subtitle cache</span>
                 <span className="text-ink font-medium">
                   {lastRun.transcode_items_removed} items
                   {lastRun.transcode_bytes_freed > 0
@@ -740,11 +728,11 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                 </span>
               </div>
               <div>
-                <span className="text-ink-muted block text-xs">Audit Events Pruned</span>
+                <span className="text-ink-secondary block text-xs">Audit events pruned</span>
                 <span className="text-ink font-medium">{lastRun.audit_events_pruned}</span>
               </div>
               <div>
-                <span className="text-ink-muted block text-xs">Chapter Stills</span>
+                <span className="text-ink-secondary block text-xs">Chapter stills</span>
                 <span className="text-ink font-medium">
                   {(() => {
                     const gen = lastRun.chapter_thumbnails_generated ?? 0;
@@ -767,7 +755,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     className={`block text-xs ${
                       (lastRun.chapter_thumbnails_missing_files ?? 0) > 0
                         ? 'text-warning'
-                        : 'text-ink-muted'
+                        : 'text-ink-secondary'
                     }`}
                   >
                     {(lastRun.chapter_thumbnails_generated ?? 0) > 0
@@ -784,7 +772,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                 )}
                 {(lastRun.chapter_thumbnails_failed ?? 0) > 0 && (
                   <span
-                    className="block text-xs text-ink-muted"
+                    className="block text-xs text-ink-secondary"
                     title="FFmpeg could not read a frame at these chapters. They are skipped until the file changes."
                   >
                     {lastRun.chapter_thumbnails_failed} unreadable
@@ -792,18 +780,18 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                 )}
               </div>
               <div>
-                <span className="text-ink-muted block text-xs">SQLite Optimize</span>
+                <span className="text-ink-secondary block text-xs">SQLite optimize</span>
                 <span className="text-ink font-medium">
                   {lastRun.database_optimized ? 'Completed' : 'Skipped'}
                 </span>
               </div>
               <div>
-                <span className="text-ink-muted block text-xs">Database Backup</span>
+                <span className="text-ink-secondary block text-xs">Database backup</span>
                 <span className="text-ink font-medium">
                   {lastRun.database_backed_up ? 'Completed' : 'Skipped'}
                 </span>
                 {(lastRun.backups_bytes ?? 0) > 0 && (
-                  <span className="block text-xs text-ink-muted">
+                  <span className="block text-xs text-ink-secondary">
                     {formatBytes(lastRun.backups_bytes ?? 0)}
                     {(lastRun.backups_pruned ?? 0) > 0
                       ? ` · ${lastRun.backups_pruned} pruned`
@@ -824,9 +812,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
       {/* Customizable Schedule & Task Rules */}
       <form onSubmit={handleSave} className="space-y-6">
-        <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
+        <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-5">
           <div>
-            <h2 className="text-base font-semibold text-ink">Schedule &amp; Tasks</h2>
+            <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Schedule and tasks</h2>
             <p className="text-sm text-ink-secondary mt-0.5">
               Enable or disable individual housekeeping tasks and customize retention windows.
             </p>
@@ -836,8 +824,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             {/* Master Automatic Schedule */}
             <div className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">Automatic Housekeeping</div>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">Automatic housekeeping</div>
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Run enabled tasks automatically in the background. You can always trigger a pass
                   manually even when the schedule is paused.
                 </p>
@@ -863,15 +851,15 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   htmlFor="lune-maint-interval"
                   className="block text-sm font-medium text-ink"
                 >
-                  Run Frequency (Hours)
+                  Run frequency (hours)
                 </label>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   How often automatic housekeeping runs (1–720 hours). Default: 24 hours (daily).
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="inline-flex items-center rounded-lg bg-canvas border border-hairline h-8 p-0.5">
+                <div className="inline-flex items-center gap-0.5 rounded-full bg-tone/[0.06] h-11 p-1">
                   {INTERVAL_PRESETS.map((p) => {
                     const active = Number.parseInt(intervalInput, 10) === p.hours;
                     return (
@@ -882,8 +870,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           setIntervalInput(String(p.hours));
                           clearFeedback();
                         }}
-                        className={`h-full px-2 rounded-md text-[13px] font-medium transition-colors cursor-pointer ${
-                          active ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
+                        className={`h-full px-3.5 rounded-full text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                          active ? 'bg-ink text-canvas' : 'text-ink-secondary hover:text-ink'
                         }`}
                       >
                         {p.label}
@@ -904,9 +892,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     setIntervalInput(e.target.value);
                     clearFeedback();
                   }}
-                  className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
+                  className="w-20 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 />
-                <span className="text-sm text-ink-muted">hrs</span>
+                <span className="text-sm text-ink-secondary">hrs</span>
               </div>
             </div>
 
@@ -917,9 +905,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   htmlFor="lune-maint-time"
                   className="block text-sm font-medium text-ink"
                 >
-                  Preferred Run Time
+                  Preferred run time
                 </label>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Pin automatic housekeeping to an off-peak local time so it doesn&apos;t drift with
                   container restarts
                   {status?.server_timezone ? ` (server time: ${status.server_timezone})` : ''}.
@@ -930,7 +918,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                 <div
                   role="group"
                   aria-label="Maintenance time mode"
-                  className="inline-flex items-center rounded-lg bg-canvas border border-hairline h-8 p-0.5"
+                  className="inline-flex items-center gap-0.5 rounded-full bg-tone/[0.06] h-11 p-1"
                 >
                   <button
                     type="button"
@@ -941,11 +929,11 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                       if (!scheduleTimeInput) setScheduleTimeInput('03:00');
                       clearFeedback();
                     }}
-                    className={`h-full px-2.5 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
-                      useFixedTime ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
+                    className={`h-full px-3.5 rounded-full text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 disabled:opacity-50 ${
+                      useFixedTime ? 'bg-ink text-canvas' : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
-                    Fixed Time
+                    Fixed time
                   </button>
                   <button
                     type="button"
@@ -955,8 +943,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                       setUseFixedTime(false);
                       clearFeedback();
                     }}
-                    className={`h-full px-2.5 rounded-md text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
-                      !useFixedTime ? 'bg-elevated text-ink' : 'text-ink-secondary hover:text-ink'
+                    className={`h-full px-3.5 rounded-full text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 disabled:opacity-50 ${
+                      !useFixedTime ? 'bg-ink text-canvas' : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
                     Rolling
@@ -973,7 +961,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                       setScheduleTimeInput(e.target.value);
                       clearFeedback();
                     }}
-                    className="rounded-lg bg-canvas border border-hairline h-8 px-2.5 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus:border-tone/50"
+                    className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   />
                 )}
               </div>
@@ -986,9 +974,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   htmlFor="lune-maint-artwork-grace"
                   className="block text-sm font-medium text-ink"
                 >
-                  Orphaned Artwork Cleanup
+                  Orphaned artwork cleanup
                 </label>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Removes cached posters, backdrops, and cast portraits no longer referenced by any
                   library item. Skips automatically if a library scan is running or if a file is
                   newer than the grace window.
@@ -998,7 +986,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               <div className="flex items-center gap-3 shrink-0">
                 {cfg.cleanup_orphaned_artwork && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[13px] text-ink-muted">Grace</span>
+                    <span className="text-[13px] text-ink-secondary">Grace</span>
                     <input
                       id="lune-maint-artwork-grace"
                       type="number"
@@ -1011,9 +999,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         setGraceInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-16 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-16 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
-                    <span className="text-sm text-ink-muted">hrs</span>
+                    <span className="text-sm text-ink-secondary">hrs</span>
                   </div>
                 )}
                 <TogglePill
@@ -1029,12 +1017,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('artwork')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'artwork' || status?.progress?.stage === 'artwork' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1048,9 +1036,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   htmlFor="lune-maint-sub-days"
                   className="block text-sm font-medium text-ink"
                 >
-                  Transcode &amp; Subtitle Cache Cleanup
+                  Transcode &amp; subtitle cache cleanup
                 </label>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Removes abandoned transcode folders (never touching active streams) and extracted
                   embedded `.vtt` subtitle caches older than the retention window.
                 </p>
@@ -1059,7 +1047,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               <div className="flex items-center gap-3 shrink-0">
                 {cfg.cleanup_transcode_cache && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[13px] text-ink-muted">Sub cache</span>
+                    <span className="text-[13px] text-ink-secondary">Sub cache</span>
                     <input
                       id="lune-maint-sub-days"
                       type="number"
@@ -1072,9 +1060,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         setSubDaysInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-16 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-16 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
-                    <span className="text-sm text-ink-muted">days</span>
+                    <span className="text-sm text-ink-secondary">days</span>
                   </div>
                 )}
                 <TogglePill
@@ -1090,12 +1078,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('transcode_cache')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'transcode_cache' || status?.progress?.stage === 'transcode_cache' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1109,9 +1097,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   htmlFor="lune-maint-audit-days"
                   className="block text-sm font-medium text-ink"
                 >
-                  Audit Log Retention
+                  Audit log retention
                 </label>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Prunes security and activity audit events older than the retention window (7–3650
                   days) to keep the database compact.
                 </p>
@@ -1120,7 +1108,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               <div className="flex items-center gap-3 shrink-0">
                 {cfg.prune_audit_logs && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[13px] text-ink-muted">Keep</span>
+                    <span className="text-[13px] text-ink-secondary">Keep</span>
                     <input
                       id="lune-maint-audit-days"
                       type="number"
@@ -1133,9 +1121,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         setAuditDaysInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-20 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-20 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
-                    <span className="text-sm text-ink-muted">days</span>
+                    <span className="text-sm text-ink-secondary">days</span>
                   </div>
                 )}
                 <TogglePill
@@ -1151,12 +1139,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('audit')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'audit' || status?.progress?.stage === 'audit' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1166,8 +1154,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             {/* Generate Chapter Stills */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">Generate Chapter Stills</div>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">Generate chapter stills</div>
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Extracts 480p JPEG stills at chapter keyframes during off-peak maintenance.
                   Automatically pauses during active streams or library scans.
                 </p>
@@ -1187,12 +1175,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('chapter_thumbnails')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'chapter_thumbnails' || status?.progress?.stage === 'chapter_thumbnails' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1202,8 +1190,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             {/* Scrubbing Previews (Trickplay) */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">Generate Scrubbing Previews</div>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">Generate scrubbing previews</div>
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Builds timeline preview thumbnails shown while scrubbing. Built to stay small
                   and cheap: decodes keyframes only, single-threaded at background priority, and
                   paused whenever someone is streaming or a library scan runs. Thumbnails are packed
@@ -1213,7 +1201,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                 </p>
                 {cfg.generate_trickplay && (
                   <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                    <label className="flex items-center gap-1.5 text-[13px] text-ink-muted">
+                    <label className="flex items-center gap-1.5 text-[13px] text-ink-secondary">
                       Every
                       <select
                         value={cfg.trickplay_interval_seconds ?? 10}
@@ -1221,7 +1209,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           setCfg((prev) => ({ ...prev, trickplay_interval_seconds: Number(e.target.value) }));
                           clearFeedback();
                         }}
-                        className="rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                        className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         {TRICKPLAY_INTERVALS.map((sec) => (
                           <option key={sec} value={sec}>
@@ -1230,7 +1218,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         ))}
                       </select>
                     </label>
-                    <label className="flex items-center gap-1.5 text-[13px] text-ink-muted">
+                    <label className="flex items-center gap-1.5 text-[13px] text-ink-secondary">
                       Size
                       <select
                         value={cfg.trickplay_width ?? 320}
@@ -1238,7 +1226,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           setCfg((prev) => ({ ...prev, trickplay_width: Number(e.target.value) }));
                           clearFeedback();
                         }}
-                        className="rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                        className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         {TRICKPLAY_WIDTHS.map((w) => (
                           <option key={w.px} value={w.px}>
@@ -1247,7 +1235,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         ))}
                       </select>
                     </label>
-                    <span className="text-xs text-ink-muted">Changing these rebuilds every title.</span>
+                    <span className="text-xs text-ink-secondary">Changing these rebuilds every title.</span>
                   </div>
                 )}
               </div>
@@ -1266,12 +1254,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('trickplay')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'trickplay' || status?.progress?.stage === 'trickplay' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1281,8 +1269,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             {/* External Ratings */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">External Ratings</div>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">External ratings</div>
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Refreshes IMDb ratings, plus Rotten Tomatoes and Metacritic when an MDBList key is set. Sources are
                   configured under Libraries.
                 </p>
@@ -1302,12 +1290,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('ratings')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'ratings' || status?.progress?.stage === 'ratings' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1317,8 +1305,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             {/* SQLite Optimization */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
               <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">SQLite Optimization</div>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <div className="text-sm font-medium text-ink">SQLite optimization</div>
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Runs non-blocking query planner statistics updates (<code>PRAGMA optimize</code>)
                   and a passive WAL checkpoint without locking active readers or writers.
                 </p>
@@ -1338,12 +1326,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('optimize_db')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'optimize_db' || status?.progress?.stage === 'optimize_db' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1357,9 +1345,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   htmlFor="lune-maint-backup-retention"
                   className="block text-sm font-medium text-ink"
                 >
-                  Database Backups
+                  Database backups
                 </label>
-                <p className="text-[13px] leading-relaxed text-ink-muted">
+                <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Creates a consistent online SQLite snapshot (<code>VACUUM INTO</code>) during each
                   maintenance pass and prunes the oldest scheduled backups beyond the retention
                   count (1–90).
@@ -1369,7 +1357,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               <div className="flex items-center gap-3 shrink-0">
                 {(cfg.backup_database ?? true) && (
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[13px] text-ink-muted">Keep</span>
+                    <span className="text-[13px] text-ink-secondary">Keep</span>
                     <input
                       id="lune-maint-backup-retention"
                       type="number"
@@ -1382,9 +1370,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         setBackupRetentionInput(e.target.value);
                         clearFeedback();
                       }}
-                      className="w-16 rounded-lg bg-canvas border border-hairline h-8 px-2 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus:border-tone/50"
+                      className="w-16 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
-                    <span className="text-sm text-ink-muted">backups</span>
+                    <span className="text-sm text-ink-secondary">backups</span>
                   </div>
                 )}
                 <TogglePill
@@ -1400,12 +1388,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   type="button"
                   disabled={runningNow || status?.running}
                   onClick={() => void handleRunNow('backup')}
-                  className="inline-flex items-center gap-1 rounded-md bg-canvas hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                  className={TONAL_PILL}
                 >
                   {runningTask === 'backup' || status?.progress?.stage === 'backup' ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   )}
                   Run
                 </button>
@@ -1414,7 +1402,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
           </div>
 
           {err && (
-            <div className="rounded-lg bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
+            <div className="rounded-2xl bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
               {err}
             </div>
           )}
@@ -1424,8 +1412,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               role="status"
               className={
                 feedbackWarn
-                  ? 'rounded-lg bg-warning/10 border border-warning/25 px-3.5 py-2.5 text-sm text-warning flex items-center gap-2'
-                  : 'rounded-lg bg-healthy/10 border border-healthy/25 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2'
+                  ? 'rounded-2xl bg-warning/10 border border-warning/25 px-3.5 py-2.5 text-sm text-warning flex items-center gap-2'
+                  : 'rounded-2xl bg-healthy/10 border border-healthy/25 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2'
               }
             >
               {feedbackWarn ? (
@@ -1438,32 +1426,32 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-tone/[0.08]">
-            <div className="flex items-center gap-1.5 text-[13px] text-ink-muted">
+            <div className="flex items-center gap-1.5 text-[13px] text-ink-secondary">
               <Info className="w-3.5 h-3.5 shrink-0" />
               Changes take effect immediately without restarting the server.
             </div>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-10 px-4 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-11 px-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               {saving ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Save className="w-3.5 h-3.5" />
               )}
-              Save Settings
+              Save settings
             </button>
           </div>
         </div>
       </form>
 
       {/* Database Backups & Restore Card */}
-      <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+      <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-0.5 max-w-xl">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base font-semibold text-ink">Database Backups &amp; Restore</h2>
+              <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Database backups and restore</h2>
               {backups && backups.total_bytes > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-canvas border border-hairline text-xs font-medium text-ink-secondary tabular-nums">
                   {backups.backups.length}{' '}
@@ -1491,7 +1479,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               type="button"
               disabled={uploadingRestore}
               onClick={() => uploadInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-canvas hover:bg-elevated border border-hairline disabled:opacity-50 text-ink text-sm font-medium h-10 px-3.5 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] disabled:opacity-50 text-ink text-sm font-medium h-11 px-3.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               {uploadingRestore ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1504,7 +1492,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
               type="button"
               disabled={backupBusy}
               onClick={() => void handleCreateBackup()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent text-sm font-semibold h-11 px-3.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               {backupBusy ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1517,7 +1505,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         </div>
 
         {backupErr && (
-          <div className="rounded-lg bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
+          <div className="rounded-2xl bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
             {backupErr}
           </div>
         )}
@@ -1525,7 +1513,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         {backupFeedback && (
           <div
             role="status"
-            className="rounded-lg bg-healthy/10 border border-healthy/25 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2"
+            className="rounded-2xl bg-healthy/10 border border-healthy/25 px-3.5 py-2.5 text-sm text-healthy flex items-center gap-2"
           >
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{backupFeedback}</span>
@@ -1533,12 +1521,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         )}
 
         {!backups || backups.backups.length === 0 ? (
-          <div className="rounded-lg bg-canvas/60 border border-tone/[0.06] px-4 py-6 text-center text-sm text-ink-muted">
+          <div className="rounded-2xl bg-canvas border border-tone/[0.06] px-4 py-6 text-center text-sm text-ink-secondary">
             No database backups yet. Click <span className="text-ink font-medium">Back up now</span>{' '}
             or enable automatic Database Backups above.
           </div>
         ) : (
-          <div className="divide-y divide-tone/[0.06] rounded-lg border border-tone/[0.08] overflow-hidden">
+          <div className="divide-y divide-tone/[0.06] rounded-2xl border border-tone/[0.08] overflow-hidden">
             {backups.backups.map((b) => {
               const isPreRestore = b.kind === 'pre_restore';
               const confirmingRestore = confirmRestoreName === b.name;
@@ -1564,7 +1552,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           {isPreRestore ? 'Pre-restore' : 'Backup'}
                         </span>
                       </div>
-                      <div className="text-[13px] text-ink-muted mt-0.5 tabular-nums">
+                      <div className="text-[13px] text-ink-secondary mt-0.5 tabular-nums">
                         {formatTimestamp(b.created_at)} · {formatBytes(b.size_bytes)}
                       </div>
                     </div>
@@ -1573,7 +1561,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                       <a
                         href={api.adminBackupDownloadUrl(b.name)}
                         download={b.name}
-                        className="inline-flex items-center gap-1 rounded-md bg-surface hover:bg-elevated border border-hairline text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors"
+                        className={TONAL_PILL}
                       >
                         <Download className="w-3.5 h-3.5" />
                         Download
@@ -1586,7 +1574,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           setConfirmRestoreName(confirmingRestore ? null : b.name);
                           setBackupErr('');
                         }}
-                        className="inline-flex items-center gap-1 rounded-md bg-surface hover:bg-elevated border border-hairline disabled:opacity-40 text-ink-secondary hover:text-ink text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                        className={TONAL_PILL}
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         Restore
@@ -1599,7 +1587,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           setConfirmDeleteName(confirmingDelete ? null : b.name);
                           setBackupErr('');
                         }}
-                        className="inline-flex items-center gap-1 rounded-md bg-surface hover:bg-danger/15 border border-hairline hover:border-danger/30 disabled:opacity-40 text-ink-secondary hover:text-danger text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] hover:bg-danger/15 disabled:opacity-40 text-ink-secondary hover:text-danger text-sm font-medium h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Delete
@@ -1608,7 +1596,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   </div>
 
                   {confirmingRestore && (
-                    <div className="rounded-lg bg-warning/10 border border-warning/30 px-3 py-2.5 text-[13px] text-warning flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="rounded-2xl bg-warning/10 border border-warning/30 px-3 py-2.5 text-[13px] text-warning flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <span>
                         Staging this backup will replace <span className="font-mono">lune.db</span>{' '}
                         on the next server restart. A pre-restore safety backup of your current
@@ -1619,7 +1607,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           type="button"
                           disabled={busyRestore}
                           onClick={() => setConfirmRestoreName(null)}
-                          className="rounded-md bg-canvas hover:bg-elevated border border-hairline text-ink-secondary text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                          className="rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink-secondary text-sm font-medium h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Cancel
                         </button>
@@ -1627,7 +1615,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           type="button"
                           disabled={busyRestore}
                           onClick={() => void handleStageRestore(b.name)}
-                          className="inline-flex items-center gap-1 rounded-md bg-warning/20 hover:bg-warning/30 border border-warning/40 disabled:opacity-50 text-warning text-[13px] font-semibold h-8 px-3 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-full bg-warning/20 hover:bg-warning/30 border-warning/40 disabled:opacity-50 text-warning text-sm font-semibold h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           {busyRestore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           Stage restore
@@ -1637,7 +1625,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                   )}
 
                   {confirmingDelete && (
-                    <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2.5 text-[13px] text-danger flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2.5 text-[13px] text-danger flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <span>
                         Permanently delete <span className="font-mono">{b.name}</span>? This cannot
                         be undone.
@@ -1647,7 +1635,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           type="button"
                           disabled={busyDelete}
                           onClick={() => setConfirmDeleteName(null)}
-                          className="rounded-md bg-canvas hover:bg-elevated border border-hairline text-ink-secondary text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer"
+                          className="rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink-secondary text-sm font-medium h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Cancel
                         </button>
@@ -1655,7 +1643,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                           type="button"
                           disabled={busyDelete}
                           onClick={() => void handleDeleteBackup(b.name)}
-                          className="inline-flex items-center gap-1 rounded-md bg-danger/20 hover:bg-danger/30 border border-danger/40 disabled:opacity-50 text-danger text-[13px] font-semibold h-8 px-3 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-full bg-danger/20 hover:bg-danger/30 border-danger/40 disabled:opacity-50 text-danger text-sm font-semibold h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           {busyDelete && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           Delete backup

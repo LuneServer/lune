@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Bell,
@@ -36,12 +37,12 @@ function NotificationIcon({ item }: { item: UserNotification }) {
   }
   if (item.kind.startsWith('request.')) {
     if (item.severity === 'success') {
-      return <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />;
+      return <CheckCircle2 className="w-4 h-4 text-healthy shrink-0" aria-hidden="true" />;
     }
     if (item.severity === 'warning') {
       return <AlertTriangle className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />;
     }
-    return <Inbox className="w-4 h-4 text-telemetry shrink-0" aria-hidden="true" />;
+    return <Inbox className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />;
   }
   if (item.severity === 'error') {
     return <AlertTriangle className="w-4 h-4 text-danger shrink-0" aria-hidden="true" />;
@@ -50,9 +51,9 @@ function NotificationIcon({ item }: { item: UserNotification }) {
     return <AlertTriangle className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />;
   }
   if (item.severity === 'success') {
-    return <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />;
+    return <CheckCircle2 className="w-4 h-4 text-healthy shrink-0" aria-hidden="true" />;
   }
-  return <Bell className="w-4 h-4 text-telemetry shrink-0" aria-hidden="true" />;
+  return <Bell className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />;
 }
 
 /**
@@ -75,18 +76,56 @@ export function NotificationsMenu({ variant, notifications }: Props) {
 
   const [open, setOpen] = useState(false);
   const [busyRoomId, setBusyRoomId] = useState<string | null>(null);
+  const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const totalBadge = unreadCount + togetherInvites.length;
   const hasAny = items.length > 0 || togetherInvites.length > 0;
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const gap = 8;
+      if (variant === 'rail') {
+        const panelWidth = Math.min(360, window.innerWidth - 24);
+        setPopoverStyle({
+          position: 'fixed',
+          left: Math.max(12, Math.min(rect.left, window.innerWidth - panelWidth - 12)),
+          bottom: window.innerHeight - rect.top + gap,
+        });
+      } else {
+        setPopoverStyle({
+          position: 'fixed',
+          right: 12,
+          top: rect.bottom + gap,
+        });
+      }
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, variant]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -131,21 +170,22 @@ export function NotificationsMenu({ variant, notifications }: Props) {
     <div ref={rootRef} className="relative">
       {variant === 'rail' ? (
         <button
+          ref={triggerRef}
           type="button"
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={totalBadge > 0 ? `Notifications (${totalBadge} unread)` : 'Notifications'}
           title="Notifications"
           onClick={() => setOpen((v) => !v)}
-          className={`w-full lg:w-10 h-10 grid place-items-center rounded-[10px] transition-colors cursor-pointer ${
-            open ? 'bg-tone/[0.09] text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
+          className={`w-full lg:w-11 h-11 grid place-items-center rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+            open ? 'bg-tone/[0.10] text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/[0.06]'
           }`}
         >
           <span className="relative inline-flex items-center justify-center">
             <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
             {totalBadge > 0 && (
               <span
-                className="absolute -top-1.5 -right-2 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-telemetry text-on-accent text-[10px] font-bold leading-none tabular-nums"
+                className="absolute -top-1.5 -right-2 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-telemetry text-[#0c0d12] text-[10px] font-bold leading-none tabular-nums"
                 aria-hidden="true"
               >
                 {totalBadge > 99 ? '99+' : totalBadge}
@@ -155,47 +195,49 @@ export function NotificationsMenu({ variant, notifications }: Props) {
         </button>
       ) : (
         <button
+          ref={triggerRef}
           type="button"
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={totalBadge > 0 ? `Notifications (${totalBadge} unread)` : 'Notifications'}
           onClick={() => setOpen((v) => !v)}
-          className="relative grid place-items-center w-10 h-10 rounded-full text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer"
+          className="relative grid place-items-center w-11 h-11 rounded-full text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
         >
           <Bell className="w-5 h-5" aria-hidden="true" />
           {totalBadge > 0 && (
             <span
-              className="absolute top-2 right-2 w-2 h-2 rounded-full bg-telemetry ring-2 ring-canvas"
+              className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-telemetry ring-2 ring-canvas"
               aria-hidden="true"
             />
           )}
         </button>
       )}
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Notifications"
-          className={`absolute z-[60] w-[360px] max-w-[calc(100vw-1.5rem)] rounded-2xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl overflow-hidden ${
-            variant === 'rail' ? 'bottom-full mb-2 left-0' : 'top-full mt-2 -right-10'
-          }`}
-        >
+      {open &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="Notifications"
+            style={popoverStyle}
+            className="lune-glass lune-popover z-[60] w-[360px] max-w-[calc(100vw-1.5rem)] rounded-[24px] overflow-hidden"
+          >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-tone/[0.08]">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-sm font-semibold text-ink">Notifications</span>
+              <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">Notifications</span>
               {totalBadge > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-telemetry/15 text-telemetry text-[11px] font-semibold tabular-nums">
+                <span className="px-2 py-0.5 rounded-full bg-telemetry/15 text-telemetry text-[11px] font-semibold tabular-nums">
                   {totalBadge}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               {unreadCount > 0 && (
                 <button
                   type="button"
                   onClick={onMarkAllRead}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 h-11 px-3 rounded-full text-xs font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   title="Mark all as read"
                 >
                   <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -206,7 +248,7 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                 <button
                   type="button"
                   onClick={onClearAll}
-                  className="text-xs font-medium text-ink-muted hover:text-ink transition-colors cursor-pointer"
+                  className="h-11 px-3 rounded-full text-xs font-medium text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   Clear
                 </button>
@@ -218,11 +260,11 @@ export function NotificationsMenu({ variant, notifications }: Props) {
           <div className="max-h-[min(440px,62dvh)] overflow-y-auto divide-y divide-tone/[0.06]">
             {!hasAny ? (
               <div className="px-6 py-10 text-center space-y-2">
-                <div className="w-10 h-10 rounded-full bg-tone/[0.06] grid place-items-center mx-auto">
-                  <Bell className="w-4 h-4 text-ink-muted" aria-hidden="true" />
+                <div className="w-11 h-11 rounded-full bg-tone/[0.06] grid place-items-center mx-auto">
+                  <Bell className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                 </div>
-                <div className="text-sm font-medium text-ink">You&apos;re all caught up</div>
-                <p className="text-xs text-ink-muted">
+                <div className="text-sm font-semibold text-ink">You&apos;re all caught up</div>
+                <p className="text-xs text-ink-secondary leading-relaxed">
                   Watch Together invites, request updates, and alerts will show up here.
                 </p>
               </div>
@@ -234,7 +276,7 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                   return (
                     <div
                       key={`together:${inv.room_id}`}
-                      className="px-4 py-3 bg-telemetry/[0.05] space-y-2.5"
+                      className="px-4 py-3.5 bg-telemetry/[0.06] space-y-2.5"
                     >
                       <div className="flex items-start gap-2.5">
                         <ProfileAvatar
@@ -250,12 +292,12 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                               <Users className="w-3.5 h-3.5" aria-hidden="true" />
                               Watch Together Invite
                             </span>
-                            <span className="text-[11px] text-ink-muted shrink-0">
+                            <span className="text-[11px] text-ink-secondary shrink-0 tabular-nums">
                               {formatRelativeTime(inv.invited_at)}
                             </span>
                           </div>
-                          <p className="text-xs text-ink mt-0.5">
-                            <span className="font-medium">{inv.from_display_name}</span> invited you to
+                          <p className="text-xs text-ink mt-0.5 leading-relaxed">
+                            <span className="font-semibold">{inv.from_display_name}</span> invited you to
                             watch together ({inv.member_count}{' '}
                             {inv.member_count === 1 ? 'person' : 'people'} in room).
                           </p>
@@ -266,7 +308,7 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                           type="button"
                           disabled={busy}
                           onClick={() => void handleAcceptInvite(inv)}
-                          className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-xs h-7 px-3 transition-colors cursor-pointer"
+                          className="rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-xs h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Join
                         </button>
@@ -274,7 +316,7 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                           type="button"
                           disabled={busy}
                           onClick={() => void handleDeclineInvite(inv)}
-                          className="rounded-lg bg-tone/[0.08] hover:bg-tone/[0.14] text-ink-secondary hover:text-ink font-medium text-xs h-7 px-2.5 transition-colors cursor-pointer"
+                          className="rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink font-medium text-xs h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Decline
                         </button>
@@ -287,19 +329,19 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                 {items.map((item) => (
                   <div
                     key={item.id}
-                    className={`group relative flex items-start gap-3 px-4 py-3 transition-colors ${
+                    className={`group relative flex items-start gap-2 pl-4 pr-2 py-3 transition-colors ${
                       item.read ? 'hover:bg-tone/[0.04]' : 'bg-tone/[0.04] hover:bg-tone/[0.07]'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => handleSelectNotification(item)}
-                      className="flex items-start gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                      className="flex items-start gap-3 min-w-0 flex-1 text-left cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <div className="mt-0.5">
                         <NotificationIcon item={item} />
                       </div>
-                      <div className="min-w-0 flex-1 pr-5">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           {!item.read && (
                             <span
@@ -316,9 +358,9 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                           </span>
                         </div>
                         {item.body && (
-                          <p className="text-xs text-ink-muted mt-0.5 line-clamp-2">{item.body}</p>
+                          <p className="text-xs text-ink-secondary mt-0.5 line-clamp-2">{item.body}</p>
                         )}
-                        <div className="text-[11px] text-ink-muted/80 mt-1">
+                        <div className="text-[11px] text-ink-secondary mt-1 tabular-nums">
                           {formatRelativeTime(item.created_at)}
                         </div>
                       </div>
@@ -331,16 +373,17 @@ export function NotificationsMenu({ variant, notifications }: Props) {
                         onDismiss(item.id);
                       }}
                       aria-label={`Dismiss ${item.title}`}
-                      className="opacity-60 group-hover:opacity-100 p-1 rounded-md text-ink-muted hover:text-ink hover:bg-tone/[0.08] transition-all cursor-pointer shrink-0"
+                      className="w-11 h-11 -mt-1.5 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <X className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 ))}
               </>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

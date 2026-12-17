@@ -54,7 +54,7 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
         return (
           <article
             key={st.session_id}
-            className="relative overflow-hidden rounded-xl bg-surface border border-tone/[0.08]"
+            className="relative overflow-hidden rounded-[24px] bg-surface border border-tone/[0.08]"
           >
             <img
               src={`/api/v1/items/${encodeURIComponent(st.item_id)}/artwork/poster`}
@@ -86,7 +86,7 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
                     <span className="text-sm font-medium text-ink truncate">{st.display_name || st.username}</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium uppercase tracking-wide ${modeBadgeClass(st.mode)}`}>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${modeBadgeClass(st.mode)}`}>
                       {MODE_LABEL[st.mode] ?? st.mode}
                     </span>
                     <button
@@ -95,7 +95,7 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
                       onClick={() => onStop(st.session_id)}
                       title="Stop this stream"
                       aria-label={`Stop ${st.username}'s stream`}
-                      className="p-1.5 rounded-md text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50"
+                      className="grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Square className="w-3.5 h-3.5 fill-current" />
                     </button>
@@ -103,7 +103,7 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
                 </div>
 
                 <h3 className="text-base font-semibold text-ink mt-2 truncate">{st.item_title}</h3>
-                <div className="text-sm text-telemetry tabular-nums truncate mt-0.5">
+                <div className="text-sm text-ink-secondary tabular-nums truncate mt-0.5">
                   {[video, audio].filter(Boolean).join(' · ') || ' '}
                 </div>
 
@@ -124,7 +124,7 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
                   <div className="flex items-baseline justify-between mt-1.5 text-xs tabular-nums">
                     <span className="text-ink-secondary">
                       {clock(pos)}
-                      {duration > 0 && <span className="text-ink-muted"> / {clock(duration)}</span>}
+                      {duration > 0 && <span className="text-ink-secondary"> / {clock(duration)}</span>}
                     </span>
                     {st.paused ? (
                       <span className="font-medium text-warning">Paused</span>
@@ -143,12 +143,12 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
                 {local ? <Home className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> : <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
                 <span className="truncate">
                   {local ? 'Local network' : 'Remote'}
-                  <span className="text-ink-muted"> · {st.client_ip || 'local'}</span>
+                  <span className="text-ink-secondary"> · {st.client_ip || 'local'}</span>
                 </span>
               </span>
               <span className="inline-flex items-center gap-3 tabular-nums">
                 <span className="truncate max-w-[14rem]">{st.client_name}</span>
-                {mbps(st.bitrate) && <span className="text-ink-muted">{mbps(st.bitrate)}</span>}
+                {mbps(st.bitrate) && <span className="text-ink-secondary">{mbps(st.bitrate)}</span>}
                 {res && <span className="font-medium text-ink">{res}</span>}
               </span>
             </div>

@@ -1,4 +1,4 @@
-import { Check, Play, X } from 'lucide-react';
+import { Check, Star, X } from 'lucide-react';
 import {
   formatDuration,
   formatResolution,
@@ -10,7 +10,7 @@ import {
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
 import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
-import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
+import { hasVisibleRating, PosterRatingBadge, usePrimaryScore } from './RatingBadges';
 import { AppLink, itemPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 import { FadeInImg } from './FadeInImg';
@@ -23,6 +23,12 @@ interface Props {
   onSelect: (item: MediaItemSummary) => void;
   onRemove?: (item: MediaItemSummary) => void;
   removeLabel?: string;
+  /** Library wall: the pointer or keyboard focus rested on this card (shows it in the preview). */
+  onPreview?: (item: MediaItemSummary) => void;
+  /** Library wall: this card is the one in the preview. */
+  selected?: boolean;
+  /** What follows the year under the poster: the runtime (default) or the score (library wall). */
+  caption?: 'runtime' | 'rating';
 }
 
 export function MediaCard({
@@ -33,6 +39,9 @@ export function MediaCard({
   onSelect,
   onRemove,
   removeLabel = 'Remove',
+  onPreview,
+  selected,
+  caption = 'runtime',
 }: Props) {
   const badges = usePosterBadges(posterBadges);
   // Continue Watching shows the time left rather than the full runtime.
@@ -59,7 +68,11 @@ export function MediaCard({
       votes: item.rating_votes,
       episode: isEpisodeItem(item),
     });
-  const hasBadges = Boolean(resBadge || hdrBadge || showDual || showRating);
+  const hasBadges = Boolean(resBadge || hdrBadge || showDual || (showRating && caption !== 'rating'));
+  const score = usePrimaryScore(item.rating, item.external_ratings, {
+    votes: item.rating_votes,
+    episode: isEpisodeItem(item),
+  });
 
   // "S01E05 · Title"; just the code when the title is only a placeholder copy of it.
   const code =
@@ -78,20 +91,25 @@ export function MediaCard({
       : 0;
 
   return (
-    <div className="relative group/card w-full">
+    <div
+      className="relative group/card w-full min-w-0"
+      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(item) : undefined}
+      onFocus={onPreview ? () => onPreview(item) : undefined}
+    >
       <AppLink
         href={itemPath(item.id)}
         onNavigate={() => onSelect(item)}
-        className="group w-full text-left flex flex-col rounded-xl bg-surface border border-tone/[0.08] hover:border-tone/25 overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.28)] cursor-pointer"
+        data-selected={selected || undefined}
+        className="group block w-full text-left rounded-2xl focus-visible:outline-none cursor-pointer"
       >
-        <div className="relative aspect-[2/3] w-full bg-elevated overflow-hidden">
+        <div className="lune-poster">
           {item.poster_url ? (
             <FadeInImg
               src={item.poster_url}
-              alt={item.title}
+              alt=""
               loading="lazy"
               decoding="async"
-              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+              className="w-full h-full object-cover"
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center relative">
@@ -103,79 +121,47 @@ export function MediaCard({
           {/* Configurable poster metadata pills (default: none) */}
           {hasBadges && (
             <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 flex-wrap pr-8">
-              {resBadge && (
-                <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-                  {resBadge}
-                </span>
+              {resBadge && <span className={POSTER_PILL}>{resBadge}</span>}
+              {hdrBadge && <span className={POSTER_PILL}>{hdrBadge}</span>}
+              {showDual && <span className={`${POSTER_PILL} !text-[#64D2FF]`}>DUAL</span>}
+              {showRating && caption !== 'rating' && (
+                <PosterRatingBadge
+                  rating={item.rating}
+                  externalRatings={item.external_ratings}
+                  ratingVotes={item.rating_votes}
+                  episode={isEpisodeItem(item)}
+                />
               )}
-              {hdrBadge && (
-                <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-white/25 tabular-nums text-[10px] font-semibold tracking-wide text-white">
-                  {hdrBadge}
-                </span>
-              )}
-              {showDual && (
-                <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-md border border-[#64D2FF]/40 tabular-nums text-[10px] font-semibold tracking-wide text-[#64D2FF]">
-                  DUAL
-                </span>
-              )}
-              {showRating && (
-              <PosterRatingBadge
-                rating={item.rating}
-                externalRatings={item.external_ratings}
-                ratingVotes={item.rating_votes}
-                episode={isEpisodeItem(item)}
-              />
-            )}
             </div>
           )}
 
-          {watched && !onRemove && (
-            <span
-              title="Watched"
-              aria-label="Watched"
-              className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/65 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-sm"
-            >
-              <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
-            </span>
-          )}
+          {watched && !onRemove && <WatchedBadge />}
 
-          {/* Hover play overlay */}
-          <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-            <div className="w-11 h-11 rounded-full bg-white text-[#09090B] flex items-center justify-center shadow-lg">
-              <Play className="w-5 h-5 fill-current ml-0.5" />
-            </div>
-          </div>
-
-          {/* Continue watching progress bar */}
           {pct > 0 && (
-            <div className="absolute bottom-0 inset-x-0 h-1 bg-black/65">
-              <div className="h-full bg-white" style={{ width: `${pct}%` }} />
+            <div className="absolute left-2.5 right-2.5 bottom-2.5 h-1 rounded-full bg-white/30 overflow-hidden">
+              <div className="h-full rounded-full bg-white" style={{ width: `${pct}%` }} />
             </div>
           )}
         </div>
 
-        <div className="p-3 flex flex-col gap-0.5">
-          <div className="text-sm font-medium tracking-[-0.01em] text-ink truncate">
+        <div className="pt-2.5 px-0.5 min-w-0">
+          <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
             {item.series_title ? item.series_title : item.title}
           </div>
-          <div className="flex items-center justify-between text-[11px] text-ink-secondary gap-2 tabular-nums">
-            <span className="truncate">
-              {episodeLine
-                ? episodeLine
-                : [
-                    item.year ?? item.container?.toUpperCase() ?? 'Media',
-                    item.version_count && item.version_count > 1
-                      ? `${item.version_count} versions`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-            </span>
-            {timeLabel && (
-              <span className="tabular-nums text-[10.5px] text-ink-muted shrink-0">
-                {timeLabel}
-              </span>
-            )}
+          <div className="mt-0.5 text-xs text-ink-secondary tabular-nums truncate">
+            {[
+              episodeLine ||
+                [
+                  item.year ?? item.container?.toUpperCase() ?? 'Media',
+                  item.version_count && item.version_count > 1 ? `${item.version_count} versions` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              caption === 'runtime' ? timeLabel || null : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            {caption === 'rating' && score && <CaptionScore {...score} />}
           </div>
         </div>
       </AppLink>
@@ -189,11 +175,40 @@ export function MediaCard({
             e.stopPropagation();
             onRemove(item);
           }}
-          className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/65 hover:bg-danger text-white/85 hover:text-white border border-white/20 hover:border-danger backdrop-blur-md flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover/card:opacity-100 sm:focus-visible:opacity-100 transition-all duration-150 cursor-pointer shadow-md"
+          className="absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-black/65 hover:bg-danger text-white/85 hover:text-white border border-white/20 hover:border-danger backdrop-blur-md flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover/card:opacity-100 sm:focus-visible:opacity-100 transition-all duration-150 cursor-pointer shadow-md"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       )}
     </div>
+  );
+}
+
+/** Small dark pill on a poster (resolution, HDR, dual audio). */
+export const POSTER_PILL =
+  'px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white';
+
+export function WatchedBadge() {
+  return (
+    <span
+      title="Watched"
+      aria-label="Watched"
+      className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center"
+    >
+      <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
+    </span>
+  );
+}
+
+/** " · ★ 7.9" after the year on the library wall; the source is in the accessible name. */
+export function CaptionScore({ label, value, lead = true }: { label: string; value: string; lead?: boolean }) {
+  return (
+    <span aria-label={`, ${label} ${value}`}>
+      <span aria-hidden="true">
+        {lead ? ' · ' : ''}
+        <Star className="inline w-3 h-3 -mt-0.5 mr-0.5 fill-current" />
+        {value}
+      </span>
+    </span>
   );
 }

@@ -1,17 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   Play,
-  Check,
   CheckCheck,
-  Info,
-  Sparkles,
-  Languages,
-  ExternalLink,
+  ChevronDown,
   Bookmark,
   BookmarkCheck,
   Heart,
-  Settings,
   RefreshCw,
   Search,
   Pencil,
@@ -22,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  formatTimeLeft,
   type DiscoverFilter,
   type MediaItemSummary,
   type MetadataSearchResult,
@@ -42,11 +37,7 @@ import {
 import { viewCache } from '../lib/cache';
 import { useActiveRatingSources } from '../lib/ratingSources';
 import { RatingBadges, hasVisibleRating } from './RatingBadges';
-import { CastShelf } from './CastShelf';
 import { IdentifyModal } from './IdentifyModal';
-import { LuneMark } from './LuneMark';
-import { MediaCard } from './MediaCard';
-import { MediaShelf, SHELF_CARD_CLASS } from './MediaShelf';
 import { ImageEditorModal } from './ImageEditorModal';
 import {
   MetadataEditorModal,
@@ -55,9 +46,22 @@ import {
   parseListField,
   type MetadataFieldDef,
 } from './MetadataEditorModal';
-import { SeriesCard } from './SeriesCard';
 import { MetaLine } from './MetaLine';
-import { ExternalLinkChip } from './ExternalLinkChip';
+import { Ambient } from './detail/Ambient';
+import { seriesPlayTarget } from './detail/seriesPlay';
+import {
+  DetailHero,
+  GLASS_PILL_LABELLED,
+  HeroSynopsis,
+  MetaBox,
+  PRIMARY_PILL,
+  PillProgress,
+  heroTitleClass,
+} from './detail/DetailHero';
+import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
+import { BAR_PILL, DetailTabs, type DetailTab } from './detail/DetailTabs';
+import { EPISODE_GRID, EpisodeCard } from './detail/EpisodeCard';
+import { CastPanel, DetailBlock, ExternalChip, FactList, DiscoverLinks, SOFT_CHIP, SimilarPanel } from './detail/DetailPanels';
 
 const SERIES_EDITOR_FIELDS: MetadataFieldDef<SeriesEditableField>[] = [
   {
@@ -174,7 +178,8 @@ export function SeriesDetailPage({
   const [error, setError] = useState('');
 
   // Admin menu & re-match
-  const [showAdminMenu, setShowAdminMenu] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [tab, setTab] = useState('');
   const [showRematch, setShowRematch] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [showImages, setShowImages] = useState(false);
@@ -194,7 +199,6 @@ export function SeriesDetailPage({
   const [artBust, setArtBust] = useState(0);
   const [trackPref, setTrackPref] = useState<SeriesTrackPreference | null>(null);
   const [clearingTrackPref, setClearingTrackPref] = useState(false);
-  const adminMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -250,7 +254,7 @@ export function SeriesDetailPage({
     }
     setLoading(!cached);
     setError('');
-    setShowAdminMenu(false);
+    setShowMenu(false);
     setShowRematch(false);
     setShowEditor(false);
     setShowImages(false);
@@ -294,24 +298,6 @@ export function SeriesDetailPage({
       controller.abort();
     };
   }, [libraryId, title, loadSeries]);
-
-  useEffect(() => {
-    if (!showAdminMenu) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
-        setShowAdminMenu(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowAdminMenu(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [showAdminMenu]);
 
   async function handleToggleWatched(ep: MediaItemSummary, progress?: PlaybackProgress) {
     setTogglingId(ep.id);
@@ -380,7 +366,7 @@ export function SeriesDetailPage({
 
   async function handleRefreshSeries(overrideTitle?: string, overrideYear?: number, tmdbID?: string) {
     if (!detail) return;
-    setShowAdminMenu(false);
+    setShowMenu(false);
     setRefreshing(true);
     setError('');
     try {
@@ -452,15 +438,17 @@ export function SeriesDetailPage({
   const activeSeason =
     detail?.seasons.find((s) => s.season_number === selectedSeason) ?? detail?.seasons[0];
 
-  const nextUpLabel = detail?.next_up
-    ? `S${String(detail.next_up.season_number ?? 0).padStart(2, '0')}E${String(detail.next_up.episode_number ?? 0).padStart(2, '0')} · ${detail.next_up.title}`
-    : '';
-  const nextUpCode = nextUpLabel.split(' · ')[0];
-  // The server reports the episode part-way through as next_up when there is one.
-  const nextUpProgress = detail?.next_up
-    ? detail.seasons.flatMap((s) => s.episodes).find((ep) => ep.item.id === detail.next_up!.id)?.progress
-    : undefined;
-  const nextUpResuming = Boolean(nextUpProgress && nextUpProgress.position_ms > 0 && !nextUpProgress.completed);
+  const { target: playTarget, progress: playProgress, resuming: playResuming } = seriesPlayTarget(detail);
+  const playCode =
+    playTarget && playTarget.season_number != null && playTarget.episode_number != null
+      ? `S${playTarget.season_number} E${playTarget.episode_number}`
+      : '';
+  const playPct =
+    playResuming && playProgress && playProgress.duration_ms > 0
+      ? Math.min(100, Math.round((playProgress.position_ms / playProgress.duration_ms) * 100))
+      : 0;
+  const playLeft =
+    playResuming && playProgress ? formatTimeLeft(Math.max(0, playProgress.duration_ms - playProgress.position_ms)) : '';
 
   const backdropURL = withCacheBust(detail?.backdrop_url || initialSeries?.backdrop_url || '', artBust);
   const posterURL = withCacheBust(detail?.poster_url || initialSeries?.poster_url || '', artBust);
@@ -478,678 +466,357 @@ export function SeriesDetailPage({
   );
   const isAnime = (detail?.library_kind || initialSeries?.library_kind) === 'anime';
   const isDualAudio = Boolean(detail?.dual_audio ?? initialSeries?.dual_audio);
+  const seasonLabel = (n: number) => (n === 0 ? (isAnime ? 'Specials & OVAs' : 'Specials') : `Season ${n}`);
 
   const similarSeries = similar?.series ?? [];
   const similarItems = similar?.items ?? [];
   const hasSimilar = similarSeries.length > 0 || similarItems.length > 0;
+  const cast = detail?.cast ?? [];
+  const studios = detail?.studios ?? [];
+  const genres = detail?.genres ?? [];
+
+  const seriesRating = detail?.rating ?? initialSeries?.rating;
+  const seriesExternalRatings = detail?.external_ratings ?? initialSeries?.external_ratings;
+  const seriesRatingVotes = detail?.rating_votes ?? initialSeries?.rating_votes;
+
+  // The hero shows three lines of synopsis; Details repeats it only when that cut it short.
+  const longOverview = (detail?.overview?.length ?? 0) > 240;
+
+  const tabs: DetailTab[] = [{ id: 'episodes', label: 'Episodes' }];
+  if (cast.length > 0) tabs.push({ id: 'cast', label: 'Cast & crew' });
+  if (hasSimilar) tabs.push({ id: 'similar', label: 'More like this' });
+  tabs.push({ id: 'details', label: 'Details' });
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
+
+  const lockedMeta = detail?.locked_fields?.filter((f) => !isImageLock(f)).length ?? 0;
+  const lockedImages = detail?.locked_fields?.filter(isImageLock).length ?? 0;
+  const closeMenuThen = (fn: () => void) => () => {
+    setShowMenu(false);
+    fn();
+  };
+
+  const rememberedTracks = trackPref
+    ? [
+        trackPref.audio_language || trackPref.audio_title
+          ? `Audio ${(trackPref.audio_title || trackPref.audio_language || '').toUpperCase()}`
+          : null,
+        trackPref.subtitle_mode === 'off'
+          ? 'Subtitles off'
+          : trackPref.subtitle_mode === 'track'
+            ? `Subtitles ${trackPref.subtitle_title || (trackPref.subtitle_language || '').toUpperCase() || 'on'}`
+            : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
 
   return (
     <div className="relative">
-      {/* Hero band: backdrop, title, actions, progress. Cinema-dark in both themes (a light fade
-          over dark artwork turns it a muddy grey); seasons and shelves below follow the theme. */}
-      <div data-theme="dark" className="bg-canvas text-ink">
-      {/* Full-bleed Atmospheric Series Backdrop */}
-      <div className="relative h-[42vh] min-h-[280px] sm:h-[64vh] sm:min-h-[440px] sm:max-h-[660px] w-full overflow-hidden">
-        {backdropURL ? (
-          <img
-            src={backdropURL}
-            alt=""
-            className="w-full h-full object-cover object-[50%_20%]"
-          />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-br from-elevated/60 via-surface/40 to-canvas" />
-        )}
-        <div className="absolute inset-0 lune-scrim-bottom" />
-        <div className="absolute inset-0 bg-gradient-to-b from-canvas/45 via-transparent via-25% to-transparent" />
-        <div className="absolute inset-0 hidden sm:block lune-scrim-left-soft" />
+      <Ambient src={backdropURL || playTarget?.backdrop_url || posterURL || undefined} />
 
-        <div className="absolute top-4 sm:top-6 inset-x-0 max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-2 h-8 px-3 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            {backLabel}
-          </button>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-28 sm:-mt-72 pb-8 sm:pb-10">
-        <div className="flex flex-col sm:flex-row gap-5 sm:gap-8 items-start">
-          <div className="sm:hidden w-36 shrink-0 aspect-[2/3] rounded-2xl overflow-hidden bg-surface border border-tone/12 shadow-[0_20px_50px_rgba(0,0,0,0.35)] flex items-center justify-center">
-            {posterURL ? (
-              <img src={posterURL} alt={displayTitle} className="w-full h-full object-cover" />
-            ) : (
-              <LuneMark alt="Lune" className="w-12 h-12 opacity-40" />
-            )}
-          </div>
-
-          <div className="w-full sm:w-auto flex-1 pt-2 sm:pt-0 space-y-4 min-w-0">
-            <div>
-              <div
-                className={`inline-flex items-center gap-1.5 text-xs tabular-nums font-semibold uppercase tracking-[0.06em] mb-2 ${
-                  'text-ink-secondary'
-                }`}
-              >
-                {isAnime && <Sparkles className="w-3.5 h-3.5" />}
-                {isAnime ? 'Anime Series' : 'Series'}
-              </div>
-              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold text-ink tracking-[-0.03em] leading-[1.04] break-words">
-                {displayTitle}
-              </h1>
-              {originalTitle && originalTitle !== displayTitle && (
-                <div className="text-sm text-ink-secondary mt-1">{originalTitle}</div>
-              )}
-              {(() => {
-                const metaParts: ReactNode[] = [];
-                const seriesRating = detail?.rating ?? initialSeries?.rating;
-                const seriesExternalRatings = detail?.external_ratings ?? initialSeries?.external_ratings;
-                const seriesRatingVotes = detail?.rating_votes ?? initialSeries?.rating_votes;
-                if (
-                  hasVisibleRating(seriesRating, seriesExternalRatings, activeRatingSources, {
-                    votes: seriesRatingVotes,
-                  })
-                ) {
-                  metaParts.push(
-                    <RatingBadges
-                      key="rating"
-                      rating={seriesRating}
-                      externalRatings={seriesExternalRatings}
-                      ratingVotes={seriesRatingVotes}
-                      sources={activeRatingSources}
-                    />,
-                  );
-                }
-                if (detail?.content_rating) {
-                  metaParts.push(
-                    <span
-                      key="cert"
-                      className="px-1.5 py-0.5 rounded bg-surface/90 border border-tone/18 text-[13px] font-semibold text-ink tracking-wide"
-                    >
-                      {detail.content_rating}
-                    </span>,
-                  );
-                }
-                if (displayYear) metaParts.push(<span key="year">{displayYear}</span>);
-                if (seasonCount > 0) {
-                  metaParts.push(
-                    <span key="seasons">
-                      {seasonCount} {seasonCount === 1 ? 'Season' : 'Seasons'}
-                    </span>,
-                  );
-                }
-                if (episodeCount > 0) {
-                  metaParts.push(
-                    <span key="episodes">
-                      {episodeCount} {episodeCount === 1 ? 'Episode' : 'Episodes'}
-                    </span>,
-                  );
-                }
-                if (watchedCount > 0 && episodeCount > 0) {
-                  metaParts.push(
-                    <span key="watched">
-                      {watchedCount}/{episodeCount} Watched
-                    </span>,
-                  );
-                }
-                if (detail?.studios && detail.studios.length > 0) {
-                  const shownStudios = detail.studios.slice(0, 2);
-                  metaParts.push(
-                    <span key="studios" className="inline-flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                      {shownStudios.map((st, idx) => (
-                        <span key={st} className="inline-flex items-baseline">
-                          <button
-                            type="button"
-                            onClick={() => onDiscover({ kind: 'studio', value: st })}
-                            className="hover:text-ink hover:underline cursor-pointer"
-                          >
-                            {st}
-                          </button>
-                          {idx < shownStudios.length - 1 && (
-                            <span className="text-ink-muted" aria-hidden="true">,</span>
-                          )}
-                        </span>
-                      ))}
-                    </span>,
-                  );
-                }
-                if (isDualAudio) {
-                  metaParts.push(
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/12 border border-telemetry/30 text-[13px] font-medium text-telemetry">
-                      <Languages className="w-3 h-3" />
-                      Dual Audio
-                    </span>,
-                  );
-                }
-                return <MetaLine className="mt-2.5 text-sm tabular-nums text-ink-secondary" items={metaParts} />;
-              })()}
-
-              {((detail?.genres?.length ?? 0) > 0 || detail?.imdb_id || detail?.tmdb_id) && (
-                <div className="flex flex-wrap gap-2 mt-3">
-                  {(detail?.genres ?? []).map((g) => (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => onDiscover({ kind: 'genre', value: g })}
-                      className="px-2.5 py-0.5 rounded-full bg-surface hover:bg-elevated border border-tone/10 hover:border-tone/25 text-sm text-ink-secondary hover:text-ink transition-colors cursor-pointer"
-                    >
-                      {g}
-                    </button>
-                  ))}
-                  {detail?.imdb_id && (
-                    <ExternalLinkChip href={`https://www.imdb.com/title/${detail.imdb_id}/`} label="IMDb" />
-                  )}
-                  {detail?.tmdb_id && (
-                    <ExternalLinkChip href={`https://www.themoviedb.org/tv/${detail.tmdb_id}`} label="TMDB" />
-                  )}
-                </div>
-              )}
-            </div>
-
-            {detail?.overview && (
-              <p className="text-base text-ink-secondary leading-relaxed max-w-3xl">
-                {detail.overview}
-              </p>
-            )}
-
-            {/* Action Row */}
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              {detail?.next_up && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onPlayEpisode(detail.next_up!)}
-                    title={`${nextUpResuming ? 'Resume' : 'Play'} ${nextUpLabel}`}
-                    className="inline-flex items-center gap-2 max-w-full min-w-0 rounded-full h-12 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-[15px] px-5 sm:px-6 shadow-md transition-colors cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current shrink-0" />
-                    <span className="truncate">
-                      {nextUpResuming ? 'Resume' : 'Play'} {nextUpCode}
-                    </span>
-                  </button>
-
-                  {onWatchTogether && (
-                    <button
-                      type="button"
-                      disabled={togetherBusy}
-                      onClick={() => {
-                        if (!detail.next_up || togetherBusy) return;
-                        setTogetherBusy(true);
-                        setTogetherErr('');
-                        const startPositionMS = nextUpResuming && nextUpProgress ? nextUpProgress.position_ms : 0;
-                        void onWatchTogether(detail.next_up, { startPositionMS })
-                          .catch((e: unknown) =>
-                            setTogetherErr(e instanceof Error ? e.message : 'Couldn’t start Watch Together. Try again.'),
-                          )
-                          .finally(() => setTogetherBusy(false));
-                      }}
-                      title="Watch in sync with other people on this server"
-                      className="inline-flex items-center gap-2 rounded-full bg-surface hover:bg-elevated border border-hairline hover:border-tone/25 disabled:opacity-60 text-sm font-medium text-ink px-4 h-12 transition-colors cursor-pointer"
-                    >
-                      {togetherBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
-                      <span className="hidden sm:inline">Watch Together</span>
-                    </button>
-                  )}
-                </>
-              )}
-
-              {detail?.representative_item_id && (
-                <>
-                  <button
-                    type="button"
-                    disabled={togglingMark === 'watchlist'}
-                    onClick={() => handleToggleSeriesMark('watchlist')}
-                    className={`inline-flex items-center gap-2 rounded-full border text-sm font-medium px-4 h-12 transition-colors cursor-pointer ${
-                      detail.in_watchlist
-                        ? 'bg-tone/12 border-tone/35 text-ink'
-                        : 'bg-surface border-hairline hover:border-tone/30 text-ink'
-                    }`}
-                  >
-                    {detail.in_watchlist ? (
-                      <BookmarkCheck className="w-4 h-4 text-ink" />
-                    ) : (
-                      <Bookmark className="w-4 h-4" />
-                    )}
-                    <span className="hidden sm:inline">{detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={togglingMark === 'favorite'}
-                    onClick={() => handleToggleSeriesMark('favorite')}
-                    title={detail.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    className={`inline-flex items-center gap-2 rounded-full border text-sm font-medium px-4 h-12 transition-colors cursor-pointer ${
-                      detail.is_favorite
-                        ? 'bg-danger/15 border-danger/50 text-danger'
-                        : 'bg-surface border-hairline hover:border-danger/50 text-ink'
-                    }`}
-                  >
-                    <Heart className={`w-4 h-4 ${detail.is_favorite ? 'fill-current' : ''}`} />
-                    <span className="hidden md:inline">{detail.is_favorite ? 'Favorited' : 'Favorite'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={togglingMark === 'series-watched'}
-                    onClick={() => handleBulkWatched(!allWatched)}
-                    title={allWatched ? 'Mark entire series unwatched' : 'Mark entire series watched'}
-                    aria-label={allWatched ? 'Mark entire series unwatched' : 'Mark entire series watched'}
-                    aria-pressed={allWatched}
-                    className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
-                      allWatched
-                        ? 'bg-tone/12 border-tone/35 text-ink'
-                        : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
-                    }`}
-                  >
-                    <CheckCheck className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-
-              {isAdmin && detail && (
-                <div ref={adminMenuRef} className="relative">
-                  <button
-                    type="button"
-                    aria-label="Admin options"
-                    aria-expanded={showAdminMenu}
-                    title="Admin options"
-                    onClick={() => setShowAdminMenu((v) => !v)}
-                    className={`inline-flex items-center justify-center w-12 h-12 rounded-full border transition-colors cursor-pointer ${
-                      showAdminMenu || showRematch || showEditor || showImages
-                        ? 'bg-tone/12 border-tone/30 text-ink'
-                        : 'bg-surface border-hairline hover:border-tone/30 text-ink-secondary hover:text-ink'
-                    }`}
-                  >
-                    <Settings className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-                  </button>
-
-                  {showAdminMenu && (
-                    <div className="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-14 z-50 sm:z-30 sm:w-56 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5 space-y-0.5">
-                      <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-                        Admin Options
-                      </div>
-                      <button
-                        type="button"
-                        disabled={refreshing}
-                        onClick={() => {
-                          handleRefreshSeries().catch(() => {});
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 text-ink-secondary ${refreshing ? 'animate-spin' : ''}`} />
-                        Refresh Series Metadata
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAdminMenu(false);
-                          setShowRematch((v) => !v);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                      >
-                        <Search className="w-3.5 h-3.5 text-ink-secondary" />
-                        Re-Match Series
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAdminMenu(false);
-                          setShowEditor(true);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-ink-secondary" />
-                        Edit Series Metadata
-                        {(detail.locked_fields?.filter((f) => !isImageLock(f)).length ?? 0) > 0 && (
-                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
-                            {detail.locked_fields?.filter((f) => !isImageLock(f)).length} locked
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAdminMenu(false);
-                          setShowImages(true);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5 text-ink-secondary" />
-                        Edit Series Images
-                        {(detail.locked_fields?.filter(isImageLock).length ?? 0) > 0 && (
-                          <span className="ml-auto text-[11px] tabular-nums text-ink-muted">
-                            {detail.locked_fields?.filter(isImageLock).length} locked
-                          </span>
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-            </div>
-
-            {togetherErr && <p className="text-sm text-danger">{togetherErr}</p>}
-
-            {trackPref && (trackPref.audio_language || trackPref.audio_title || trackPref.subtitle_mode) && (
-              <div className="inline-flex flex-wrap items-center gap-2 rounded-full bg-surface/80 border border-tone/12 px-3.5 py-1.5 text-xs text-ink-secondary">
-                <Languages className="w-3.5 h-3.5 text-telemetry shrink-0" />
-                <span>
-                  Remembered tracks:{' '}
-                  {[
-                    trackPref.audio_language || trackPref.audio_title
-                      ? `Audio ${(trackPref.audio_title || trackPref.audio_language || '').toUpperCase()}`
-                      : null,
-                    trackPref.subtitle_mode === 'off'
-                      ? 'Subtitles Off'
-                      : trackPref.subtitle_mode === 'track'
-                        ? `Subtitles ${trackPref.subtitle_title || (trackPref.subtitle_language || '').toUpperCase() || 'On'}`
-                        : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-                <button
-                  type="button"
-                  disabled={clearingTrackPref}
-                  onClick={handleResetTrackPref}
-                  className="inline-flex items-center gap-1 text-ink hover:text-telemetry font-medium transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reset
-                </button>
-              </div>
-            )}
-
-            {error && (
-              <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
-                {error}
-              </div>
-            )}
-          </div>
-
-          {/* Your progress + next episode (lg+). Hidden until something has been watched: before
-              that it says "0 of N" and repeats the Play button. */}
-          {detail && episodeCount > 0 && (watchedCount > 0 || nextUpResuming) && (
-            <div className="hidden lg:flex flex-col gap-3 w-[300px] shrink-0 self-end p-[18px] rounded-2xl bg-surface/80 backdrop-blur-xl border border-tone/10">
-              <div className="flex items-center justify-between text-[13px] tabular-nums">
-                <span className="text-ink-secondary">Your progress</span>
-                <span className="font-semibold text-ink">
-                  {watchedCount} of {episodeCount}
-                </span>
-              </div>
-              <div
-                role="progressbar"
-                aria-label="Episodes watched"
-                aria-valuemin={0}
-                aria-valuemax={episodeCount}
-                aria-valuenow={watchedCount}
-                className="h-1 rounded-full bg-tone/15 overflow-hidden"
-              >
-                <div className="h-full rounded-full bg-accent" style={{ width: `${(watchedCount / episodeCount) * 100}%` }} />
-              </div>
-              {detail.next_up && (
-                <button
-                  type="button"
-                  onClick={() => onSelectEpisode(detail.next_up!)}
-                  className="flex items-center gap-3 text-left rounded-xl -m-1.5 p-1.5 hover:bg-tone/[0.06] transition-colors cursor-pointer"
-                >
-                  <span className="w-24 shrink-0 aspect-video rounded-lg overflow-hidden bg-elevated">
-                    {detail.next_up.backdrop_url && (
-                      <img src={detail.next_up.backdrop_url} alt="" loading="lazy" className="w-full h-full object-cover" />
-                    )}
-                  </span>
-                  <span className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-sm text-ink-secondary tabular-nums">
-                      {nextUpResuming ? 'Continue' : 'Up next'} · {nextUpCode}
-                    </span>
-                    <span className="text-sm font-semibold text-ink truncate">{detail.next_up.title}</span>
-                  </span>
-                </button>
-              )}
-            </div>
+      <DetailHero art={[backdropURL, playTarget?.backdrop_url]} backLabel={backLabel} onBack={onBack}>
+        <div>
+          <h1 className={heroTitleClass(displayTitle)}>{displayTitle}</h1>
+          {originalTitle && originalTitle !== displayTitle && (
+            <div className="mt-1 text-sm text-white/70">{originalTitle}</div>
           )}
         </div>
-      </div>
-      </div>
 
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-8 sm:pt-10 pb-16 space-y-8 sm:space-y-10">
-        {/* Seasons & Rich Episode Cards */}
-        <section className="space-y-5">
-          {loading || !detail ? (
-            <div className="text-sm text-ink-secondary py-10 text-center">Loading episodes…</div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div
-                  role="group"
-                  aria-label="Season"
-                  className="inline-flex items-center h-8 p-0.5 rounded-full bg-surface border border-tone/[0.08] overflow-x-auto no-scrollbar max-w-full"
-                >
-                  {detail.seasons.map((s) => (
-                    <button
-                      key={s.season_number}
-                      type="button"
-                      aria-pressed={activeSeason?.season_number === s.season_number}
-                      onClick={() => setSelectedSeason(s.season_number)}
-                      className={`h-full px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        activeSeason?.season_number === s.season_number
-                          ? 'bg-accent text-on-accent'
-                          : 'text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      {s.season_number === 0
-                        ? isAnime
-                          ? 'Specials & OVAs'
-                          : 'Specials'
-                        : `Season ${s.season_number}`}
-                      {/* Without the separator a screen reader reads "Season 1" + "3" as "Season 13". */}
-                      <span className="sr-only">, </span>
-                      <span className="tabular-nums text-[11px] opacity-60 ml-1.5">{s.episodes.length}</span>
-                      <span className="sr-only">{s.episodes.length === 1 ? ' episode' : ' episodes'}</span>
-                    </button>
-                  ))}
-                </div>
+        <MetaLine
+          className="text-[15px] tabular-nums text-white/80"
+          items={[
+            hasVisibleRating(seriesRating, seriesExternalRatings, activeRatingSources, { votes: seriesRatingVotes }) && (
+              <RatingBadges
+                rating={seriesRating}
+                externalRatings={seriesExternalRatings}
+                ratingVotes={seriesRatingVotes}
+                sources={activeRatingSources}
+              />
+            ),
+            displayYear && <span>{displayYear}</span>,
+            seasonCount > 0 && (
+              <span>
+                {seasonCount} {seasonCount === 1 ? 'season' : 'seasons'}
+              </span>
+            ),
+            genres.length > 0 && <DiscoverLinks names={genres.slice(0, 2)} kind="genre" onDiscover={onDiscover} />,
+            isDualAudio && <span>Dual audio</span>,
+            detail?.content_rating && <MetaBox>{detail.content_rating}</MetaBox>,
+          ]}
+        />
 
-                {activeSeason && (
-                  <button
-                    type="button"
-                    disabled={togglingMark === 'season-watched'}
-                    onClick={() => handleBulkWatched(!activeSeasonAllWatched, activeSeason.season_number)}
-                    className="inline-flex items-center gap-2 h-8 px-3.5 rounded-full border border-tone/12 hover:border-tone/25 text-xs font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+        <HeroSynopsis text={detail?.overview || initialSeries?.overview} />
+
+        {/* Phones: Play and More on one line; Watch Together and Watchlist share the next. */}
+        <div className="flex flex-wrap items-center gap-2.5 mt-1 sm:mt-2">
+          <span aria-hidden="true" className="hidden max-sm:block max-sm:order-5 basis-full h-0 -my-[5px]" />
+          {playTarget && (
+            <button
+              type="button"
+              onClick={() => onPlayEpisode(playTarget)}
+              title={`${playResuming ? 'Resume' : 'Play'} ${playCode} · ${playTarget.title}`}
+              className={`${PRIMARY_PILL} max-sm:order-1 max-sm:flex-1 max-sm:justify-center`}
+            >
+              <Play className="w-[17px] h-[17px] fill-current shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {playResuming ? 'Resume' : 'Play'} {playCode}
+                {playLeft && <span className="hidden sm:inline font-medium text-[#0c0d12]/60"> · {playLeft}</span>}
+              </span>
+              <PillProgress pct={playPct} />
+            </button>
+          )}
+
+          {onWatchTogether && playTarget && (
+            <button
+              type="button"
+              disabled={togetherBusy}
+              onClick={() => {
+                if (togetherBusy) return;
+                setTogetherBusy(true);
+                setTogetherErr('');
+                const startPositionMS = playResuming && playProgress ? playProgress.position_ms : 0;
+                void onWatchTogether(playTarget, { startPositionMS })
+                  .catch((e: unknown) =>
+                    setTogetherErr(e instanceof Error ? e.message : 'Couldn’t start Watch Together. Try again.'),
+                  )
+                  .finally(() => setTogetherBusy(false));
+              }}
+              title="Watch in sync with other people on this server"
+              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+            >
+              {togetherBusy ? (
+                <Loader2 className="w-[18px] h-[18px] animate-spin" aria-hidden="true" />
+              ) : (
+                <Users className="w-[18px] h-[18px]" aria-hidden="true" />
+              )}
+              Watch Together
+            </button>
+          )}
+
+          {detail?.representative_item_id && (
+            <button
+              type="button"
+              disabled={togglingMark === 'watchlist'}
+              onClick={() => handleToggleSeriesMark('watchlist')}
+              aria-pressed={detail.in_watchlist}
+              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+            >
+              {detail.in_watchlist ? (
+                <BookmarkCheck className="w-[18px] h-[18px]" aria-hidden="true" />
+              ) : (
+                <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
+              )}
+              {detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}
+            </button>
+          )}
+
+          {detail && (detail.representative_item_id || isAdmin) && (
+            <DetailMenu open={showMenu} onOpenChange={setShowMenu} busy={refreshing} className="max-sm:order-4">
+              {detail.representative_item_id && (
+                <MenuGroup>
+                  <MenuItem
+                    icon={<Heart className={detail.is_favorite ? 'fill-current' : ''} />}
+                    disabled={togglingMark === 'favorite'}
+                    onSelect={closeMenuThen(() => void handleToggleSeriesMark('favorite'))}
                   >
-                    <Check className="w-3.5 h-3.5" />
-                    {activeSeasonAllWatched ? 'Mark Season Unwatched' : 'Mark Season Watched'}
-                  </button>
+                    {detail.is_favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                  </MenuItem>
+                  <MenuItem
+                    icon={<CheckCheck />}
+                    disabled={togglingMark === 'series-watched'}
+                    onSelect={closeMenuThen(() => void handleBulkWatched(!allWatched))}
+                  >
+                    {allWatched ? 'Mark series unwatched' : 'Mark series watched'}
+                  </MenuItem>
+                </MenuGroup>
+              )}
+              {isAdmin && (
+                <MenuGroup label="Admin">
+                  <MenuItem
+                    icon={<RefreshCw className={refreshing ? 'animate-spin' : ''} />}
+                    disabled={refreshing}
+                    onSelect={() => {
+                      handleRefreshSeries().catch(() => {});
+                    }}
+                  >
+                    Refresh series metadata
+                  </MenuItem>
+                  <MenuItem icon={<Search />} onSelect={closeMenuThen(() => setShowRematch(true))}>
+                    Re-match series
+                  </MenuItem>
+                  <MenuItem
+                    icon={<Pencil />}
+                    trailing={lockedMeta > 0 ? `${lockedMeta} locked` : undefined}
+                    onSelect={closeMenuThen(() => setShowEditor(true))}
+                  >
+                    Edit series metadata
+                  </MenuItem>
+                  <MenuItem
+                    icon={<ImageIcon />}
+                    trailing={lockedImages > 0 ? `${lockedImages} locked` : undefined}
+                    onSelect={closeMenuThen(() => setShowImages(true))}
+                  >
+                    Edit series images
+                  </MenuItem>
+                </MenuGroup>
+              )}
+            </DetailMenu>
+          )}
+        </div>
+
+        {(togetherErr || error) && (
+          <p role="alert" className="text-sm font-medium text-[#ff8a80]">
+            {togetherErr || error}
+          </p>
+        )}
+      </DetailHero>
+
+      <div className="relative px-4 sm:px-6 lg:px-12 pt-2 [:root[data-theme='light']_&]:pt-7 pb-16">
+        <DetailTabs
+          tabs={tabs}
+          active={activeTab}
+          onChange={setTab}
+          right={
+            activeTab === 'episodes' &&
+            detail &&
+            activeSeason && (
+              <>
+                {watchedCount > 0 && (
+                  <span className="hidden sm:inline mr-1 text-sm tabular-nums text-ink-muted">
+                    {watchedCount} of {episodeCount} watched
+                  </span>
                 )}
-              </div>
-
-              <div className="space-y-3">
-                {activeSeason?.episodes.map(({ item: ep, progress }) => {
-                  const watched = Boolean(progress?.completed);
-                  const isNext = detail.next_up?.id === ep.id;
-                  const pct =
-                    progress && progress.duration_ms > 0
-                      ? Math.min(100, Math.round((progress.position_ms / progress.duration_ms) * 100))
-                      : 0;
-                  const runtimeMin = ep.duration_ms > 0 ? Math.round(ep.duration_ms / 60_000) : 0;
-                  const epTitle =
-                    ep.episode_number != null ? `${ep.episode_number}. ${ep.title}` : ep.title;
-
-                  return (
-                    <div
-                      key={ep.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => onSelectEpisode(ep)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectEpisode(ep);
-                        }
-                      }}
-                      className={`group rounded-2xl border transition-colors flex flex-col sm:flex-row items-stretch sm:items-center gap-1 sm:gap-2 p-2 sm:p-2.5 -mx-2 sm:-mx-2.5 cursor-pointer ${
-                        isNext
-                          ? 'bg-tone/[0.04] border-tone/15'
-                          : 'border-transparent hover:bg-tone/[0.04] hover:border-tone/[0.08]'
-                      }`}
+                {detail.seasons.length > 1 ? (
+                  <label className={`${BAR_PILL} pr-9`}>
+                    <span className="sr-only">Season</span>
+                    <select
+                      value={activeSeason.season_number}
+                      onChange={(e) => setSelectedSeason(Number(e.target.value))}
+                      className="absolute inset-0 opacity-0 cursor-pointer"
                     >
-                      {/* 16:9 Episode Still Thumbnail */}
-                      <div className="relative sm:w-60 md:w-64 shrink-0 aspect-video rounded-xl bg-gradient-to-br from-elevated via-surface to-canvas overflow-hidden">
-                        {ep.backdrop_url ? (
-                          <img
-                            src={ep.backdrop_url}
-                            alt={ep.title}
-                            loading="lazy"
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">
-                            <LuneMark alt="" className="w-9 h-9 opacity-30" />
-                          </div>
-                        )}
-
-                        {/* Centered Play trigger on thumbnail */}
-                        <button
-                          type="button"
-                          title={`Play ${ep.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onPlayEpisode(ep);
-                          }}
-                          className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors cursor-pointer"
-                        >
-                          <div className="w-12 h-12 rounded-full bg-black/55 group-hover:bg-white text-white group-hover:text-[#09090B] border border-white/25 group-hover:border-white flex items-center justify-center backdrop-blur-md transition-all shadow-lg">
-                            <Play className="w-5 h-5 fill-current ml-0.5" />
-                          </div>
-                        </button>
-
-                        {/* Top-right Watched checkmark badge */}
-                        {watched && (
-                          <span
-                            title="Watched"
-                            className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 border border-white/20 text-[13px] font-semibold text-white backdrop-blur-md"
-                          >
-                            <Check className="w-3 h-3" strokeWidth={3} aria-hidden="true" />
-                            Watched
-                          </span>
-                        )}
-
-                        {/* Bottom resume progress bar */}
-                        {pct > 0 && !watched && (
-                          <div className="absolute bottom-0 inset-x-0 h-1 bg-black/65">
-                            <div className="h-full bg-white" style={{ width: `${pct}%` }} />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Middle Episode Metadata & Synopsis */}
-                      <div className="flex-1 px-2 py-2 sm:px-3 flex flex-col justify-center gap-1.5 min-w-0">
-                        <div className="text-base font-semibold text-ink truncate">
-                          {epTitle}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] tabular-nums text-ink-secondary">
-                          {hasVisibleRating(ep.rating, ep.external_ratings, activeRatingSources, {
-                            votes: ep.rating_votes,
-                            episode: true,
-                          }) && (
-                            <RatingBadges
-                              rating={ep.rating}
-                              externalRatings={ep.external_ratings}
-                              ratingVotes={ep.rating_votes}
-                              episode
-                              sources={activeRatingSources}
-                            />
-                          )}
-                          {runtimeMin > 0 && <span>{runtimeMin}m</span>}
-                          {ep.absolute_episode_number != null &&
-                            ep.absolute_episode_number !== ep.episode_number && (
-                              <span className="text-ink">#{ep.absolute_episode_number}</span>
-                            )}
-                          {ep.dual_audio && (
-                            <span className="text-[11px] font-medium text-telemetry">DUAL AUDIO</span>
-                          )}
-
-                        </div>
-
-                        {ep.overview ? (
-                          <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2 max-w-3xl">
-                            {ep.overview}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      {/* Right Quick Actions */}
-                      <div className="px-2 pb-1 sm:p-0 sm:pr-1 flex sm:flex-row items-center justify-end gap-1 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
-                        <button
-                          type="button"
-                          title="Episode Details"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectEpisode(ep);
-                          }}
-                          className="p-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
-                        >
-                          <Info className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={togglingId === ep.id}
-                          title={watched ? 'Mark as unwatched' : 'Mark as watched'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleWatched(ep, progress);
-                          }}
-                          className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                            watched
-                              ? 'text-ink hover:bg-tone/10'
-                              : 'text-ink-secondary hover:text-ink hover:bg-elevated'
-                          }`}
-                        >
-                          <Check className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
+                      {detail.seasons.map((s) => (
+                        <option key={s.season_number} value={s.season_number}>
+                          {seasonLabel(s.season_number)} ({s.episodes.length})
+                        </option>
+                      ))}
+                    </select>
+                    <span aria-hidden="true">{seasonLabel(activeSeason.season_number)}</span>
+                    <ChevronDown className="w-4 h-4 text-ink-muted absolute right-3 pointer-events-none" aria-hidden="true" />
+                  </label>
+                ) : (
+                  <span className="text-sm font-semibold text-ink-secondary px-1">{seasonLabel(activeSeason.season_number)}</span>
+                )}
+                <button
+                  type="button"
+                  disabled={togglingMark === 'season-watched'}
+                  onClick={() => handleBulkWatched(!activeSeasonAllWatched, activeSeason.season_number)}
+                  aria-label={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
+                  title={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
+                  aria-pressed={activeSeasonAllWatched}
+                  className={`${BAR_PILL} px-3 sm:px-4`}
+                >
+                  <CheckCheck className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">{activeSeasonAllWatched ? 'Season watched' : 'Mark season watched'}</span>
+                </button>
+              </>
+            )
+          }
+        >
+          {activeTab === 'episodes' &&
+            (loading || !detail ? (
+              <div aria-busy="true" aria-label="Loading episodes" className={EPISODE_GRID}>
+                {Array.from({ length: 4 }, (_, i) => (
+                  <div key={i}>
+                    <div className="aspect-video rounded-[20px] bg-tone/[0.06] animate-pulse" />
+                    <div className="mt-3 h-4 w-2/3 rounded-full bg-tone/[0.06] animate-pulse" />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className={EPISODE_GRID}>
+                {activeSeason?.episodes.map(({ item: ep, progress }) => {
+                  const isNext = detail.next_up?.id === ep.id;
+                  const resuming = Boolean(progress && progress.position_ms > 0 && !progress.completed);
+                  return (
+                    <EpisodeCard
+                      key={ep.id}
+                      ep={ep}
+                      progress={progress}
+                      tag={isNext ? (resuming ? 'Continue' : 'Up next') : undefined}
+                      onPlay={() => onPlayEpisode(ep)}
+                      onOpen={() => onSelectEpisode(ep)}
+                      onToggleWatched={() => void handleToggleWatched(ep, progress)}
+                      toggling={togglingId === ep.id}
+                    />
                   );
                 })}
               </div>
-            </>
+            ))}
+
+          {activeTab === 'cast' && <CastPanel cast={cast} onDiscover={onDiscover} />}
+
+          {activeTab === 'similar' && (
+            <SimilarPanel
+              items={similarItems}
+              series={similarSeries}
+              onSelectItem={onSelectEpisode}
+              onSelectSeries={onSelectSeries}
+            />
           )}
-        </section>
 
-        {detail?.cast && detail.cast.length > 0 && (
-          <CastShelf
-            title="Series Cast"
-            people={detail.cast}
-            onSelectPerson={(name) => onDiscover({ kind: 'person', value: name })}
-          />
-        )}
-
-        {hasSimilar && (
-          <MediaShelf
-            itemCount={similarSeries.length + similarItems.length}
-            header={
-              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">More Like This</h2>
-            }
-          >
-            {similarSeries.map((s) => (
-              <div key={`${s.library_id}:${s.title}`} className={SHELF_CARD_CLASS}>
-                <SeriesCard
-                  series={s}
-                  onSelect={(ser) => onSelectSeries(ser.library_id, ser.title, ser)}
+          {activeTab === 'details' && (
+            <div className="grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+              <div className="space-y-10 min-w-0">
+                {(detail?.tagline || longOverview) && (
+                  <DetailBlock title="About">
+                    {detail?.tagline && <p className="text-xl font-semibold tracking-[-0.015em] text-ink">{detail.tagline}</p>}
+                    {longOverview && (
+                      <p className="text-[15px] leading-relaxed text-ink-secondary max-w-[68ch]">{detail?.overview}</p>
+                    )}
+                  </DetailBlock>
+                )}
+                <FactList
+                  facts={[
+                    {
+                      label: 'Episodes',
+                      value: episodeCount > 0 && (watchedCount > 0 ? `${episodeCount} · ${watchedCount} watched` : episodeCount),
+                    },
+                    {
+                      label: studios.length === 1 ? 'Studio' : 'Studios',
+                      value: studios.length > 0 && <DiscoverLinks names={studios} kind="studio" onDiscover={onDiscover} />,
+                    },
+                    {
+                      label: 'Genres',
+                      value: genres.length > 2 && <DiscoverLinks names={genres} kind="genre" onDiscover={onDiscover} />,
+                    },
+                  ]}
                 />
               </div>
-            ))}
-            {similarItems.map((it) => (
-              <div key={it.id} className={SHELF_CARD_CLASS}>
-                <MediaCard item={it} onSelect={onSelectEpisode} />
+
+              <div className="space-y-10 min-w-0">
+                {rememberedTracks && (
+                  <DetailBlock title="Remembered tracks">
+                    <p className="text-[15px] text-ink-secondary">
+                      {rememberedTracks}. New episodes start with these.
+                    </p>
+                    <button type="button" disabled={clearingTrackPref} onClick={handleResetTrackPref} className={SOFT_CHIP}>
+                      <RotateCcw className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+                      Forget these tracks
+                    </button>
+                  </DetailBlock>
+                )}
+                {(detail?.imdb_id || detail?.tmdb_id) && (
+                  <DetailBlock title="Elsewhere">
+                    <div className="flex flex-wrap gap-2">
+                      {detail?.imdb_id && <ExternalChip href={`https://www.imdb.com/title/${detail.imdb_id}/`} label="IMDb" />}
+                      {detail?.tmdb_id && <ExternalChip href={`https://www.themoviedb.org/tv/${detail.tmdb_id}`} label="TMDB" />}
+                    </div>
+                  </DetailBlock>
+                )}
               </div>
-            ))}
-          </MediaShelf>
-        )}
+            </div>
+          )}
+        </DetailTabs>
       </div>
 
       {showRematch && isAdmin && (
@@ -1168,7 +835,7 @@ export function SeriesDetailPage({
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal
-          eyebrow="Edit Series Metadata"
+          eyebrow="Edit series metadata"
           heading={detail.title}
           subtitle={`Applies to the series across all ${episodeCount} episodes. Locked fields replace TMDB's values and survive scans and re-matches.`}
           fields={SERIES_EDITOR_FIELDS}

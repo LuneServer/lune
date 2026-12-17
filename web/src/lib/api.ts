@@ -2396,11 +2396,12 @@ export const api = {
         ...(paused ? { paused } : {}),
       }),
     }),
+  // keepalive: Home sends this as the page is hidden or unloaded when an Undo window is still open.
   clearProgress: (id: string) =>
-    request<void>(`/api/v1/items/${id}/progress`, { method: 'DELETE' }),
-  // Hides the episode's series from Next Up until one of its episodes is played again.
+    request<void>(`/api/v1/items/${id}/progress`, { method: 'DELETE', keepalive: true }),
+  // Hides the episode's series from Next Up until one of its episodes is played again. keepalive as above.
   hideNextUp: (id: string) =>
-    request<void>(`/api/v1/playback/next-up/${id}`, { method: 'DELETE' }),
+    request<void>(`/api/v1/playback/next-up/${id}`, { method: 'DELETE', keepalive: true }),
   getContinueWatching: (signal?: AbortSignal) =>
     request<{ items: ContinueWatchingItem[] }>(
       '/api/v1/playback/continue',
