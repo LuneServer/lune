@@ -210,4 +210,4 @@ Don't:
 - Don't ask "Are you sure?" for something Undo can reverse.
 - Don't load fonts or images from third parties; Inter is bundled and artwork comes from the server.
 Components (20): Buttons, Chips & Tabs, Rating & Spec Chips, Navigation, Library Preview, Settings Panels, Player, Feedback, Named Rules, Primary Pill, Glass Button, Glass Icon Button, Tonal Pill, Stage Card, Settings Panel, Navigation Rail, Phone Tab Pill, Undo Toast, Page Dots, Shelf
-Full: .impeccable/design-full.md (read a section when you need its detail)
+Full: .impeccable/design-full.md, a local Impeccable working file that is not committed (read a section when you need its detail)
