@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestMultiVersionDeduplicationAndSiblings(t *testing.T) {
@@ -166,5 +169,163 @@ func TestMultiVersionDeduplicationAndSiblings(t *testing.T) {
 	// lib-1 Blade Runner collapses to 1, lib-2 Blade Runner is separate -> 2 total (not 4).
 	if len(sim) != 2 {
 		t.Fatalf("expected 2 deduplicated similar items (1 per library), got %d", len(sim))
+	}
+}
+
+func TestVersionGroupWatchedFilterAndIndexPlan(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+
+	if err := s.CreateLibrary(ctx, Library{ID: "lib-movies", Name: "Movies", Kind: "movies", RootPath: "/media/movies"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateLibrary(ctx, Library{ID: "lib-tv", Name: "TV", Kind: "shows", RootPath: "/media/tv"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateUser(ctx, User{
+		ID: "u-1", Username: "viewer", DisplayName: "Viewer", PasswordHash: "hash", Role: "member", AllLibraries: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Bulk-insert 400 movies (with version_group_key, plus one ungrouped watched/unwatched pair)
+	// and 400 completed episodes so any O(M*P*N) regression blows past the latency budget.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insItem, err := tx.PrepareContext(ctx, `
+		INSERT INTO media_items (
+			id, library_id, kind, title, sort_title, year, version_group_key, file_path, rating
+		) VALUES (?, ?, ?, ?, ?, 2024, ?, ?, ?)
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insProg, err := tx.PrepareContext(ctx, `
+		INSERT INTO playback_progress (user_id, item_id, position_ms, duration_ms, completed, play_count)
+		VALUES ('u-1', ?, 1000, 1000, 1, 1)
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 400; i++ {
+		id := fmt.Sprintf("m-%03d", i)
+		if _, err := insItem.ExecContext(ctx, id, "lib-movies", "movie", id, id, fmt.Sprintf("movie:tmdb:%d", i), "/media/movies/"+id+".mkv", float64(i%10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Sibling pair where only one version is completed, plus ungrouped watched/unwatched items.
+	for _, row := range []struct {
+		id, vg string
+	}{
+		{"sib-a", "movie:tmdb:9999"},
+		{"sib-b", "movie:tmdb:9999"},
+		{"solo-watched", ""},
+		{"solo-unwatched", ""},
+	} {
+		if _, err := insItem.ExecContext(ctx, row.id, "lib-movies", "movie", row.id, row.id, row.vg, "/media/movies/"+row.id+".mkv", 8.5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := insProg.ExecContext(ctx, "sib-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := insProg.ExecContext(ctx, "solo-watched"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 400; i++ {
+		id := fmt.Sprintf("ep-%03d", i)
+		if _, err := insItem.ExecContext(ctx, id, "lib-tv", "episode", id, id, fmt.Sprintf("ep:tmdb:%d", i), "/media/tv/"+id+".mkv", 7.0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := insProg.ExecContext(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = insItem.Close()
+	_ = insProg.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify CompletedItemIDs picks up direct and sibling-version completion.
+	done, err := s.CompletedItemIDs(ctx, "u-1", []string{"sib-a", "sib-b", "solo-watched", "solo-unwatched", "m-000"})
+	if err != nil {
+		t.Fatalf("CompletedItemIDs: %v", err)
+	}
+	if !done["sib-a"] || !done["sib-b"] || !done["solo-watched"] || done["solo-unwatched"] || done["m-000"] {
+		t.Fatalf("unexpected CompletedItemIDs result: %+v", done)
+	}
+
+	// Verify ListMediaItems watched/unwatched correctness and speed (was >15s before partial-index fix).
+	start := time.Now()
+	unwatched, uTotal, err := s.ListMediaItems(ctx, MediaListFilter{
+		Kind: "movie", UserID: "u-1", Watched: "unwatched", Sort: "rating", Limit: 30,
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("ListMediaItems(unwatched): %v", err)
+	}
+	if uTotal != 401 || len(unwatched) != 30 {
+		t.Fatalf("unwatched expected total=401 len=30, got total=%d len=%d", uTotal, len(unwatched))
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("ListMediaItems(unwatched) took %v; expected indexed query under 2s", elapsed)
+	}
+
+	watched, wTotal, err := s.ListMediaItems(ctx, MediaListFilter{
+		Kind: "movie", UserID: "u-1", Watched: "watched", Limit: 30,
+	})
+	if err != nil {
+		t.Fatalf("ListMediaItems(watched): %v", err)
+	}
+	if wTotal != 2 || len(watched) != 2 {
+		t.Fatalf("watched expected total=2 len=2 (sib group + solo-watched), got total=%d len=%d", wTotal, len(watched))
+	}
+
+	// Verify SQLite uses idx_media_items_version_group for ListMediaItemVersions and sibling lookups.
+	explainPlan := func(query string, args ...any) string {
+		t.Helper()
+		rows, err := s.reader.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN failed: %v", err)
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, detail)
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	versionsPlan := explainPlan(`SELECT id FROM media_items WHERE library_id = ? AND version_group_key = ? AND version_group_key != ''`, "lib-movies", "movie:tmdb:9999")
+	if !strings.Contains(versionsPlan, "idx_media_items_version_group") {
+		t.Fatalf("ListMediaItemVersions plan missed idx_media_items_version_group:\n%s", versionsPlan)
+	}
+	siblingPlan := explainPlan(`
+		SELECT m.id FROM media_items m
+		WHERE m.kind = 'movie' AND (
+			m.version_group_key = '' OR NOT EXISTS (
+				SELECT 1 FROM media_items s
+				CROSS JOIN playback_progress p
+				WHERE s.library_id = m.library_id
+				  AND s.version_group_key = m.version_group_key
+				  AND s.version_group_key != ''
+				  AND p.user_id = ? AND p.item_id = s.id AND p.completed = 1
+			)
+		)
+	`, "u-1")
+	if !strings.Contains(siblingPlan, "idx_media_items_version_group") {
+		t.Fatalf("unwatched sibling plan missed idx_media_items_version_group:\n%s", siblingPlan)
 	}
 }

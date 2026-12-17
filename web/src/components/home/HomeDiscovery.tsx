@@ -12,8 +12,10 @@ export interface HomeDiscovery {
   trending: DiscoveryTitle[];
   /** Highly rated films this profile hasn't watched, in a daily rotation. */
   unwatched: MediaItemSummary[];
-  /** Both requests have finished (or failed), so empty lists mean "nothing", not "loading". */
-  settled: boolean;
+  /** Trending lookup finished (or failed), so an empty list means "nothing", not "loading". */
+  trendingSettled: boolean;
+  /** Unwatched lookup finished (or failed), so an empty list means "nothing", not "loading". */
+  unwatchedSettled: boolean;
 }
 
 /** Same order all day, a different order tomorrow: a small seeded shuffle keyed on the date. */
@@ -57,7 +59,12 @@ async function loadTrending(signal: AbortSignal): Promise<DiscoveryTitle[]> {
  * only offers when Requests is on and the profile may request (never Kids profiles).
  */
 export function useHomeDiscovery(enabled: boolean, trendingAllowed: boolean, profileId?: string): HomeDiscovery {
-  const [state, setState] = useState<HomeDiscovery>({ trending: [], unwatched: [], settled: false });
+  const [state, setState] = useState<HomeDiscovery>({
+    trending: [],
+    unwatched: [],
+    trendingSettled: false,
+    unwatchedSettled: false,
+  });
   const profileRef = useRef(profileId);
   useEffect(() => {
     if (!enabled) return;
@@ -65,16 +72,27 @@ export function useHomeDiscovery(enabled: boolean, trendingAllowed: boolean, pro
     // starts empty, so one profile never briefly sees another's picks (a Kids profile above all).
     if (profileRef.current !== profileId) {
       profileRef.current = profileId;
-      setState({ trending: [], unwatched: [], settled: false });
+      setState({ trending: [], unwatched: [], trendingSettled: false, unwatchedSettled: false });
     }
     const ctrl = new AbortController();
-    const unwatched = api
+    // Settle each source independently so a slow library query never holds Trending on skeletons
+    // (and a slow TMDB lookup never holds the carousel's unwatched fallback).
+    void api
       .listItems({ kind: 'movie', watched: 'unwatched', sort: 'rating', limit: 30 }, ctrl.signal)
       .then((res) => dailyShuffle(res.items))
-      .catch(() => [] as MediaItemSummary[]);
-    const trending = trendingAllowed ? loadTrending(ctrl.signal).catch(() => [] as DiscoveryTitle[]) : Promise.resolve([]);
-    void Promise.all([trending, unwatched]).then(([t, u]) => {
-      if (!ctrl.signal.aborted) setState({ trending: t, unwatched: u, settled: true });
+      .catch(() => [] as MediaItemSummary[])
+      .then((u) => {
+        if (!ctrl.signal.aborted) {
+          setState((prev) => ({ ...prev, unwatched: u, unwatchedSettled: true }));
+        }
+      });
+    const trendingPromise = trendingAllowed
+      ? loadTrending(ctrl.signal).catch(() => [] as DiscoveryTitle[])
+      : Promise.resolve([] as DiscoveryTitle[]);
+    void trendingPromise.then((t) => {
+      if (!ctrl.signal.aborted) {
+        setState((prev) => ({ ...prev, trending: t, trendingSettled: true }));
+      }
     });
     return () => ctrl.abort();
     // A profile switch on Home reloads: picks and trending follow each profile's history and limits.

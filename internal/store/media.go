@@ -775,31 +775,40 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 	if f.UserID != "" {
 		switch strings.ToLower(strings.TrimSpace(f.Watched)) {
 		case "watched":
-			where = append(where, `EXISTS (
-				SELECT 1 FROM playback_progress p
-				WHERE p.user_id = ? AND p.completed = 1 AND (
-					p.item_id = m.id OR (
-						m.version_group_key != '' AND p.item_id IN (
-							SELECT s.id FROM media_items s
-							WHERE s.library_id = m.library_id AND s.version_group_key = m.version_group_key
-						)
+			// Split the direct PK check from the sibling version-group lookup and repeat
+			// s.version_group_key != '' so SQLite uses the partial idx_media_items_version_group
+			// index instead of scanning the library in a nested loop over playback_progress.
+			where = append(where, `(
+				EXISTS (
+					SELECT 1 FROM playback_progress p
+					WHERE p.user_id = ? AND p.item_id = m.id AND p.completed = 1
+				) OR (
+					m.version_group_key != '' AND EXISTS (
+						SELECT 1 FROM media_items s
+						CROSS JOIN playback_progress p
+						WHERE s.library_id = m.library_id
+						  AND s.version_group_key = m.version_group_key
+						  AND s.version_group_key != ''
+						  AND p.user_id = ? AND p.item_id = s.id AND p.completed = 1
 					)
 				)
 			)`)
-			args = append(args, f.UserID)
+			args = append(args, f.UserID, f.UserID)
 		case "unwatched":
 			where = append(where, `NOT EXISTS (
 				SELECT 1 FROM playback_progress p
-				WHERE p.user_id = ? AND p.completed = 1 AND (
-					p.item_id = m.id OR (
-						m.version_group_key != '' AND p.item_id IN (
-							SELECT s.id FROM media_items s
-							WHERE s.library_id = m.library_id AND s.version_group_key = m.version_group_key
-						)
-					)
+				WHERE p.user_id = ? AND p.item_id = m.id AND p.completed = 1
+			) AND (
+				m.version_group_key = '' OR NOT EXISTS (
+					SELECT 1 FROM media_items s
+					CROSS JOIN playback_progress p
+					WHERE s.library_id = m.library_id
+					  AND s.version_group_key = m.version_group_key
+					  AND s.version_group_key != ''
+					  AND p.user_id = ? AND p.item_id = s.id AND p.completed = 1
 				)
 			)`)
-			args = append(args, f.UserID)
+			args = append(args, f.UserID, f.UserID)
 		}
 	}
 
@@ -907,7 +916,7 @@ func (s *Store) ListMediaItemVersions(ctx context.Context, libraryID, versionGro
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+mediaItemColumns+`
 		FROM media_items
-		WHERE library_id = ? AND version_group_key = ?
+		WHERE library_id = ? AND version_group_key = ? AND version_group_key != ''
 		ORDER BY
 			CASE WHEN edition = '' THEN 0 ELSE 1 END ASC,
 			edition COLLATE NOCASE ASC,
