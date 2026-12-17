@@ -113,7 +113,7 @@ export function MediaFolderInput({
           if (e.key === 'Escape') setOpen(false);
           if (e.key === 'ArrowDown') openList();
         }}
-        className={`w-full h-10 rounded-lg bg-canvas border border-hairline px-3 text-base sm:text-sm font-mono text-ink placeholder:font-sans placeholder:text-ink-muted focus:outline-none focus:border-tone/50 ${
+        className={`w-full h-11 rounded-xl bg-canvas border border-tone/12 px-3.5 text-base sm:text-sm font-mono text-ink placeholder:font-sans placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
           available ? 'pr-9' : ''
         }`}
       />
@@ -143,7 +143,7 @@ export function MediaFolderInput({
               <button
                 type="button"
                 onClick={() => setBrowsePath(parent === root ? '' : parent)}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-4 py-2 rounded-full text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
                 <ChevronLeft className="w-4 h-4 shrink-0 text-ink-secondary" />
                 <span className="truncate">
@@ -166,7 +166,7 @@ export function MediaFolderInput({
           )}
 
           {listing.folders.length === 0 ? (
-            <p className="px-2.5 py-2 text-sm text-ink-muted">No folders here.</p>
+            <p className="px-2.5 py-2 text-sm text-ink-secondary">No folders here.</p>
           ) : (
             <ul role="listbox" aria-label="Folders" className="max-h-64 overflow-y-auto space-y-0.5">
               {listing.folders.map((f) => {
@@ -180,7 +180,7 @@ export function MediaFolderInput({
                       title={inUseByOther ? `Already used by the ${f.library_name} library` : f.path}
                       onClick={() => pick(f)}
                       className={`flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
-                        selected ? 'bg-accent/10 text-ink' : inUseByOther ? 'text-ink-muted' : 'text-ink hover:bg-tone/10'
+                        selected ? 'bg-accent/10 text-ink' : inUseByOther ? 'text-ink-secondary' : 'text-ink hover:bg-tone/10'
                       }`}
                     >
                       {selected ? (
@@ -207,7 +207,7 @@ export function MediaFolderInput({
               })}
             </ul>
           )}
-          {listing.truncated && <p className="px-2.5 pt-1.5 text-xs text-ink-muted">Showing the first 500 folders.</p>}
+          {listing.truncated && <p className="px-2.5 pt-1.5 text-xs text-ink-secondary">Showing the first 500 folders.</p>}
         </div>
       )}
     </div>

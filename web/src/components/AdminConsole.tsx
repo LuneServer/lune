@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { GLASS_ROUND } from './detail/DetailHero';
 import {
   api,
   type ActiveStream,
@@ -77,7 +78,7 @@ interface Props {
 const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> = {
   overview: {
     title: 'Overview',
-    subtitle: 'Live server health, catalog metrics, active playbacks, and alerts.',
+    subtitle: 'How the server is doing, and who is watching right now.',
   },
   libraries: {
     title: 'Libraries',
@@ -108,7 +109,7 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
     subtitle: 'Configure access mode, built-in HTTPS, reverse proxy, or Tailscale.',
   },
   notifications: {
-    title: 'Notifications & API Keys',
+    title: 'Notifications & API keys',
     subtitle: 'Send alerts to Discord, ntfy, Pushover, email, or signed webhooks, and issue scoped API keys for automation.',
   },
   maintenance: {
@@ -116,7 +117,7 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
     subtitle: 'Configure periodic housekeeping, retention windows, and run cleanup passes.',
   },
   activity: {
-    title: 'Activity & Security',
+    title: 'Activity & security',
     subtitle: 'Full audit trail of sign-ins, security alerts, and administrative actions.',
   },
 };
@@ -265,26 +266,26 @@ export function AdminConsole({
   const meta = SECTION_META[section];
 
   return (
-    <div className="space-y-6">
-      {/* Console Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-tone/[0.08]">
-        <div>
-          <div className="md:hidden text-[13px] font-medium text-ink-secondary">Console</div>
-          <h1 className="text-2xl font-semibold text-ink tracking-tight">{meta.title}</h1>
-          <p className="text-sm text-ink-secondary mt-1">{meta.subtitle}</p>
+    <div data-console className="space-y-6">
+      {/* Console header: the section's name, what it's for, and a refresh. */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-[34px] sm:text-[44px] leading-[1.05] pb-[0.16em] -mb-[0.16em] font-bold tracking-[-0.04em] text-ink">{meta.title}</h1>
+          <p className="text-[15px] text-ink-secondary mt-2">{meta.subtitle}</p>
         </div>
 
         <button
           type="button"
           disabled={refreshing}
+          aria-label="Refresh"
+          title="Refresh"
           onClick={() => {
             onLibrariesChanged();
             refreshTelemetry();
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer"
+          className={`${GLASS_ROUND} mt-1`}
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          Refresh
+          <RefreshCw className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
         </button>
       </div>
 
@@ -295,7 +296,7 @@ export function AdminConsole({
           <nav
             ref={sectionStripRef}
             aria-label="Console sections"
-            className="relative flex gap-1 overflow-x-auto no-scrollbar rounded-xl bg-surface/80 border border-tone/[0.08] p-1.5"
+            className="relative flex gap-1.5 overflow-x-auto no-scrollbar"
           >
             {CONSOLE_SECTIONS.map((item) => {
               const Icon = item.icon;
@@ -307,16 +308,16 @@ export function AdminConsole({
                   href={consolePath(item.id)}
                   onNavigate={() => onSectionChange(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center justify-between gap-2.5 px-3 h-10 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`flex items-center justify-between gap-2 px-4 h-11 rounded-full text-sm font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-elevated text-ink'
-                      : 'text-ink-secondary hover:text-ink hover:bg-canvas/50'
+                      ? 'bg-tone/[0.12] text-ink font-semibold'
+                      : 'bg-tone/[0.05] text-ink-secondary hover:text-ink hover:bg-tone/[0.09]'
                   }`}
                 >
                   <span className="inline-flex items-center gap-2">
                     <Icon
                       className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-ink' : 'text-ink-muted'
+                        isActive ? 'text-ink' : 'text-ink-secondary'
                       }`}
                     />
                     {item.label}
@@ -328,7 +329,7 @@ export function AdminConsole({
                           ? 'bg-warning/15 text-warning'
                           : isActive
                             ? 'bg-tone/12 text-ink'
-                            : 'bg-canvas/80 text-ink-muted'
+                            : 'bg-canvas/80 text-ink-secondary'
                       }`}
                     >
                       {badge.text}

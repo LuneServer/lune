@@ -98,6 +98,9 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
     }
   }
 
+  const fieldClass =
+    'w-full h-11 rounded-xl bg-canvas border border-tone/12 px-4 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 transition-colors';
+
   return (
     <div className="lune-backdrop min-h-dvh flex flex-col p-4 sm:p-6">
       <div className="flex justify-end mb-4">
@@ -105,170 +108,184 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
       </div>
 
       <div className="flex-1 flex items-center justify-center">
-      <div className="w-full max-w-md rounded-2xl bg-surface/80 backdrop-blur-xl backdrop-saturate-150 border border-tone/10 p-6 sm:p-8 shadow-[0_20px_60px_rgba(0,0,0,0.35)]">
-        <div className="flex flex-col items-center text-center mb-8">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-elevated to-canvas border border-tone/12 flex items-center justify-center shadow-lg mb-4">
-            <LuneMark alt="Lune" className="w-11 h-11" />
-          </div>
-          <h1 className="text-3xl font-semibold tracking-tight text-ink">Lune</h1>
-          <p className="text-sm text-ink-secondary mt-1">{systemInfo.tagline}</p>
-        </div>
-
-        {isInvite && inviteLoading ? (
-          <div className="py-10 text-center text-xs text-ink-secondary">Validating invitation…</div>
-        ) : isInvite && inviteErr ? (
-          <div className="space-y-4">
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-4 py-3 text-xs text-danger">
-              {inviteErr}
+        <div className="w-full max-w-[420px] rounded-[28px] bg-surface border border-tone/10 p-6 sm:p-8 shadow-[var(--lune-shadow-card)]">
+          <div className="flex flex-col items-center text-center mb-7">
+            <div className="w-14 h-14 rounded-2xl bg-elevated border border-tone/10 grid place-items-center mb-4">
+              <LuneMark alt="Lune" className="w-9 h-9" />
             </div>
-            {onClearInvite && (
-              <button
-                type="button"
-                onClick={onClearInvite}
-                className="w-full rounded-lg bg-elevated hover:bg-hairline text-ink font-medium text-sm py-2.5 transition-colors cursor-pointer"
-              >
-                Back to sign in
-              </button>
-            )}
+            <h1 className="text-[32px] font-bold tracking-[-0.03em] leading-tight text-ink">Lune</h1>
+            <p className="text-sm text-ink-secondary mt-1">{systemInfo.tagline}</p>
           </div>
-        ) : (
-          <>
-            <div className="mb-6">
-              <h2 className="text-base font-semibold text-ink">
-                {isSetup ? 'Initialize your server' : isInvite ? 'Accept invitation' : 'Sign in'}
-              </h2>
-              <p className="text-xs text-ink-secondary mt-1">
-                {isSetup
-                  ? 'Create the primary administrator account for this Lune node.'
-                  : isInvite
-                    ? `Create your ${inviteInfo?.role ?? 'member'} account${inviteInfo?.label ? ` (${inviteInfo.label})` : ''} to join this Lune server.`
-                    : 'Authenticate to browse and stream your personal media library.'}
-              </p>
-            </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-ink-secondary mb-1.5">Username</label>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="username"
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 transition-colors"
-                />
+          {isInvite && inviteLoading ? (
+            <div className="py-10 text-center text-sm text-ink-secondary">Validating invitation…</div>
+          ) : isInvite && inviteErr ? (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
+                {inviteErr}
               </div>
-
-              {(isSetup || isInvite) && (
-                <div>
-                  <label className="block text-xs font-medium text-ink-secondary mb-1.5">Display name</label>
-                  <input
-                    type="text"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Optional"
-                    className="w-full rounded-lg bg-canvas border border-hairline px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 transition-colors"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-medium text-ink-secondary mb-1.5">Password</label>
-                <input
-                  type="password"
-                  required
-                  minLength={isSetup || isInvite ? 8 : 1}
-                  autoComplete={isSetup || isInvite ? 'new-password' : 'current-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isSetup || isInvite ? 'Minimum 8 characters' : '••••••••'}
-                  className="w-full rounded-lg bg-canvas border border-hairline px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 transition-colors"
-                />
-              </div>
-
-              {isSetup && setupCodeRequired && (
-                <div>
-                  <label className="block text-xs font-medium text-ink-secondary mb-1.5">Setup code</label>
-                  <input
-                    type="text"
-                    required
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    value={setupCode}
-                    onChange={(e) => setSetupCode(e.target.value)}
-                    placeholder="XXXX-XXXX-XXXX"
-                    className="w-full rounded-lg bg-canvas border border-tone/40 px-3.5 py-2.5 text-base sm:text-sm font-mono tracking-wider text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/70 transition-colors"
-                  />
-                  <p className="text-[11px] text-ink-muted mt-1">
-                    Printed in the server log at startup (look for <span className="font-mono">setup_code</span>), or the
-                    value of <span className="font-mono">LUNE_SETUP_TOKEN</span>. It proves you run this server.
-                  </p>
-                </div>
-              )}
-
-              {totpRequired && !isSetup && !isInvite && (
-                <div>
-                  <label className="block text-xs font-medium text-ink-secondary mb-1.5">
-                    Authenticator or recovery code
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    autoFocus
-                    autoComplete="one-time-code"
-                    inputMode="text"
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value)}
-                    placeholder="123456 or XXXX-XXXX"
-                    className="w-full rounded-lg bg-canvas border border-tone/40 px-3.5 py-2.5 text-base sm:text-sm font-mono tracking-wider text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/70 transition-colors"
-                  />
-                  <p className="text-[11px] text-ink-muted mt-1">
-                    Enter the 6-digit code from your authenticator app or a one-time recovery code.
-                  </p>
-                </div>
-              )}
-
-              {error && (
-                <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm py-2.5 transition-colors cursor-pointer"
-              >
-                {submitting
-                  ? 'Authenticating…'
-                  : isSetup
-                    ? 'Create Administrator'
-                    : isInvite
-                      ? 'Create Account'
-                      : 'Enter Lune'}
-              </button>
-
-              {isInvite && onClearInvite && (
+              {onClearInvite && (
                 <button
                   type="button"
                   onClick={onClearInvite}
-                  className="w-full text-center text-xs text-ink-secondary hover:text-ink pt-1 cursor-pointer"
+                  className="w-full h-12 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
-                  Already have an account? Sign in
+                  Back to sign in
                 </button>
               )}
-            </form>
-          </>
-        )}
+            </div>
+          ) : (
+            <>
+              <div className="mb-6">
+                <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
+                  {isSetup ? 'Initialize your server' : isInvite ? 'Accept invitation' : 'Sign in'}
+                </h2>
+                <p className="text-sm text-ink-secondary mt-1 leading-relaxed">
+                  {isSetup
+                    ? 'Create the primary administrator account for this Lune node.'
+                    : isInvite
+                      ? `Create your ${inviteInfo?.role ?? 'member'} account${inviteInfo?.label ? ` (${inviteInfo.label})` : ''} to join this Lune server.`
+                      : 'Sign in to browse and stream your personal library.'}
+                </p>
+              </div>
 
-        <div className="mt-6 pt-5 border-t border-tone/[0.08] flex items-center justify-between text-[11px] tabular-nums text-ink-muted">
-          <span>{systemInfo.version}</span>
-          <span>edge: {systemInfo.edge_mode}</span>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label htmlFor="auth-username" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                    Username
+                  </label>
+                  <input
+                    id="auth-username"
+                    type="text"
+                    required
+                    autoFocus
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="username"
+                    className={fieldClass}
+                  />
+                </div>
+
+                {(isSetup || isInvite) && (
+                  <div>
+                    <label htmlFor="auth-display-name" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                      Display name
+                    </label>
+                    <input
+                      id="auth-display-name"
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Optional"
+                      className={fieldClass}
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="auth-password" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                    Password
+                  </label>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    minLength={isSetup || isInvite ? 8 : 1}
+                    autoComplete={isSetup || isInvite ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={isSetup || isInvite ? 'Minimum 8 characters' : 'Password'}
+                    className={fieldClass}
+                  />
+                </div>
+
+                {isSetup && setupCodeRequired && (
+                  <div>
+                    <label htmlFor="auth-setup-code" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                      Setup code
+                    </label>
+                    <input
+                      id="auth-setup-code"
+                      type="text"
+                      required
+                      autoComplete="off"
+                      autoCapitalize="characters"
+                      spellCheck={false}
+                      value={setupCode}
+                      onChange={(e) => setSetupCode(e.target.value)}
+                      placeholder="XXXX-XXXX-XXXX"
+                      className={`${fieldClass} font-mono tracking-wider`}
+                    />
+                    <p className="text-xs text-ink-secondary mt-1.5 leading-relaxed">
+                      Printed in the server log at startup (<span className="font-mono">setup_code</span>), or{' '}
+                      <span className="font-mono">LUNE_SETUP_TOKEN</span>.
+                    </p>
+                  </div>
+                )}
+
+                {totpRequired && !isSetup && !isInvite && (
+                  <div>
+                    <label htmlFor="auth-totp-code" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                      Authenticator or recovery code
+                    </label>
+                    <input
+                      id="auth-totp-code"
+                      type="text"
+                      required
+                      autoFocus
+                      autoComplete="one-time-code"
+                      inputMode="text"
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value)}
+                      placeholder="123456 or XXXX-XXXX"
+                      className={`${fieldClass} font-mono tracking-wider`}
+                    />
+                    <p className="text-xs text-ink-secondary mt-1.5 leading-relaxed">
+                      Enter the 6-digit code from your authenticator app or a one-time recovery code.
+                    </p>
+                  </div>
+                )}
+
+                {error && (
+                  <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full h-12 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-[15px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                >
+                  {submitting
+                    ? 'Authenticating…'
+                    : isSetup
+                      ? 'Create Administrator'
+                      : isInvite
+                        ? 'Create Account'
+                        : 'Sign in'}
+                </button>
+
+                {isInvite && onClearInvite && (
+                  <button
+                    type="button"
+                    onClick={onClearInvite}
+                    className="w-full min-h-11 text-center text-sm text-ink-secondary hover:text-ink transition-colors cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                  >
+                    Already have an account? Sign in
+                  </button>
+                )}
+              </form>
+            </>
+          )}
+
+          {systemInfo.version && (
+            <div className="mt-6 pt-4 border-t border-tone/[0.08] text-center text-xs tabular-nums text-ink-secondary">
+              Lune {systemInfo.version}
+            </div>
+          )}
         </div>
-      </div>
       </div>
     </div>
   );

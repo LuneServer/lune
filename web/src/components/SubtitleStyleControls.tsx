@@ -18,12 +18,12 @@ interface Props {
 
 export function SubtitleStyleControls({ value, onChange, showPreview, compact }: Props) {
   const heading = compact
-    ? 'text-[10px] font-semibold uppercase tracking-widest text-ink-secondary mb-2'
+    ? 'text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70 mb-2'
     : 'text-xs font-medium text-ink mb-1.5';
   const set = (patch: Partial<SubtitleStyle>) => onChange({ ...value, ...patch });
 
   return (
-    <div className={compact ? 'space-y-3' : 'space-y-3.5'}>
+    <div className={compact ? 'space-y-4' : 'space-y-3.5'}>
       {showPreview && (
         <div
           data-theme="dark"
@@ -38,18 +38,26 @@ export function SubtitleStyleControls({ value, onChange, showPreview, compact }:
 
       <div>
         <div className={heading}>Text Size</div>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className={compact ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-3 gap-1.5'}>
           {SUBTITLE_SIZES.map((sz) => (
             <button
               key={sz.id}
               type="button"
               onClick={() => set({ size: sz.id })}
               aria-pressed={value.size === sz.id}
-              className={`py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-                value.size === sz.id
-                  ? 'bg-accent text-on-accent'
-                  : 'bg-surface text-ink-secondary hover:text-ink'
-              }`}
+              className={
+                compact
+                  ? `min-h-11 rounded-full text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+                      value.size === sz.id
+                        ? 'bg-white text-[#0c0d12]'
+                        : 'bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/[0.14]'
+                    }`
+                  : `min-h-10 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                      value.size === sz.id
+                        ? 'bg-accent text-on-accent'
+                        : 'bg-surface text-ink-secondary hover:text-ink'
+                    }`
+              }
             >
               {sz.label}
             </button>
@@ -70,41 +78,65 @@ export function SubtitleStyleControls({ value, onChange, showPreview, compact }:
                 title={c.label}
                 aria-label={c.label}
                 aria-pressed={active}
-                className={`relative w-7 h-7 rounded-full border cursor-pointer transition-transform ${
-                  active ? 'border-tone scale-110 ring-2 ring-accent/60' : 'border-tone/25 hover:scale-105'
+                className={`relative w-11 h-11 rounded-full grid place-items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+                  compact ? 'focus-visible:ring-white/70 hover:bg-white/[0.08]' : 'focus-visible:ring-tone/55'
                 }`}
-                style={{ background: c.swatch }}
               >
-                {active && <Check className="absolute inset-0 m-auto w-3.5 h-3.5 text-black/75" />}
+                <span
+                  className={`relative w-7 h-7 rounded-full border transition-transform ${
+                    active ? 'border-tone scale-110 ring-2 ring-white/65' : 'border-tone/25'
+                  }`}
+                  style={{ background: c.swatch }}
+                >
+                  {active && <Check className="absolute inset-0 m-auto w-3.5 h-3.5 text-black/80" aria-hidden="true" />}
+                </span>
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-1.5">
-        <ToggleChip label="Background" on={value.background} onClick={() => set({ background: !value.background })} />
-        <ToggleChip label="Outline" on={value.outline} onClick={() => set({ outline: !value.outline })} />
+      <div className="grid grid-cols-2 gap-2">
+        <ToggleChip compact={compact} label="Background" on={value.background} onClick={() => set({ background: !value.background })} />
+        <ToggleChip compact={compact} label="Outline" on={value.outline} onClick={() => set({ outline: !value.outline })} />
       </div>
     </div>
   );
 }
 
-function ToggleChip({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
+function ToggleChip({
+  label,
+  on,
+  onClick,
+  compact,
+}: {
+  label: string;
+  on: boolean;
+  onClick: () => void;
+  compact?: boolean;
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
       onClick={onClick}
-      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-        on ? 'bg-accent/20 text-ink ring-1 ring-accent/50' : 'bg-surface text-ink-secondary hover:text-ink'
-      }`}
+      className={
+        compact
+          ? `flex items-center justify-between gap-2 px-3.5 min-h-11 rounded-full text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+              on
+                ? 'bg-white/[0.16] text-white ring-1 ring-white/30'
+                : 'bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/[0.12]'
+            }`
+          : `flex items-center justify-between gap-2 px-2.5 min-h-10 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+              on ? 'bg-accent/20 text-ink ring-1 ring-accent/50' : 'bg-surface text-ink-secondary hover:text-ink'
+            }`
+      }
     >
       <span>{label}</span>
       <span
         aria-hidden="true"
-        className={`relative inline-block w-6 h-3.5 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-tone/20'}`}
+        className={`relative inline-block w-6 h-3.5 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-tone/25'}`}
       >
         <span
           className={`absolute top-0.5 w-2.5 h-2.5 rounded-full shadow-sm transition-all ${on ? 'left-3 bg-on-accent' : 'left-0.5 bg-white'}`}

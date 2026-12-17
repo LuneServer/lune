@@ -12,3 +12,7 @@
 web/node_modules/
 web/dist/
 web/tsconfig.tsbuildinfo
+
+# Impeccable design-tool scratch (captures, question logs)
+.impeccable/review/
+.impeccable/questions/

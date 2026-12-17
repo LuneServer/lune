@@ -115,7 +115,7 @@ export function BackdropCard({
                 Watched
               </span>
             ) : isNextUp ? (
-              <span className="px-2 py-0.5 rounded-full bg-black/65 border border-white/20 text-[11px] font-semibold uppercase tracking-[0.04em] text-white backdrop-blur-md">
+              <span className="px-2 py-0.5 rounded-full bg-black/65 border border-white/20 text-xs font-semibold text-white backdrop-blur-md">
                 Next up
               </span>
             ) : timeLabel ? (

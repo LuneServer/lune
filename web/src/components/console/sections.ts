@@ -51,7 +51,7 @@ export const CONSOLE_SECTIONS: ConsoleSectionInfo[] = [
     keywords: 'notifications webhooks discord ntfy pushover smtp email api keys automation radarr sonarr bazarr scan',
   },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench, keywords: 'housekeeping trickplay chapter stills run' },
-  { id: 'activity', label: 'Activity & Security', icon: ShieldAlert, keywords: 'audit log' },
+  { id: 'activity', label: 'Activity & security', icon: ShieldAlert, keywords: 'audit log' },
 ];
 
 /** Count or status shown next to a section, e.g. "2 live" or a warning count. */

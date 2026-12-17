@@ -167,10 +167,10 @@ export function ProfileIconPicker({
                     setLocalError('');
                     fileInputRef.current?.click();
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-hairline border border-tone/12 text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-elevated hover:bg-hairline border border-tone/12 text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   {photoBusy ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                   ) : (
                     <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
@@ -184,21 +184,21 @@ export function ProfileIconPicker({
                       setLocalError('');
                       void onRemovePhoto();
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-danger/10 hover:bg-danger/20 border border-danger/25 text-xs font-medium text-danger transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-danger/10 hover:bg-danger/20 border border-danger/25 text-xs font-medium text-danger transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     Remove photo
                   </button>
                 )}
               </div>
-              <p className="text-xs text-ink-muted">
+              <p className="text-xs text-ink-secondary">
                 {avatarUrl
                   ? 'Using custom photo. Remove it to display your selected Lune avatar below.'
                   : 'PNG, JPEG, or WebP up to 2 MB — or choose a Lune avatar below.'}
               </p>
             </>
           ) : (
-            <p className="text-xs text-ink-muted">
+            <p className="text-xs text-ink-secondary">
               Choose a Lune avatar below. You can upload a custom photo after creating the profile.
             </p>
           )}

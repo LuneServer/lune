@@ -38,6 +38,13 @@ export function IdentifyModal({
   const [error, setError] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
 
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    return () => {
+      prev?.focus?.();
+    };
+  }, []);
+
   const runSearch = useCallback(
     async (qText: string, yText: string) => {
       const trimmed = qText.trim();
@@ -98,100 +105,116 @@ export function IdentifyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overscroll-contain"
       onClick={() => {
         if (!applyingID) onClose();
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="identify-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl bg-surface/92 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
       >
         {/* Header */}
-        <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 sm:pb-4 border-b border-tone/[0.08] flex items-start justify-between gap-4 shrink-0">
+        <header className="px-5 sm:px-6 pt-5 pb-4 border-b border-tone/[0.08] flex items-start justify-between gap-4 shrink-0">
           <div className="min-w-0">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-              Identify &amp; Re-Match
-            </div>
-            <h2 className="text-base font-semibold text-ink truncate mt-0.5">{heading}</h2>
-            {subtitle && <p className="text-xs text-ink-secondary mt-0.5">{subtitle}</p>}
+            <h2 id="identify-title" className="text-lg font-semibold tracking-[-0.02em] text-ink">
+              Identify &amp; re-match
+            </h2>
+            <p className="text-sm text-ink-secondary truncate mt-0.5">
+              {heading}
+            </p>
           </div>
           <button
             type="button"
             disabled={Boolean(applyingID)}
             onClick={onClose}
             aria-label="Close Identify dialog"
-            className="p-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer disabled:opacity-40"
+            className="w-11 h-11 -mr-2 -mt-1.5 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
-        </div>
+        </header>
 
+        {subtitle && (
+          <p className="px-5 sm:px-6 pt-4 -mb-1.5 text-xs text-ink-secondary leading-relaxed">{subtitle}</p>
+        )}
         {/* Search Bar */}
         <form
           onSubmit={handleSearchSubmit}
-          className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-tone/[0.08] flex flex-col sm:flex-row gap-2.5 shrink-0"
+          className="px-5 sm:px-6 py-4 border-b border-tone/[0.08] flex flex-col sm:flex-row gap-2.5 shrink-0"
         >
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search
+              className="w-4 h-4 text-ink-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
             <input
               type="text"
               autoFocus
+              aria-label={kind === 'tv' ? 'TV or anime title' : 'Movie title'}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={kind === 'tv' ? 'Search TV or Anime title…' : 'Search movie title…'}
-              className="w-full rounded-lg bg-canvas border border-hairline pl-8 pr-3 py-2 text-base sm:text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              placeholder={kind === 'tv' ? 'Search TV or anime title…' : 'Search movie title…'}
+              className="w-full h-11 rounded-xl bg-canvas border border-tone/12 pl-10 pr-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             />
           </div>
           <input
             type="number"
+            aria-label="Release year (optional)"
             value={year}
             onChange={(e) => setYear(e.target.value)}
-            placeholder={initialYear ? `Year (${initialYear})` : 'Year (opt)'}
-            className="w-full sm:w-28 rounded-lg bg-canvas border border-hairline px-3 py-2 text-base sm:text-xs tabular-nums text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+            placeholder={initialYear ? String(initialYear) : "Year"}
+            className="w-full sm:w-28 h-11 rounded-xl bg-canvas border border-tone/12 px-3.5 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           />
           <button
             type="submit"
             disabled={searching || Boolean(applyingID) || !query.trim()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
-            {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+            {searching ? (
+              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="w-4 h-4" aria-hidden="true" />
+            )}
             Search
           </button>
         </form>
 
         {/* Results */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-3">
           {lockedFields && lockedFields.length > 0 && (
-            <div className="flex items-start gap-2 rounded-lg bg-tone/[0.05] border border-tone/10 px-3.5 py-2.5 text-xs text-ink-secondary">
-              <Lock className="w-3.5 h-3.5 mt-px shrink-0 text-ink-muted" />
+            <div className="flex items-start gap-2.5 rounded-2xl bg-canvas border border-tone/[0.08] px-4 py-3 text-xs text-ink-secondary leading-relaxed">
+              <Lock className="w-4 h-4 mt-0.5 shrink-0 text-ink-secondary" aria-hidden="true" />
               <span>
                 Locked fields keep their values when you re-match:{' '}
-                <span className="text-ink">{lockedFields.map((f) => f.replace(/_/g, ' ')).join(', ')}</span>.
+                <span className="text-ink font-medium">{lockedFields.map((f) => f.replace(/_/g, ' ')).join(', ')}</span>.
               </span>
             </div>
           )}
           {error && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger">
+            <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
               {error}
             </div>
           )}
 
           {!configured ? (
-            <div className="py-10 text-center space-y-1">
-              <div className="text-sm font-medium text-ink">TMDB Enricher Not Configured</div>
-              <p className="text-xs text-ink-secondary max-w-md mx-auto">
-                Set <span className="font-mono">LUNE_TMDB_API_KEY</span> or{' '}
-                <span className="font-mono">LUNE_TMDB_BASE_URL</span> to search and identify titles visually.
+            <div className="py-10 text-center space-y-1.5">
+              <div className="text-sm font-semibold text-ink">TMDB isn&apos;t set up</div>
+              <p className="text-xs text-ink-secondary max-w-md mx-auto leading-relaxed">
+                Set <span className="font-mono text-ink">LUNE_TMDB_API_KEY</span> or{' '}
+                <span className="font-mono text-ink">LUNE_TMDB_BASE_URL</span> to search and identify titles visually.
               </p>
             </div>
           ) : searching && results.length === 0 ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-xs text-ink-secondary">
-              <Loader2 className="w-4 h-4 animate-spin" />
+            <div className="py-12 flex items-center justify-center gap-2 text-sm text-ink-secondary">
+              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
               Searching TMDB…
             </div>
           ) : hasSearched && results.length === 0 ? (
-            <div className="py-12 text-center text-xs text-ink-secondary">
+            <div className="py-12 text-center text-sm text-ink-secondary">
               No matching {kind === 'tv' ? 'series' : 'movies'} found on TMDB. Try a shorter or original title.
             </div>
           ) : (
@@ -204,18 +227,18 @@ export function IdentifyModal({
                   type="button"
                   disabled={Boolean(applyingID)}
                   onClick={() => handlePick(cand)}
-                  className={`group w-full text-left rounded-xl p-3 border transition-all flex gap-3.5 items-start cursor-pointer disabled:cursor-wait ${
+                  className={`group w-full text-left rounded-2xl p-3.5 border transition-colors flex gap-3.5 items-start cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                     isCurrent
-                      ? 'bg-tone/[0.06] border-telemetry/45 hover:border-telemetry'
-                      : 'bg-canvas/60 hover:bg-elevated border-tone/[0.08] hover:border-tone/25'
+                      ? 'bg-tone/[0.06] border-tone/30 hover:border-tone/45'
+                      : 'bg-canvas hover:bg-tone/[0.04] border-tone/[0.08] hover:border-tone/25'
                   }`}
                 >
                   {/* Candidate Poster */}
-                  <div className="w-14 sm:w-16 shrink-0 aspect-[2/3] rounded-lg overflow-hidden bg-surface border border-tone/[0.08] flex items-center justify-center">
+                  <div className="w-14 sm:w-16 shrink-0 aspect-[2/3] rounded-xl overflow-hidden bg-surface border border-tone/[0.08] grid place-items-center">
                     {cand.poster_url ? (
                       <img
                         src={cand.poster_url}
-                        alt={cand.title}
+                        alt=""
                         loading="lazy"
                         className="w-full h-full object-cover"
                       />
@@ -232,39 +255,39 @@ export function IdentifyModal({
                           {cand.title}
                         </div>
                         {cand.original_title && (
-                          <div className="text-[11px] text-ink-muted truncate">{cand.original_title}</div>
+                          <div className="text-xs text-ink-secondary truncate">{cand.original_title}</div>
                         )}
                       </div>
 
                       <div className="shrink-0 flex items-center gap-1.5">
                         {isCurrent && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/15 text-telemetry text-[10px] font-semibold">
-                            <Check className="w-3 h-3" />
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-tone/12 text-ink text-xs font-semibold">
+                            <Check className="w-3 h-3" aria-hidden="true" />
                             Current
                           </span>
                         )}
                         {isApplying ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent text-on-accent text-[11px] font-semibold">
-                            <Loader2 className="w-3 h-3 animate-spin" />
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent text-on-accent text-xs font-semibold">
+                            <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
                             Applying…
                           </span>
                         ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-surface group-hover:bg-accent text-ink-secondary group-hover:text-on-accent border border-tone/10 group-hover:border-accent text-[11px] font-semibold transition-colors">
+                          <span className="px-3 py-1 rounded-full bg-tone/[0.08] group-hover:bg-accent text-ink group-hover:text-on-accent text-xs font-semibold transition-colors">
                             Select
                           </span>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-ink-secondary">
+                    <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-ink-secondary">
                       {cand.year && <span>{cand.year}</span>}
                       {cand.rating && cand.rating > 0 ? (
-                        <span className="inline-flex items-center gap-0.5 text-warning">
-                          <Star className="w-3 h-3 fill-current" />
+                        <span className="inline-flex items-center gap-0.5 text-ink">
+                          <Star className="w-3 h-3 fill-current text-warning" aria-hidden="true" />
                           {cand.rating.toFixed(1)}
                         </span>
                       ) : null}
-                      <span className="text-ink-muted">TMDB #{cand.tmdb_id}</span>
+                      <span>TMDB #{cand.tmdb_id}</span>
                     </div>
 
                     {cand.overview && (

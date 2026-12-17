@@ -30,10 +30,11 @@ import { copyText } from '../../lib/clipboard';
 import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
 import { ImportServersCard } from './ImportServersCard';
+import { SwitchRow } from './ui';
 
 const CONTENT_RATINGS: { value: string; label: string }[] = [
   { value: '', label: 'Unrestricted' },
-  { value: 'G', label: 'G (All Ages)' },
+  { value: 'G', label: 'G (all ages)' },
   { value: 'PG', label: 'PG' },
   { value: 'PG-13', label: 'PG-13' },
   { value: 'R', label: 'R' },
@@ -306,9 +307,9 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
   return (
     <div className="space-y-6">
       {/* Create User */}
-      <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+      <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
         <div>
-          <h2 className="text-base font-semibold text-ink">Create Household Account</h2>
+          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Create household account</h2>
           <p className="text-sm text-ink-secondary mt-0.5">
             Users are standalone household accounts with their own login and library permissions. Each user can add and manage their own Kids and family profiles from the profile switcher.
           </p>
@@ -322,14 +323,14 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
               placeholder="Username"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
-              className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="md:col-span-3 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             />
             <input
               type="text"
               placeholder="Display name"
               value={newDisplay}
               onChange={(e) => setNewDisplay(e.target.value)}
-              className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="md:col-span-2 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             />
             <input
               type="password"
@@ -338,69 +339,58 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
               placeholder="Password (min 8)"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className="md:col-span-3 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             />
             <select
               value={newRole}
               onChange={(e) => setNewRole(e.target.value as 'member' | 'admin')}
-              className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+              className="md:col-span-2 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               <option value="member">Member</option>
               <option value="admin">Admin</option>
             </select>
             <button
               type="submit"
-              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-10 px-3 transition-colors cursor-pointer"
+              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               <UserPlus className="w-4 h-4" />
-              Add User
+              Add user
             </button>
           </div>
 
-          <div className="rounded-lg bg-canvas/60 border border-tone/[0.08] px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2.5 text-sm">
-            <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newHouseholdVisible}
-                onChange={(e) => setNewHouseholdVisible(e.target.checked)}
-                className="accent-accent"
-              />
-              Show in household switcher
-            </label>
-
-            <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newRequireTOTP}
-                onChange={(e) => setNewRequireTOTP(e.target.checked)}
-                className="accent-accent"
-              />
-              Require 2FA on first sign-in
-            </label>
-
+          <div className="divide-y divide-tone/[0.06] border-t border-tone/[0.06]">
+            <SwitchRow
+              label="Show in household switcher"
+              description="Their profile appears on the who's-watching screen."
+              checked={newHouseholdVisible}
+              onChange={setNewHouseholdVisible}
+            />
+            <SwitchRow
+              label="Require two-factor sign-in"
+              description="They set up an authenticator app the first time they sign in."
+              checked={newRequireTOTP}
+              onChange={setNewRequireTOTP}
+            />
             {newRole === 'member' && (
               <>
-                <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={newIsKids}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setNewIsKids(next);
-                      if (next && !newMaxRating) setNewMaxRating('PG');
-                    }}
-                    className="accent-accent"
-                  />
-                  Kids profile
-                </label>
-
-                <label className="inline-flex items-center gap-2 text-ink">
-                  <span className="text-ink-secondary text-xs">Max rating</span>
+                <SwitchRow
+                  label="Kids profile"
+                  description="Limited to the age rating below."
+                  checked={newIsKids}
+                  onChange={(next) => {
+                    setNewIsKids(next);
+                    if (next && !newMaxRating) setNewMaxRating('PG');
+                  }}
+                />
+                <div className="py-3 flex items-center justify-between gap-6">
+                  <label htmlFor="new-user-max-rating" className="text-sm font-medium text-ink">
+                    Highest age rating
+                  </label>
                   <select
+                    id="new-user-max-rating"
                     value={newMaxRating}
                     onChange={(e) => setNewMaxRating(e.target.value)}
-                    aria-label="Max content rating"
-                    className="rounded-md bg-surface border border-hairline h-8 px-2 text-xs text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
+                    className="w-48 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-sm text-ink cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   >
                     {CONTENT_RATINGS.map((r) => (
                       <option key={r.value || 'unrestricted'} value={r.value}>
@@ -408,27 +398,17 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                       </option>
                     ))}
                   </select>
-                </label>
+                </div>
               </>
             )}
-
             {newRole === 'member' && libraries.length > 0 && (
-              <>
-                <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={newAllLibs}
-                    onChange={(e) => setNewAllLibs(e.target.checked)}
-                    className="accent-accent"
-                  />
-                  Access to all libraries
-                </label>
+              <SwitchRow label="Access to all libraries" checked={newAllLibs} onChange={setNewAllLibs}>
                 {!newAllLibs && (
-                  <div className="flex flex-wrap items-center gap-2 pl-2 border-l border-tone/[0.08]">
+                  <div className="flex flex-wrap items-center gap-2 mt-3">
                     {libraries.map((lib) => (
                       <label
                         key={lib.id}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-surface border border-hairline text-ink cursor-pointer"
+                        className="inline-flex items-center gap-2 px-3.5 h-10 rounded-full bg-tone/[0.06] hover:bg-tone/[0.1] text-sm text-ink cursor-pointer"
                       >
                         <input
                           type="checkbox"
@@ -441,20 +421,20 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                     ))}
                   </div>
                 )}
-              </>
+              </SwitchRow>
             )}
           </div>
         </form>
 
         {userErr && (
-          <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+          <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
             {userErr}
           </div>
         )}
       </div>
 
       {/* Existing Accounts */}
-      <div className="rounded-xl bg-surface border border-tone/[0.08] p-5">
+      <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6">
         <h3 className="text-base font-semibold text-ink mb-3">
           Accounts ({users.length})
         </h3>
@@ -480,56 +460,56 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-sm text-ink">{u.display_name}</span>
-                        {!u.is_managed && <span className="text-sm text-ink-muted">@{u.username}</span>}
+                        {!u.is_managed && <span className="text-sm text-ink-secondary">@{u.username}</span>}
                         {u.is_managed ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-elevated border border-tone/10 text-xs font-medium text-ink-secondary">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-tone/[0.08] border border-tone/10 text-xs font-medium text-ink-secondary">
                             Profile{owner ? ` · @${owner.username}` : ''}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium uppercase tracking-wide text-ink">
-                            {u.role}
+                          <span className="px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium text-ink-secondary">
+                            {u.role === 'admin' ? 'Admin' : 'Member'}
                           </span>
                         )}
                         {u.is_kids && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-telemetry/15 text-xs font-medium uppercase tracking-wide text-telemetry">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium text-ink-secondary">
                             <Shield className="w-3 h-3" />
                             Kids
                           </span>
                         )}
                         {u.max_content_rating && (
-                          <span className="px-2 py-0.5 rounded-full bg-elevated border border-tone/10 text-xs font-medium tabular-nums text-ink-secondary">
+                          <span className="px-2 py-0.5 rounded-md bg-tone/[0.08] border border-tone/10 text-xs font-medium tabular-nums text-ink-secondary">
                             ≤ {u.max_content_rating}
                           </span>
                         )}
                         {u.has_pin && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-elevated text-xs font-medium text-ink-secondary">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium text-ink-secondary">
                             <Lock className="w-3 h-3" />
                             PIN
                           </span>
                         )}
                         {u.household_visible === false && (
-                          <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium text-ink-muted">
+                          <span className="px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium text-ink-secondary">
                             hidden
                           </span>
                         )}
                         {u.totp_enabled && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium uppercase tracking-wide text-healthy">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium text-healthy">
                             <ShieldCheck className="w-3 h-3" />
                             2FA
                           </span>
                         )}
                         {u.totp_required && !u.totp_enabled && (
-                          <span className="px-2 py-0.5 rounded-full bg-warning/15 text-xs font-medium uppercase tracking-wide text-warning">
+                          <span className="px-2 py-0.5 rounded-full bg-warning/15 text-xs font-medium text-warning">
                             2FA required
                           </span>
                         )}
                         {u.disabled && (
-                          <span className="px-2 py-0.5 rounded-full bg-danger/15 text-xs font-medium uppercase tracking-wide text-danger">
+                          <span className="px-2 py-0.5 rounded-full bg-danger/15 text-xs font-medium text-danger">
                             disabled
                           </span>
                         )}
                         {isSelf && (
-                          <span className="text-xs font-medium text-telemetry">(you)</span>
+                          <span className="text-xs font-medium text-ink-secondary">(you)</span>
                         )}
                       </div>
                       <div className="text-[13px] tabular-nums text-ink-secondary mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -538,13 +518,13 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                           {u.active_sessions} active {u.active_sessions === 1 ? 'session' : 'sessions'}
                         </span>
                         {u.role !== 'admin' && u.can_request === false && (
-                          <span className="text-ink-muted">requests off</span>
+                          <span className="text-ink-secondary">requests off</span>
                         )}
                         {u.role !== 'admin' && u.can_request !== false && u.auto_approve_requests && (
-                          <span className="text-telemetry">auto-approve requests</span>
+                          <span className="text-ink">auto-approve requests</span>
                         )}
                         {u.last_login_at && (
-                          <span className="text-ink-muted">
+                          <span className="text-ink-secondary">
                             last login {new Date(u.last_login_at).toLocaleDateString()}
                           </span>
                         )}
@@ -556,7 +536,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                     <button
                       type="button"
                       onClick={() => openEdit(u)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                       Edit
@@ -564,7 +544,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                     <button
                       type="button"
                       onClick={() => openSessions(u)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Laptop className="w-3.5 h-3.5" />
                       Sessions
@@ -580,10 +560,10 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                           setAdmitKnock('');
                           setAdmitUserId(admitUserId === u.id ? '' : u.id);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <Tv className="w-3.5 h-3.5" />
-                        Admit Device
+                        Admit device
                       </button>
                     )}
                     {!u.is_managed && (
@@ -595,17 +575,17 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                           setResetUserId(resetUserId === u.id ? '' : u.id);
                           setResetPassword('');
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
-                        Reset PW
+                        Reset password
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => setImportTarget(u)}
                       title="Import watch state for this user"
-                      className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-accent/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <ArrowLeftRight className="w-3.5 h-3.5" />
                       Import
@@ -615,7 +595,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                         type="button"
                         onClick={() => handleClearPIN(u)}
                         title="Clear profile PIN for this account"
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <LockOpen className="w-3.5 h-3.5 text-warning" />
                         Clear PIN
@@ -626,7 +606,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                         type="button"
                         onClick={() => handleResetTOTP(u)}
                         title="Disable 2FA for this account (recovery)"
-                        className="inline-flex items-center gap-1 rounded-lg bg-canvas border border-hairline hover:border-warning/60 text-sm text-ink h-8 px-2.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <ShieldOff className="w-3.5 h-3.5 text-warning" />
                         Reset 2FA
@@ -637,7 +617,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                         <button
                           type="button"
                           onClick={() => handleToggleDisabled(u)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-elevated hover:bg-hairline text-sm text-ink h-8 px-2.5 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm text-ink h-11 px-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           {u.disabled ? (
                             <>
@@ -652,7 +632,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                         <button
                           type="button"
                           onClick={() => handleDeleteUser(u)}
-                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                          className="inline-flex items-center justify-center w-11 h-11 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -665,17 +645,17 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                 {editUserId === u.id && (
                   <form
                     onSubmit={(e) => handleSaveEdit(e, u)}
-                    className="rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 space-y-3"
+                    className="rounded-2xl bg-canvas border border-tone/[0.08] p-3.5 space-y-3"
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-[13px] text-ink-secondary mb-1">Display Name</label>
+                        <label className="block text-[13px] text-ink-secondary mb-1">Display name</label>
                         <input
                           type="text"
                           required
                           value={editDisplay}
                           onChange={(e) => setEditDisplay(e.target.value)}
-                          className="w-full rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                          className="w-full rounded-xl bg-canvas border border-tone/12 px-3.5 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         />
                       </div>
                       <div>
@@ -684,7 +664,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                           disabled={isSelf || Boolean(u.is_managed)}
                           value={editRole}
                           onChange={(e) => setEditRole(e.target.value as 'member' | 'admin')}
-                          className="w-full rounded-lg bg-canvas border border-hairline disabled:opacity-60 px-3 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                          className="w-full rounded-xl bg-canvas border border-tone/12 disabled:opacity-60 px-3.5 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           <option value="member">Member</option>
                           <option value="admin">Admin</option>
@@ -693,14 +673,14 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                       <div className="flex items-end gap-2">
                         <button
                           type="submit"
-                          className="rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-3.5 py-1.5 cursor-pointer"
+                          className="rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-3.5 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
-                          Save Changes
+                          Save changes
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditUserId('')}
-                          className="rounded-lg bg-elevated text-sm text-ink-secondary hover:text-ink px-3 py-1.5 cursor-pointer"
+                          className="rounded-full bg-tone/[0.08] text-sm text-ink-secondary hover:text-ink px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           Cancel
                         </button>
@@ -725,7 +705,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                             onChange={(e) => setEditRequireTOTP(e.target.checked)}
                             className="accent-accent"
                           />
-                          Require Two-Factor Authentication (2FA)
+                          Require two-factor authentication (2FA)
                         </label>
                       )}
                     </div>
@@ -751,7 +731,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                             value={editMaxRating}
                             onChange={(e) => setEditMaxRating(e.target.value)}
                             aria-label="Max content rating"
-                            className="rounded-lg bg-canvas border border-hairline px-2.5 py-1 text-sm text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
+                            className="rounded-2xl bg-canvas border border-hairline px-2.5 py-1 text-sm text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
                           >
                             {CONTENT_RATINGS.map((r) => (
                               <option key={r.value || 'unrestricted'} value={r.value}>
@@ -776,7 +756,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                             }}
                             className="accent-accent"
                           />
-                          Can Request
+                          Can request
                         </label>
                         <label
                           className={`inline-flex items-center gap-2 text-ink ${
@@ -790,7 +770,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                             onChange={(e) => setEditAutoApprove(e.target.checked)}
                             className="accent-accent"
                           />
-                          Auto-Approve Requests
+                          Auto-approve requests
                         </label>
                       </div>
                     )}
@@ -811,7 +791,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                             {libraries.map((lib) => (
                               <label
                                 key={lib.id}
-                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-surface border border-hairline text-ink cursor-pointer"
+                                className="inline-flex items-center gap-2 px-3.5 h-10 rounded-full bg-tone/[0.06] hover:bg-tone/[0.1] text-ink cursor-pointer"
                               >
                                 <input
                                   type="checkbox"
@@ -831,7 +811,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
 
                 {/* Inline Sessions Panel */}
                 {sessionsUserId === u.id && (
-                  <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 space-y-2.5">
+                  <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium text-ink">
                         Active Sessions for @{u.username}
@@ -849,7 +829,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                     {loadingSessions ? (
                       <p className="text-sm text-ink-secondary">Loading sessions…</p>
                     ) : userSessions.length === 0 ? (
-                      <p className="text-sm text-ink-muted">No active sessions.</p>
+                      <p className="text-sm text-ink-secondary">No active sessions.</p>
                     ) : (
                       <div className="space-y-1.5">
                         {userSessions.map((s) => (
@@ -861,7 +841,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                               <span className="text-ink">{s.client_name || s.client_kind}</span>
                               {s.current && <span className="ml-2 text-healthy">(current)</span>}
                             </div>
-                            <div className="flex items-center gap-3 text-[13px] text-ink-muted">
+                            <div className="flex items-center gap-3 text-[13px] text-ink-secondary">
                               <span>{s.ip_address || 'local'}</span>
                               <span>seen {new Date(s.last_seen_at).toLocaleString()}</span>
                             </div>
@@ -874,7 +854,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
 
                 {/* Inline Airlock Device Admission */}
                 {admitUserId === u.id && (
-                  <div className="rounded-lg bg-canvas/70 border border-tone/[0.08] p-3.5 space-y-3">
+                  <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-3.5 space-y-3">
                     <div className="space-y-1">
                       <div className="text-sm font-medium text-ink">
                         Admit a Device Through Airlock for @{u.username}
@@ -892,7 +872,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                       <select
                         value={admitTTL}
                         onChange={(e) => setAdmitTTL(Number(e.target.value))}
-                        className="rounded-lg bg-canvas border border-hairline h-8 px-2 text-xs text-ink"
+                        className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <option value={5}>5 min code</option>
                         <option value={10}>10 min code</option>
@@ -902,25 +882,25 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                         type="button"
                         disabled={admitBusy}
                         onClick={() => void handleAdminPairUser(u)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-xs font-semibold h-8 px-3 cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold h-11 px-4 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <Tv className="w-3.5 h-3.5" />
-                        Pair TV / App
+                        Pair TV / app
                       </button>
                       <button
                         type="button"
                         disabled={admitBusy}
                         onClick={() => void handleAdminKnockUser(u)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline border border-tone/[0.08] text-xs font-medium text-ink h-8 px-3 cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] border-tone/[0.08] text-sm font-medium text-ink h-11 px-4 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <Link2 className="w-3.5 h-3.5" />
-                        Browser Knock Link
+                        Browser knock link
                       </button>
                     </div>
                     {admitPair && (() => {
                       const pairURL = `${(publicUrl?.trim() || window.location.origin).replace(/\/+$/, '')}${admitPair.pair_path}`;
                       return (
-                        <div className="rounded-lg bg-healthy/10 border border-healthy/30 p-3 space-y-2">
+                        <div className="rounded-2xl bg-healthy/10 border border-healthy/30 p-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <div className="text-xs text-healthy font-medium">
@@ -961,7 +941,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                       );
                     })()}
                     {admitKnock && (
-                      <div className="flex items-center gap-2 rounded-lg bg-healthy/10 border border-healthy/30 p-2.5">
+                      <div className="flex items-center gap-2 rounded-2xl bg-healthy/10 border border-healthy/30 p-2.5">
                         <input
                           type="text"
                           readOnly
@@ -977,7 +957,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                               setTimeout(() => setAdmitCopied(false), 2000);
                             }
                           }}
-                          className="inline-flex items-center gap-1 rounded-md bg-elevated hover:bg-hairline px-2.5 py-1 text-xs font-medium text-ink cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] px-4 text-sm font-medium text-ink cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           {admitCopied ? (
                             <Check className="w-3.5 h-3.5 text-healthy" />
@@ -1001,13 +981,13 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                       value={resetPassword}
                       onChange={(e) => setResetPassword(e.target.value)}
                       placeholder="New password (min 8 chars)"
-                      className="flex-1 max-w-xs rounded-lg bg-canvas border border-hairline px-3 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+                      className="flex-1 max-w-xs rounded-xl bg-canvas border border-tone/12 px-3.5 py-1.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
                     <button
                       type="submit"
-                      className="rounded-lg bg-accent text-on-accent font-semibold text-sm px-3 py-1.5 cursor-pointer"
+                      className="rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-11 px-5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
-                      Save Password
+                      Save password
                     </button>
                   </form>
                 )}

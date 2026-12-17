@@ -1,0 +1,679 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T14:00:00+00:00",
+  "title": "Design System: Lune",
+  "extensions": {
+    "colorMeta": {
+      "obsidian-canvas": {
+        "role": "neutral",
+        "displayName": "Obsidian Canvas",
+        "canonical": "#09090b",
+        "cssVariable": "--lune-bg-canvas",
+        "lightTheme": "#f5f5f7",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242425",
+          "#3f3f41",
+          "#5d5d60",
+          "#808083",
+          "#a4a4a7",
+          "#cacacd",
+          "#eeeef0"
+        ]
+      },
+      "graphite-surface": {
+        "role": "neutral",
+        "displayName": "Graphite Surface",
+        "canonical": "#141417",
+        "cssVariable": "--lune-bg-surface",
+        "lightTheme": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242426",
+          "#3f3f42",
+          "#5d5d60",
+          "#808084",
+          "#a4a4a8",
+          "#cacacd",
+          "#eeeef1"
+        ]
+      },
+      "charcoal-elevated": {
+        "role": "neutral",
+        "displayName": "Charcoal Elevated",
+        "canonical": "#1e1e22",
+        "cssVariable": "--lune-bg-elevated",
+        "lightTheme": "#e8e8ed",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#242426",
+          "#3f3f43",
+          "#5d5d61",
+          "#808085",
+          "#a4a4a9",
+          "#cacace",
+          "#eeeef2"
+        ]
+      },
+      "lunar-silver": {
+        "role": "neutral",
+        "displayName": "Lunar Silver",
+        "canonical": "#f5f5f7",
+        "cssVariable": "--lune-text-primary",
+        "lightTheme": "#1d1d1f",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242425",
+          "#3f3f41",
+          "#5d5d5f",
+          "#808082",
+          "#a4a4a6",
+          "#cacacc",
+          "#eeeeef"
+        ]
+      },
+      "silver-muted": {
+        "role": "neutral",
+        "displayName": "Silver Muted",
+        "canonical": "#a1a1a6",
+        "cssVariable": "--lune-text-secondary",
+        "lightTheme": "#515154",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#242426",
+          "#3f3f43",
+          "#5d5d61",
+          "#808084",
+          "#a4a4a8",
+          "#cacace",
+          "#eeeef1"
+        ]
+      },
+      "silver-subtle": {
+        "role": "neutral",
+        "displayName": "Silver Subtle",
+        "canonical": "#7c7c82",
+        "cssVariable": "--lune-text-muted",
+        "lightTheme": "#6e6e73",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#242427",
+          "#3f3f43",
+          "#5d5d62",
+          "#7f7f85",
+          "#a4a4a9",
+          "#cacacf",
+          "#eeeef2"
+        ]
+      },
+      "pure-white": {
+        "role": "primary",
+        "displayName": "Pure White",
+        "canonical": "#ffffff",
+        "cssVariable": "--lune-pure-white",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242424",
+          "#404040",
+          "#5d5d5d",
+          "#808080",
+          "#a4a4a4",
+          "#cacaca",
+          "#eeeeee"
+        ]
+      },
+      "pill-hover": {
+        "role": "primary",
+        "displayName": "Pill Hover",
+        "canonical": "#e5e5ea",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#242426",
+          "#3f3f42",
+          "#5d5d61",
+          "#808084",
+          "#a4a4a8",
+          "#cacace",
+          "#eeeef1"
+        ],
+        "cssVariable": "--lune-pill-hover"
+      },
+      "pill-ink": {
+        "role": "primary",
+        "displayName": "Pill Ink",
+        "canonical": "#0c0d12",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#232427",
+          "#3e3f44",
+          "#5c5d63",
+          "#7e8087",
+          "#a3a4ab",
+          "#c9cad0",
+          "#edeef3"
+        ],
+        "cssVariable": "--lune-pill-ink"
+      },
+      "daylight-ink": {
+        "role": "neutral",
+        "displayName": "Daylight Ink",
+        "canonical": "#1d1d1f",
+        "cssVariable": "--lune-tone (light)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242425",
+          "#3f3f41",
+          "#5d5d5f",
+          "#808082",
+          "#a4a4a7",
+          "#cacacc",
+          "#eeeef0"
+        ]
+      },
+      "scrim-ink": {
+        "role": "neutral",
+        "displayName": "Scrim Ink",
+        "canonical": "#06070e",
+        "tonalRamp": [
+          "#0a0b0f",
+          "#222429",
+          "#3e3f47",
+          "#5b5d66",
+          "#7d808a",
+          "#a2a4ae",
+          "#c8cad3",
+          "#eceef6"
+        ],
+        "cssVariable": "--lune-scrim-ink"
+      },
+      "lunar-blue": {
+        "role": "tertiary",
+        "displayName": "Lunar Blue",
+        "canonical": "#64d2ff",
+        "cssVariable": "--lune-accent-telemetry",
+        "lightTheme": "#0071e3",
+        "tonalRamp": [
+          "#000e20",
+          "#002a41",
+          "#004865",
+          "#00688b",
+          "#008db7",
+          "#54b1d8",
+          "#89d7f9",
+          "#b8faff"
+        ]
+      },
+      "healthy-green": {
+        "role": "tertiary",
+        "displayName": "Healthy Green",
+        "canonical": "#30d158",
+        "cssVariable": "--lune-status-healthy",
+        "lightTheme": "#157a37",
+        "tonalRamp": [
+          "#001500",
+          "#003300",
+          "#005300",
+          "#007600",
+          "#009e21",
+          "#40c25a",
+          "#7ee68c",
+          "#b0ffb9"
+        ]
+      },
+      "warning-amber": {
+        "role": "tertiary",
+        "displayName": "Warning Amber",
+        "canonical": "#f5c451",
+        "cssVariable": "--lune-status-warning",
+        "lightTheme": "#945800",
+        "tonalRamp": [
+          "#190600",
+          "#381e00",
+          "#593900",
+          "#7d5600",
+          "#a67800",
+          "#c89e3b",
+          "#eac676",
+          "#ffeba7"
+        ]
+      },
+      "danger-coral": {
+        "role": "tertiary",
+        "displayName": "Danger Coral",
+        "canonical": "#ff6961",
+        "cssVariable": "--lune-status-danger",
+        "lightTheme": "#d93025",
+        "tonalRamp": [
+          "#290000",
+          "#500000",
+          "#7a0b11",
+          "#a62828",
+          "#d84541",
+          "#fa766d",
+          "#ffa59a",
+          "#ffcfc4"
+        ],
+        "textOn": {
+          "dark": "#0c0d12",
+          "light": "#ffffff",
+          "cssVariable": "--lune-text-on-danger"
+        }
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Title on the focused picture (Home stage, player up-next and playing title); 54px lg, 48px sm, 30px phones; line-height 1.04 with 0.16em bottom padding under a two-line clamp. Title heroes scale by title length up to 96px at -0.04em."
+      },
+      "page-title": {
+        "displayName": "Page title",
+        "purpose": "A page's own name, top left: Library, My List, Collections, Requests, grids, Console sections; 44px, 34px on phones, -0.04em; optional 15px secondary line."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Home's queue title, pairing and two-factor screens; 32px, 26px on phones. 22px for dialog and lobby titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Row and section headings; trailing chevron when the heading navigates."
+      },
+      "panel-title": {
+        "displayName": "Panel title",
+        "purpose": "Sentence-case title of a Console or Settings group, with a one-line 14px explanation."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Pill labels: Play, Resume, Details, View series."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Nav labels, menu items, meta lines (tabular figures), toast copy."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase group headers inside the rail, sheets, menus, modal sections and player panels only; never a kicker above a heading."
+      }
+    },
+    "glass": [
+      {
+        "name": "control-glass",
+        "value": "background: color-mix(in srgb, var(--lune-bg-surface) 42%, transparent); border: 1px solid color-mix(in srgb, var(--lune-tone) 14%, transparent); backdrop-filter: blur(24px) saturate(1.7)",
+        "purpose": "Controls and cards over pictures, video or the wash (.lune-glass): glass pills, chips, segmented switch, preview card, save bar."
+      },
+      {
+        "name": "navigation-glass",
+        "value": "background: color-mix(in srgb, var(--lune-bg-surface) 58%, transparent); backdrop-filter: blur(24px) saturate(1.7)",
+        "purpose": "Rail, tab pill, toasts, detail menus, player control clusters and panels (.lune-glass.lune-rail)."
+      },
+      {
+        "name": "ambient-wash",
+        "value": "img { inset: -12%; filter: blur(80px) saturate(1.6) } container opacity 0.85 (light 0.6); veil: canvas 38% -> 62% -> 80% (light 55% -> 78% -> 90%); up to 4 stacked layers",
+        "purpose": "Focused artwork tinting the whole view (.lune-ambient)."
+      },
+      {
+        "name": "stage-scrim",
+        "value": "linear-gradient(to right, rgba(6,7,14,.72) 0%, rgba(6,7,14,.42) 34%, rgba(6,7,14,.12) 62%, transparent 80%), linear-gradient(to top, rgba(6,7,14,.7) 0%, rgba(6,7,14,.28) 32%, transparent 58%); phones: linear-gradient(to top, rgba(6,7,14,.88) 0%, rgba(6,7,14,.55) 38%, transparent 70%)",
+        "purpose": "Copy legibility on artwork, strongest at lower left."
+      },
+      {
+        "name": "popover-glass",
+        "value": "background: color-mix(in srgb, var(--lune-bg-surface) 84%, transparent) (light 92%); backdrop-filter: blur(28px) saturate(1.7)",
+        "purpose": "Account and notification menus over posters (.lune-popover)."
+      },
+      {
+        "name": "save-bar",
+        "value": ".lune-glass pill, padding 6px 6px 6px 20px, box-shadow 0 18px 40px -16px rgba(0,0,0,0.5); sticky bottom 24px (md+), calc(5.5rem + safe-area) on phones",
+        "purpose": "One floating save for a long Console form (ConsoleNetwork)."
+      },
+      {
+        "name": "preview-card",
+        "value": ".lune-glass, 28px radius; art tile 44% height (200px-420px) masked linear-gradient(180deg, #000 40%, transparent 96%) into the glass",
+        "purpose": "Library preview beside the wall on xl+, over the ambient wash."
+      },
+      {
+        "name": "detail-scrim",
+        "value": "mobile: linear-gradient(180deg, rgba(8,9,12,.4) 0, transparent 22%), linear-gradient(0deg, rgba(8,9,12,.92) 0, rgba(8,9,12,.72) 34%, rgba(8,9,12,.18) 64%, transparent 80%); sm+: adds a radial pool behind the copy and a left fade keyed to the copy column (--cx)",
+        "purpose": "Title-page hero copy legibility; the art fades at its foot through a 64px mask."
+      }
+    ],
+    "shadows": [
+      {
+        "name": "stage-card",
+        "value": "0 28px 60px -18px rgba(0, 0, 0, 0.55)",
+        "purpose": "Featured pictures."
+      },
+      {
+        "name": "poster-card",
+        "value": "0 14px 28px -16px rgba(0, 0, 0, 0.6); hover 0 22px 36px -16px rgba(0, 0, 0, 0.7), translateY(-4px)",
+        "purpose": "Wall and row posters."
+      },
+      {
+        "name": "control-glass",
+        "value": "inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 12%, transparent), 0 8px 24px -10px rgba(0, 0, 0, 0.35)",
+        "purpose": "Glass buttons and arrows over artwork."
+      },
+      {
+        "name": "navigation-glass",
+        "value": "inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent), 0 18px 40px -16px rgba(0, 0, 0, 0.5)",
+        "purpose": "Rail, tab pill, toasts, player clusters, save bar float."
+      },
+      {
+        "name": "popover",
+        "value": "inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 12%, transparent), 0 20px 48px -16px rgba(0, 0, 0, 0.55); light: inset 0 1px 0 rgba(255,255,255,0.8), 0 16px 40px -12px rgba(0,0,0,0.14)",
+        "purpose": "Account and notification menus."
+      }
+    ],
+    "motion": [
+      {
+        "name": "stage-ease",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "All shelf movement and copy settle."
+      },
+      {
+        "name": "card-move",
+        "value": "transform 620ms stage-ease; opacity and filter 420ms stage-ease",
+        "purpose": "Cards gliding between positions."
+      },
+      {
+        "name": "copy-settle",
+        "value": "520ms stage-ease, 140ms delay; from opacity 0, translateY(10px), blur(6px)",
+        "purpose": "Focused card copy arriving after the card."
+      },
+      {
+        "name": "ambient-crossfade",
+        "value": "opacity 700ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Each new ambient layer fades in fully opaque over the last; layers beneath are dropped on its transitionend (max 4 kept; settled at once under reduced motion). Known mismatch: tokens.css --lune-duration-ambient (synced from lune-brand) still reads 900ms; the fix belongs in lune-brand."
+      },
+      {
+        "name": "preview-crossfade",
+        "value": ".lune-preview-layer opacity 650ms cubic-bezier(0.4, 0, 0.2, 1); [data-leaving] delayed 160ms; 200ms, no delay, under reduced motion",
+        "purpose": "Library preview art: true crossfade, the outgoing picture lingering a beat so colour runs into colour."
+      },
+      {
+        "name": "preview-copy-in",
+        "value": "380ms cubic-bezier(0.16, 1, 0.3, 1) 70ms; from opacity 0, translateY(6px)",
+        "purpose": "Library preview title and copy settling after the picture."
+      },
+      {
+        "name": "poster-lift",
+        "value": "transform and box-shadow 320ms cubic-bezier(0.16, 1, 0.3, 1); outline-color 160ms ease-out",
+        "purpose": "Poster hover lift and selection ring."
+      },
+      {
+        "name": "ui-standard",
+        "value": "180ms ease",
+        "purpose": "Colour, background and hover scale on controls; theme change."
+      },
+      {
+        "name": "undo-window",
+        "value": "5000ms",
+        "purpose": "Time a reversible removal waits before reaching the server."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "@media (prefers-reduced-motion: reduce): stage and ambient transitions off, settle animation off, poster lift off, preview dissolve 200ms with no delay, preview copy fades without movement; pulses and spins behind motion-safe:",
+        "purpose": "The Still Room Rule."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px",
+        "purpose": "Rail replaces tab pill."
+      },
+      {
+        "name": "lg",
+        "value": "1024px",
+        "purpose": "Rail shows labels (88px -> 256px)."
+      },
+      {
+        "name": "xl",
+        "value": "1280px",
+        "purpose": "Library preview card beside the wall."
+      },
+      {
+        "name": "stage-container-md",
+        "value": "@container (max-width: 900px)"
+      },
+      {
+        "name": "stage-container-sm",
+        "value": "@container (max-width: 640px)"
+      }
+    ],
+    "stage": {
+      "cardWidth": "min(900px, 64cqw); 76cqw <=900; calc(100cqw - 64px) <=640",
+      "ratio": "0.5625; 1.18 on phones",
+      "neighbours": [
+        {
+          "offset": 1,
+          "x": 0.84,
+          "rotateY": "18deg",
+          "scale": 0.6,
+          "opacity": 0.55,
+          "opacityLight": 0.85
+        },
+        {
+          "offset": 2,
+          "x": 1.5,
+          "rotateY": "24deg",
+          "scale": 0.5,
+          "opacity": 0
+        }
+      ],
+      "perspective": "1800px",
+      "edgeMask": "56px (14px on phones)"
+    },
+    "typographyRules": {
+      "descenderRoom": "Clamped display titles at line-height 1.04-1.06 carry padding-bottom: 0.16em so line-clamp does not clip descenders."
+    },
+    "hitArea": {
+      "name": "lune-hit",
+      "value": ".lune-hit { position: relative } .lune-hit::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%) } (@layer components)",
+      "purpose": "44px touch reach for visually smaller controls: glass chip, soft chip, bar pill, detail tabs, library chips, view-toggle segments.",
+      "appliedTo": [
+        "GLASS_CHIP",
+        "SOFT_CHIP",
+        "BAR_PILL",
+        "DetailTabs tab",
+        "LibraryPage CHIP",
+        "GridPage SEG"
+      ]
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Pill",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one primary action per context (Play, Resume, View series); white in both themes when on artwork.",
+      "html": "<button class=\"ds-pill\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M6 3l14 9-14 9V3z\"/></svg>Resume<span class=\"ds-pill-track\"><span style=\"width:42%\"></span></span></button>",
+      "css": ".ds-pill{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:10px;height:48px;padding:0 24px 0 20px;border:none;border-radius:9999px;background:#ffffff;color:#0c0d12;font:600 15px/1 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif;cursor:pointer;transition:background-color 180ms ease}.ds-pill:hover{background:#e5e5ea}.ds-pill:active{background:#d8d8de}.ds-pill:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(0,0,0,.4),0 0 0 4px rgba(255,255,255,.7)}.ds-pill-track{position:absolute;left:20px;right:24px;bottom:7px;height:3px;border-radius:9999px;background:rgba(0,0,0,.15);overflow:hidden}.ds-pill-track span{display:block;height:100%;border-radius:9999px;background:rgba(12,13,18,.7)}"
+    },
+    {
+      "name": "Glass Button",
+      "kind": "button",
+      "refersTo": "button-glass",
+      "description": "Secondary action over a picture (Details).",
+      "html": "<div class=\"ds-art\"><button class=\"ds-glass-btn\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4M12 8h.01\"/></svg>Details</button></div>",
+      "css": ".ds-art{padding:24px;border-radius:28px;background:linear-gradient(135deg,#3a2a1c,#0e1a2a)}.ds-glass-btn{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 20px;border-radius:9999px;color:#f5f5f7;font:600 15px/1 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif;background:color-mix(in srgb,#141417 42%,transparent);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 8px 24px -10px rgba(0,0,0,.35);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);cursor:pointer;transition:background-color 180ms ease}.ds-glass-btn:hover{background:rgba(255,255,255,.2)}.ds-glass-btn:active{background:rgba(255,255,255,.26)}.ds-glass-btn:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(255,255,255,.7)}"
+    },
+    {
+      "name": "Glass Icon Button",
+      "kind": "button",
+      "refersTo": "button-glass-icon",
+      "description": "Round glass control over artwork: carousel arrows, remove.",
+      "html": "<div class=\"ds-art2\"><button class=\"ds-glass-icon\" aria-label=\"Next\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M9 18l6-6-6-6\"/></svg></button></div>",
+      "css": ".ds-art2{padding:24px;border-radius:28px;background:linear-gradient(135deg,#1c2a3a,#2a1020)}.ds-glass-icon{width:44px;height:44px;display:grid;place-items:center;border-radius:9999px;color:#f5f5f7;background:color-mix(in srgb,#141417 42%,transparent);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 8px 24px -10px rgba(0,0,0,.35);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);cursor:pointer;transition:transform 180ms ease,background-color 180ms ease}.ds-glass-icon:hover{transform:scale(1.06)}.ds-glass-icon:active{transform:scale(.98)}.ds-glass-icon:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}"
+    },
+    {
+      "name": "Tonal Pill",
+      "kind": "button",
+      "refersTo": "button-tonal",
+      "description": "Secondary action on canvas: Console rows, panel headers, the phone section strip.",
+      "html": "<div class=\"ds-canvas\"><button class=\"ds-tonal\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M21 12a9 9 0 1 1-3-6.7L21 8\"/><path d=\"M21 3v5h-5\"/></svg>Scan library</button></div>",
+      "css": ".ds-canvas{padding:24px;background:#09090b}.ds-tonal{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 16px;border:none;border-radius:9999px;background:rgba(255,255,255,.08);color:#f5f5f7;font:600 14px/1 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif;white-space:nowrap;cursor:pointer;transition:background-color 180ms ease}.ds-tonal:hover{background:rgba(255,255,255,.14)}.ds-tonal:active{background:rgba(255,255,255,.18)}.ds-tonal:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(255,255,255,.55)}"
+    },
+    {
+      "name": "Stage Card",
+      "kind": "card",
+      "refersTo": "stage-card",
+      "description": "The focused picture on the shelf: 28px corners, eased scrim, cinema-light copy, white pill plus glass.",
+      "html": "<article class=\"ds-stage\"><div class=\"ds-stage-scrim\"></div><div class=\"ds-stage-info\"><h2 class=\"ds-stage-title\">Aliens</h2><p class=\"ds-stage-meta\"><b>Continue watching</b> · 1986 · 1h 12m left</p><div class=\"ds-stage-actions\"><button class=\"ds-stage-pill\">Resume</button><button class=\"ds-stage-glass\">Details</button></div></div></article>",
+      "css": ".ds-stage{position:relative;width:min(640px,100%);aspect-ratio:16/9;overflow:hidden;border-radius:28px;background:linear-gradient(120deg,#20374a,#0b1520 60%,#3a2414);box-shadow:0 28px 60px -18px rgba(0,0,0,.55);color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif}.ds-stage-scrim{position:absolute;inset:0;background:linear-gradient(to right,rgba(6,7,14,.72) 0%,rgba(6,7,14,.42) 34%,rgba(6,7,14,.12) 62%,transparent 80%),linear-gradient(to top,rgba(6,7,14,.7) 0%,rgba(6,7,14,.28) 32%,transparent 58%)}.ds-stage-info{position:absolute;left:28px;right:28px;bottom:24px;display:flex;flex-direction:column;gap:10px}.ds-stage-title{margin:0;font:700 44px/1.02 -apple-system,BlinkMacSystemFont,'SF Pro Display','Inter',system-ui,sans-serif;letter-spacing:-.035em}.ds-stage-meta{margin:0;font-size:14px;color:rgba(255,255,255,.8)}.ds-stage-meta b{color:#f5f5f7;font-weight:600}.ds-stage-actions{display:flex;gap:10px;margin-top:6px}.ds-stage-pill{height:44px;padding:0 24px;border:none;border-radius:9999px;background:#fff;color:#0c0d12;font:600 15px/1 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif;cursor:pointer}.ds-stage-pill:hover{background:#e5e5ea}.ds-stage-pill:focus-visible,.ds-stage-glass:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:2px}.ds-stage-glass{height:44px;padding:0 20px;border-radius:9999px;color:#f5f5f7;font:600 15px/1 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif;background:color-mix(in srgb,#141417 42%,transparent);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);cursor:pointer}.ds-stage-glass:hover{background:rgba(255,255,255,.2)}"
+    },
+    {
+      "name": "Settings Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Solid Console/Settings group: sentence-case title and explanation, Switch rows for yes/no, dl rows for facts. Never glass.",
+      "html": "<section class=\"ds-panel\"><div class=\"ds-ph\"><div><h2>Remote access</h2><p>How people outside your home reach Lune.</p></div><button class=\"ds-ph-act\">Test</button></div><div class=\"ds-row\"><div><div class=\"ds-rt\">Automatic HTTPS</div><div class=\"ds-rd\">Get and renew a certificate for your domain.</div></div><button class=\"ds-switch\" role=\"switch\" aria-checked=\"true\" aria-label=\"Automatic HTTPS\"><span></span></button></div><dl class=\"ds-dl\"><div><dt>Status</dt><dd><span class=\"ds-dot\"></span>Healthy</dd></div><div><dt>Certificate</dt><dd>Renews in 61 days</dd></div></dl></section>",
+      "css": ".ds-panel{max-width:560px;padding:24px;border-radius:24px;background:#141417;border:1px solid rgba(255,255,255,.08);color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif}.ds-ph{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}.ds-ph h2{margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}.ds-ph p{margin:2px 0 0;font-size:14px;color:#a1a1a6}.ds-ph-act{height:44px;padding:0 16px;border:none;border-radius:9999px;background:rgba(255,255,255,.08);color:#f5f5f7;font-family:inherit;font-size:14px;font-weight:600;line-height:1;cursor:pointer}.ds-ph-act:hover{background:rgba(255,255,255,.14)}.ds-ph-act:focus-visible,.ds-switch:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(255,255,255,.55)}.ds-row{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:12px 0;border-top:1px solid rgba(255,255,255,.08)}.ds-rt{font-size:14px;font-weight:500}.ds-rd{font-size:13px;color:#a1a1a6;margin-top:2px}.ds-switch{position:relative;flex:none;width:44px;height:24px;padding:2px;border:none;border-radius:9999px;background:#fff;cursor:pointer;transition:background-color 180ms ease}.ds-switch span{display:block;width:20px;height:20px;border-radius:9999px;background:#09090b;transform:translateX(20px);transition:transform 180ms ease}.ds-switch[aria-checked=false]{background:rgba(255,255,255,.2)}.ds-switch[aria-checked=false] span{background:#fff;transform:none}.ds-switch:active span{width:22px}.ds-dl{margin:0;padding-top:12px;border-top:1px solid rgba(255,255,255,.08);display:grid;gap:8px}.ds-dl div{display:flex;justify-content:space-between;gap:16px;font-size:14px}.ds-dl dt{color:#a1a1a6}.ds-dl dd{margin:0;display:inline-flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}.ds-dot{width:10px;height:10px;border-radius:9999px;background:#30d158}"
+    },
+    {
+      "name": "Navigation Rail",
+      "kind": "nav",
+      "refersTo": "nav-rail",
+      "description": "Floating glass rail from md: inset 12px, 26px radius, 40px items, active on tone/12%.",
+      "html": "<nav class=\"ds-rail\" aria-label=\"Main\"><a class=\"ds-rail-item\" aria-current=\"page\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M3 10l9-7 9 7v10a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z\"/></svg>Home</a><a class=\"ds-rail-item\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z\"/></svg>My List</a><div class=\"ds-rail-label\">Libraries</div><a class=\"ds-rail-item\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"18\" rx=\"2\"/><path d=\"M7 3v18M17 3v18M2 12h20\"/></svg>Movies<span class=\"ds-rail-live\">42%</span></a></nav>",
+      "css": ".ds-rail{width:232px;display:flex;flex-direction:column;gap:2px;padding:16px 12px;border-radius:26px;background:color-mix(in srgb,var(--lune-bg-surface,#141417) 58%,transparent);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 18px 40px -16px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif}.ds-rail-item{display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;border-radius:12px;font-size:14px;color:#a1a1a6;text-decoration:none;transition:background-color 180ms ease,color 180ms ease}.ds-rail-item:hover{color:#f5f5f7;background:rgba(255,255,255,.06)}.ds-rail-item[aria-current]{color:#f5f5f7;font-weight:600;background:rgba(255,255,255,.12)}.ds-rail-item:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}.ds-rail-item:active{background:rgba(255,255,255,.1)}.ds-rail-label{padding:20px 12px 6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#7c7c82}.ds-rail-live{margin-left:auto;font-size:11px;color:#64d2ff;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Phone Tab Pill",
+      "kind": "nav",
+      "refersTo": "tab-bar",
+      "description": "Floating glass tab pill below md: four tabs, active tab a pill within the pill.",
+      "html": "<nav class=\"ds-tabs\" aria-label=\"Main\"><a class=\"ds-tab\" aria-current=\"page\" href=\"#\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M3 10l9-7 9 7v10a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z\"/></svg>Home</a><button class=\"ds-tab\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/></svg>Libraries</button><button class=\"ds-tab\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M21 21l-4.3-4.3\"/></svg>Search</button><a class=\"ds-tab\" href=\"#\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z\"/></svg>My List</a></nav>",
+      "css": ".ds-tabs{display:grid;grid-template-columns:repeat(4,1fr);width:358px;height:64px;padding:6px;box-sizing:border-box;border-radius:9999px;background:color-mix(in srgb,var(--lune-bg-surface,#141417) 58%,transparent);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 18px 40px -16px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif}.ds-tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:none;background:none;border-radius:9999px;font-size:11px;font-weight:500;color:#a1a1a6;text-decoration:none;cursor:pointer;transition:color 180ms ease}.ds-tab:hover{color:#f5f5f7}.ds-tab[aria-current]{background:rgba(255,255,255,.12);color:#f5f5f7;font-weight:600}.ds-tab:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:-2px}.ds-tab:active{background:rgba(255,255,255,.08)}"
+    },
+    {
+      "name": "Undo Toast",
+      "kind": "custom",
+      "refersTo": "toast-undo",
+      "description": "Reversible removal applied at once, with a five-second Undo.",
+      "html": "<div class=\"ds-toast\" role=\"status\"><span>Removed <b>Aliens</b> from Continue Watching</span><button class=\"ds-toast-undo\">Undo</button></div>",
+      "css": ".ds-toast{display:inline-flex;align-items:center;gap:12px;height:48px;padding:0 6px 0 20px;border-radius:9999px;color:#f5f5f7;font:400 14px/1.43 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif;background:color-mix(in srgb,var(--lune-bg-surface,#141417) 58%,transparent);border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 18px 40px -16px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7)}.ds-toast b{font-weight:600}.ds-toast-undo{height:36px;padding:0 16px;border:none;border-radius:9999px;background:rgba(255,255,255,.12);color:#f5f5f7;font:600 14px/1 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif;cursor:pointer;transition:background-color 180ms ease}.ds-toast-undo:hover{background:rgba(255,255,255,.2)}.ds-toast-undo:active{background:rgba(255,255,255,.26)}.ds-toast-undo:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}"
+    },
+    {
+      "name": "Page Dots",
+      "kind": "custom",
+      "description": "Shelf position: 7px dots, the current one a 24px ink bar.",
+      "html": "<div class=\"ds-dots\"><button class=\"ds-dot\" aria-current=\"true\" aria-label=\"Show 1 of 4\"><span></span></button><button class=\"ds-dot\" aria-label=\"Show 2 of 4\"><span></span></button><button class=\"ds-dot\" aria-label=\"Show 3 of 4\"><span></span></button><button class=\"ds-dot\" aria-label=\"Show 4 of 4\"><span></span></button></div>",
+      "css": ".ds-dots{display:flex;justify-content:center;gap:6px}.ds-dot{height:24px;padding:0 2px;display:grid;place-items:center;border:none;background:none;cursor:pointer}.ds-dot span{display:block;width:7px;height:7px;border-radius:9999px;background:rgba(255,255,255,.3);transition:all 300ms}.ds-dot:hover span{background:rgba(255,255,255,.5)}.ds-dot[aria-current] span{width:24px;background:#f5f5f7}.ds-dot:focus-visible{outline:none}.ds-dot:focus-visible span{box-shadow:0 0 0 2px rgba(255,255,255,.6)}.ds-dot:active span{background:rgba(255,255,255,.6)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Screen-Lit Room",
+    "overview": "Lune is a dark room lit by whatever is on the screen. The picture in front of you is the only source of colour; everything else is glass, silver type and shadow that takes its tint from the picture. Home proves the idea: the focused artwork is blurred far past recognition into an ambient wash behind the whole view, so the page turns amber, teal or violet with each flick of the shelf, and the floating glass rail lets that light through. Every viewer surface in the app inherits this: detail pages, libraries, My List, History, Collections, Watch Together, Requests, the theater player, sign-in, Settings, menus, sheets and modals all sit in the same room, and the Console keeps the same materials at a denser setting.\n\nThe material is Apple-style dark glass, used with restraint. Chrome floats: a glass rail inset from the window edges on tablets and desktops, a glass tab pill floating above the home indicator on phones, glass menus and popovers, and in the Console a glass save bar that floats at the foot of the form. Controls that sit on top of a picture are glass; content sitting on canvas uses opaque Graphite surfaces; featured artwork sits at large radii with soft deep shadows. The primary action is a white pill, one per context. Type is SF Pro (Inter where SF is unavailable, bundled locally) at bold display weights with tight tracking, in sentence case. Motion is a decelerating glide that makes a flick read as the card moving, never as text sliding, and pictures dissolve colour into colour rather than cutting.\n\nThis world rejects the category default: a static hero bolted over a stack of identical poster rows on one solid black canvas, a top navigation bar (tried on this build and rejected), dashboard furniture (stats, counts, telemetry) on viewer surfaces, admin-template tile grids and uppercase captions in the Console, and colour added by the chrome.",
+    "keyCharacteristics": [
+      "Artwork carries the colour; the chrome is neutral silver and glass.",
+      "Floating glass navigation: left rail from md, bottom tab pill below md.",
+      "Ambient wash of the focused artwork behind picture-led views, veiled for contrast, cross-fading layer over layer.",
+      "Glass only for floating chrome (rail, tab pill, menus and popovers, the Console save bar) and for controls over pictures, video or the wash; opaque `bg-surface` on canvas.",
+      "One white pill primary action per context; Details and secondary actions are glass or tonal.",
+      "28px featured card radii, 20px stills, 16px poster radii, deep soft shadows, receding neighbours.",
+      "SF Pro / Inter, bold, tight negative tracking at display sizes; sentence-case labels.",
+      "Nothing appears twice on a page.",
+      "Undo, not confirm, for reversible removals; reduced motion respected.",
+      "44px minimum targets."
+    ],
+    "rules": [
+      {
+        "name": "The Artwork Leads Rule",
+        "body": "The chrome never adds colour. On a viewer surface, every hue on screen comes from a picture or from a functional status token; if a decorative tint can be removed without losing meaning, remove it.",
+        "section": "colors"
+      },
+      {
+        "name": "The Live Blue Rule",
+        "body": "Lunar Blue means \"something is happening on the server right now\". It never decorates, never fills a primary action, and never appears in static viewer content.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tight Display Rule",
+        "body": "Anything 26px or larger is bold with negative tracking between -0.025em and -0.04em (-0.04em for page titles and title heroes, -0.035em for the stage and player); nothing under 18px is tracked tighter than -0.02em.",
+        "section": "typography"
+      },
+      {
+        "name": "The Descender Room Rule",
+        "body": "A clamped display title set at line-height 1.04 to 1.06 carries `padding-bottom: 0.16em`, so `line-clamp`'s overflow clip never shaves the descenders off its last line.",
+        "section": "typography"
+      },
+      {
+        "name": "The Nothing Twice Rule",
+        "body": "A title appears once per page. Each row leaves out what the showpiece and every row above it already show, and an episode counts as its series. A row that empties out is hidden, not padded.",
+        "section": "layout"
+      },
+      {
+        "name": "The Floating Chrome Rule",
+        "body": "Navigation never spans the window edge to edge. It floats inset, with its own radius and shadow, so the picture passes behind and around it. No top navigation bar at any width.",
+        "section": "layout"
+      },
+      {
+        "name": "The Glass Over Pictures Rule",
+        "body": "Glass exists only where chrome floats (the rail, the tab pill, menus and popovers, toasts, the Console save bar) or where a control or card sits over a picture, video, or the ambient wash (arrows, Details, chips, the library preview card, player OSD). Content panels, cards and form fields on canvas are never glass.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Cinema Copy Rule",
+        "body": "Copy that sits on artwork is always cinema-light (the dark theme scoped onto it) over an eased scrim, in both app themes. In light mode, neighbour pictures stay at full brightness and 85% opacity rather than dimming, because dimmed pictures read as milky on a light canvas.",
+        "section": "elevation"
+      },
+      {
+        "name": "The One White Pill Rule",
+        "body": "A context has at most one white pill, and it is the thing the viewer most likely came to do (Play, Resume, View series, Save). Everything else is glass, tonal or plain.",
+        "section": "components"
+      },
+      {
+        "name": "The Undo, Not Confirm Rule",
+        "body": "A reversible removal happens immediately and offers Undo for five seconds; it never asks \"Are you sure?\". Confirmation dialogs are reserved for actions that cannot be reversed.",
+        "section": "components"
+      },
+      {
+        "name": "The Quiet Size, Full Reach Rule",
+        "body": "A control may look smaller than 44px (36px chips and tabs, 40px bar pills, 32px toggle segments), but it carries `.lune-hit`: a centred `::after` of `max(100%, 44px)` on both axes, so every touch lands on at least 44 by 44 without the control growing.",
+        "section": "components"
+      },
+      {
+        "name": "The Dot Plus Words Rule",
+        "body": "Status is a coloured dot beside words; the dot alone never carries the meaning, and only the live dot is Lunar Blue.",
+        "section": "components"
+      },
+      {
+        "name": "The Still Room Rule",
+        "body": "Under `prefers-reduced-motion: reduce`, cards jump instead of gliding, the ambient wash swaps instead of cross-fading, preview pictures dissolve in 200ms with no hold, copy appears without its settle movement, posters do not lift, and spinners/pulses respect `motion-safe:`. Every new motion ships with its reduced-motion branch.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "**Do** let the focused picture tint the page through the ambient wash (blur 80px, saturate 1.6, veiled 38% to 80% canvas) on picture-led views, cross-fading each layer over 700ms and removing the ones beneath only after it settles.",
+      "**Do** float navigation: the glass rail inset 12px at 26px radius from md, the 64px glass tab pill below md.",
+      "**Do** use control glass (42% surface, blur 24px, saturate 1.7, tone/14% border) for controls over pictures, navigation glass (58%) for chrome, and popover glass (84%) for menus over posters.",
+      "**Do** make the primary action a white pill (#ffffff, label #0c0d12, hover #e5e5ea), one per context.",
+      "**Do** give featured pictures 28px corners (24px on phones) and the stage card shadow.",
+      "**Do** set titles bold with tight tracking (-0.025em to -0.04em) in SF Pro / bundled Inter, and give clamped display titles 0.16em of bottom padding.",
+      "**Do** scope the dark theme onto any copy that sits on artwork, over an eased Scrim Ink scrim.",
+      "**Do** filter every row against everything above it so nothing appears twice, matching episodes to their series.",
+      "**Do** lay settings out as solid 24px panels of rows: Switch rows for yes/no, checkboxes for multi-selects, `dl` label/value rows for facts.",
+      "**Do** keep 44px minimum interactive targets (add `.lune-hit` to anything drawn smaller) and WCAG AA (≥ 4.5:1) contrast on all readable text and placeholders, using the light status tokens (#157a37, #945800, #d93025) on light canvas.",
+      "**Do** remove reversible things at once with a five-second Undo toast.",
+      "**Do** give every glide (stage ease `cubic-bezier(0.22, 1, 0.36, 1)`) and every dissolve a reduced-motion branch."
+    ],
+    "donts": [
+      "**Don't** add a top navigation bar at any width; the phone header carries only the mark, notifications and account.",
+      "**Don't** leave a picture-led viewer page on flat canvas with a static hero over identical poster rows.",
+      "**Don't** put glass on content panels, cards or form fields sitting on canvas.",
+      "**Don't** use Lunar Blue, or any hue, decoratively; it marks live server activity only and never appears in static viewer content.",
+      "**Don't** put stats, counts or server telemetry on viewer surfaces; they belong in the Console.",
+      "**Don't** use uppercase tracked labels as kickers or eyebrows above headings; they are reserved for group headers inside the rail, sheets, menus and modal sections.",
+      "**Don't** use gradient text, or nest a card inside a card.",
+      "**Don't** lay Console facts out as a grid of boxed tiles, or use a checkbox for a yes/no setting.",
+      "**Don't** merge History into My List; History is personal watch insights, My List is the future watch queue.",
+      "**Don't** dim neighbour pictures in light mode; keep them at full brightness and 85% opacity.",
+      "**Don't** ask \"Are you sure?\" for something Undo can reverse.",
+      "**Don't** load fonts or images from third parties; Inter is bundled and artwork comes from the server."
+    ]
+  }
+}

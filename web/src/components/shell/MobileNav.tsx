@@ -1,21 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Bookmark, FolderKanban, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
+import { Bookmark, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
 import { NotificationsMenu } from './NotificationsMenu';
-import { LibraryIcon, type ShellNavProps } from './nav';
+import { CollectionsIcon, LibraryIcon, sortLibraries, type ShellNavProps } from './nav';
 
-/** Height of the phone tab bar, without the home-indicator inset; content pads by this much. */
-export const MOBILE_TAB_BAR_PADDING = 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0';
+/** Room the floating phone tab bar takes (pill, gap below it, home-indicator inset); content pads by this much. */
+export const MOBILE_TAB_BAR_PADDING = 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-0';
 
 /** Phone top bar (below md): logo and the account menu. Navigation lives in the tab bar. */
 export function MobileTopBar(props: ShellNavProps) {
   const { hrefFor, onNavigate } = props;
   return (
-    <header className="md:hidden sticky top-0 z-40 h-14 flex items-center justify-between px-4 bg-canvas/80 backdrop-blur-xl backdrop-saturate-150 border-b border-tone/[0.06]">
+    <header className="md:hidden sticky top-0 z-40 h-14 flex items-center justify-between px-4 bg-canvas/60 backdrop-blur-2xl backdrop-saturate-150">
       <AppLink
         href={hrefFor({ kind: 'home' })}
         onNavigate={() => onNavigate({ kind: 'home' })}
@@ -32,7 +32,7 @@ export function MobileTopBar(props: ShellNavProps) {
   );
 }
 
-/** Phone tab bar (below md): Home, Libraries (sheet), Search (palette), My List. */
+/** Phone tab bar (below md): a floating glass pill with Home, Libraries (sheet), Search (palette), My List. */
 export function MobileTabBar(props: ShellNavProps) {
   const { activeKey, hrefFor, onNavigate, onOpenSearch } = props;
   const [librariesOpen, setLibrariesOpen] = useState(false);
@@ -43,7 +43,7 @@ export function MobileTabBar(props: ShellNavProps) {
     <>
       <nav
         aria-label="Main"
-        className="md:hidden fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-canvas/85 backdrop-blur-xl backdrop-saturate-150 border-t border-tone/[0.08]"
+        className="lune-glass lune-rail md:hidden fixed inset-x-4 bottom-[calc(0.625rem+env(safe-area-inset-bottom))] z-40 grid grid-cols-4 h-16 p-1.5 rounded-full"
       >
         <AppLink
           href={hrefFor({ kind: 'home' })}
@@ -64,7 +64,12 @@ export function MobileTabBar(props: ShellNavProps) {
           <LayoutGrid className="w-[22px] h-[22px]" aria-hidden="true" />
           Libraries
         </button>
-        <button type="button" onClick={onOpenSearch} className={`${tabClass(false)} cursor-pointer`}>
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          aria-current={activeKey === 'search' ? 'page' : undefined}
+          className={`${tabClass(activeKey === 'search')} cursor-pointer`}
+        >
           <Search className="w-[22px] h-[22px]" aria-hidden="true" />
           Search
         </button>
@@ -84,8 +89,8 @@ export function MobileTabBar(props: ShellNavProps) {
 }
 
 function tabClass(active: boolean): string {
-  return `flex flex-col items-center justify-center gap-1 text-[11px] transition-colors ${
-    active ? 'text-ink font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
+  return `flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-colors ${
+    active ? 'bg-tone/[0.12] text-ink font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
   }`;
 }
 
@@ -148,7 +153,7 @@ function LibrariesSheet({
           </button>
         </div>
         <div className="flex flex-col gap-0.5">
-          {libraries.map((lib) => {
+          {sortLibraries(libraries).map((lib) => {
             const pct = scanPercent(lib.scan);
             return row(
               `library:${lib.id}`,
@@ -166,7 +171,7 @@ function LibrariesSheet({
               'collections',
               hrefFor({ kind: 'collections' }),
               () => onNavigate({ kind: 'collections' }),
-              <FolderKanban className="w-5 h-5" aria-hidden="true" />,
+              <CollectionsIcon className="w-5 h-5" />,
               'Collections',
             )}
           {libraries.length === 0 && !collectionsEnabled && (

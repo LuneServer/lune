@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { api, subjectFilters, type InsightSubject, type PlaybackHistoryEntry } from '../lib/api';
 import { episodeLabel } from '../lib/playbackFormat';
+import { Ambient } from './detail/Ambient';
+import { BAR_PILL } from './detail/DetailTabs';
 import { Poster } from './Poster';
 import { ProfileAvatar } from './ProfileAvatar';
 import { WatchInsights } from './WatchInsights';
@@ -9,7 +11,7 @@ import { WatchInsights } from './WatchInsights';
 interface Props {
   scope: 'admin' | 'me';
   subject: InsightSubject;
-  /** Label of the page Back returns to, e.g. "Insights". */
+  /** Label of the page Back returns to, e.g. "History" or "Insights". */
   backLabel: string;
   onBack: () => void;
   onOpenUser?: (userId: string) => void;
@@ -22,8 +24,10 @@ function shortDate(iso?: string): string {
   return iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 }
 
-/** Insights for one user or one title: a header naming the subject, then the shared insights view
- * pinned to it. */
+/**
+ * Insights for one user or one title: a header naming the subject, then the shared insights view
+ * pinned to it.
+ */
 export function InsightsDetail({ scope, subject, backLabel, onBack, onOpenUser, onOpenTitle, onOpenInLibrary }: Props) {
   // The first and latest sessions (all time) name the subject and bound its history. History rows
   // keep their titles and names after an item or user is removed, so this works for both.
@@ -49,6 +53,8 @@ export function InsightsDetail({ scope, subject, backLabel, onBack, onOpenUser, 
   const since = shortDate(bounds?.first?.started_at);
   const lastSeen = shortDate(bounds?.last?.ended_at);
   const span = since ? `First played ${since}${lastSeen && lastSeen !== since ? ` · last played ${lastSeen}` : ''}` : '';
+  const posterItemId = subject.kind === 'user' ? '' : (sample?.item_id ?? (subject.kind === 'item' ? subject.itemId : ''));
+  const ambientSrc = scope === 'me' && posterItemId ? `/api/v1/items/${encodeURIComponent(posterItemId)}/artwork/poster` : undefined;
 
   let header = null;
   if (subject.kind === 'user') {
@@ -63,9 +69,11 @@ export function InsightsDetail({ scope, subject, backLabel, onBack, onOpenUser, 
           size="lg"
         />
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-ink tracking-tight truncate">{name || ' '}</h1>
-          <p className="text-sm text-ink-secondary mt-0.5 truncate">
-            {[sample?.username && sample.display_name ? `@${sample.username}` : '', span].filter(Boolean).join(' · ') || ' '}
+          <h1 className="text-[28px] sm:text-[36px] font-bold tracking-[-0.035em] leading-[1.05] text-ink truncate">
+            {name || '\u00A0'}
+          </h1>
+          <p className="text-[15px] text-ink-secondary mt-1 truncate">
+            {[sample?.username && sample.display_name ? `@${sample.username}` : '', span].filter(Boolean).join(' · ') || '\u00A0'}
           </p>
         </div>
       </div>
@@ -73,7 +81,7 @@ export function InsightsDetail({ scope, subject, backLabel, onBack, onOpenUser, 
   } else {
     const isSeries = subject.kind === 'series';
     const isEpisode = !isSeries && sample?.kind === 'episode';
-    const title = isSeries ? subject.title : isEpisode ? sample?.title : sample?.title;
+    const title = isSeries ? subject.title : sample?.title;
     const context = isSeries
       ? 'Series'
       : isEpisode
@@ -83,36 +91,33 @@ export function InsightsDetail({ scope, subject, backLabel, onBack, onOpenUser, 
           : '';
     header = (
       <div className="flex items-center gap-4 min-w-0">
-        <Poster itemId={sample?.item_id ?? (subject.kind === 'item' ? subject.itemId : '')} className="w-14 aspect-[2/3]" />
+        <Poster itemId={posterItemId} className="w-16 aspect-[2/3] !rounded-xl shadow-[0_14px_28px_-14px_rgba(0,0,0,0.55)]" />
         <div className="min-w-0">
-          {context && <div className="text-[13px] font-medium text-ink-secondary truncate">{context}</div>}
-          <h1 className="text-2xl font-semibold text-ink tracking-tight truncate">{title || (bounds ? 'Unknown title' : ' ')}</h1>
-          <p className="text-sm text-ink-secondary mt-0.5 truncate">{span || ' '}</p>
+          <h1 className="text-[28px] sm:text-[36px] font-bold tracking-[-0.035em] leading-[1.05] text-ink truncate">
+            {title || (bounds ? 'Unknown title' : '\u00A0')}
+          </h1>
+          <p className="text-[15px] text-ink-secondary mt-1 truncate">
+            {[context, span].filter(Boolean).join(' · ') || '\u00A0'}
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-sm text-ink-secondary hover:text-ink cursor-pointer"
-        >
+    <div className="relative space-y-7">
+      {ambientSrc && <Ambient src={ambientSrc} />}
+
+      <div className="relative space-y-5">
+        <button type="button" onClick={onBack} className={`${BAR_PILL} !h-9 !px-3.5 !text-sm !font-medium`}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {backLabel}
         </button>
         <div className="flex flex-wrap items-center justify-between gap-4">
           {header}
           {subject.kind !== 'user' && onOpenInLibrary && sample && (
-            <button
-              type="button"
-              onClick={() => onOpenInLibrary(subject, sample)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-surface hover:bg-elevated border border-hairline text-sm font-medium text-ink h-9 px-3 transition-colors cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            <button type="button" onClick={() => onOpenInLibrary(subject, sample)} className={BAR_PILL}>
+              <ExternalLink className="w-4 h-4" aria-hidden="true" />
               {subject.kind === 'series' ? 'Open series' : 'Open title'}
             </button>
           )}

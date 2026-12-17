@@ -2,9 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   Check,
-  FolderKanban,
   Pencil,
+  Play,
   Plus,
   Search,
   Trash2,
@@ -13,31 +14,59 @@ import {
 import {
   api,
   ApiError,
+  formatDuration,
   type CollectionDetail,
   type MediaItemSummary,
 } from '../lib/api';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { Ambient } from './detail/Ambient';
+import { DetailHero, DetailHeroSkeleton, GLASS_PILL_LABELLED, HeroSynopsis, heroTitleClass, PRIMARY_PILL } from './detail/DetailHero';
+import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
+import { BAR_PILL } from './detail/DetailTabs';
 import { LuneMark } from './LuneMark';
 import { MediaCard } from './MediaCard';
+import { MetaLine } from './MetaLine';
+import { CollectionsIcon } from './shell/nav';
 
 interface Props {
   collectionId: string;
   isAdmin?: boolean;
+  backLabel?: string;
   onBack: () => void;
   onSelectItem: (item: MediaItemSummary) => void;
+  onPlay?: (item: MediaItemSummary) => void;
   onDeleted: () => void;
+}
+
+const MODAL_INPUT =
+  'w-full rounded-[12px] bg-tone/[0.06] border border-tone/[0.1] focus:border-tone/40 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none transition-colors';
+
+function yearSpan(items: MediaItemSummary[]): string | null {
+  const years = items.map((it) => it.year).filter((y): y is number => typeof y === 'number' && y > 0);
+  if (years.length === 0) return null;
+  const min = Math.min(...years);
+  const max = Math.max(...years);
+  return min === max ? String(min) : `${min}–${max}`;
+}
+
+function totalRuntime(items: MediaItemSummary[]): string | null {
+  const ms = items.reduce((sum, it) => sum + (it.duration_ms > 0 ? it.duration_ms : 0), 0);
+  return ms >= 60_000 ? formatDuration(ms) : null;
 }
 
 export function CollectionDetailPage({
   collectionId,
   isAdmin = false,
+  backLabel = 'Collections',
   onBack,
   onSelectItem,
+  onPlay,
   onDeleted,
 }: Props) {
   const [detail, setDetail] = useState<CollectionDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showAddItems, setShowAddItems] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -129,214 +158,210 @@ export function CollectionDetailPage({
   }
 
   if (loading && !detail) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <div className="w-7 h-7 rounded-full border-2 border-tone/20 border-t-tone/80 animate-spin" />
-      </div>
-    );
+    return <DetailHeroSkeleton backLabel={backLabel} onBack={onBack} />;
   }
 
   if (!detail) {
     return (
-      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12 space-y-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Collections
+      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12 space-y-6">
+        <button type="button" onClick={onBack} className={BAR_PILL}>
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          {backLabel}
         </button>
-        <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-          <div className="text-sm font-medium text-ink">{error || 'Collection not found'}</div>
+        <div className="py-16 flex flex-col items-center text-center">
+          <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
+            <CollectionsIcon className="w-5 h-5" />
+          </div>
+          <h1 className="text-lg font-semibold text-ink">{error || 'Collection not found'}</h1>
         </div>
       </div>
     );
   }
 
-  const backdropSrc =
-    detail.backdrop_url || detail.items.find((it) => it.backdrop_url)?.backdrop_url || '';
+  const artCandidates = [
+    detail.backdrop_url,
+    ...detail.items.map((it) => it.backdrop_url),
+    detail.poster_url,
+    ...detail.items.map((it) => it.poster_url),
+  ];
+  const ambientSrc = detail.backdrop_url || detail.poster_url || detail.items[0]?.poster_url;
+  const firstItem = detail.items[0] ?? null;
+  const span = yearSpan(detail.items);
+  const runtime = totalRuntime(detail.items);
+  const countLabel = `${detail.items.length} ${detail.items.length === 1 ? 'title' : 'titles'}`;
 
   return (
-    <div className="w-full">
-      {/* Hero band: cinema-dark in both themes, like the item and series pages. */}
-      <div data-theme="dark" className="bg-canvas text-ink">
-      {/* Full-bleed Horizon Hero */}
-      <div className="relative w-full h-[36vh] sm:h-[48vh] min-h-[260px] max-h-[540px] overflow-hidden bg-surface">
-        {backdropSrc ? (
-          <img
-            src={backdropSrc}
-            alt=""
-            className="w-full h-full object-cover object-center"
-          />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-br from-elevated via-surface to-canvas" />
-        )}
-        <div className="absolute inset-0 lune-scrim-bottom" />
-        <div className="absolute inset-0 bg-gradient-to-b from-canvas/45 via-transparent via-25% to-transparent" />
-        <div className="absolute inset-0 hidden sm:block lune-scrim-left-soft" />
+    <div className="relative w-full">
+      <Ambient src={ambientSrc} />
 
-        <div className="absolute top-4 sm:top-6 inset-x-0 max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-2 h-8 px-3 rounded-full bg-canvas/60 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 text-xs font-medium text-ink hover:border-tone/30 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Collections
-          </button>
-        </div>
-      </div>
+      <DetailHero art={artCandidates} backLabel={backLabel} onBack={onBack}>
+        <h1 className={heroTitleClass(detail.name)}>{detail.name}</h1>
 
-      {/* Main Content Overlapping Hero */}
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 -mt-24 sm:-mt-52 pb-8 sm:pb-10">
-        <div className="space-y-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-ink-secondary mb-2">
-              <FolderKanban className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Collection</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {detail.items.length} {detail.items.length === 1 ? 'title' : 'titles'}
-              </span>
-              {detail.source === 'tmdb' && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>TMDB</span>
-                </>
-              )}
-            </div>
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold text-ink tracking-[-0.03em] leading-[1.04] break-words">
-              {detail.name}
-            </h1>
-          </div>
+        <MetaLine
+          className="text-sm sm:text-[15px] text-white/80 tabular-nums"
+          items={[countLabel, span, runtime]}
+        />
 
-          {detail.overview && (
-            <p className="text-base text-ink-secondary leading-relaxed max-w-3xl">
-              {detail.overview}
-            </p>
-          )}
+        <HeroSynopsis text={detail.overview} />
 
-          {isAdmin && (
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          {firstItem && onPlay ? (
+            <button
+              type="button"
+              onClick={() => onPlay(firstItem)}
+              aria-label={`Play ${firstItem.title}`}
+              className={PRIMARY_PILL}
+            >
+              <Play className="w-[18px] h-[18px] fill-current" aria-hidden="true" />
+              <span>Play</span>
+            </button>
+          ) : (
+            isAdmin && (
               <button
                 type="button"
                 onClick={() => setShowAddItems(true)}
-                className="inline-flex items-center gap-2 rounded-full h-10 bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-4 transition-colors cursor-pointer"
+                className={PRIMARY_PILL}
               >
-                <Plus className="w-4 h-4" />
-                Add Titles
+                <Plus className="w-[18px] h-[18px]" aria-hidden="true" />
+                <span>Add titles</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setShowEdit(true)}
-                className="inline-flex items-center gap-1.5 rounded-full h-10 bg-surface hover:bg-elevated border border-hairline hover:border-tone/25 text-sm font-medium text-ink px-4 transition-colors cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                Edit
-              </button>
-              {detail.items.length > 1 && (
-                reordering ? (
-                  <button
-                    type="button"
-                    disabled={savingOrder}
-                    onClick={saveOrder}
-                    className="inline-flex items-center gap-1.5 rounded-full h-10 bg-tone/15 border border-tone/35 text-sm font-medium text-ink px-4 transition-colors cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    {savingOrder ? 'Saving…' : 'Done Reordering'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setReordering(true)}
-                    className="inline-flex items-center gap-1.5 rounded-full h-10 bg-surface hover:bg-elevated border border-hairline hover:border-tone/25 text-sm font-medium text-ink px-4 transition-colors cursor-pointer"
-                  >
-                    Reorder
-                  </button>
-                )
-              )}
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-full h-10 bg-surface hover:bg-danger/10 border border-hairline hover:border-danger/40 text-sm font-medium text-ink-secondary hover:text-danger px-4 transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Delete
-              </button>
-            </div>
+            )
           )}
 
-          {confirmDelete && (
-            <div className="max-w-xl rounded-xl bg-surface border border-danger/30 p-4 space-y-3">
-              <p className="text-sm text-ink-secondary">
-                <span className="font-medium text-ink">Delete “{detail.name}”?</span> This removes
-                the collection only — your media files and items are not affected.
-              </p>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={handleDeleteCollection}
-                  className="rounded-lg bg-danger hover:bg-danger/90 text-white text-sm font-medium px-3.5 py-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {deleting ? 'Deleting…' : 'Delete Collection'}
-                </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => setConfirmDelete(false)}
-                  className="rounded-lg px-3.5 py-1.5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
+          {isAdmin && firstItem && (
+            <button
+              type="button"
+              onClick={() => setShowAddItems(true)}
+              className={GLASS_PILL_LABELLED}
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Add titles
+            </button>
           )}
 
-          {error && (
-            <div className="max-w-xl rounded-lg bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
-              {error}
-            </div>
+          {isAdmin && detail.items.length > 1 && (
+            reordering ? (
+              <button
+                type="button"
+                disabled={savingOrder}
+                onClick={saveOrder}
+                className={`${GLASS_PILL_LABELLED} !bg-white/25`}
+              >
+                <Check className="w-4 h-4" aria-hidden="true" />
+                {savingOrder ? 'Saving…' : 'Done reordering'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setReordering(true)}
+                className={GLASS_PILL_LABELLED}
+              >
+                <ArrowUpDown className="w-4 h-4" aria-hidden="true" />
+                Reorder
+              </button>
+            )
+          )}
+
+          {isAdmin && (
+            <DetailMenu open={menuOpen} onOpenChange={setMenuOpen} label="Collection actions">
+              <MenuGroup label="Collection">
+                <MenuItem
+                  icon={<Pencil />}
+                  onSelect={() => {
+                    setMenuOpen(false);
+                    setShowEdit(true);
+                  }}
+                >
+                  Edit details
+                </MenuItem>
+                <MenuItem
+                  icon={<Trash2 className="text-danger" />}
+                  onSelect={() => {
+                    setMenuOpen(false);
+                    setConfirmDelete(true);
+                  }}
+                >
+                  <span className="text-danger">Delete collection</span>
+                </MenuItem>
+              </MenuGroup>
+            </DetailMenu>
           )}
         </div>
-      </div>
-      </div>
+      </DetailHero>
 
-      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-8 sm:pt-10 pb-16 space-y-8">
+      <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-4 sm:pt-6 pb-16 space-y-6">
+        {confirmDelete && (
+          <div
+            role="alertdialog"
+            aria-label="Delete collection"
+            className="max-w-xl rounded-[20px] bg-surface border border-danger/30 p-5 space-y-3.5 shadow-[0_20px_48px_-16px_rgba(0,0,0,0.45)]"
+          >
+            <p className="text-sm text-ink-secondary leading-relaxed">
+              <span className="font-semibold text-ink">Delete “{detail.name}”?</span> This removes
+              the collection only—your media files and titles are not affected.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDeleteCollection}
+                className="h-9 rounded-full bg-danger hover:bg-danger/90 text-white text-sm font-semibold px-4 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {deleting ? 'Deleting…' : 'Delete collection'}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(false)}
+                className="h-9 rounded-full px-4 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
-        {/* Collection Items Grid */}
+        {error && (
+          <div role="alert" className="max-w-xl rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger">
+            {error}
+          </div>
+        )}
+
         {detail.items.length === 0 ? (
-          <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-            <div className="text-sm font-medium text-ink">This collection is empty</div>
-            <p className="text-xs text-ink-secondary">
+          <div className="py-16 flex flex-col items-center text-center">
+            <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
+              <CollectionsIcon className="w-5 h-5" />
+            </div>
+            <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">This collection is empty</h2>
+            <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
               {isAdmin
-                ? 'Use “Add Titles” above to add movies or items to this collection.'
+                ? 'Use “Add titles” above to group films together in this collection.'
                 : 'No accessible titles are in this collection yet.'}
             </p>
           </div>
         ) : (
           <div className="lune-poster-grid">
             {detail.items.map((item, idx) => (
-              <div key={item.id} className="space-y-1.5">
+              <div key={item.id} className="space-y-2">
                 <MediaCard
                   item={item}
                   onSelect={onSelectItem}
                   onRemove={isAdmin && !reordering ? handleRemoveItem : undefined}
                   removeLabel="Remove from collection"
+                  caption="rating"
                 />
                 {isAdmin && reordering && (
-                  <div className="flex items-center justify-between gap-1 px-1">
+                  <div className="flex items-center justify-between gap-1 pt-0.5">
                     <button
                       type="button"
                       disabled={idx === 0}
                       onClick={() => moveItem(idx, -1)}
                       aria-label={`Move ${item.title} earlier`}
-                      className="flex-1 inline-flex items-center justify-center h-7 rounded-lg bg-surface hover:bg-elevated border border-tone/12 text-xs text-ink disabled:opacity-35 cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center h-8 rounded-full bg-tone/[0.08] hover:bg-tone/[0.15] border border-tone/[0.1] text-ink disabled:opacity-30 transition-colors cursor-pointer"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </button>
-                    <span className="text-[11px] tabular-nums text-ink-muted px-1.5">
+                    <span className="text-xs font-medium tabular-nums text-ink-secondary px-2">
                       {idx + 1}
                     </span>
                     <button
@@ -344,7 +369,7 @@ export function CollectionDetailPage({
                       disabled={idx === detail.items.length - 1}
                       onClick={() => moveItem(idx, 1)}
                       aria-label={`Move ${item.title} later`}
-                      className="flex-1 inline-flex items-center justify-center h-7 rounded-lg bg-surface hover:bg-elevated border border-tone/12 text-xs text-ink disabled:opacity-35 cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center h-8 rounded-full bg-tone/[0.08] hover:bg-tone/[0.15] border border-tone/[0.1] text-ink disabled:opacity-30 transition-colors cursor-pointer"
                     >
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
@@ -433,22 +458,22 @@ function EditCollectionModal({
         role="dialog"
         aria-modal="true"
         aria-label="Edit Collection"
-        className="relative w-full max-w-lg rounded-2xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl overflow-hidden"
+        className="relative w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-tone/[0.08]">
-          <h2 className="text-base font-semibold text-ink">Edit Collection</h2>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-tone/[0.08]">
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Edit Collection</h2>
           <button
             type="button"
             onClick={onClose}
             disabled={saving}
             aria-label="Close"
-            className="w-8 h-8 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+            className="w-11 h-11 -mr-2 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-ink-secondary">Name</span>
             <input
@@ -458,7 +483,7 @@ function EditCollectionModal({
               maxLength={200}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink focus:outline-none focus:border-tone/50"
+              className={MODAL_INPUT}
             />
           </label>
 
@@ -470,7 +495,7 @@ function EditCollectionModal({
               value={sortName}
               onChange={(e) => setSortName(e.target.value)}
               placeholder="Derived automatically from name"
-              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className={MODAL_INPUT}
             />
           </label>
 
@@ -481,12 +506,12 @@ function EditCollectionModal({
               maxLength={5000}
               value={overview}
               onChange={(e) => setOverview(e.target.value)}
-              className="w-full rounded-lg bg-canvas border border-hairline px-3 py-2 text-sm text-ink focus:outline-none focus:border-tone/50 resize-y"
+              className={`${MODAL_INPUT} resize-y`}
             />
           </label>
 
           {err && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+            <div role="alert" className="rounded-xl bg-danger/10 border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
               {err}
             </div>
           )}
@@ -496,16 +521,16 @@ function EditCollectionModal({
               type="button"
               disabled={saving}
               onClick={onClose}
-              className="rounded-lg px-3.5 py-2 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+              className="h-10 rounded-full px-4 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving || !name.trim()}
-              className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm px-4 py-2 transition-colors cursor-pointer"
+              className="h-10 rounded-full bg-ink hover:opacity-90 disabled:opacity-45 text-canvas font-semibold text-sm px-5 transition-opacity cursor-pointer"
             >
-              {saving ? 'Saving…' : 'Save Changes'}
+              {saving ? 'Saving…' : 'Save changes'}
             </button>
           </div>
         </form>
@@ -591,24 +616,24 @@ function AddCollectionItemsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Add Titles to Collection"
-        className="relative w-full max-w-xl max-h-[80vh] flex flex-col rounded-2xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl overflow-hidden"
+        className="relative w-full max-w-xl max-h-[80vh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-tone/[0.08] shrink-0">
-          <h2 className="text-base font-semibold text-ink">Add Titles</h2>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-tone/[0.08] shrink-0">
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Add titles</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="w-8 h-8 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+            className="w-11 h-11 -mr-2 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-5 py-3 border-b border-tone/[0.08] shrink-0">
+        <div className="px-6 py-3.5 border-b border-tone/[0.08] shrink-0">
           <div className="relative">
             <Search
-              className="w-4 h-4 text-ink-muted pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+              className="w-4 h-4 text-ink-muted pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
               aria-hidden="true"
             />
             <input
@@ -617,17 +642,17 @@ function AddCollectionItemsModal({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search movies in your libraries…"
-              className="w-full h-10 rounded-lg bg-canvas border border-hairline pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+              className={`${MODAL_INPUT} !pl-10 !rounded-full`}
             />
           </div>
           {err && (
-            <div className="mt-2 rounded-lg bg-danger/10 border border-danger/30 px-3 py-1.5 text-xs text-danger">
+            <div role="alert" className="mt-2 rounded-xl bg-danger/10 border border-danger/25 px-3 py-1.5 text-xs text-danger">
               {err}
             </div>
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        <div className="flex-1 overflow-y-auto p-3 space-y-1">
           {loading && results.length === 0 ? (
             <div className="py-10 text-center text-sm text-ink-secondary">Searching…</div>
           ) : results.length === 0 ? (
@@ -639,9 +664,9 @@ function AddCollectionItemsModal({
               return (
                 <div
                   key={item.id}
-                  className="flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-tone/[0.06] transition-colors"
+                  className="flex items-center gap-3 px-3 py-2 rounded-[12px] hover:bg-tone/[0.06] transition-colors"
                 >
-                  <div className="w-9 h-[54px] shrink-0 rounded-md overflow-hidden bg-elevated flex items-center justify-center">
+                  <div className="w-9 h-[54px] shrink-0 rounded-lg overflow-hidden bg-elevated flex items-center justify-center">
                     {item.poster_url ? (
                       <img
                         src={item.poster_url}
@@ -663,10 +688,10 @@ function AddCollectionItemsModal({
                     type="button"
                     disabled={alreadyIn || busy}
                     onClick={() => handleAdd(item)}
-                    className={`shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium transition-colors ${
+                    className={`shrink-0 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-semibold transition-all ${
                       alreadyIn
-                        ? 'bg-tone/10 text-ink-muted cursor-default'
-                        : 'bg-accent hover:bg-accent-hover text-on-accent cursor-pointer disabled:opacity-50'
+                        ? 'bg-tone/[0.08] text-ink-muted cursor-default'
+                        : 'bg-ink hover:opacity-90 text-canvas cursor-pointer disabled:opacity-50'
                     }`}
                   >
                     {alreadyIn ? (

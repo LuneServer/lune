@@ -17,12 +17,15 @@ function initialsFor(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-function PersonCard({
+export function PersonCard({
   person,
   onSelect,
+  className = 'w-[116px] sm:w-[132px] shrink-0 snap-start',
 }: {
   person: CreditPerson;
   onSelect?: (name: string) => void;
+  /** Width and placement; the shelf default is a fixed-width snap card. */
+  className?: string;
 }) {
   const [retryCount, setRetryCount] = useState(0);
   const [imgState, setImgState] = useState<'loading' | 'retrying' | 'failed'>('loading');
@@ -57,29 +60,25 @@ function PersonCard({
 
   const inner = (
     <>
-      <div className="aspect-[3/4] w-full rounded-xl overflow-hidden bg-elevated border border-tone/[0.08] group-hover:border-tone/25 transition-colors flex items-center justify-center">
+      <div className="aspect-square w-full rounded-full overflow-hidden bg-tone/[0.07] grid place-items-center shadow-[0_12px_28px_-14px_rgba(0,0,0,0.5)]">
         {imgSrc && imgState === 'loading' ? (
           <img
             src={imgSrc}
-            alt={person.name}
+            alt=""
             loading="lazy"
             decoding="async"
             onError={handleImgError}
-            className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300"
+            className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
           />
         ) : (
-          <span className="text-lg font-semibold tracking-wider text-ink-muted select-none">
-            {initialsFor(person.name)}
-          </span>
+          <span className="text-xl font-semibold tracking-wide text-ink-muted select-none">{initialsFor(person.name)}</span>
         )}
       </div>
-      <div className="px-0.5 space-y-0.5 text-left">
-        <div className="text-[13px] font-semibold text-ink leading-snug line-clamp-2 group-hover:underline">
+      <div className="px-0.5 space-y-0.5 text-center">
+        <div className="text-[13px] font-semibold text-ink leading-snug line-clamp-2 group-hover:underline underline-offset-4 decoration-1">
           {person.name}
         </div>
-        {person.role && (
-          <div className="text-xs text-ink-secondary leading-snug line-clamp-2">{person.role}</div>
-        )}
+        {person.role && <div className="text-xs text-ink-muted leading-snug line-clamp-2">{person.role}</div>}
       </div>
     </>
   );
@@ -89,7 +88,7 @@ function PersonCard({
       <button
         type="button"
         onClick={() => onSelect(person.name)}
-        className="group w-[116px] sm:w-[132px] shrink-0 snap-start flex flex-col gap-2 cursor-pointer text-left"
+        className={`group ${className} flex flex-col gap-2.5 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50`}
       >
         {inner}
       </button>
@@ -97,7 +96,7 @@ function PersonCard({
   }
 
   return (
-    <div className="w-[116px] sm:w-[132px] shrink-0 snap-start flex flex-col gap-2">{inner}</div>
+    <div className={`${className} flex flex-col gap-2.5`}>{inner}</div>
   );
 }
 

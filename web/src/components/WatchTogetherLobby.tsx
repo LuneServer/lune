@@ -63,12 +63,15 @@ export function WatchTogetherLobby({
     >
       <section
         aria-label="Watch Together lobby"
-        className="w-full max-w-[440px] rounded-[24px] bg-[rgba(20,20,23,0.88)] backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-2xl text-white px-6 py-6"
+        className="lune-glass lune-rail w-full max-w-[440px] rounded-[26px] text-white px-6 py-6"
       >
-        <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-white/55">
-          Watch Together · {formatTogetherCode(room.code)}
-        </div>
-        <h2 className="mt-1 text-[20px] font-semibold leading-snug line-clamp-2">{title}</h2>
+        <p className="text-[13px] text-white/75 tabular-nums flex items-center gap-2">
+          <span className="inline-block w-2 h-2 rounded-full bg-telemetry shrink-0" aria-hidden="true" />
+          <span className="font-semibold text-white">Watch Together</span>
+          <span className="text-white/45">·</span>
+          <span>{formatTogetherCode(room.code)}</span>
+        </p>
+        <h2 className="mt-1.5 text-[22px] font-bold tracking-[-0.025em] leading-snug line-clamp-2">{title}</h2>
 
         <ul className="mt-5 flex flex-wrap gap-x-4 gap-y-3" aria-label="People in the room">
           {room.members.map((m) => (
@@ -82,8 +85,8 @@ export function WatchTogetherLobby({
                   decorative
                 />
                 {m.start_ready && (
-                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full grid place-items-center bg-[#30D158] ring-2 ring-[#141417]">
-                    <Check className="w-3 h-3 text-[#09090B]" strokeWidth={3} aria-hidden="true" />
+                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full grid place-items-center bg-healthy ring-2 ring-[#141417]">
+                    <Check className="w-3 h-3 text-[#0c0d12]" strokeWidth={3} aria-hidden="true" />
                   </span>
                 )}
               </span>
@@ -96,15 +99,17 @@ export function WatchTogetherLobby({
             </li>
           ))}
           {room.invited.map((inv) => (
-            <li key={inv.user_id} className="flex flex-col items-center gap-1.5 w-16 opacity-55">
-              <ProfileAvatar
-                size="md"
-                displayName={inv.display_name}
-                avatarUrl={inv.avatar_url}
-                avatarIcon={inv.avatar_icon}
-                decorative
-              />
-              <span className="w-full text-center text-xs text-white/80 truncate">
+            <li key={inv.user_id} className="flex flex-col items-center gap-1.5 w-16">
+              <span className="opacity-55">
+                <ProfileAvatar
+                  size="md"
+                  displayName={inv.display_name}
+                  avatarUrl={inv.avatar_url}
+                  avatarIcon={inv.avatar_icon}
+                  decorative
+                />
+              </span>
+              <span className="w-full text-center text-xs text-white/75 truncate">
                 {inv.display_name}
                 <span className="sr-only">, invited</span>
               </span>
@@ -112,19 +117,19 @@ export function WatchTogetherLobby({
           ))}
         </ul>
 
-        <p role="status" className="mt-5 text-sm leading-relaxed text-white/75">
+        <p role="status" className="mt-5 text-sm leading-relaxed text-white/80">
           {summary}
         </p>
         {loadingHere && me?.can_watch !== false && (
-          <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-white/55">
-            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+          <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-white/70">
+            <Loader2 className="w-3 h-3 motion-safe:animate-spin" aria-hidden="true" />
             Loading the video…
           </p>
         )}
         {me?.can_watch === false && (
-          <p className="mt-1 text-xs text-[#FFD60A]">Your profile can’t watch this title.</p>
+          <p className="mt-1 text-xs text-warning">Your profile can’t watch this title.</p>
         )}
-        {err && <p className="mt-2 text-sm text-[#FF6961]">{err}</p>}
+        {err && <p className="mt-2 text-sm text-danger">{err}</p>}
 
         <div className="mt-5 flex flex-col gap-2.5">
           <button
@@ -132,12 +137,12 @@ export function WatchTogetherLobby({
             autoFocus
             disabled={busy !== null || me?.can_watch === false}
             onClick={() => void run('vote', () => session.setStartReady(!votedMe))}
-            className={`w-full inline-flex items-center justify-center gap-2 h-12 rounded-full text-[15px] font-semibold disabled:opacity-60 cursor-pointer ${
-              votedMe ? 'bg-white/[0.1] hover:bg-white/[0.16] text-white' : 'bg-white text-[#09090B] hover:bg-white/90'
+            className={`w-full inline-flex items-center justify-center gap-2 h-12 rounded-full text-[15px] font-semibold transition-colors disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+              votedMe ? 'bg-white/[0.12] hover:bg-white/[0.18] text-white' : 'bg-white text-[#0c0d12] hover:bg-[#e5e5ea]'
             }`}
           >
             {busy === 'vote' ? (
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
             ) : votedMe ? null : (
               <Play className="w-4 h-4 fill-current" aria-hidden="true" />
             )}
@@ -148,9 +153,9 @@ export function WatchTogetherLobby({
               type="button"
               disabled={busy !== null}
               onClick={() => void run('start', () => session.startNow())}
-              className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-sm font-semibold disabled:opacity-60 cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
-              {busy === 'start' && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+              {busy === 'start' && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
               Start now for everyone
             </button>
           )}
@@ -158,7 +163,7 @@ export function WatchTogetherLobby({
             <button
               type="button"
               onClick={onInvite}
-              className="flex-1 inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-sm font-semibold cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               <UserPlus className="w-4 h-4" aria-hidden="true" />
               Invite people
@@ -166,7 +171,7 @@ export function WatchTogetherLobby({
             <button
               type="button"
               onClick={onLeave}
-              className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-sm font-semibold cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               <LogOut className="w-4 h-4" aria-hidden="true" />
               Leave

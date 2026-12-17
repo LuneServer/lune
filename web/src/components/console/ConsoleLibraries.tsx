@@ -13,6 +13,15 @@ import {
 import { MediaFolderInput } from './MediaFolderInput';
 import { Switch } from '../Switch';
 
+/** A library's kind as a word, shown only when the name doesn't already say it. */
+const KIND_WORD: Record<Library['kind'], string> = {
+  movies: 'Movies',
+  shows: 'TV',
+  anime: 'Anime',
+  music: 'Music',
+  other: 'Other',
+};
+
 function libraryPaths(lib: Library): string[] {
   if (lib.paths && lib.paths.length > 0) return lib.paths;
   return lib.root_path ? [lib.root_path] : [];
@@ -376,9 +385,9 @@ export function ConsoleLibraries({
 
   return (
     <div className="space-y-6">
-    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-5">
+    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-5">
       <div>
-        <h2 className="text-base font-semibold text-ink">Media Libraries</h2>
+        <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Media libraries</h2>
         <p className="text-sm text-ink-secondary mt-0.5">
           Mounted directories are watched automatically for new files and rescanned periodically.
         </p>
@@ -400,15 +409,15 @@ export function ConsoleLibraries({
             }
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="md:col-span-3 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50"
+            className="md:col-span-3 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           />
           <select
             value={kind}
             onChange={(e) => setKind(e.target.value as Library['kind'])}
-            className="md:col-span-2 rounded-lg bg-canvas border border-hairline h-10 px-3 text-base sm:text-sm text-ink focus:outline-none focus:border-tone/50"
+            className="md:col-span-2 rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <option value="movies">Movies</option>
-            <option value="shows">TV Shows</option>
+            <option value="shows">TV shows</option>
             <option value="anime">Anime</option>
             <option value="music">Music</option>
             <option value="other">Other</option>
@@ -424,10 +433,10 @@ export function ConsoleLibraries({
           <button
             type="submit"
             disabled={creating}
-            className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:pointer-events-none text-on-accent font-semibold text-sm h-10 px-3 transition-colors cursor-pointer"
+            className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:pointer-events-none text-on-accent font-semibold text-sm h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <FolderPlus className="w-4 h-4" />
-            {creating ? 'Adding…' : 'Add & Scan'}
+            {creating ? 'Adding…' : 'Add and scan'}
           </button>
         </div>
 
@@ -435,7 +444,7 @@ export function ConsoleLibraries({
           const rowIndex = idx + 1;
           return (
             <div key={rowIndex} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-              <div className="hidden md:block md:col-span-5 text-right text-[13px] text-ink-muted pr-1">
+              <div className="hidden md:block md:col-span-5 text-right text-[13px] text-ink-secondary pr-1">
                 Additional folder
               </div>
               <div className="md:col-span-5">
@@ -454,7 +463,7 @@ export function ConsoleLibraries({
                   onClick={() => removeAddPathRow(rowIndex)}
                   aria-label="Remove folder"
                   title="Remove folder"
-                  className="inline-flex items-center gap-1.5 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 h-10 px-2.5 text-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 h-11 px-4 text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <X className="w-4 h-4" />
                   <span className="md:hidden">Remove</span>
@@ -468,7 +477,7 @@ export function ConsoleLibraries({
           <button
             type="button"
             onClick={addExtraPathRow}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-[13px] font-medium text-ink h-8 px-2.5 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-medium text-ink h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <Plus className="w-3.5 h-3.5" />
             Add folder
@@ -476,10 +485,10 @@ export function ConsoleLibraries({
           <button
             type="button"
             onClick={() => setShowAddIgnores((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg text-[13px] font-medium h-8 px-2.5 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-full text-sm font-medium h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
               showAddIgnores || addIgnoreCount > 0
                 ? 'bg-tone/12 text-ink'
-                : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
+                : 'bg-tone/[0.08] text-ink hover:bg-tone/[0.14]'
             }`}
           >
             Ignore patterns{addIgnoreCount > 0 ? ` (${addIgnoreCount})` : ''}
@@ -487,7 +496,7 @@ export function ConsoleLibraries({
         </div>
 
         {showAddIgnores && (
-          <div className="rounded-lg bg-canvas border border-tone/12 p-3 space-y-1.5">
+          <div className="rounded-2xl bg-canvas border border-tone/12 p-3 space-y-1.5">
             <label htmlFor="add-library-ignores" className="block text-[13px] font-medium text-ink">
               Ignore patterns (optional)
             </label>
@@ -497,7 +506,7 @@ export function ConsoleLibraries({
               value={ignoreText}
               onChange={(e) => setIgnoreText(e.target.value)}
               placeholder={'Extras/\nFeaturettes/\n*.sample.mkv\n!keep.mkv'}
-              className="w-full rounded-lg bg-surface border border-hairline px-3 py-2 text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 resize-y"
+              className="w-full rounded-xl bg-canvas border border-tone/12 px-3.5 py-2 text-sm font-mono text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 resize-y focus-visible:ring-tone/55"
             />
             <p className="text-[13px] text-ink-secondary">
               One gitignore-style glob per line (case-insensitive, supports <code className="font-mono">**</code> and{' '}
@@ -509,14 +518,14 @@ export function ConsoleLibraries({
       </form>
 
       {formErr && (
-        <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+        <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
           {formErr}
         </div>
       )}
 
       <div className="divide-y divide-tone/[0.08]">
         {libraries.length === 0 ? (
-          <p className="text-sm text-ink-muted py-4">No libraries configured yet.</p>
+          <p className="text-sm text-ink-secondary py-4">No libraries configured yet.</p>
         ) : (
           libraries.map((lib) => {
             const scanning = !!lib.scan?.running;
@@ -529,18 +538,20 @@ export function ConsoleLibraries({
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-medium text-sm text-ink">{lib.name}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium uppercase tracking-wide text-ink">
-                    {lib.kind}
-                  </span>
+                  {!lib.name.toLowerCase().includes(KIND_WORD[lib.kind].toLowerCase()) && (
+                    <span className="px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium text-ink-secondary">
+                      {KIND_WORD[lib.kind]}
+                    </span>
+                  )}
                   <span className="text-sm tabular-nums text-ink-secondary">{lib.item_count} items</span>
                   {ignoreCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-elevated text-xs font-medium text-ink-secondary tabular-nums">
+                    <span className="px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium text-ink-secondary tabular-nums">
                       {ignoreCount} ignore {ignoreCount === 1 ? 'rule' : 'rules'}
                     </span>
                   )}
                   {lib.scan?.running && (
                     <span className="px-2 py-0.5 rounded-full bg-telemetry/15 text-xs font-medium tabular-nums text-telemetry">
-                      {pct === null ? 'scanning' : `scanning ${pct}%`}
+                      {pct === null ? 'Scanning' : `Scanning ${pct}%`}
                     </span>
                   )}
                   {lib.scan && lib.scan.errors > 0 && (
@@ -561,7 +572,7 @@ export function ConsoleLibraries({
                       <div
                         key={p}
                         title={p}
-                        className={`font-mono text-ink-muted truncate ${i === 0 ? 'text-sm' : 'text-[13px]'}`}
+                        className={`font-mono text-ink-secondary truncate ${i === 0 ? 'text-sm' : 'text-[13px]'}`}
                       >
                         {p}
                       </div>
@@ -583,7 +594,7 @@ export function ConsoleLibraries({
                   type="button"
                   disabled={busyID === lib.id || scanning}
                   onClick={() => handleScan(lib.id, false)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-medium text-ink h-11 px-4 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${busyID === lib.id || scanning ? 'animate-spin' : ''}`}
@@ -593,13 +604,13 @@ export function ConsoleLibraries({
                 <button
                   type="button"
                   onClick={() => (isEditing ? cancelEditLibrary() : startEditLibrary(lib))}
-                  className={`inline-flex items-center gap-1.5 rounded-lg text-sm font-medium h-8 px-2.5 transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-full text-sm font-medium h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                     isEditing
                       ? 'bg-tone/12 text-ink'
-                      : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
+                      : 'bg-tone/[0.08] text-ink hover:bg-tone/[0.14]'
                   }`}
                 >
-                  <Pencil className="w-3.5 h-3.5" />
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                   Edit
                 </button>
                 <div className="relative" ref={menuFor === lib.id ? menuRef : undefined}>
@@ -610,7 +621,7 @@ export function ConsoleLibraries({
                     aria-expanded={menuFor === lib.id}
                     title="More actions"
                     onClick={() => setMenuFor((v) => (v === lib.id ? '' : lib.id))}
-                    className={`inline-flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer ${
+                    className={`inline-flex items-center justify-center w-11 h-11 rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                       menuFor === lib.id ? 'bg-tone/12 text-ink' : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
                     }`}
                   >
@@ -629,7 +640,7 @@ export function ConsoleLibraries({
                           setMenuFor('');
                           setConfirmRescanFor(lib.id);
                         }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="w-full flex items-center gap-2.5 px-4 py-2 rounded-full text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
                         <RotateCcw className="w-3.5 h-3.5 text-ink-secondary" />
                         Re-scan all files…
@@ -641,7 +652,7 @@ export function ConsoleLibraries({
                   type="button"
                   disabled={busyID === lib.id}
                   onClick={() => handleDeleteLibrary(lib.id)}
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -651,7 +662,7 @@ export function ConsoleLibraries({
                 <div
                   role="region"
                   aria-label={`Edit ${lib.name}`}
-                  className="basis-full rounded-lg border border-tone/12 bg-canvas p-4 space-y-4"
+                  className="basis-full rounded-2xl border border-tone/12 bg-canvas p-4 space-y-4"
                 >
                   <div className="space-y-1.5">
                     <label htmlFor={`edit-lib-name-${lib.id}`} className="block text-[13px] font-medium text-ink">
@@ -663,7 +674,7 @@ export function ConsoleLibraries({
                       maxLength={64}
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
-                      className="w-full max-w-sm rounded-lg bg-surface border border-hairline h-10 px-3 text-sm text-ink focus:outline-none focus:border-tone/50"
+                      className="w-full max-w-sm rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     />
                   </div>
 
@@ -694,7 +705,7 @@ export function ConsoleLibraries({
                               onClick={() =>
                                 setEditPaths((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)))
                               }
-                              className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer"
+                              className="inline-flex items-center justify-center w-10 h-11 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
                               <X className="w-4 h-4" />
                             </button>
@@ -705,7 +716,7 @@ export function ConsoleLibraries({
                     <button
                       type="button"
                       onClick={() => setEditPaths((prev) => [...prev, ''])}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-elevated hover:bg-hairline text-[13px] font-medium text-ink h-8 px-2.5 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-medium text-ink h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       Add folder
@@ -722,7 +733,7 @@ export function ConsoleLibraries({
                       value={editIgnoreText}
                       onChange={(e) => setEditIgnoreText(e.target.value)}
                       placeholder={'Extras/\nFeaturettes/\n*.sample.mkv\n!keep.mkv'}
-                      className="w-full max-w-xl rounded-lg bg-surface border border-hairline px-3 py-2 text-sm font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/50 resize-y"
+                      className="w-full max-w-xl rounded-xl bg-canvas border border-tone/12 px-3.5 py-2 text-sm font-mono text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 resize-y focus-visible:ring-tone/55"
                     />
                     <p className="text-[13px] text-ink-secondary">
                       One glob per line, rooted at each library folder. <code className="font-mono">.luneignore</code>{' '}
@@ -731,7 +742,7 @@ export function ConsoleLibraries({
                   </div>
 
                   {editErr && (
-                    <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+                    <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
                       {editErr}
                     </div>
                   )}
@@ -741,7 +752,7 @@ export function ConsoleLibraries({
                       type="button"
                       disabled={savingEdit}
                       onClick={() => void handleSaveEdit(lib.id, false)}
-                      className="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-sm font-semibold text-on-accent h-8 px-3 transition-colors cursor-pointer"
+                      className="rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-sm font-semibold text-on-accent h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       {savingEdit ? 'Saving…' : 'Save changes'}
                     </button>
@@ -749,15 +760,15 @@ export function ConsoleLibraries({
                       type="button"
                       disabled={savingEdit || scanning}
                       onClick={() => void handleSaveEdit(lib.id, true)}
-                      className="rounded-lg bg-elevated hover:bg-hairline disabled:opacity-50 text-sm font-medium text-ink h-8 px-3 transition-colors cursor-pointer"
+                      className="rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] disabled:opacity-50 text-sm font-medium text-ink h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
-                      Save &amp; Scan
+                      Save &amp; scan
                     </button>
                     <button
                       type="button"
                       disabled={savingEdit}
                       onClick={cancelEditLibrary}
-                      className="rounded-lg text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 h-8 px-3 transition-colors cursor-pointer"
+                      className="rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       Cancel
                     </button>
@@ -769,7 +780,7 @@ export function ConsoleLibraries({
                 <div
                   role="alertdialog"
                   aria-label={`Re-scan all files in ${lib.name}`}
-                  className="basis-full rounded-lg border border-tone/12 bg-canvas p-3 space-y-2.5"
+                  className="basis-full rounded-2xl border border-tone/12 bg-canvas p-3 space-y-2.5"
                 >
                   <p className="text-sm text-ink-secondary">
                     <span className="font-medium text-ink">Re-scan all files in {lib.name}?</span> Every file is probed
@@ -784,14 +795,14 @@ export function ConsoleLibraries({
                         setConfirmRescanFor('');
                         void handleScan(lib.id, true);
                       }}
-                      className="rounded-lg bg-accent hover:bg-accent-hover text-sm font-medium text-on-accent px-3 py-1.5 transition-colors cursor-pointer"
+                      className="rounded-full bg-accent hover:bg-accent-hover text-sm font-medium text-on-accent px-4 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       Re-scan all files
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmRescanFor('')}
-                      className="rounded-lg text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 px-3 py-1.5 transition-colors cursor-pointer"
+                      className="rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 px-4 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       Cancel
                     </button>
@@ -818,7 +829,7 @@ export function ConsoleLibraries({
               )}
 
               {lib.scan && lib.scan.errors > 0 && expandedErrors.has(lib.id) && (
-                <div className="basis-full rounded-lg bg-canvas border border-warning/25 p-3 space-y-2">
+                <div className="basis-full rounded-2xl bg-canvas border border-warning/25 p-3 space-y-2">
                   <div className="text-sm font-medium text-warning">
                     {lib.scan.errors} {lib.scan.errors === 1 ? 'file' : 'files'} failed to probe or index during the last scan
                   </div>
@@ -839,7 +850,7 @@ export function ConsoleLibraries({
                     </div>
                   )}
                   {lib.scan.error_samples && lib.scan.errors > lib.scan.error_samples.length && (
-                    <div className="text-[13px] text-ink-muted">
+                    <div className="text-[13px] text-ink-secondary">
                       Showing first {lib.scan.error_samples.length} of {lib.scan.errors}. See server logs for the rest.
                     </div>
                   )}
@@ -853,10 +864,10 @@ export function ConsoleLibraries({
     </div>
 
     {/* Collections Feature Card (off by default) */}
-    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-base font-semibold text-ink">Collections</h2>
+          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Collections</h2>
           <p className="text-sm text-ink-secondary">
             Group movies into trilogies, sagas, or custom curated sets. Off by default until enabled.
           </p>
@@ -866,7 +877,7 @@ export function ConsoleLibraries({
           loading={!collectionsCfg}
           disabled={savingCollections}
           onChange={(enabled) => updateCollectionsConfig({ enabled })}
-          label="Enable Collections"
+          label="Enable collections"
         />
       </div>
 
@@ -874,7 +885,7 @@ export function ConsoleLibraries({
         <div className="pt-3 border-t border-tone/[0.08] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-0.5">
-              <div className="text-sm font-medium text-ink">Auto TMDB Collections</div>
+              <div className="text-sm font-medium text-ink">Auto TMDB collections</div>
               <p className="text-[13px] text-ink-secondary">
                 Automatically group movies that belong to a TMDB collection during library scans.
               </p>
@@ -883,12 +894,12 @@ export function ConsoleLibraries({
               checked={collectionsCfg.auto_tmdb_collections && collectionsCfg.enabled}
               disabled={savingCollections || !collectionsCfg.enabled}
               onChange={(auto_tmdb_collections) => updateCollectionsConfig({ auto_tmdb_collections })}
-              label="Auto TMDB Collections"
+              label="Auto TMDB collections"
             />
           </div>
 
           {collectionsErr && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+            <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
               {collectionsErr}
             </div>
           )}
@@ -897,16 +908,16 @@ export function ConsoleLibraries({
     </div>
 
     {/* External Ratings Card (IMDb dataset + optional MDBList API key) */}
-    <div className="rounded-xl bg-surface border border-tone/[0.08] p-5 space-y-4">
+    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold text-ink">External Ratings</h2>
+        <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">External ratings</h2>
         <p className="text-sm text-ink-secondary">
           IMDb ratings come from IMDb’s daily non-commercial dataset with no API key. Add a free MDBList API key to
           unlock Rotten Tomatoes (Critics &amp; Audience) and Metacritic options for users. Scheduled syncs are set up
           under Maintenance.
         </p>
         {ratingsStatus && (
-          <p className="text-[13px] text-ink-muted">
+          <p className="text-[13px] text-ink-secondary">
             {ratingsStatus.last_sync
               ? `Last synced ${new Date(ratingsStatus.last_sync.finished_at).toLocaleString()}`
               : 'Not synced yet'}
@@ -924,7 +935,7 @@ export function ConsoleLibraries({
         <div className="pt-3 border-t border-hairline/70 space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <div className="text-sm font-medium text-ink">IMDb Ratings</div>
+              <div className="text-sm font-medium text-ink">IMDb ratings</div>
               <p className="text-[13px] text-ink-secondary mt-0.5">
                 Zero-config, from IMDb’s public dataset ({ratingsStatus.stats.imdb} titles cached).
               </p>
@@ -933,18 +944,18 @@ export function ConsoleLibraries({
               checked={ratingsStatus.config.imdb_enabled}
               disabled={savingRatings}
               onChange={(imdb_enabled) => saveRatingsConfig({ imdb_enabled })}
-              label="Enable IMDb Ratings"
+              label="Enable IMDb ratings"
             />
           </div>
 
           <div className="pt-3 border-t border-hairline/50 space-y-2.5">
             <div>
-              <div className="text-sm font-medium text-ink">MDBList API Key (Optional)</div>
+              <div className="text-sm font-medium text-ink">MDBList API key (optional)</div>
               <p className="text-[13px] text-ink-secondary mt-0.5">
                 Enables Rotten Tomatoes (Critics &amp; Audience) and Metacritic toggles in user settings. Free tier
                 supports 1,000 requests/day.
                 {ratingsStatus.config.has_mdblist_api_key && (
-                  <span className="text-ink-muted">
+                  <span className="text-ink-secondary">
                     {' '}
                     ({ratingsStatus.stats.rt_critic} RT Critic · {ratingsStatus.stats.rt_audience} RT Audience ·{' '}
                     {ratingsStatus.stats.metacritic} Metacritic cached)
@@ -954,7 +965,7 @@ export function ConsoleLibraries({
             </div>
 
             {ratingsStatus.config.mdblist_from_env ? (
-              <div className="text-xs text-ink-muted">
+              <div className="text-xs text-ink-secondary">
                 Configured via <code className="font-mono text-ink-secondary">LUNE_MDBLIST_API_KEY</code> environment
                 variable.
               </div>
@@ -966,7 +977,7 @@ export function ConsoleLibraries({
                   onChange={(e) => setMdblistKeyInput(e.target.value)}
                   placeholder={ratingsStatus.config.has_mdblist_api_key ? '•••••••• (saved — enter new key to replace)' : 'Paste MDBList API key'}
                   autoComplete="off"
-                  className="flex-1 min-w-[220px] rounded-lg bg-canvas border border-hairline h-10 px-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-tone/40"
+                  className="flex-1 min-w-[220px] rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-sm text-ink placeholder:text-ink-secondary focus:outline-none"
                 />
                 <button
                   type="button"
@@ -977,7 +988,7 @@ export function ConsoleLibraries({
                       mdblist_api_key: mdblistKeyInput.trim(),
                     })
                   }
-                  className="inline-flex items-center rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-45 text-on-accent text-sm font-semibold h-10 px-3.5 transition-colors cursor-pointer"
+                  className="inline-flex items-center rounded-full bg-accent hover:bg-accent-hover disabled:opacity-45 text-on-accent text-sm font-semibold h-11 px-3.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   Save key
                 </button>
@@ -985,7 +996,7 @@ export function ConsoleLibraries({
                   type="button"
                   disabled={testingMDBList || (!mdblistKeyInput.trim() && !ratingsStatus.config.has_mdblist_api_key)}
                   onClick={handleTestMDBList}
-                  className="inline-flex items-center rounded-lg bg-elevated hover:bg-hairline disabled:opacity-45 text-sm font-medium text-ink h-10 px-3 transition-colors cursor-pointer"
+                  className="inline-flex items-center rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] disabled:opacity-45 text-sm font-medium text-ink h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   {testingMDBList ? 'Testing…' : 'Test'}
                 </button>
@@ -999,7 +1010,7 @@ export function ConsoleLibraries({
                         clear_mdblist_api_key: true,
                       })
                     }
-                    className="rounded-lg bg-danger/10 hover:bg-danger/20 disabled:opacity-45 text-sm font-medium text-danger px-3 py-2 transition-colors cursor-pointer"
+                    className="rounded-full bg-danger/10 hover:bg-danger/20 disabled:opacity-45 text-sm font-medium text-danger px-4 py-2 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   >
                     Remove
                   </button>
@@ -1009,12 +1020,12 @@ export function ConsoleLibraries({
           </div>
 
           {ratingsMsg && (
-            <div className="rounded-lg bg-canvas border border-tone/12 px-3 py-2 text-sm text-ink-secondary">
+            <div className="rounded-2xl bg-canvas border border-tone/12 px-3 py-2 text-sm text-ink-secondary">
               {ratingsMsg}
             </div>
           )}
           {ratingsErr && (
-            <div className="rounded-lg bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
+            <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
               {ratingsErr}
             </div>
           )}

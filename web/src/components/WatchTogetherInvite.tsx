@@ -84,7 +84,7 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
   };
 
   if (!canInvite) {
-    return <p className="px-3 text-xs text-white/60">The host has locked this room, so only they can invite people.</p>;
+    return <p className="px-3 text-xs text-white/70">The host has locked this room, so only they can invite people.</p>;
   }
 
   const sortedPeople = people?.people ?? [];
@@ -102,30 +102,30 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
           autoCapitalize="none"
           spellCheck={false}
           maxLength={64}
-          className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-white/[0.08] border border-white/10 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-white/35"
+          className="flex-1 min-w-0 h-11 px-4 rounded-full bg-white/[0.08] border border-white/12 text-base sm:text-sm text-white placeholder:text-white/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         />
         <button
           type="submit"
           disabled={!username.trim() || busy !== null}
-          className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-white text-[#09090B] text-[13px] font-semibold hover:bg-white/90 disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-white/[0.16] hover:bg-white/[0.22] text-white text-[13px] font-semibold transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
           {busy === 'username' ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
           ) : (
             <Send className="w-3.5 h-3.5" aria-hidden="true" />
           )}
           Invite
         </button>
       </form>
-      <p className="px-3 pt-1 text-xs text-white/50">Type their exact username. They’ll get an invite wherever they’re signed in.</p>
+      <p className="px-3 pt-1 text-xs text-white/70">Type their exact username. They’ll get an invite wherever they’re signed in.</p>
 
       {(results.length > 0 || err) && (
-        <ul role="status" className="mx-2.5 mt-2 space-y-1 rounded-xl bg-white/[0.05] px-3 py-2">
-          {err && <li className="text-xs text-[#FF6961]">{err}</li>}
+        <ul role="status" className="mx-2.5 mt-2 space-y-1 rounded-xl bg-white/[0.06] px-3 py-2">
+          {err && <li className="text-xs text-danger">{err}</li>}
           {results.map((r, i) => (
             <li
               key={`${r.user_id ?? r.name}-${i}`}
-              className={`text-xs ${r.status === 'invited' || r.status === 'already_here' ? 'text-white/80' : 'text-[#FFD60A]'}`}
+              className={`text-xs ${r.status === 'invited' || r.status === 'already_here' ? 'text-white/85' : 'text-warning'}`}
             >
               {resultText(r)}
             </li>
@@ -135,7 +135,7 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
 
       {people && people.groups.length > 0 && (
         <>
-          <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">Groups</div>
+          <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">Groups</div>
           <ul>
             {people.groups.map((g) => {
               const pending = g.members.filter((m) => !here.has(m.user_id) && !invited.has(m.user_id));
@@ -146,7 +146,7 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
                   </span>
                   <span className="flex flex-col min-w-0 flex-1">
                     <span className="text-sm font-medium truncate">{g.name}</span>
-                    <span className="text-xs text-white/55 truncate">
+                    <span className="text-xs text-white/70 truncate">
                       {g.members.map((m) => m.display_name).join(', ') || 'No one yet'}
                     </span>
                   </span>
@@ -164,11 +164,11 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
       )}
 
       {people === null ? (
-        <div className="px-3 pt-4 text-xs text-white/50">Loading your people…</div>
+        <div className="px-3 pt-4 text-xs text-white/70">Loading your people…</div>
       ) : (
         sortedPeople.length > 0 && (
           <>
-            <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/55">People</div>
+            <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">People</div>
             <ul>
               {sortedPeople.map((p) => {
                 const isHere = here.has(p.user_id);
@@ -184,7 +184,7 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
                     />
                     <span className="flex flex-col min-w-0 flex-1">
                       <span className="text-sm font-medium truncate">{p.display_name}</span>
-                      <span className="text-xs text-white/55 truncate">
+                      <span className="text-xs text-white/70 truncate">
                         {p.household ? 'Your household' : `@${p.username}`}
                       </span>
                     </span>
@@ -194,14 +194,14 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
                       aria-pressed={p.favourite}
                       aria-label={p.favourite ? `Remove ${p.display_name} from favourites` : `Add ${p.display_name} to favourites`}
                       title={p.favourite ? 'Favourite' : 'Add to favourites'}
-                      className={`w-8 h-8 shrink-0 rounded-full grid place-items-center hover:bg-white/10 cursor-pointer ${
-                        p.favourite ? 'text-[#FFD60A]' : 'text-white/45 hover:text-white'
+                      className={`w-11 h-11 shrink-0 rounded-full grid place-items-center hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+                        p.favourite ? 'text-warning' : 'text-white/70 hover:text-white'
                       }`}
                     >
                       <Star className={`w-4 h-4 ${p.favourite ? 'fill-current' : ''}`} aria-hidden="true" />
                     </button>
                     {isHere ? (
-                      <span className="w-[84px] text-right text-xs text-white/55">Here</span>
+                      <span className="w-[84px] text-right text-xs text-white/70">Here</span>
                     ) : (
                       <InviteButton
                         done={isInvited}
@@ -234,7 +234,7 @@ function InviteButton({
 }) {
   if (done) {
     return (
-      <span className="inline-flex items-center justify-end gap-1 w-[84px] text-xs text-white/60">
+      <span className="inline-flex items-center justify-end gap-1 w-[84px] text-xs text-white/70">
         <Check className="w-3.5 h-3.5" aria-hidden="true" />
         Invited
       </span>
@@ -245,9 +245,9 @@ function InviteButton({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex items-center justify-center gap-1.5 w-[84px] h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.16] disabled:opacity-50 text-[13px] font-semibold cursor-pointer"
+      className="inline-flex items-center justify-center gap-1.5 w-[84px] h-11 rounded-full bg-white/[0.12] hover:bg-white/[0.18] transition-colors disabled:opacity-50 text-[13px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
     >
-      {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+      {busy && <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />}
       Invite
     </button>
   );
