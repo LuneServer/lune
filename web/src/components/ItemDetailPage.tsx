@@ -358,6 +358,8 @@ export function ItemDetailPage({
   const [showTracks, setShowTracks] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [artBust, setArtBust] = useState(0);
+  // The art the hero actually shows (after any load failures), so the ambient wash matches it.
+  const [heroArt, setHeroArt] = useState<string | undefined>();
 
   const [refreshing, setRefreshing] = useState(false);
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'watched' | null>(null);
@@ -783,12 +785,13 @@ export function ItemDetailPage({
 
   return (
     <div className="relative">
-      <Ambient src={backdropSrc || (isEpisode ? seriesDetail?.backdrop_url : posterSrc) || undefined} />
+      <Ambient src={heroArt || backdropSrc || (isEpisode ? seriesDetail?.backdrop_url : posterSrc) || undefined} />
 
       <DetailHero
         art={[backdropSrc, isEpisode ? seriesDetail?.backdrop_url : undefined]}
         backLabel={backLabel}
         onBack={onBack}
+        onArtChange={setHeroArt}
         topRight={
           (prevEpisode || nextEpisode) && (
             <div className="flex items-center gap-2">

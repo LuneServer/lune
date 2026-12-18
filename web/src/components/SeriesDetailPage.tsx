@@ -197,6 +197,8 @@ export function SeriesDetailPage({
   }, [showEditor, editorLibraryId]);
   const [refreshing, setRefreshing] = useState(false);
   const [artBust, setArtBust] = useState(0);
+  // The art the hero actually shows (after any load failures), so the ambient wash matches it.
+  const [heroArt, setHeroArt] = useState<string | undefined>();
   const [trackPref, setTrackPref] = useState<SeriesTrackPreference | null>(null);
   const [clearingTrackPref, setClearingTrackPref] = useState(false);
 
@@ -512,9 +514,14 @@ export function SeriesDetailPage({
 
   return (
     <div className="relative">
-      <Ambient src={backdropURL || playTarget?.backdrop_url || posterURL || undefined} />
+      <Ambient src={heroArt || backdropURL || playTarget?.backdrop_url || posterURL || undefined} />
 
-      <DetailHero art={[backdropURL, playTarget?.backdrop_url]} backLabel={backLabel} onBack={onBack}>
+      <DetailHero
+        art={[backdropURL, playTarget?.backdrop_url]}
+        backLabel={backLabel}
+        onBack={onBack}
+        onArtChange={setHeroArt}
+      >
         <div>
           <h1 className={heroTitleClass(displayTitle)}>{displayTitle}</h1>
           {originalTitle && originalTitle !== displayTitle && (

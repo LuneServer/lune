@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
 
 /*
@@ -53,12 +53,17 @@ interface HeroProps {
   onBack: () => void;
   /** Right side of the top row (episode Prev / Next). */
   topRight?: ReactNode;
+  /** Told which candidate is actually on screen, so the page's ambient wash can match it. */
+  onArtChange?: (src: string | undefined) => void;
   children: ReactNode;
 }
 
-export function DetailHero({ art = [], backLabel, onBack, topRight, children }: HeroProps) {
+export function DetailHero({ art = [], backLabel, onBack, topRight, onArtChange, children }: HeroProps) {
   const [failed, setFailed] = useState<string[]>([]);
   const src = art.find((a): a is string => Boolean(a) && !failed.includes(a!));
+  useEffect(() => {
+    onArtChange?.(src);
+  }, [src, onArtChange]);
   return (
     <section data-theme="dark" className="relative text-ink">
       {/* The picture runs under the floating rail to the window's left edge. */}
