@@ -47,7 +47,12 @@ async function renderArt(src: string): Promise<Art> {
     // the card for a moment on its first hover. This path never touches the card's image (and the
     // bytes come from the HTTP cache). Our own artwork is same-origin and sends the session cookie;
     // remote artwork must allow CORS, or it falls back to the CSS-blurred original.
-    const res = await fetch(src, { credentials: 'same-origin' });
+    //
+    // Remote art skips the HTTP cache: image.tmdb.org only sends Access-Control-Allow-Origin when
+    // the request carries an Origin (and doesn't `Vary` on it), so the copy the poster card's
+    // <img> already cached has no CORS header and a fetch reusing it fails. A fresh request does.
+    const remote = new URL(src, window.location.href).origin !== window.location.origin;
+    const res = await fetch(src, { credentials: 'same-origin', cache: remote ? 'no-store' : 'default' });
     if (!res.ok) throw new Error(`artwork ${res.status}`);
     const img = await createImageBitmap(await res.blob());
     const w = ART_WIDTH;
