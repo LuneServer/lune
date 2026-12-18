@@ -204,6 +204,63 @@ body {
 }
 
 /*
+ * Shelf edge fades: a mask on the scroller, so the cards fade into whatever is behind them (Home's
+ * ambient tint, a title page's artwork, the light canvas). A painted canvas-coloured overlay showed
+ * as a dark box with hard top and bottom edges over anything but the flat canvas.
+ */
+@property --shelf-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --shelf-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+.lune-shelf-track {
+  --shelf-fade-start: 0px;
+  --shelf-fade-end: 0px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--shelf-fade-start),
+    #000 calc(100% - var(--shelf-fade-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--shelf-fade-start),
+    #000 calc(100% - var(--shelf-fade-end)),
+    transparent 100%
+  );
+  transition:
+    --shelf-fade-start 200ms ease,
+    --shelf-fade-end 200ms ease;
+}
+
+.lune-shelf-track[data-fade-start] {
+  --shelf-fade-start: 24px;
+}
+
+.lune-shelf-track[data-fade-end] {
+  --shelf-fade-end: 32px;
+}
+
+@media (min-width: 640px) {
+  .lune-shelf-track[data-fade-start] {
+    --shelf-fade-start: 40px;
+  }
+
+  .lune-shelf-track[data-fade-end] {
+    --shelf-fade-end: 48px;
+  }
+}
+
+/*
  * Native date inputs. iOS Safari gives <input type="date"> an intrinsic minimum width and
  * ignores width:100%, so two of them side by side overflow a narrow popover. Drop the native
  * appearance on touch WebKit only (desktop pickers keep their look) and let the field shrink.
@@ -280,14 +337,13 @@ body {
 }
 
 .lune-stage-card {
+  --radius: 28px;
   position: absolute;
   top: 0;
   left: 50%;
   width: var(--W);
   height: calc(var(--W) * var(--R));
-  overflow: hidden;
-  border-radius: 28px;
-  background: var(--lune-bg-elevated);
+  border-radius: var(--radius);
   box-shadow: 0 28px 60px -18px rgba(0, 0, 0, 0.55);
   transform: translateX(-50%) translateX(calc(var(--x) * var(--xk) * var(--W))) rotateY(var(--ry)) scale(var(--s));
   opacity: var(--o);
@@ -311,14 +367,28 @@ body {
 
 @container (max-width: 640px) {
   .lune-stage-card {
-    border-radius: 24px;
+    --radius: 24px;
   }
+}
+
+/*
+ * The card's artwork and copy, clipped to its corners as one group. Clipping each layer on its own
+ * (overflow: hidden) anti-aliases each one separately along a fractional-pixel edge, so a hairline
+ * of the unscrimmed art showed along the bottom of the card. The card itself keeps the shadow.
+ */
+.lune-stage-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--radius);
+  clip-path: inset(0 round var(--radius));
 }
 
 /* Eased scrim: strong at the lower left where the copy sits, clear across the rest of the art. */
 .lune-stage-scrim {
   position: absolute;
-  inset: 0;
+  /* Overhangs the clip so its own edge never lands on the card's edge. */
+  inset: -2px;
   background:
     linear-gradient(to right, rgba(6, 7, 14, 0.72) 0%, rgba(6, 7, 14, 0.42) 34%, rgba(6, 7, 14, 0.12) 62%, transparent 80%),
     linear-gradient(to top, rgba(6, 7, 14, 0.7) 0%, rgba(6, 7, 14, 0.28) 32%, transparent 58%);
@@ -381,6 +451,14 @@ body {
   }
 }
 
+/* On a phone-width stage the arrows would sit over the card's title; the dots and the peeking
+   neighbours do their job there. */
+@container (max-width: 640px) {
+  .lune-stage-arrow {
+    display: none;
+  }
+}
+
 /*
  * Glass: controls that float over artwork (segmented switch, stage arrows, Details). A real material,
  * not a decoration: it only appears where something sits on top of a picture.
@@ -413,11 +491,17 @@ body {
   opacity: 0.85;
 }
 
+/* Overscanned past every edge by a little over two blur radii, so the blur never pulls the
+   transparent outside of the image into view as a dark rim. max-width: none undoes Tailwind's
+   img { max-width: 100% }, which held the image to the window's width and left a dark band
+   down the right-hand side. */
 .lune-ambient img {
   position: absolute;
-  inset: -12%;
-  width: 124%;
-  height: 124%;
+  top: -180px;
+  left: -180px;
+  width: calc(100% + 360px);
+  height: calc(100% + 360px);
+  max-width: none;
   object-fit: cover;
   opacity: 0;
   filter: blur(80px) saturate(1.6);
