@@ -234,6 +234,7 @@ export function MyListPage({
                 onSelect={onSelectItem}
                 onRemove={removeHandler}
                 removeLabel={removeLabel}
+                onPreview={setTintItem}
               />
             ))}
           </div>

@@ -13,7 +13,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { Ambient } from './components/detail/Ambient';
+import { HoverAmbient, tintFrom } from './components/HoverAmbient';
 import { useTheme } from './lib/theme';
 import { LuneMark } from './components/LuneMark';
 import { AppLink } from './components/AppLink';
@@ -1582,16 +1582,17 @@ export function App() {
         newEpisodeCount={entry.new_episode_count}
         watched={entry.watched}
         onSelect={openSeries}
-      caption="rating"
+        onPreview={tintFrom}
+        caption="rating"
       />
     ) : (
-      <MediaCard item={entry.item} watched={entry.watched} onSelect={openItem} caption="rating" />
+      <MediaCard item={entry.item} watched={entry.watched} onSelect={openItem} onPreview={tintFrom} caption="rating" />
     );
   const renderRecentRow = (entry: RecentlyAddedEntry) =>
     entry.type === 'series' ? (
-      <SeriesListRow key={recentEntryKey(entry)} series={entry.series} onSelect={openSeries} />
+      <SeriesListRow key={recentEntryKey(entry)} series={entry.series} onSelect={openSeries} onPreview={tintFrom} />
     ) : (
-      <MediaListRow key={recentEntryKey(entry)} item={entry.item} onSelect={openItem} />
+      <MediaListRow key={recentEntryKey(entry)} item={entry.item} onSelect={openItem} onPreview={tintFrom} />
     );
 
   const showHomeStage =
@@ -2031,7 +2032,7 @@ export function App() {
               .find(Boolean);
             return (
               <div className="relative">
-                <Ambient src={firstPoster} />
+                <HoverAmbient fallback={firstPoster} resetKey={search.trim()} />
                 <GridHeader
                   title={<>“{search.trim()}”</>}
                   subtitle={
@@ -2060,11 +2061,12 @@ export function App() {
                         <SeriesListRow
                           key={`${entry.series.library_id}:${entry.series.title}`}
                           series={entry.series}
+                          onPreview={tintFrom}
                           onSelect={(ser) =>
                     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })}
                         />
                       ) : (
-                        <MediaListRow key={entry.item.id} item={entry.item} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                        <MediaListRow key={entry.item.id} item={entry.item} onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
                       ),
                     )}
                   </div>
@@ -2076,11 +2078,12 @@ export function App() {
                           key={`${entry.series.library_id}:${entry.series.title}`}
                           series={entry.series}
                           caption="rating"
+                          onPreview={tintFrom}
                           onSelect={(ser) =>
                     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })}
                         />
                       ) : (
-                        <MediaCard key={entry.item.id} item={entry.item} caption="rating" onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                        <MediaCard key={entry.item.id} item={entry.item} caption="rating" onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
                       ),
                     )}
                   </div>
@@ -2112,6 +2115,7 @@ export function App() {
                         onSelect={(it) =>
                           navigateTo({ kind: 'item', itemId: it.id, initialItem: it })
                         }
+                        onPreview={tintFrom}
                         onRemove={handleRemoveWatchlist}
                         removeLabel="Remove from Watchlist"
                       />
@@ -2203,10 +2207,11 @@ export function App() {
 
           {view.kind === 'recent' && recentLibrary && (
             <div className="relative">
-              <Ambient
-                src={recentEntries
+              <HoverAmbient
+                fallback={recentEntries
                   .map((e) => (e.type === 'series' ? e.series.poster_url : e.item.poster_url))
                   .find(Boolean)}
+                resetKey={recentLibrary.id}
               />
               <GridHeader
                 back={{ label: backLabelFor({ kind: 'home' }), onBack: () => goBack({ kind: 'home' }) }}
@@ -2246,7 +2251,10 @@ export function App() {
               view.filterKind === 'genre' ? 'Genre' : view.filterKind === 'studio' ? 'Studio' : 'Cast and crew';
             return (
               <div className="relative">
-                <Ambient src={[...libItems.map((i) => i.poster_url), ...libSeries.map((x) => x.poster_url)].find(Boolean)} />
+                <HoverAmbient
+                  fallback={[...libItems.map((i) => i.poster_url), ...libSeries.map((x) => x.poster_url)].find(Boolean)}
+                  resetKey={`${view.filterKind}:${view.value}`}
+                />
                 <GridHeader
                   back={{ label: backLabelFor({ kind: 'home' }), onBack: () => goBack({ kind: 'home' }) }}
                   title={view.value}
@@ -2265,21 +2273,21 @@ export function App() {
                 ) : viewMode === 'list' ? (
                   <div className="relative mt-6 flex flex-col">
                     {libSeries.map((x) => (
-                      <SeriesListRow key={`${x.library_id}:${x.title}`} series={x} onSelect={(ser) =>
+                      <SeriesListRow key={`${x.library_id}:${x.title}`} series={x} onPreview={tintFrom} onSelect={(ser) =>
                     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })} />
                     ))}
                     {libItems.map((item) => (
-                      <MediaListRow key={item.id} item={item} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                      <MediaListRow key={item.id} item={item} onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
                     ))}
                   </div>
                 ) : (
                   <div className="relative mt-7 lune-poster-grid">
                     {libSeries.map((x) => (
-                      <SeriesCard key={`${x.library_id}:${x.title}`} series={x} caption="rating" onSelect={(ser) =>
+                      <SeriesCard key={`${x.library_id}:${x.title}`} series={x} caption="rating" onPreview={tintFrom} onSelect={(ser) =>
                     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })} />
                     ))}
                     {libItems.map((item) => (
-                      <MediaCard key={item.id} item={item} caption="rating" onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                      <MediaCard key={item.id} item={item} caption="rating" onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
                     ))}
                   </div>
                 )}

@@ -16,7 +16,7 @@ import { RatingBadges, hasVisibleRating } from '../RatingBadges';
 import { useActiveRatingSources } from '../../lib/ratingSources';
 import { episodeCode, timeLabelFor } from './BackdropCard';
 import { itemTitleKeys, seriesTitleKeys } from './titleKeys';
-import { Ambient } from '../detail/Ambient';
+import { HoverAmbient, clearTint } from '../HoverAmbient';
 
 export interface StageUpNext {
   item: MediaItemSummary;
@@ -438,8 +438,10 @@ export function HomeStage({
   const focusedArt = contentFor(focused).art;
 
   return (
-    <section aria-label="Home" className="relative">
-      <Ambient src={focusedArt} />
+    <section aria-label="Home" className="relative" onPointerEnter={(e) => e.pointerType === 'mouse' && clearTint()}>
+      {/* The focused stage card tints the page until a shelf poster below is hovered; moving the
+          stage, or pointing back at it, hands the tint back. */}
+      <HoverAmbient fallback={focusedArt} resetKey={focusedArt} />
       {header}
       {undoToast}
 

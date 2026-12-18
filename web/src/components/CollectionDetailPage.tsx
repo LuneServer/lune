@@ -19,7 +19,7 @@ import {
   type MediaItemSummary,
 } from '../lib/api';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
-import { Ambient } from './detail/Ambient';
+import { HoverAmbient, tintFrom } from './HoverAmbient';
 import { DetailHero, DetailHeroSkeleton, GLASS_PILL_LABELLED, HeroSynopsis, heroTitleClass, PRIMARY_PILL } from './detail/DetailHero';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
 import { BAR_PILL } from './detail/DetailTabs';
@@ -192,7 +192,7 @@ export function CollectionDetailPage({
 
   return (
     <div className="relative w-full">
-      <Ambient src={ambientSrc} />
+      <HoverAmbient fallback={ambientSrc} resetKey={detail.id} />
 
       <DetailHero art={artCandidates} backLabel={backLabel} onBack={onBack}>
         <h1 className={heroTitleClass(detail.name)}>{detail.name}</h1>
@@ -346,6 +346,7 @@ export function CollectionDetailPage({
                 <MediaCard
                   item={item}
                   onSelect={onSelectItem}
+                  onPreview={tintFrom}
                   onRemove={isAdmin && !reordering ? handleRemoveItem : undefined}
                   removeLabel="Remove from collection"
                   caption="rating"
