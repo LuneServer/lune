@@ -73,6 +73,8 @@ export function CollectionDetailPage({
   const [deleting, setDeleting] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
+  // The wide art the hero settled on; the ambient wash follows it so both read as one colour.
+  const [heroArt, setHeroArt] = useState<string | undefined>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -184,7 +186,7 @@ export function CollectionDetailPage({
     detail.poster_url,
     ...detail.items.map((it) => it.poster_url),
   ];
-  const ambientSrc = detail.backdrop_url || detail.poster_url || detail.items[0]?.poster_url;
+  const ambientSrc = heroArt || detail.poster_url || detail.items[0]?.poster_url;
   const firstItem = detail.items[0] ?? null;
   const span = yearSpan(detail.items);
   const runtime = totalRuntime(detail.items);
@@ -194,7 +196,7 @@ export function CollectionDetailPage({
     <div className="relative w-full">
       <HoverAmbient fallback={ambientSrc} resetKey={detail.id} />
 
-      <DetailHero art={artCandidates} backLabel={backLabel} onBack={onBack}>
+      <DetailHero art={artCandidates} backLabel={backLabel} onBack={onBack} onArtChange={setHeroArt}>
         <h1 className={heroTitleClass(detail.name)}>{detail.name}</h1>
 
         <MetaLine
