@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { Check, Play } from 'lucide-react';
 import { formatTimeLeft, type MediaItemSummary, type PlaybackProgress } from '../../lib/api';
 import { LuneMark } from '../LuneMark';
@@ -118,9 +118,7 @@ export function EpisodeCard({
           {label}
         </span>
         {meta.length > 0 && <span className="block mt-0.5 text-[13px] tabular-nums text-ink-muted">{meta.join(' · ')}</span>}
-        {showOverview && ep.overview && (
-          <span className="block mt-1.5 text-[13px] leading-relaxed text-ink-secondary line-clamp-2">{ep.overview}</span>
-        )}
+        {showOverview && ep.overview && <EpisodeOverview text={ep.overview} />}
         </div>
       ) : (
         <button
@@ -132,12 +130,35 @@ export function EpisodeCard({
           {label}
         </span>
         {meta.length > 0 && <span className="block mt-0.5 text-[13px] tabular-nums text-ink-muted">{meta.join(' · ')}</span>}
-        {showOverview && ep.overview && (
-          <span className="block mt-1.5 text-[13px] leading-relaxed text-ink-secondary line-clamp-2">{ep.overview}</span>
-        )}
+        {showOverview && ep.overview && <EpisodeOverview text={ep.overview} />}
         </button>
       )}
     </div>
+  );
+}
+
+/** Three-line clamped episode description with a native tooltip only when truncated. */
+function EpisodeOverview({ text }: { text: string }) {
+  const syncTooltip = (e: MouseEvent<HTMLSpanElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollHeight > el.clientHeight) {
+      el.title = text;
+    } else {
+      el.removeAttribute('title');
+    }
+  };
+  const clearTooltip = (e: MouseEvent<HTMLSpanElement>) => {
+    e.currentTarget.removeAttribute('title');
+  };
+
+  return (
+    <span
+      className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary line-clamp-3"
+      onMouseEnter={syncTooltip}
+      onMouseLeave={clearTooltip}
+    >
+      {text}
+    </span>
   );
 }
 
