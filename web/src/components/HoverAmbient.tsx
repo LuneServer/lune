@@ -3,7 +3,7 @@ import { Ambient } from './detail/Ambient';
 
 /*
  * The page tint follows the card under the pointer (or keyboard focus) on grid and list views that
- * don't keep a selection of their own (search, Recently added, genre/studio/cast, collections).
+ * don't keep a selection of their own (search, Recently added, genre/studio/cast).
  * The hovered art lives outside React state so a hover re-renders only the tint, never the grid.
  */
 
