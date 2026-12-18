@@ -1,4 +1,4 @@
-import type { SyntheticEvent } from 'react';
+import type { MouseEvent } from 'react';
 import { Check, Star, X } from 'lucide-react';
 import {
   formatDuration,
@@ -210,7 +210,7 @@ export function PosterCaption({
   score?: { label: string; value: string } | null;
   tone?: 'primary' | 'secondary';
 }) {
-  const syncTooltip = (e: SyntheticEvent<HTMLSpanElement>) => {
+  const syncTooltip = (e: MouseEvent<HTMLSpanElement>) => {
     const el = e.currentTarget;
     if (el.scrollWidth > el.clientWidth) {
       el.title = meta;
@@ -218,7 +218,7 @@ export function PosterCaption({
       el.removeAttribute('title');
     }
   };
-  const clearTooltip = (e: SyntheticEvent<HTMLSpanElement>) => {
+  const clearTooltip = (e: MouseEvent<HTMLSpanElement>) => {
     e.currentTarget.removeAttribute('title');
   };
 
@@ -231,9 +231,7 @@ export function PosterCaption({
       <span
         className="min-w-0 truncate"
         onMouseEnter={syncTooltip}
-        onFocus={syncTooltip}
         onMouseLeave={clearTooltip}
-        onBlur={clearTooltip}
       >
         {meta}
       </span>
@@ -247,7 +245,7 @@ export function CaptionScore({ label, value }: { label: string; value: string })
   return (
     <span className="relative shrink-0 whitespace-nowrap">
       <span className="sr-only">
-        {' '}
+        {', rated '}
         {label} {value}
       </span>
       <span aria-hidden="true">
