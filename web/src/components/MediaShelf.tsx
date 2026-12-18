@@ -152,30 +152,19 @@ export function MediaShelf({ header, children, itemCount, onLeadingItemChange, s
       {/* A horizontal scroller clips on every side, so the track extends into the page margin and
           the gaps above/below the shelf to leave room for card lift and hover shadows. */}
       <div className="relative group/shelf -mx-4 -mt-3 -mb-7">
+        {/* The edges fade (a mask, see .lune-shelf-track) on the sides with more cards off-screen. */}
         <div
           ref={trackRef}
           onScroll={handleScroll}
           onPointerDown={(e) => {
             touchPointerRef.current = e.pointerType === 'touch';
           }}
-          className="flex gap-3 sm:gap-4 lg:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-proximity scroll-px-4 px-4 pt-3 pb-7"
+          data-fade-start={canScrollLeft || undefined}
+          data-fade-end={canScrollRight || undefined}
+          className="lune-shelf-track flex gap-3 sm:gap-4 lg:gap-5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-proximity scroll-px-4 px-4 pt-3 pb-7"
         >
           {children}
         </div>
-
-        {/* Edge fade cues indicating additional off-screen items */}
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-y-0 left-0 w-6 sm:w-10 bg-gradient-to-r from-canvas to-transparent transition-opacity duration-200 ${
-            canScrollLeft ? 'opacity-100' : 'opacity-0'
-          }`}
-        />
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-y-0 right-0 w-8 sm:w-12 bg-gradient-to-l from-canvas to-transparent transition-opacity duration-200 ${
-            canScrollRight ? 'opacity-100' : 'opacity-0'
-          }`}
-        />
       </div>
     </section>
   );

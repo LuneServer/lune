@@ -137,7 +137,7 @@ function StageArt({ sources }: { sources: string[] }) {
       alt=""
       decoding="async"
       onError={() => setFailed((n) => n + 1)}
-      className="absolute inset-0 w-full h-full object-cover"
+      className="absolute inset-0 w-full h-full object-cover bg-elevated"
     />
   );
 }
@@ -428,7 +428,7 @@ export function HomeStage({
           // Holds the shelf's place while picks load, so the rows below don't jump when it fills.
           <div className="lune-stage overflow-x-clip pt-6 sm:pt-8 pb-11" aria-busy="true" aria-label="Loading">
             <div className="lune-stage-track">
-              <div className="lune-stage-card animate-pulse" style={placement(0)} />
+              <div className="lune-stage-card bg-elevated animate-pulse" style={placement(0)} />
             </div>
           </div>
         )}
@@ -471,30 +471,32 @@ export function HomeStage({
                 className="lune-stage-card"
                 style={placement(offset)}
               >
-                <StageArt sources={c.sources} />
-                {isFront ? (
-                  <StageCardInfo
-                    entry={entry}
-                    content={c}
-                    activeRatingSources={activeRatingSources}
-                    onPlay={onPlay}
-                    onOpenItem={onOpenItem}
-                    onOpenSeries={onOpenSeries}
-                    onRemove={
-                      entry.kind === 'item' && entry.upNext && onRemoveUpNext
-                        ? () => requestRemove(entry, entry.item, c.title)
-                        : undefined
-                    }
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={() => go(i)}
-                    className="absolute inset-0 cursor-pointer"
-                    aria-label={`Show ${c.title}`}
-                  />
-                )}
+                <div className="lune-stage-clip">
+                  <StageArt sources={c.sources} />
+                  {isFront ? (
+                    <StageCardInfo
+                      entry={entry}
+                      content={c}
+                      activeRatingSources={activeRatingSources}
+                      onPlay={onPlay}
+                      onOpenItem={onOpenItem}
+                      onOpenSeries={onOpenSeries}
+                      onRemove={
+                        entry.kind === 'item' && entry.upNext && onRemoveUpNext
+                          ? () => requestRemove(entry, entry.item, c.title)
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => go(i)}
+                      className="absolute inset-0 cursor-pointer"
+                      aria-label={`Show ${c.title}`}
+                    />
+                  )}
+                </div>
               </article>
             );
           })}
