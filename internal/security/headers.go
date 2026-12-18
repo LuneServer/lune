@@ -2,7 +2,10 @@ package security
 
 import "net/http"
 
-const defaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' https://image.tmdb.org data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+// connect-src allows image.tmdb.org (which serves Access-Control-Allow-Origin: *) so the web
+// client can fetch Discover artwork to pre-blur the ambient tint instead of falling back to a live
+// full-window CSS blur.
+const defaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' https://image.tmdb.org data: blob:; media-src 'self' blob:; connect-src 'self' https://image.tmdb.org; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
 
 // HeadersMiddleware attaches baseline security headers to all HTTP responses.
 func HeadersMiddleware(resolver *ClientIPResolver) func(http.Handler) http.Handler {
