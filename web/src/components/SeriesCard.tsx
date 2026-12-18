@@ -1,5 +1,5 @@
 import { Layers, Sparkles } from 'lucide-react';
-import { CaptionScore, POSTER_PILL, WatchedBadge } from './MediaCard';
+import { POSTER_PILL, PosterCaption, WatchedBadge } from './MediaCard';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
@@ -106,10 +106,11 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
 
       <div className="pt-2.5 px-0.5 min-w-0">
         <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">{series.title}</div>
-        <div className={`mt-0.5 text-xs tabular-nums truncate ${newEpisodeCount ? 'text-ink' : 'text-ink-secondary'}`}>
-          {meta}
-          {caption === 'rating' && score && <CaptionScore {...score} lead={Boolean(meta)} />}
-        </div>
+        <PosterCaption
+          meta={meta}
+          score={caption === 'rating' ? score : null}
+          tone={newEpisodeCount ? 'primary' : 'secondary'}
+        />
       </div>
     </AppLink>
   );

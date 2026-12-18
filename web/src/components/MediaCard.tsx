@@ -85,6 +85,19 @@ export function MediaCard({
       : code
     : '';
 
+  const meta = [
+    episodeLine ||
+      [
+        item.year ?? item.container?.toUpperCase() ?? 'Media',
+        item.version_count && item.version_count > 1 ? `${item.version_count} versions` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    caption === 'runtime' ? timeLabel || null : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   const pct =
     progress && progress.duration_ms > 0
       ? Math.min(100, Math.round((progress.position_ms / progress.duration_ms) * 100))
@@ -148,21 +161,7 @@ export function MediaCard({
           <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
             {item.series_title ? item.series_title : item.title}
           </div>
-          <div className="mt-0.5 text-xs text-ink-secondary tabular-nums truncate">
-            {[
-              episodeLine ||
-                [
-                  item.year ?? item.container?.toUpperCase() ?? 'Media',
-                  item.version_count && item.version_count > 1 ? `${item.version_count} versions` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · '),
-              caption === 'runtime' ? timeLabel || null : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            {caption === 'rating' && score && <CaptionScore {...score} />}
-          </div>
+          <PosterCaption meta={meta} score={caption === 'rating' ? score : null} />
         </div>
       </AppLink>
 
@@ -200,12 +199,33 @@ export function WatchedBadge() {
   );
 }
 
-/** " · ★ 7.9" after the year on the library wall; the source is in the accessible name. */
-export function CaptionScore({ label, value, lead = true }: { label: string; value: string; lead?: boolean }) {
+/** Single-line poster card caption with an optional rating pinned to the right edge. */
+export function PosterCaption({
+  meta,
+  score,
+  tone = 'secondary',
+}: {
+  meta: string;
+  score?: { label: string; value: string } | null;
+  tone?: 'primary' | 'secondary';
+}) {
   return (
-    <span aria-label={`, ${label} ${value}`}>
+    <div
+      className={`mt-0.5 flex items-baseline justify-between gap-2 min-w-0 min-h-4 text-xs tabular-nums ${
+        tone === 'primary' ? 'text-ink' : 'text-ink-secondary'
+      }`}
+    >
+      <span className="min-w-0 truncate">{meta}</span>
+      {score && <CaptionScore {...score} />}
+    </div>
+  );
+}
+
+/** "★ 7.9" pinned to the right edge of a poster card caption; the source is in the accessible name. */
+export function CaptionScore({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="shrink-0 whitespace-nowrap" aria-label={`, ${label} ${value}`}>
       <span aria-hidden="true">
-        {lead ? ' · ' : ''}
         <Star className="inline w-3 h-3 -mt-0.5 mr-0.5 fill-current" />
         {value}
       </span>
