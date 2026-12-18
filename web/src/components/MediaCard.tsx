@@ -1,3 +1,4 @@
+import type { SyntheticEvent } from 'react';
 import { Check, Star, X } from 'lucide-react';
 import {
   formatDuration,
@@ -209,22 +210,46 @@ export function PosterCaption({
   score?: { label: string; value: string } | null;
   tone?: 'primary' | 'secondary';
 }) {
+  const syncTooltip = (e: SyntheticEvent<HTMLSpanElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollWidth > el.clientWidth) {
+      el.title = meta;
+    } else {
+      el.removeAttribute('title');
+    }
+  };
+  const clearTooltip = (e: SyntheticEvent<HTMLSpanElement>) => {
+    e.currentTarget.removeAttribute('title');
+  };
+
   return (
     <div
       className={`mt-0.5 flex items-baseline justify-between gap-2 min-w-0 min-h-4 text-xs tabular-nums ${
         tone === 'primary' ? 'text-ink' : 'text-ink-secondary'
       }`}
     >
-      <span className="min-w-0 truncate">{meta}</span>
+      <span
+        className="min-w-0 truncate"
+        onMouseEnter={syncTooltip}
+        onFocus={syncTooltip}
+        onMouseLeave={clearTooltip}
+        onBlur={clearTooltip}
+      >
+        {meta}
+      </span>
       {score && <CaptionScore {...score} />}
     </div>
   );
 }
 
-/** "★ 7.9" pinned to the right edge of a poster card caption; the source is in the accessible name. */
+/** "★ 7.9" pinned to the right edge of a poster card caption; the source is exposed to screen readers. */
 export function CaptionScore({ label, value }: { label: string; value: string }) {
   return (
-    <span className="shrink-0 whitespace-nowrap" aria-label={`, ${label} ${value}`}>
+    <span className="relative shrink-0 whitespace-nowrap">
+      <span className="sr-only">
+        {' '}
+        {label} {value}
+      </span>
       <span aria-hidden="true">
         <Star className="inline w-3 h-3 -mt-0.5 mr-0.5 fill-current" />
         {value}
