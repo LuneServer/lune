@@ -491,10 +491,10 @@ body {
   opacity: 0.85;
 }
 
-/* Overscanned past every edge by a little over two blur radii, so the blur never pulls the
-   transparent outside of the image into view as a dark rim. max-width: none undoes Tailwind's
-   img { max-width: 100% }, which held the image to the window's width and left a dark band
-   down the right-hand side. */
+/* The art arrives pre-blurred as a tiny image (see Ambient.tsx) and is stretched over the window;
+   its fade is a Web Animation, so it starts hidden here. Overscanned past every edge like the old
+   live blur, so the framing is unchanged. max-width: none undoes Tailwind's img { max-width: 100% },
+   which held the image to the window's width and left a dark band down the right-hand side. */
 .lune-ambient img {
   position: absolute;
   top: -180px;
@@ -504,12 +504,11 @@ body {
   max-width: none;
   object-fit: cover;
   opacity: 0;
-  filter: blur(80px) saturate(1.6);
-  transition: opacity 700ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.lune-ambient img[data-ready] {
-  opacity: 1;
+/* Remote artwork that can't be read back for pre-blurring falls back to the live filter. */
+.lune-ambient img[data-raw] {
+  filter: blur(80px) saturate(1.6);
 }
 
 .lune-ambient-veil {
@@ -537,8 +536,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lune-stage-card,
-  .lune-ambient img {
+  .lune-stage-card {
     transition: none;
   }
 

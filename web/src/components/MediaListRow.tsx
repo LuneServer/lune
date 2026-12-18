@@ -99,6 +99,8 @@ interface MediaListRowProps {
   onSelect: (item: MediaItemSummary) => void;
   onRemove?: (item: MediaItemSummary) => void;
   removeLabel?: string;
+  /** Mouse rest or keyboard focus on the row: lets the page tint itself from this title's poster. */
+  onPreview?: (item: MediaItemSummary) => void;
 }
 
 export function MediaListRow({
@@ -108,6 +110,7 @@ export function MediaListRow({
   onSelect,
   onRemove,
   removeLabel = 'Remove',
+  onPreview,
 }: MediaListRowProps) {
   const pct =
     progressPct !== undefined
@@ -129,7 +132,11 @@ export function MediaListRow({
     .join(' · ');
 
   return (
-    <div className={ROW}>
+    <div
+      className={ROW}
+      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(item) : undefined}
+      onFocus={onPreview ? () => onPreview(item) : undefined}
+    >
       <AppLink
         href={itemPath(item.id)}
         onNavigate={() => onSelect(item)}
@@ -179,9 +186,11 @@ export function MediaListRow({
 interface SeriesListRowProps {
   series: SeriesSummary;
   onSelect: (series: SeriesSummary) => void;
+  /** Mouse rest or keyboard focus on the row: lets the page tint itself from this series' poster. */
+  onPreview?: (series: SeriesSummary) => void;
 }
 
-export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
+export function SeriesListRow({ series, onSelect, onPreview }: SeriesListRowProps) {
   const facts = [
     (series.genres ?? []).slice(0, 2).join(', '),
     series.season_count > 1
@@ -192,7 +201,11 @@ export function SeriesListRow({ series, onSelect }: SeriesListRowProps) {
     .join(' · ');
 
   return (
-    <div className={ROW}>
+    <div
+      className={ROW}
+      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(series) : undefined}
+      onFocus={onPreview ? () => onPreview(series) : undefined}
+    >
       <AppLink
         href={seriesPath(series.library_id, series.title)}
         onNavigate={() => onSelect(series)}

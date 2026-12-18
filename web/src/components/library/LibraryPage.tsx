@@ -259,7 +259,7 @@ export function LibraryPage({
 
   return (
     <div ref={rootRef} className={`relative ${showPreview ? 'xl:flex-1 xl:min-h-0 xl:flex xl:flex-col' : ''}`}>
-      <Ambient src={viewMode === 'poster' ? entryArt(selected) : undefined} />
+      <Ambient src={entryArt(selected)} />
 
       <header className="relative z-20 shrink-0 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
         <div className="min-w-0">
@@ -394,10 +394,20 @@ export function LibraryPage({
       ) : viewMode === 'list' ? (
         <div className="relative mt-5 flex flex-col">
           {series.map((s) => (
-            <SeriesListRow key={`${s.library_id}:${s.title}`} series={s} onSelect={onOpenSeries} />
+            <SeriesListRow
+              key={`${s.library_id}:${s.title}`}
+              series={s}
+              onSelect={onOpenSeries}
+              onPreview={() => preview(entryKey({ type: 'series', series: s }))}
+            />
           ))}
           {items.map((item) => (
-            <MediaListRow key={item.id} item={item} onSelect={onOpenItem} />
+            <MediaListRow
+              key={item.id}
+              item={item}
+              onSelect={onOpenItem}
+              onPreview={() => preview(entryKey({ type: 'item', item }))}
+            />
           ))}
           {footer}
         </div>
