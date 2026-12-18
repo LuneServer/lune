@@ -42,14 +42,16 @@ function blurredArt(src: string): Promise<Art> {
 
 async function renderArt(src: string): Promise<Art> {
   try {
-    const img = new Image();
-    // Our own artwork is same-origin (and needs the session cookie); remote artwork must allow CORS
-    // to be read back, or it falls back to the CSS-blurred original.
-    if (new URL(src, window.location.href).origin !== window.location.origin) img.crossOrigin = 'anonymous';
-    img.src = src;
-    await img.decode();
+    // Fetch the bytes and decode them as a bitmap rather than through `new Image()` + `decode()`:
+    // that shares the <img> resource with the poster card on screen, and re-decoding it could blank
+    // the card for a moment on its first hover. This path never touches the card's image (and the
+    // bytes come from the HTTP cache). Our own artwork is same-origin and sends the session cookie;
+    // remote artwork must allow CORS, or it falls back to the CSS-blurred original.
+    const res = await fetch(src, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`artwork ${res.status}`);
+    const img = await createImageBitmap(await res.blob());
     const w = ART_WIDTH;
-    const h = Math.max(1, Math.round((w * img.naturalHeight) / Math.max(1, img.naturalWidth)));
+    const h = Math.max(1, Math.round((w * img.height) / Math.max(1, img.width)));
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -58,6 +60,7 @@ async function renderArt(src: string): Promise<Art> {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
+    img.close();
     const frame = ctx.getImageData(0, 0, w, h);
     for (let pass = 0; pass < 3; pass++) boxBlur(frame.data, w, h, BLUR_RADIUS);
     saturate(frame.data, SATURATE);
