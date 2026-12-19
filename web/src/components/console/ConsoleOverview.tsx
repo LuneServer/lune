@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, X } from 'lucide-react';
-import { formatWatched } from '../../lib/playbackFormat';
+import { formatWatched, playbackMix, type PlaybackMixPart } from '../../lib/playbackFormat';
 import { NowPlaying } from './NowPlaying';
 import {
   api,
@@ -20,6 +20,31 @@ import { PANEL, PanelHeader, StatusDot, TEXT_LINK } from './ui';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
+function PlaybackMixDetail({ mix }: { mix: PlaybackMixPart[] }) {
+  return (
+    <>
+      <div className="flex items-center gap-2.5 text-[13px] text-ink-secondary">
+        of plays
+        <div aria-hidden="true" className="flex-1 flex h-1.5 min-w-8 rounded-full overflow-hidden bg-tone/[0.08] gap-px">
+          {mix
+            .filter((p) => p.plays > 0)
+            .map((p) => (
+              <div key={p.mode} className={p.color} style={{ flexGrow: p.plays, flexBasis: 0 }} />
+            ))}
+        </div>
+      </div>
+      <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-ink-secondary tabular-nums">
+        {mix.map((p) => (
+          <li key={p.mode} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${p.color}`} />
+            {p.label} {p.pct}%
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /** Last seven days in four numbers; the full breakdown lives in Console › Insights. */
 function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => void }) {
   const [stats, setStats] = useState<PlaybackStats | null>(null);
@@ -36,17 +61,16 @@ function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => v
     };
   }, []);
 
-  const modePlays = (stats?.by_mode ?? []).reduce((n, m) => n + m.plays, 0);
-  const direct = (stats?.by_mode ?? []).filter((m) => m.mode === 'direct').reduce((n, m) => n + m.plays, 0);
+  const mix = playbackMix(stats?.by_mode ?? []);
   const top = stats?.top_titles?.[0];
   const topUser = stats?.by_user?.[0];
-  const cells: { label: string; value: string; detail?: string }[] = stats
+  const cells: { label: string; value: string; detail?: React.ReactNode }[] = stats
     ? [
         { label: 'Watch time', value: formatWatched(stats.watched_ms), detail: plural(stats.plays, 'play') },
         {
-          label: 'Direct Play',
-          value: modePlays > 0 ? `${Math.round((direct / modePlays) * 100)}%` : '–',
-          detail: 'of plays needed no transcode',
+          label: 'No video transcoding',
+          value: mix ? `${100 - mix[2].pct}%` : '–',
+          detail: mix ? <PlaybackMixDetail mix={mix} /> : 'Playback type not recorded',
         },
         { label: 'Most watched', value: top?.title ?? '–', detail: top ? formatWatched(top.watched_ms) : undefined },
         {
@@ -88,7 +112,12 @@ function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => v
               <dd className="text-[19px] font-semibold tracking-[-0.015em] text-ink tabular-nums truncate mt-0.5">
                 {c.value}
               </dd>
-              {c.detail && <dd className="text-[13px] text-ink-secondary tabular-nums truncate">{c.detail}</dd>}
+              {c.detail &&
+                (typeof c.detail === 'string' ? (
+                  <dd className="text-[13px] text-ink-secondary tabular-nums truncate">{c.detail}</dd>
+                ) : (
+                  <dd>{c.detail}</dd>
+                ))}
             </div>
           ))}
         </dl>

@@ -63,14 +63,15 @@ func TestChoosePlaybackMode(t *testing.T) {
 		t.Fatalf("expected direct, got %s", mode)
 	}
 
-	// Browser supporting HEVC video but only MP4/AAC -> remux (video copy).
-	mode, _ = choosePlaybackMode(item, ClientCapabilities{
+	// Browser supporting HEVC video but only MP4/AAC -> remux: video copied, TrueHD re-encoded.
+	// Insights and the Console count this as Direct Stream (no video transcode).
+	d := evaluatePlayback(item, nil, nil, ClientCapabilities{
 		Containers:  []string{"mp4"},
 		VideoCodecs: []string{"hevc", "h264"},
 		AudioCodecs: []string{"aac"},
 	}, true)
-	if mode != "remux" {
-		t.Fatalf("expected remux, got %s", mode)
+	if d.mode != "remux" || !d.videoCopy || d.audioCopy {
+		t.Fatalf("expected remux with video copy and audio transcode, got %+v", d)
 	}
 
 	// Browser supporting only H.264 1080p -> transcode.
