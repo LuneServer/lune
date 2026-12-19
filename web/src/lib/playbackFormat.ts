@@ -49,6 +49,11 @@ export function playbackMix(byMode: { mode: string; plays: number }[]): Playback
   return MIX_PARTS.map((p, i) => ({ ...p, plays: plays[i], pct: pct[i] }));
 }
 
+/** Share of typed plays that did not re-encode video (Direct Play + Direct Stream), matching the mix legend. */
+export function noVideoTranscodePct(mix: PlaybackMixPart[]): number {
+  return 100 - (mix.find((p) => p.mode === 'transcode')?.pct ?? 0);
+}
+
 /**
  * Width or height, like the catalog badges: a 2.40:1 1080p film is 1920x800 and a 4K one
  * 3840x1600, so going by height alone labels them a tier too low.

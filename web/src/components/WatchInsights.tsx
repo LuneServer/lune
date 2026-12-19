@@ -35,6 +35,8 @@ import {
   formatWatched,
   mbps,
   modeBadgeClass,
+  noVideoTranscodePct,
+  playbackMix,
   videoSummary,
 } from '../lib/playbackFormat';
 import { Ambient } from './detail/Ambient';
@@ -205,8 +207,17 @@ function Bars({ rows, columns = 1 }: { rows: BarRow[]; columns?: 1 | 2 }) {
   );
 }
 
-/** One stacked horizontal bar with a legend; segments follow the order given. */
-function Stacked({ title, parts }: { title: string; parts: { label: string; value: number; color?: string }[] }) {
+/**
+ * One stacked horizontal bar with a legend; segments follow the order given. A part's pct, when
+ * given (e.g. from playbackMix), is what the legend shows and what the segment is sized by.
+ */
+function Stacked({
+  title,
+  parts,
+}: {
+  title: string;
+  parts: { label: string; value: number; color?: string; pct?: number }[];
+}) {
   const total = parts.reduce((n, p) => n + p.value, 0);
   if (total === 0) return null;
   const shown = parts.filter((p) => p.value > 0);
@@ -217,8 +228,8 @@ function Stacked({ title, parts }: { title: string; parts: { label: string; valu
         {shown.map((p, i) => (
           <div
             key={p.label}
-            className={p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}
-            style={{ width: `${(p.value / total) * 100}%` }}
+            className={`min-w-[3px] ${p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}`}
+            style={{ flexGrow: p.pct ?? p.value, flexBasis: 0 }}
             title={`${p.label}: ${p.value}`}
           />
         ))}
@@ -227,7 +238,7 @@ function Stacked({ title, parts }: { title: string; parts: { label: string; valu
         {shown.map((p, i) => (
           <span key={p.label} className="inline-flex items-center gap-1.5 tabular-nums">
             <span className={`w-2 h-2 rounded-full ${p.color ?? SEGMENT_COLORS[i % SEGMENT_COLORS.length]}`} />
-            {p.label} {Math.round((p.value / total) * 100)}%
+            {p.label} {p.pct ?? Math.round((p.value / total) * 100)}%
           </span>
         ))}
       </div>
@@ -887,8 +898,10 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
     return [plays, watched, titles, finished];
   }, [stats, prev, subject, titlePage, serverWide, admin, finishedRate, prevFinishedRate]);
 
-  const modeCount = (m: string) => stats?.by_mode.find((x) => x.mode === m)?.plays ?? 0;
-  const modePlays = stats?.by_mode.reduce((n, m) => n + m.plays, 0) ?? 0;
+  // Plays with no recorded playback type are left out of the mix percentages and counted separately.
+  const mix = playbackMix(stats?.by_mode ?? []);
+  const untypedPlays =
+    (stats?.by_mode.reduce((n, m) => n + m.plays, 0) ?? 0) - (mix?.reduce((n, p) => n + p.plays, 0) ?? 0);
   const hasFilters = Boolean(q.trim()) || Object.values(filter).some(Boolean);
   const empty = stats !== null && stats.plays === 0 && total === 0 && !listLoading && !showShort;
   const busy = statsLoading || listLoading;
@@ -1159,21 +1172,12 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
               {showStreamMix && (
                 <Panel title="Stream mix">
                   <div className="space-y-4">
-                    <Stacked
-                      title="Playback type"
-                      parts={stats.by_mode.map((m) => ({
-                        label: MODE_LABEL[m.mode] ?? m.mode,
-                        value: m.plays,
-                        color:
-                          m.mode === 'direct'
-                            ? 'bg-healthy'
-                            : m.mode === 'remux'
-                              ? 'bg-ink/70'
-                              : m.mode === 'transcode'
-                                ? 'bg-warning'
-                                : 'bg-ink/35',
-                      }))}
-                    />
+                    {mix && (
+                      <Stacked
+                        title="Playback type"
+                        parts={mix.map((p) => ({ label: p.label, value: p.plays, color: p.color, pct: p.pct }))}
+                      />
+                    )}
                     <Stacked title="Video quality" parts={stats.quality.map((x) => ({ label: x.label, value: x.plays }))} />
                     <Stacked
                       title="Network"
@@ -1182,9 +1186,12 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
                         { label: 'Remote', value: stats.remote_plays, color: 'bg-ink/30' },
                       ]}
                     />
-                    {modePlays > 0 && (
+                    {(mix || untypedPlays > 0) && (
                       <p className="text-xs text-ink-muted tabular-nums">
-                        {pctLabel(modeCount('direct'), modePlays)} of plays needed no transcode or remux.
+                        {mix && `${noVideoTranscodePct(mix)}% of plays needed no video transcoding.`}
+                        {mix && untypedPlays > 0 && ' '}
+                        {untypedPlays > 0 &&
+                          `${plural(untypedPlays, 'play')} with no recorded playback type ${untypedPlays === 1 ? 'is' : 'are'} not counted.`}
                       </p>
                     )}
                   </div>

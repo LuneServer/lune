@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, X } from 'lucide-react';
-import { formatWatched, playbackMix, type PlaybackMixPart } from '../../lib/playbackFormat';
+import { formatWatched, noVideoTranscodePct, playbackMix, type PlaybackMixPart } from '../../lib/playbackFormat';
 import { NowPlaying } from './NowPlaying';
 import {
   api,
@@ -69,7 +69,7 @@ function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => v
         { label: 'Watch time', value: formatWatched(stats.watched_ms), detail: plural(stats.plays, 'play') },
         {
           label: 'No video transcoding',
-          value: mix ? `${100 - (mix.find((p) => p.mode === 'transcode')?.pct ?? 0)}%` : '–',
+          value: mix ? `${noVideoTranscodePct(mix)}%` : '–',
           detail: mix ? <PlaybackMixDetail mix={mix} /> : 'Playback type not recorded',
         },
         { label: 'Most watched', value: top?.title ?? '–', detail: top ? formatWatched(top.watched_ms) : undefined },
