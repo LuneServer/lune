@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -35,6 +37,9 @@ type PlaybackRequestInput struct {
 		StartPositionMS              *int64   `json:"start_position_ms,omitempty"`
 		ForceTranscode               bool     `json:"force_transcode,omitempty"`
 		ClientName                   string   `json:"client_name,omitempty"`
+		// QualityReason marks max_bitrate as chosen automatically: "auto" (start quality from a
+		// throughput probe) or "auto_step_down" (lowered after rebuffering). Omit for a manual choice.
+		QualityReason string `json:"quality_reason,omitempty" enum:"auto,auto_step_down"`
 	}
 }
 
@@ -106,6 +111,9 @@ type NextUpResponse struct {
 type ActiveStreamsResponse struct {
 	Body struct {
 		Streams []stream.ActiveStream `json:"streams"`
+		// TranscodingEnabled mirrors the server-wide Transcoding setting (and FFmpeg availability),
+		// so Now Playing can say why every session plays the original.
+		TranscodingEnabled bool `json:"transcoding_enabled"`
 	}
 }
 
@@ -133,8 +141,17 @@ type UpdateStreamingConfigInput struct {
 		AllowHEVCEncode *bool `json:"allow_hevc_encode,omitempty" required:"false"`
 		// AllowAV1Encode toggles hardware AV1 transcoding; omitted keeps the current value.
 		AllowAV1Encode *bool `json:"allow_av1_encode,omitempty" required:"false"`
+		// TranscodingEnabled turns video re-encoding on or off server-wide; omitted keeps the current value.
+		TranscodingEnabled *bool `json:"transcoding_enabled,omitempty" required:"false"`
+		// RemoteBudgetMbps is the total upload budget for remote playback (0 = off); omitted keeps the current value.
+		RemoteBudgetMbps *int `json:"remote_budget_mbps,omitempty" required:"false" minimum:"0" maximum:"100000"`
 	}
 }
+
+// probeBytes is the size of the remote throughput probe. Clients stop timing after about 1.5s,
+// so 4 MiB covers about 22 Mbps fully and faster links from a full read that slow start barely
+// skews; slower links are measured from a partial read.
+const probeBytes = 4 << 20
 
 func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamSvc *stream.Service, hub *events.Hub, airlockSecret []byte) {
 	huma.Register(api, huma.Operation{
@@ -166,6 +183,7 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 			StartPositionMS:              in.Body.StartPositionMS,
 			ForceTranscode:               in.Body.ForceTranscode,
 			ClientName:                   in.Body.ClientName,
+			QualityReason:                in.Body.QualityReason,
 		}, clientIPFromContext(ctx))
 		if err != nil {
 			return nil, mapStreamError(err)
@@ -181,6 +199,35 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 			}
 		}
 		return &PlaybackPlanResponse{Body: plan}, nil
+	})
+
+	// Throughput probe for automatic start quality. It always answers X-Lune-Network (lan or
+	// remote, by stream.IsRemoteForQuality) and, for remote clients only, streams probeBytes of
+	// incompressible data the client times. LAN clients get an empty body. Binary, so plain chi.
+	r.Get("/api/v1/playback/probe", func(w http.ResponseWriter, req *http.Request) {
+		if _, _, ok := currentPrincipal(req.Context()); !ok {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Type", "application/octet-stream")
+		if !stream.IsRemoteForQuality(clientIPFromContext(req.Context())) {
+			h.Set("X-Lune-Network", "lan")
+			h.Set("Content-Length", "0")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		h.Set("X-Lune-Network", "remote")
+		h.Set("Content-Length", strconv.Itoa(probeBytes))
+		w.WriteHeader(http.StatusOK)
+		buf := make([]byte, 64<<10)
+		for sent := 0; sent < probeBytes; sent += len(buf) {
+			_, _ = rand.Read(buf)
+			if _, err := w.Write(buf[:min(len(buf), probeBytes-sent)]); err != nil {
+				return
+			}
+		}
 	})
 
 	huma.Register(api, huma.Operation{
@@ -418,6 +465,7 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		}
 		out := &ActiveStreamsResponse{}
 		out.Body.Streams = streamSvc.ListActiveStreams()
+		out.Body.TranscodingEnabled = streamSvc.VideoTranscodeAllowed()
 		return out, nil
 	})
 
@@ -465,6 +513,14 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		if in.Body.AllowAV1Encode != nil {
 			allowAV1 = *in.Body.AllowAV1Encode
 		}
+		transcoding := curCfg.TranscodingEnabled
+		if in.Body.TranscodingEnabled != nil {
+			transcoding = *in.Body.TranscodingEnabled
+		}
+		remoteBudget := curCfg.RemoteBudgetMbps
+		if in.Body.RemoteBudgetMbps != nil {
+			remoteBudget = *in.Body.RemoteBudgetMbps
+		}
 		updated, err := streamSvc.UpdateStreamingConfig(ctx, user, stream.StreamingConfig{
 			MaxGlobalTranscodes: in.Body.MaxGlobalTranscodes,
 			MaxUserTranscodes:   in.Body.MaxUserTranscodes,
@@ -472,6 +528,8 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 			IntroDBEnabled:      introDB,
 			AllowHEVCEncode:     allowHEVC,
 			AllowAV1Encode:      allowAV1,
+			TranscodingEnabled:  transcoding,
+			RemoteBudgetMbps:    remoteBudget,
 		}, clientIPFromContext(ctx))
 		if err != nil {
 			if errors.Is(err, stream.ErrInvalidStreamingConfig) {
@@ -504,6 +562,8 @@ func mapStreamError(err error) error {
 		return huma.Error403Forbidden("access to this media resource is restricted")
 	case errors.Is(err, stream.ErrTooManyTranscodes):
 		return huma.Error429TooManyRequests("too many concurrent transcode sessions")
+	case errors.Is(err, stream.ErrVideoTranscodeOff):
+		return huma.Error422UnprocessableEntity(stream.VideoTranscodeOffMessage)
 	default:
 		return huma.Error500InternalServerError("playback error")
 	}

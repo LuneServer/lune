@@ -40,9 +40,12 @@ type User struct {
 	PINHash             string
 	HouseholdVisible    bool
 	OwnerID             string
-	LastLoginAt         *time.Time
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	// RemoteMaxBitrate caps playback bitrate (bits/s) for sessions from outside the local
+	// network; 0 means no cap. LAN playback ignores it.
+	RemoteMaxBitrate int64
+	LastLoginAt      *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // IsManaged reports whether this user is a passwordless managed profile belonging to a household owner.
@@ -174,7 +177,7 @@ const userSelectColumns = `id, username, display_name, password_hash, role, disa
 		       all_libraries, can_request, auto_approve_requests,
 		       avatar_path, avatar_icon, preferences_json, totp_secret, totp_enabled, totp_required, totp_recovery_hashes,
 		       max_content_rating, is_kids, pin_hash, household_visible, owner_id,
-		       last_login_at, created_at, updated_at`
+		       remote_max_bitrate, last_login_at, created_at, updated_at`
 
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.reader.QueryContext(ctx, `
@@ -392,7 +395,7 @@ func scanUser(row rowScanner) (User, error) {
 		&allLibraries, &canRequest, &autoApproveRequests,
 		&u.AvatarPath, &u.AvatarIcon, &u.PreferencesJSON, &u.TOTPSecret, &totpEnabled, &totpRequired, &u.TOTPRecoveryHashes,
 		&u.MaxContentRating, &isKids, &u.PINHash, &householdVisible, &u.OwnerID,
-		&lastLogin, &createdStr, &updatedStr,
+		&u.RemoteMaxBitrate, &lastLogin, &createdStr, &updatedStr,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound

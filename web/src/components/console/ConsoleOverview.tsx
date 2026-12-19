@@ -130,6 +130,8 @@ interface Props {
   health: HealthStatus | null;
   libraries: Library[];
   streams: ActiveStream[];
+  /** Server-wide Transcoding setting (and FFmpeg); off means every stream plays the original. */
+  transcodingEnabled: boolean;
   events: AuditEvent[];
   users: AdminUser[];
   invites: Invite[];
@@ -179,6 +181,7 @@ export function ConsoleOverview({
   health,
   libraries,
   streams,
+  transcodingEnabled,
   events,
   users,
   invites,
@@ -330,11 +333,14 @@ export function ConsoleOverview({
           id="console-now"
           title="Now playing"
           detail={
-            streams.length === 0 ? undefined : (
+            streams.length === 0 ? (
+              transcodingEnabled ? undefined : 'Transcoding off: every stream plays the original'
+            ) : (
               <span className="inline-flex items-center gap-2">
                 <StatusDot tone="live" pulse />
                 {plural(streams.length, 'stream')}
                 {transcoded > 0 ? ` · ${transcoded} transcoding` : ' · all Direct Play'}
+                {transcodingEnabled ? '' : ' · transcoding off'}
               </span>
             )
           }

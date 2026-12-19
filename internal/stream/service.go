@@ -55,6 +55,10 @@ type ClientCapabilities struct {
 	StartPositionMS              *int64
 	ForceTranscode               bool
 	ClientName                   string
+	// QualityReason says why the client asked for MaxBitrate: "auto" (start quality picked from a
+	// throughput probe) or "auto_step_down" (lowered after rebuffering). Empty for a manual choice.
+	// Auto requests never force a transcode the server cannot run.
+	QualityReason string
 }
 
 // AudioTrackDTO describes an audio stream selectable during playback.
@@ -112,6 +116,19 @@ type PlaybackPlan struct {
 	ExpiresAt        time.Time               `json:"expires_at"`
 	// HDRToneMap: how an HDR source is tone-mapped in a transcode ("gpu" | "libplacebo" | "cpu" | "basic").
 	HDRToneMap string `json:"hdr_tonemap,omitempty"`
+	// Remote is true when the client is outside the local network for quality purposes
+	// (see IsRemoteForQuality).
+	Remote bool `json:"remote"`
+	// CanTranscode is true when the server could start a transcode for this session right now
+	// (FFmpeg available and transcode limits not reached). Clients skip automatic quality
+	// changes when it is false, and remote caps don't apply.
+	CanTranscode bool `json:"can_transcode"`
+	// LimitBitrate is the effective bitrate limit for the session in bits/s (0 = none):
+	// min(client request, user remote cap, upload budget share) for remote sessions.
+	LimitBitrate int64 `json:"limit_bitrate,omitempty"`
+	// LimitedBy names the limit that lowered quality below the source: "client", "auto",
+	// "auto_step_down", "user_cap" or "budget". Empty when the source plays as is.
+	LimitedBy string `json:"limited_by,omitempty" enum:"client,auto,auto_step_down,user_cap,budget"`
 }
 
 // ActiveStream represents a currently active playback session visible to admins.
@@ -135,32 +152,37 @@ type ActiveStream struct {
 	PositionMS int64 `json:"position_ms"`
 	// Paused is the player's last reported state. PositionUpdatedAt (when PositionMS was reported)
 	// lets ListActiveStreams extrapolate a live position between reports.
-	Paused                bool              `json:"paused"`
-	PositionUpdatedAt     time.Time         `json:"-"`
-	LastSeenAt            time.Time         `json:"last_seen_at"`
-	MaxBitrate            int64             `json:"max_bitrate,omitempty"`
-	MaxHeight             int               `json:"max_height,omitempty"`
-	VideoWidth            int               `json:"video_width,omitempty"`
-	SourceHeight          int               `json:"video_height,omitempty"`
-	Bitrate               int64             `json:"bitrate,omitempty"`
-	DurationMS            int64             `json:"duration_ms,omitempty"`
-	VideoCodec            string            `json:"video_codec,omitempty"`
-	VideoProfile          string            `json:"-"`
-	VideoPixFmt           string            `json:"-"`
-	VideoHDR              string            `json:"video_hdr,omitempty"`
-	DVProfile             int               `json:"dv_profile,omitempty"`
-	DVCompatID            int               `json:"-"`
-	AudioCopy             bool              `json:"audio_copy,omitempty"`
-	AudioCodec            string            `json:"audio_codec,omitempty"`
-	AudioProfile          string            `json:"-"`
-	AudioTitle            string            `json:"-"`
-	AudioLanguage         string            `json:"audio_language,omitempty"`
-	AudioChannels         int               `json:"audio_channels,omitempty"`
-	MaxAudioChannels      int               `json:"-"`
-	AudioStreamIndex      *int              `json:"-"`
-	BurnSubtitleStreamIdx *int              `json:"-"`
-	StartPositionMS       int64             `json:"start_position_ms,omitempty"`
-	RemuxPlan             *RemuxSegmentPlan `json:"-"`
+	Paused                bool      `json:"paused"`
+	PositionUpdatedAt     time.Time `json:"-"`
+	LastSeenAt            time.Time `json:"last_seen_at"`
+	MaxBitrate            int64     `json:"max_bitrate,omitempty"`
+	MaxHeight             int       `json:"max_height,omitempty"`
+	VideoWidth            int       `json:"video_width,omitempty"`
+	SourceHeight          int       `json:"video_height,omitempty"`
+	Bitrate               int64     `json:"bitrate,omitempty"`
+	DurationMS            int64     `json:"duration_ms,omitempty"`
+	VideoCodec            string    `json:"video_codec,omitempty"`
+	VideoProfile          string    `json:"-"`
+	VideoPixFmt           string    `json:"-"`
+	VideoHDR              string    `json:"video_hdr,omitempty"`
+	DVProfile             int       `json:"dv_profile,omitempty"`
+	DVCompatID            int       `json:"-"`
+	AudioCopy             bool      `json:"audio_copy,omitempty"`
+	AudioCodec            string    `json:"audio_codec,omitempty"`
+	AudioProfile          string    `json:"-"`
+	AudioTitle            string    `json:"-"`
+	AudioLanguage         string    `json:"audio_language,omitempty"`
+	AudioChannels         int       `json:"audio_channels,omitempty"`
+	MaxAudioChannels      int       `json:"-"`
+	AudioStreamIndex      *int      `json:"-"`
+	BurnSubtitleStreamIdx *int      `json:"-"`
+	StartPositionMS       int64     `json:"start_position_ms,omitempty"`
+	// Remote marks a session from outside the local network (see IsRemoteForQuality).
+	Remote bool `json:"remote"`
+	// LimitedBy names what lowered this session's quality: "client", "auto", "auto_step_down",
+	// "user_cap" or "budget". Empty when it plays the source as is.
+	LimitedBy string            `json:"limited_by,omitempty"`
+	RemuxPlan *RemuxSegmentPlan `json:"-"`
 	// HistorySessionID keys this session's playback history row. A renegotiation of the same
 	// viewing (seek, quality or audio change) inherits it so the viewing stays one row.
 	HistorySessionID string `json:"-"`
@@ -196,6 +218,8 @@ type Service struct {
 	// recentHistory maps historyKey to the history row of a session stopped within
 	// historyResumeWindow, so a stop-then-renegotiate (Apple's seek) continues that row.
 	recentHistory map[string]recentHistory
+	// remoteBudgetMbps is StreamingConfig.RemoteBudgetMbps (0 = off), guarded by mu.
+	remoteBudgetMbps int
 
 	authMu sync.Mutex
 	authOK map[string]time.Time
@@ -230,17 +254,20 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 		segments.NewTheIntroDBClient(userAgent),
 		segments.IntroDBProvider(segments.NewIntroDBClient(userAgent)),
 	)
+	remoteBudgetMbps := 0
 	if raw, err := s.GetSetting(ctx, StreamingConfigSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		// Configs saved before newer fields existed keep their defaults.
 		cfg := StreamingConfig{
-			IntroDBEnabled:  true,
-			AllowHEVCEncode: true,
+			IntroDBEnabled:     true,
+			AllowHEVCEncode:    true,
+			TranscodingEnabled: true,
 		}
 		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			logger.Warn("ignoring invalid persisted streaming_config", "error", err)
 		} else {
 			transcoder.UpdateConfig(cfg)
 			resolver.SetEnabled(cfg.IntroDBEnabled)
+			remoteBudgetMbps = max(cfg.RemoteBudgetMbps, 0)
 		}
 	}
 
@@ -256,7 +283,9 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 		revoked:    make(map[string]time.Time),
 
 		recentHistory: make(map[string]recentHistory),
-		authOK:        make(map[string]time.Time),
+
+		remoteBudgetMbps: remoteBudgetMbps,
+		authOK:           make(map[string]time.Time),
 	}, nil
 }
 
@@ -264,6 +293,7 @@ func NewService(ctx context.Context, s *store.Store, dataDir string, logger *slo
 func (s *Service) GetStreamingConfig() StreamingConfig {
 	cfg := s.transcoder.GetConfig()
 	cfg.IntroDBEnabled = s.segments.Enabled()
+	cfg.RemoteBudgetMbps = s.RemoteBudgetMbps()
 	return cfg
 }
 
@@ -329,6 +359,9 @@ func (s *Service) UpdateStreamingConfig(ctx context.Context, actor store.User, c
 	if cfg.IdleTimeoutMinutes < 1 || cfg.IdleTimeoutMinutes > 120 {
 		return StreamingConfig{}, fmt.Errorf("%w: idle_timeout_minutes must be between 1 and 120", ErrInvalidStreamingConfig)
 	}
+	if cfg.RemoteBudgetMbps < 0 || cfg.RemoteBudgetMbps > MaxRemoteBudgetMbps {
+		return StreamingConfig{}, fmt.Errorf("%w: remote_budget_mbps must be between 0 and %d", ErrInvalidStreamingConfig, MaxRemoteBudgetMbps)
+	}
 
 	cfg.Transcoder = nil // diagnostics are runtime-only, never persisted
 	raw, err := json.Marshal(cfg)
@@ -341,19 +374,24 @@ func (s *Service) UpdateStreamingConfig(ctx context.Context, actor store.User, c
 
 	s.transcoder.UpdateConfig(cfg)
 	s.segments.SetEnabled(cfg.IntroDBEnabled)
+	s.mu.Lock()
+	s.remoteBudgetMbps = cfg.RemoteBudgetMbps
+	s.mu.Unlock()
 
 	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 		EventType: "admin.streaming_config_updated",
 		ActorID:   actor.ID,
 		ClientIP:  clientIP,
 		Detail: fmt.Sprintf(
-			"max_global_transcodes=%d max_user_transcodes=%d idle_timeout_minutes=%d introdb_enabled=%t allow_hevc_encode=%t allow_av1_encode=%t",
+			"transcoding_enabled=%t max_global_transcodes=%d max_user_transcodes=%d idle_timeout_minutes=%d introdb_enabled=%t allow_hevc_encode=%t allow_av1_encode=%t remote_budget_mbps=%d",
+			cfg.TranscodingEnabled,
 			cfg.MaxGlobalTranscodes,
 			cfg.MaxUserTranscodes,
 			cfg.IdleTimeoutMinutes,
 			cfg.IntroDBEnabled,
 			cfg.AllowHEVCEncode,
 			cfg.AllowAV1Encode,
+			cfg.RemoteBudgetMbps,
 		),
 	})
 
@@ -390,8 +428,25 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 
 	prefs := user.Preferences()
 	if caps.MaxBitrate == 0 && prefs.MaxBitrate > 0 {
-		caps.MaxBitrate = prefs.MaxBitrate
+		// Saved preferences may predate the current quality ladder: snap to its nearest rung.
+		caps.MaxBitrate = SnapBitrateToLadder(prefs.MaxBitrate)
 	}
+
+	clientName := caps.ClientName
+	if clientName == "" {
+		clientName = "Lune Client"
+	}
+
+	// Remote quality limits only apply when the server can actually transcode this session;
+	// otherwise playback stays exactly as without them (the original, never an error).
+	remote := IsRemoteForQuality(clientIP)
+	videoTranscode := s.transcoder.VideoTranscodeAllowed()
+	transcodingOff := s.transcoder.Available() && !videoTranscode
+	if transcodingOff {
+		caps = withoutVideoTranscodeRequests(caps)
+	}
+	canTranscode := videoTranscode && s.transcoder.CheckLimits(user.ID) == nil
+	caps, limitedBy := s.applyQualityLimits(ctx, user, item, caps, remote, canTranscode, clientName, clientIP)
 
 	if _, err := os.Stat(item.FilePath); err != nil {
 		return PlaybackPlan{}, ErrFileMissing
@@ -478,7 +533,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 
 	// Validate optional bitmap subtitle burn-in index against probed streams so clients cannot pass arbitrary stream indices.
 	var validBurnSubIdx *int
-	if caps.BurnSubtitleStreamIdx != nil && *caps.BurnSubtitleStreamIdx >= 0 && s.transcoder.Available() {
+	if caps.BurnSubtitleStreamIdx != nil && *caps.BurnSubtitleStreamIdx >= 0 && videoTranscode {
 		for _, st := range streams {
 			if st.Index == *caps.BurnSubtitleStreamIdx && st.Type == "subtitle" && isBitmapSubtitleCodec(st.Codec) {
 				idx := st.Index
@@ -510,6 +565,16 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 
 	decision := evaluatePlayback(item, streams, selectedAudioTrack, effectiveCaps, s.transcoder.Available())
 	mode, reason := decision.mode, decision.reason
+	if transcodingOff && !allowedWithTranscodingOff(decision) {
+		s.logger.Warn("playback refused: file needs a video transcode and transcoding is turned off",
+			"user", user.Username,
+			"item", item.Title,
+			"item_id", item.ID,
+			"client", clientName,
+			"reason", reason,
+		)
+		return PlaybackPlan{}, ErrVideoTranscodeOff
+	}
 	if mode != "direct" {
 		if err := s.transcoder.CheckLimits(user.ID); err != nil {
 			return PlaybackPlan{}, err
@@ -612,11 +677,6 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		}
 	}
 
-	clientName := caps.ClientName
-	if clientName == "" {
-		clientName = "Lune Client"
-	}
-
 	var videoProfile, videoPixFmt string
 	var dvProfile, dvCompatID int
 	for _, st := range streams {
@@ -700,6 +760,8 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		AudioStreamIndex:      serverAudioStreamIndex,
 		BurnSubtitleStreamIdx: validBurnSubIdx,
 		StartPositionMS:       seekPositionMS,
+		Remote:                remote,
+		LimitedBy:             limitedBy,
 		RemuxPlan:             remuxPlan,
 		HistorySessionID:      historySessionID,
 	}
@@ -715,6 +777,9 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		"target_video_codec", targetVideoCodec,
 		"hdr_preserved", preserveHDR,
 		"replaced", len(replaced),
+		"remote", remote,
+		"limit_bitrate", effectiveCaps.MaxBitrate,
+		"limited_by", limitedBy,
 	)
 
 	subDTOs := buildSubtitleCatalog(sidecarTracks, streams, s.transcoder.Available(), token)
@@ -766,11 +831,15 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		Chapters:              chapters,
 		Segments:              <-segmentsCh,
 		Trickplay:             metadata.LoadTrickplay(s.dataDir, item.ID),
-		TranscodeEnabled:      s.transcoder.Available(),
+		TranscodeEnabled:      videoTranscode,
 		ResumePositionMS:      resumeMS,
 		DurationMS:            item.DurationMS,
 		ExpiresAt:             exp,
 		HDRToneMap:            hdrToneMap,
+		Remote:                remote,
+		CanTranscode:          canTranscode,
+		LimitBitrate:          effectiveCaps.MaxBitrate,
+		LimitedBy:             limitedBy,
 	}, nil
 }
 

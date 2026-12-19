@@ -140,6 +140,7 @@ export function AdminConsole({
 }: Props) {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [streams, setStreams] = useState<ActiveStream[]>([]);
+  const [transcodingEnabled, setTranscodingEnabled] = useState(true);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -173,6 +174,7 @@ export function AdminConsole({
       ]);
       setHealth(h);
       setStreams(s.streams);
+      setTranscodingEnabled('transcoding_enabled' in s ? s.transcoding_enabled !== false : true);
       setEvents(a.events);
       setUsers(u.users);
       setInvites(inv.invites);
@@ -210,7 +212,10 @@ export function AdminConsole({
       if (document.hidden) return;
       api
         .listActiveStreams()
-        .then((r) => setStreams(r.streams))
+        .then((r) => {
+          setStreams(r.streams);
+          setTranscodingEnabled(r.transcoding_enabled !== false);
+        })
         .catch(() => {});
     }, 3_000);
     const onVisible = () => {
@@ -347,6 +352,7 @@ export function AdminConsole({
               health={health}
               libraries={libraries}
               streams={streams}
+              transcodingEnabled={transcodingEnabled}
               events={events}
               users={users}
               invites={invites}

@@ -129,6 +129,7 @@ var routeSecurityTable = map[string]routePolicy{
 	"GET /api/v1/collections/{id}/artwork/{kind}":      {Tier: tierAuth, Note: "Collection artwork (ACL & rating enforced)"},
 	"GET /api/v1/playback/continue":                    {Tier: tierAuth, Note: "Continue Watching shelf"},
 	"GET /api/v1/playback/next-up":                     {Tier: tierAuth, Note: "Next Up shelf"},
+	"GET /api/v1/playback/probe":                       {Tier: tierAuth, Note: "LAN/remote flag + throughput probe bytes for auto quality"},
 	"DELETE /api/v1/playback/next-up/{id}":             {Tier: tierAuth, Note: "Hide series from Next Up"},
 	"DELETE /api/v1/playback/sessions/{id}":            {Tier: tierAuth, Note: "Stop caller's active transcode session"},
 	"GET /api/v1/playback/history":                     {Tier: tierAuth, Note: "Caller's playback history"},

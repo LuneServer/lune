@@ -26,6 +26,7 @@ import {
   type Library,
   type SessionInfo,
 } from '../../lib/api';
+import { QUALITY_LADDER, formatMbps } from '../../lib/autoQuality';
 import { copyText } from '../../lib/clipboard';
 import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
@@ -48,6 +49,12 @@ interface Props {
   publicUrl?: string;
   onChanged: () => void;
 }
+
+// Remote quality caps offered in the user editor: the same ladder as the player's quality menu.
+const REMOTE_CAPS: { value: number; label: string }[] = [
+  { value: 0, label: 'No limit' },
+  ...QUALITY_LADDER.map((r) => ({ value: r.maxBitrate ?? 0, label: r.label })),
+];
 
 export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onChanged }: Props) {
   // Create user form
@@ -75,6 +82,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
   const [editMaxRating, setEditMaxRating] = useState('');
   const [editIsKids, setEditIsKids] = useState(false);
   const [editHouseholdVisible, setEditHouseholdVisible] = useState(true);
+  const [editRemoteCap, setEditRemoteCap] = useState(0);
 
   const [importTarget, setImportTarget] = useState<AdminUser | null>(null);
 
@@ -194,6 +202,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
     setEditMaxRating(u.max_content_rating ?? '');
     setEditIsKids(Boolean(u.is_kids));
     setEditHouseholdVisible(u.household_visible !== false);
+    setEditRemoteCap(u.remote_max_bitrate ?? 0);
   }
 
   async function handleSaveEdit(e: FormEvent, u: AdminUser) {
@@ -211,6 +220,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
         max_content_rating: editRole === 'admin' ? '' : editMaxRating,
         is_kids: editRole === 'admin' ? false : editIsKids,
         household_visible: editHouseholdVisible,
+        remote_max_bitrate: editRemoteCap,
       });
       setEditUserId('');
       onChanged();
@@ -481,6 +491,11 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                             ≤ {u.max_content_rating}
                           </span>
                         )}
+                        {(u.remote_max_bitrate ?? 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium tabular-nums text-ink-secondary">
+                            Remote ≤ {formatMbps(u.remote_max_bitrate ?? 0)}
+                          </span>
+                        )}
                         {u.has_pin && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-tone/[0.08] text-xs font-medium text-ink-secondary">
                             <Lock className="w-3 h-3" />
@@ -742,6 +757,31 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
                         </label>
                       </div>
                     )}
+
+                    <div className="pt-2 border-t border-tone/[0.08] space-y-1 text-sm">
+                      <label className="inline-flex items-center gap-2 text-ink">
+                        <span className="text-ink-secondary text-[13px]">Remote quality limit</span>
+                        <select
+                          value={editRemoteCap}
+                          onChange={(e) => setEditRemoteCap(Number(e.target.value))}
+                          aria-label="Remote quality limit"
+                          className="rounded-2xl bg-canvas border border-hairline px-2.5 py-1 text-sm text-ink focus:outline-none focus:border-tone/50 cursor-pointer"
+                        >
+                          {REMOTE_CAPS.some((c) => c.value === editRemoteCap) ? null : (
+                            <option value={editRemoteCap}>{formatMbps(editRemoteCap)}</option>
+                          )}
+                          {REMOTE_CAPS.map((c) => (
+                            <option key={c.value} value={c.value}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="text-[13px] leading-relaxed text-ink-muted">
+                        Caps playback from outside your home network; home playback is never limited. Only
+                        applies when transcoding is on.{u.is_managed ? '' : ' Profiles without their own limit use this one.'}
+                      </p>
+                    </div>
 
                     {editRole === 'member' && (
                       <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">

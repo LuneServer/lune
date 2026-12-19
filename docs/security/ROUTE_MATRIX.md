@@ -16,10 +16,10 @@ LUNE_UPDATE_ROUTE_MATRIX=1 go test ./internal/api -run TestRouteSecurityMatrixDo
 | Public Endpoints (Explicit Allowlist) | 10 |
 | Signed Media Delivery Endpoints | 3 |
 | Internal Signed IPC Endpoints | 1 |
-| Authenticated Endpoints (All Profiles) | 89 |
+| Authenticated Endpoints (All Profiles) | 90 |
 | Authenticated Top-Level Accounts Only | 13 |
 | Administrator-Only Endpoints | 96 |
-| **Total registered routes** | **212** |
+| **Total registered routes** | **213** |
 
 ## Public Endpoints (Explicit Allowlist)
 
@@ -103,6 +103,7 @@ Require a valid session cookie, Bearer token, or scoped API key. Library ACLs an
 | `GET` | `/api/v1/playback/history` | Caller's playback history |
 | `GET` | `/api/v1/playback/history/options` | Caller's playback history filter options |
 | `GET` | `/api/v1/playback/next-up` | Next Up shelf |
+| `GET` | `/api/v1/playback/probe` | LAN/remote flag + throughput probe bytes for auto quality |
 | `GET` | `/api/v1/playback/stats` | Caller's watch insights |
 | `GET` | `/api/v1/profiles` | List household profiles for switcher |
 | `GET` | `/api/v1/requests` | List caller's media requests (all for admins) |

@@ -64,9 +64,13 @@ type TranscoderStatus struct {
 
 // StreamingConfig controls live transcoder concurrency caps, codec preferences, and idle cleanup.
 type StreamingConfig struct {
-	MaxGlobalTranscodes int `json:"max_global_transcodes"` // 0 = unlimited
-	MaxUserTranscodes   int `json:"max_user_transcodes"`   // 0 = unlimited
-	IdleTimeoutMinutes  int `json:"idle_timeout_minutes"`  // 1..120 (default 10)
+	// TranscodingEnabled lets the server re-encode video (default true). When false, playback
+	// only offers Direct Play and Direct Stream (remux, with audio conversion allowed); quality
+	// presets, subtitle burn-in and remote quality limits are unavailable.
+	TranscodingEnabled  bool `json:"transcoding_enabled"`
+	MaxGlobalTranscodes int  `json:"max_global_transcodes"` // 0 = unlimited
+	MaxUserTranscodes   int  `json:"max_user_transcodes"`   // 0 = unlimited
+	IdleTimeoutMinutes  int  `json:"idle_timeout_minutes"`  // 1..120 (default 10)
 	// IntroDBEnabled looks up community intro/recap/credits timestamps on theintrodb.org and
 	// introdb.app (default true; the field name predates TheIntroDB). It sends the title's TMDB
 	// or IMDb ID, season/episode numbers and runtime; nothing about the user.
@@ -76,8 +80,12 @@ type StreamingConfig struct {
 	AllowHEVCEncode bool `json:"allow_hevc_encode"`
 	// AllowAV1Encode enables hardware AV1 transcoding when both the server GPU and
 	// client support AV1 (default false).
-	AllowAV1Encode bool              `json:"allow_av1_encode"`
-	Transcoder     *TranscoderStatus `json:"transcoder,omitempty"` // read-only runtime diagnostics
+	AllowAV1Encode bool `json:"allow_av1_encode"`
+	// RemoteBudgetMbps is the total upload bandwidth all remote playback sessions may use at once
+	// (0 = off). Each new remote session is limited to what is left, never below
+	// RemoteBitrateFloor; it only applies when the server can transcode.
+	RemoteBudgetMbps int               `json:"remote_budget_mbps"`
+	Transcoder       *TranscoderStatus `json:"transcoder,omitempty"` // read-only runtime diagnostics
 }
 
 // HWAccel identifies the video encoder backend selected for transcoding.
@@ -189,8 +197,11 @@ type Transcoder struct {
 	maxUser         int
 	idleTTL         time.Duration
 	allowHEVCEncode bool
-	allowAV1Encode  bool
-	sessions        map[string]*transcodeSession
+	// videoTranscodeOff is the inverse of StreamingConfig.TranscodingEnabled (so the zero value
+	// keeps transcoding on).
+	videoTranscodeOff bool
+	allowAV1Encode    bool
+	sessions          map[string]*transcodeSession
 
 	subMu      sync.Mutex
 	subFlights map[string]*subFlight
@@ -370,6 +381,7 @@ func (t *Transcoder) GetConfig() StreamingConfig {
 			MaxUserTranscodes:   defaultMaxUserTranscodes,
 			IdleTimeoutMinutes:  defaultIdleMin,
 			AllowHEVCEncode:     true,
+			TranscodingEnabled:  true,
 		}
 	}
 	t.mu.Lock()
@@ -382,6 +394,7 @@ func (t *Transcoder) GetConfig() StreamingConfig {
 		MaxUserTranscodes:   t.maxUser,
 		IdleTimeoutMinutes:  idleMin,
 		AllowHEVCEncode:     t.allowHEVCEncode,
+		TranscodingEnabled:  !t.videoTranscodeOff,
 		AllowAV1Encode:      t.allowAV1Encode,
 	}
 	t.mu.Unlock()
@@ -410,6 +423,7 @@ func (t *Transcoder) UpdateConfig(cfg StreamingConfig) {
 	t.maxUser = cfg.MaxUserTranscodes
 	t.idleTTL = idleTTL
 	t.allowHEVCEncode = cfg.AllowHEVCEncode
+	t.videoTranscodeOff = !cfg.TranscodingEnabled
 	t.allowAV1Encode = cfg.AllowAV1Encode
 	t.mu.Unlock()
 }
@@ -476,6 +490,17 @@ func (t *Transcoder) checkLimitsLocked(userID string) error {
 
 func (t *Transcoder) Available() bool {
 	return t != nil && t.ffmpegBin != ""
+}
+
+// VideoTranscodeAllowed reports whether the server may re-encode video: FFmpeg is available and
+// the Transcoding setting is on. Remux (Direct Stream) only needs Available.
+func (t *Transcoder) VideoTranscodeAllowed() bool {
+	if !t.Available() {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.videoTranscodeOff
 }
 
 func (t *Transcoder) HWAccel() HWAccel {
@@ -1997,6 +2022,8 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 		if opts.AudioChannels > 2 && opts.MaxAudioChannels >= 6 {
 			audioChannels = 6
 			audioBitrate = "384k"
+		} else if opts.MaxBitrate > 0 && opts.MaxBitrate <= 1_500_000 {
+			audioBitrate = "128k" // 480p and 360p rungs: keep audio a small share of the stream
 		} else if opts.MaxBitrate > 0 && opts.MaxBitrate <= 4_000_000 {
 			audioBitrate = "192k"
 		}

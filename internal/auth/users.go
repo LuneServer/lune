@@ -23,6 +23,8 @@ const (
 	MaxManagedProfilesPerHousehold = 10
 	dismissedAlertsKey             = "dismissed_console_alerts"
 	maxStoredDismissedAlerts       = 500
+	// MaxRemoteBitrateCap bounds the per-user remote bitrate cap (1 Gbps).
+	MaxRemoteBitrateCap int64 = 1_000_000_000
 )
 
 // UserDetail combines a user record with its explicit library grants and live session count.
@@ -63,6 +65,8 @@ type UpdateUserRequest struct {
 	IsKids              *bool
 	HouseholdVisible    *bool
 	PIN                 *string
+	// RemoteMaxBitrate caps remote playback in bits/s; 0 clears the cap.
+	RemoteMaxBitrate *int64
 }
 
 // CreateHouseholdProfileRequest defines inputs for a household owner creating a managed profile.
@@ -489,6 +493,18 @@ func (s *Service) UpdateUserDetailed(ctx context.Context, actor store.User, targ
 
 	if req.HouseholdVisible != nil {
 		upd.HouseholdVisible = req.HouseholdVisible
+	}
+	if req.RemoteMaxBitrate != nil && *req.RemoteMaxBitrate != target.RemoteMaxBitrate {
+		if *req.RemoteMaxBitrate < 0 || *req.RemoteMaxBitrate > MaxRemoteBitrateCap {
+			return UserDetail{}, fmt.Errorf("%w: remote_max_bitrate must be between 0 and %d", ErrValidation, MaxRemoteBitrateCap)
+		}
+		upd.RemoteMaxBitrate = req.RemoteMaxBitrate
+		auditEvents = append(auditEvents, store.AuditEvent{
+			EventType: "admin.remote_quality_updated",
+			ActorID:   actor.ID,
+			ClientIP:  clientIP,
+			Detail:    fmt.Sprintf("set remote_max_bitrate=%d for %q", *req.RemoteMaxBitrate, target.Username),
+		})
 	}
 	if req.PIN != nil {
 		pin := strings.TrimSpace(*req.PIN)
