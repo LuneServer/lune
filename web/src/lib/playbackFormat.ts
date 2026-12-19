@@ -17,6 +17,43 @@ export function modeBadgeClass(mode?: PlaybackMode): string {
   return 'bg-tone/[0.08] text-ink-secondary';
 }
 
+/** Playback types in cost order, coloured like the Now playing badges. */
+const MIX_PARTS = [
+  { mode: 'direct', label: MODE_LABEL.direct, color: 'bg-healthy' },
+  { mode: 'remux', label: MODE_LABEL.remux, color: 'bg-telemetry' },
+  { mode: 'transcode', label: MODE_LABEL.transcode, color: 'bg-warning' },
+] as const;
+
+export type PlaybackMixPart = (typeof MIX_PARTS)[number] & { plays: number; pct: number };
+
+/**
+ * Direct Play / Direct Stream / Transcode shares of the plays whose type is known, rounded so they
+ * add up to exactly 100 (largest remainder). A type with any plays never reads 0%, so the headline
+ * (100 − Transcode) only says 100% when nothing re-encoded video. Null when no play has a type.
+ */
+export function playbackMix(byMode: { mode: string; plays: number }[]): PlaybackMixPart[] | null {
+  const plays = MIX_PARTS.map((p) => byMode.filter((m) => m.mode === p.mode).reduce((n, m) => n + m.plays, 0));
+  const total = plays.reduce((a, b) => a + b, 0);
+  if (total === 0) return null;
+  const exact = plays.map((n) => (n / total) * 100);
+  const pct = exact.map(Math.floor);
+  const short = 100 - pct.reduce((a, b) => a + b, 0);
+  const byRemainder = plays.map((_, i) => i).sort((a, b) => exact[b] - pct[b] - (exact[a] - pct[a]));
+  for (let k = 0; k < short; k++) pct[byRemainder[k]]++;
+  plays.forEach((n, i) => {
+    if (n > 0 && pct[i] === 0) {
+      pct[i] = 1;
+      pct[pct.indexOf(Math.max(...pct))]--;
+    }
+  });
+  return MIX_PARTS.map((p, i) => ({ ...p, plays: plays[i], pct: pct[i] }));
+}
+
+/** Share of typed plays that did not re-encode video (Direct Play + Direct Stream), matching the mix legend. */
+export function noVideoTranscodePct(mix: PlaybackMixPart[]): number {
+  return 100 - (mix.find((p) => p.mode === 'transcode')?.pct ?? 0);
+}
+
 /**
  * Width or height, like the catalog badges: a 2.40:1 1080p film is 1920x800 and a 4K one
  * 3840x1600, so going by height alone labels them a tier too low.
