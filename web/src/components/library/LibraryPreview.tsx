@@ -167,7 +167,7 @@ export function LibraryPreview({
         <PreviewArt backdrop={s.backdrop_url} poster={s.poster_url} onKind={setArtKind} />
         <h2
           key={key}
-          className={`lune-preview-in lune-preview-title absolute left-6 bottom-1.5 pb-[0.16em] text-ink font-bold tracking-[-0.04em] leading-[1.06] [text-wrap:balance] ${
+          className={`lune-preview-in lune-preview-title absolute left-6 bottom-1.5 text-ink font-bold tracking-[-0.04em] leading-[1.16] [text-wrap:balance] ${
             artKind === 'poster'
               ? 'right-[calc(var(--poster-w)+2.5rem)] text-[28px] line-clamp-3'
               : 'right-6 text-[34px] 2xl:text-[40px] line-clamp-2'
