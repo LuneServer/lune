@@ -256,6 +256,7 @@ type AdminUserUpdate struct {
 	IsKids              *bool
 	PINHash             *string
 	HouseholdVisible    *bool
+	RemoteMaxBitrate    *int64
 }
 
 // GetSetting retrieves a value from server_settings, returning ErrNotFound if absent.
@@ -517,6 +518,10 @@ func (s *Store) AdminUpdateUser(ctx context.Context, userID string, upd AdminUse
 		}
 		sets = append(sets, "household_visible = ?")
 		args = append(args, v)
+	}
+	if upd.RemoteMaxBitrate != nil {
+		sets = append(sets, "remote_max_bitrate = ?")
+		args = append(args, *upd.RemoteMaxBitrate)
 	}
 
 	if len(sets) > 0 {

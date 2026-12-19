@@ -132,29 +132,31 @@ type UserMarkResponse struct {
 }
 
 type AdminUserDTO struct {
-	ID                  string     `json:"id"`
-	Username            string     `json:"username"`
-	DisplayName         string     `json:"display_name"`
-	Role                string     `json:"role"`
-	Disabled            bool       `json:"disabled"`
-	AllLibraries        bool       `json:"all_libraries"`
-	CanRequest          bool       `json:"can_request"`
-	AutoApproveRequests bool       `json:"auto_approve_requests"`
-	TOTPEnabled         bool       `json:"totp_enabled"`
-	TOTPRequired        bool       `json:"totp_required"`
-	MaxContentRating    string     `json:"max_content_rating,omitempty"`
-	IsKids              bool       `json:"is_kids"`
-	HasPIN              bool       `json:"has_pin"`
-	IsManaged           bool       `json:"is_managed"`
-	OwnerID             string     `json:"owner_id,omitempty"`
-	HouseholdVisible    bool       `json:"household_visible"`
-	LibraryIDs          []string   `json:"library_ids"`
-	AvatarURL           string     `json:"avatar_url,omitempty"`
-	AvatarIcon          string     `json:"avatar_icon,omitempty"`
-	ActiveSessions      int        `json:"active_sessions"`
-	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	ID                  string `json:"id"`
+	Username            string `json:"username"`
+	DisplayName         string `json:"display_name"`
+	Role                string `json:"role"`
+	Disabled            bool   `json:"disabled"`
+	AllLibraries        bool   `json:"all_libraries"`
+	CanRequest          bool   `json:"can_request"`
+	AutoApproveRequests bool   `json:"auto_approve_requests"`
+	TOTPEnabled         bool   `json:"totp_enabled"`
+	TOTPRequired        bool   `json:"totp_required"`
+	MaxContentRating    string `json:"max_content_rating,omitempty"`
+	IsKids              bool   `json:"is_kids"`
+	HasPIN              bool   `json:"has_pin"`
+	IsManaged           bool   `json:"is_managed"`
+	OwnerID             string `json:"owner_id,omitempty"`
+	HouseholdVisible    bool   `json:"household_visible"`
+	// RemoteMaxBitrate caps playback from outside the local network (bits/s); 0 means no cap.
+	RemoteMaxBitrate int64      `json:"remote_max_bitrate"`
+	LibraryIDs       []string   `json:"library_ids"`
+	AvatarURL        string     `json:"avatar_url,omitempty"`
+	AvatarIcon       string     `json:"avatar_icon,omitempty"`
+	ActiveSessions   int        `json:"active_sessions"`
+	LastLoginAt      *time.Time `json:"last_login_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type AdminUsersListResponse struct {
@@ -200,6 +202,8 @@ type UpdateUserInput struct {
 		IsKids              *bool     `json:"is_kids,omitempty"`
 		HouseholdVisible    *bool     `json:"household_visible,omitempty"`
 		PIN                 *string   `json:"pin,omitempty" maxLength:"8"`
+		// RemoteMaxBitrate caps playback from outside the local network (bits/s); 0 clears it.
+		RemoteMaxBitrate *int64 `json:"remote_max_bitrate,omitempty" minimum:"0" maximum:"1000000000"`
 	}
 }
 
@@ -721,6 +725,7 @@ func registerUserAdminRoutes(api huma.API, authSvc *auth.Service, airlockCtrl Ai
 			IsKids:              in.Body.IsKids,
 			HouseholdVisible:    in.Body.HouseholdVisible,
 			PIN:                 in.Body.PIN,
+			RemoteMaxBitrate:    in.Body.RemoteMaxBitrate,
 		}, clientIPFromContext(ctx))
 		if err != nil {
 			return nil, mapAuthError(err)
@@ -882,6 +887,7 @@ func toAdminUserDTO(d auth.UserDetail) AdminUserDTO {
 		IsManaged:           d.User.IsManaged(),
 		OwnerID:             d.User.OwnerID,
 		HouseholdVisible:    d.User.HouseholdVisible,
+		RemoteMaxBitrate:    d.User.RemoteMaxBitrate,
 		LibraryIDs:          libIDs,
 		AvatarURL:           avatarURLFor(d.User),
 		AvatarIcon:          store.EffectiveAvatarIcon(d.User.AvatarIcon),

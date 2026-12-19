@@ -24,6 +24,7 @@ import {
   Info,
   Check,
   Languages,
+  Gauge,
   Loader2,
   Captions,
   ListVideo,
@@ -63,6 +64,22 @@ import {
   type SkipState,
 } from '../lib/skipSegments';
 import { resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
+import {
+  LONG_STALL_MS,
+  QUALITY_PRESETS,
+  formatMbps,
+  presetMeansOriginal,
+  StallTracker,
+  clearCachedProbe,
+  describeCurrentQuality,
+  nextLowerPreset,
+  pickStartPreset,
+  presetsForSource,
+  planIsLower,
+  probeNetwork,
+  stepDownRestartMs,
+  type QualityPreset,
+} from '../lib/autoQuality';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { episodeCode } from './home/BackdropCard';
 import { WatchTogetherLobby } from './WatchTogetherLobby';
@@ -132,25 +149,6 @@ interface ActiveSubtitles {
 
 const NO_ACTIVE_SUBS: ActiveSubtitles = { key: '', text: '', placed: [] };
 
-type QualityPreset = {
-  id: string;
-  label: string;
-  minSourceWidth?: number;
-  minSourceHeight?: number;
-  maxBitrate?: number;
-  maxHeight?: number;
-  forceTranscode?: boolean;
-};
-
-const QUALITY_PRESETS: QualityPreset[] = [
-  { id: 'original', label: 'Original (Auto)' },
-  { id: '4k-40', label: '4K · 40 Mbps', minSourceWidth: 3200, minSourceHeight: 1800, maxBitrate: 40_000_000, maxHeight: 2160, forceTranscode: true },
-  { id: '1080p-20', label: '1080p · 20 Mbps', minSourceWidth: 1800, minSourceHeight: 1000, maxBitrate: 20_000_000, maxHeight: 1080, forceTranscode: true },
-  { id: '1080p-10', label: '1080p · 10 Mbps', minSourceWidth: 1800, minSourceHeight: 1000, maxBitrate: 10_000_000, maxHeight: 1080, forceTranscode: true },
-  { id: '720p', label: '720p · 4 Mbps', minSourceWidth: 1200, minSourceHeight: 680, maxBitrate: 4_000_000, maxHeight: 720, forceTranscode: true },
-  { id: '480p', label: '480p · 1.5 Mbps', maxBitrate: 1_500_000, maxHeight: 480, forceTranscode: true },
-];
-
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 const LS_VOLUME = 'lune_player_volume';
@@ -199,6 +197,22 @@ export function TheaterPlayer({
 
   const hideTimerRef = useRef<number | null>(null);
   const planRef = useRef<PlaybackPlan | null>(null);
+  const stallTrackerRef = useRef(new StallTracker());
+  const requestStepDownRef = useRef<() => void>(() => {});
+  const stepDownPromiseRef = useRef<Promise<void> | null>(null);
+  // Bumped on every seek, including ones that never renegotiate (Direct Play, in-window HLS) or
+  // are still inside the keyboard debounce, so an in-flight step-down can tell it is out of date.
+  const seekGenRef = useRef(0);
+  // The session an auto step-down could not lower (the server had no free transcode slot): stop
+  // retrying on it.
+  const stepDownBlockedRef = useRef<string | null>(null);
+  const qualityNoticeTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (qualityNoticeTimerRef.current !== null) window.clearTimeout(qualityNoticeTimerRef.current);
+    },
+    [],
+  );
   const activeSessionIdRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const currentTimeRef = useRef(0);
@@ -360,7 +374,12 @@ export function TheaterPlayer({
   const [droppedFrames, setDroppedFrames] = useState(0);
 
   // Modifiable playback settings
-  const [qualityId, setQualityId] = useState('original');
+  // 'auto' (default) or a preset id the viewer picked; a manual pick turns auto off for the session.
+  const [qualityId, setQualityId] = useState('auto');
+  // What auto quality currently asks for: null plays the original (server limits still apply).
+  const [autoPreset, setAutoPreset] = useState<QualityPreset | null>(null);
+  const [autoReason, setAutoReason] = useState<'auto' | 'auto_step_down'>('auto');
+  const [qualityNotice, setQualityNotice] = useState<string | null>(null);
   const [selectedAudioIdx, setSelectedAudioIdx] = useState<number | undefined>(undefined);
   const [burnSubStreamIdx, setBurnSubStreamIdx] = useState<number | undefined>(undefined);
 
@@ -441,17 +460,14 @@ export function TheaterPlayer({
   }, [plan?.duration_ms, detail?.duration_ms, initialItem?.duration_ms, mediaDuration]);
   durationRef.current = duration;
 
-  const availablePresets = useMemo(() => {
-    const srcW = detail?.video_width || initialItem?.video_width || 0;
-    const srcH = detail?.video_height || initialItem?.video_height || 0;
-    if (!srcW && !srcH) return QUALITY_PRESETS;
-    return QUALITY_PRESETS.filter(
-      (p) =>
-        (!p.minSourceWidth && !p.minSourceHeight) ||
-        (p.minSourceWidth && srcW >= p.minSourceWidth) ||
-        (p.minSourceHeight && srcH >= p.minSourceHeight),
-    );
-  }, [detail?.video_width, detail?.video_height, initialItem?.video_width, initialItem?.video_height]);
+  const availablePresets = useMemo(
+    () =>
+      presetsForSource(
+        detail?.video_width || initialItem?.video_width || 0,
+        detail?.video_height || initialItem?.video_height || 0,
+      ),
+    [detail?.video_width, detail?.video_height, initialItem?.video_width, initialItem?.video_height],
+  );
 
   const teardownActiveStream = useCallback(() => {
     const h = hlsRef.current;
@@ -477,7 +493,14 @@ export function TheaterPlayer({
   }, []);
 
   const negotiate = useCallback(
-    async (opts?: PlaybackOptions, isInitial = false, initialSubOverride?: number | null) => {
+    async (
+      opts?: PlaybackOptions,
+      isInitial = false,
+      initialSubOverride?: number | null,
+      // A plan the caller already negotiated (auto step-down negotiates first so a failure
+      // leaves the current stream playing).
+      prenegotiated?: PlaybackPlan,
+    ) => {
       if (seekDebounceRef.current !== null) {
         window.clearTimeout(seekDebounceRef.current);
         seekDebounceRef.current = null;
@@ -487,9 +510,16 @@ export function TheaterPlayer({
       setLoading(true);
       setError('');
       try {
+        if (!prenegotiated && stepDownPromiseRef.current) {
+          // Let an in-flight auto step-down settle first. Its server request replaces this
+          // client's session, so arriving after ours it would stop the stream we are starting.
+          // Once this call bumped the sequence, the step-down drops its own result.
+          await stepDownPromiseRef.current;
+          if (!mountedRef.current || seq !== negotiateSeqRef.current) return;
+        }
         teardownActiveStream();
         stopActiveSession();
-        const p = await api.negotiatePlayback(itemId, opts);
+        const p = prenegotiated ?? (await api.negotiatePlayback(itemId, opts));
         if (!mountedRef.current || seq !== negotiateSeqRef.current) {
           // Component unmounted or superseded by a newer seek/quality/audio negotiation; stop immediately.
           api.stopPlaybackSession(p.session_id).catch(() => {});
@@ -534,19 +564,31 @@ export function TheaterPlayer({
     [itemId, stopActiveSession, teardownActiveStream],
   );
 
+  // A manual pick forces a transcode at that rung, unless the source already fits under it (then
+  // it means Original). Server remote limits still apply on top for remote sessions.
+  function manualQualityOpts(preset: QualityPreset): PlaybackOptions {
+    if (presetMeansOriginal(preset, detail?.bitrate, detail?.video_height)) return {};
+    return { max_bitrate: preset.maxBitrate, max_height: preset.height, force_transcode: true };
+  }
+
   const buildCurrentOpts = useCallback(
     (overrides?: Partial<PlaybackOptions>): PlaybackOptions => {
-      const preset = QUALITY_PRESETS.find((p) => p.id === qualityId) ?? QUALITY_PRESETS[0];
+      // Auto asks for a bitrate and height but never forces a transcode, so the server keeps
+      // Direct Play or Direct Stream whenever the source already fits.
+      const quality: PlaybackOptions =
+        qualityId === 'auto'
+          ? autoPreset
+            ? { max_bitrate: autoPreset.maxBitrate, max_height: autoPreset.height, quality_reason: autoReason }
+            : {}
+          : manualQualityOpts(QUALITY_PRESETS.find((p) => p.id === qualityId) ?? QUALITY_PRESETS[0]);
       return {
-        max_bitrate: preset.maxBitrate,
-        max_height: preset.maxHeight,
-        force_transcode: preset.forceTranscode,
+        ...quality,
         audio_stream_index: selectedAudioIdx,
         burn_subtitle_stream_index: burnSubStreamIdx,
         ...overrides,
       };
     },
-    [qualityId, selectedAudioIdx, burnSubStreamIdx],
+    [qualityId, autoPreset, autoReason, selectedAudioIdx, burnSubStreamIdx, detail?.bitrate, detail?.video_height],
   );
 
   // Initial load on item change
@@ -558,7 +600,10 @@ export function TheaterPlayer({
     setDetail(null);
     setNextItem(null);
     setPlan(null);
-    setQualityId('original');
+    setQualityId('auto');
+    setAutoPreset(null);
+    setAutoReason('auto');
+    setQualityNotice(null);
     setSelectedAudioIdx(launchOptions?.audioStreamIndex);
     setBurnSubStreamIdx(launchOptions?.burnSubtitleStreamIndex);
     setSelectedSubIdx(
@@ -577,8 +622,8 @@ export function TheaterPlayer({
     setDroppedFrames(0);
 
     let active = true;
-    api
-      .getItem(itemId)
+    const detailPromise = api.getItem(itemId);
+    detailPromise
       .then((d) => {
         if (!active) return;
         setDetail(d);
@@ -610,7 +655,31 @@ export function TheaterPlayer({
               : {}),
           }
         : undefined;
-    negotiate(initialOpts, true, launchOptions?.subtitleIndex);
+    // Auto start quality: remote clients get a quick throughput probe (cached in the tab), LAN
+    // clients skip straight to negotiation. A failed probe plays without a client limit.
+    probeNetwork()
+      .then(async (probe) => {
+        if (!probe?.remote || !probe.throughputBps) return undefined;
+        const d = await detailPromise.catch(() => null);
+        const preset = pickStartPreset(
+          presetsForSource(d?.video_width ?? 0, d?.video_height ?? 0),
+          probe.throughputBps,
+          d?.bitrate,
+        );
+        return preset ?? undefined;
+      })
+      .catch(() => undefined)
+      .then((preset) => {
+        if (!active) return;
+        if (preset) {
+          setAutoPreset(preset);
+          setAutoReason('auto');
+        }
+        const opts: PlaybackOptions | undefined = preset
+          ? { ...initialOpts, max_bitrate: preset.maxBitrate, max_height: preset.height, quality_reason: 'auto' }
+          : initialOpts;
+        negotiate(opts, true, launchOptions?.subtitleIndex);
+      });
     return () => {
       active = false;
     };
@@ -637,6 +706,16 @@ export function TheaterPlayer({
     let silentAudioChecked = false;
     let pendingResumeSeek = false;
     let lastTimeUpdate = 0;
+    // Auto step-down: the timer that checks whether the current stall has run long.
+    let longStallTimer: number | null = null;
+    stallTrackerRef.current.reset(performance.now());
+    const clearStall = () => {
+      stallTrackerRef.current.endStall();
+      if (longStallTimer !== null) {
+        window.clearTimeout(longStallTimer);
+        longStallTimer = null;
+      }
+    };
 
     const isStaleSession = () =>
       disposed || renegotiatingRef.current || activeSessionIdRef.current !== plan.session_id;
@@ -845,6 +924,9 @@ export function TheaterPlayer({
     };
 
     const onTime = () => {
+      // The torn-down stream still fires a last timeupdate during a renegotiation; it would write
+      // the old offset over the new resume position (the 0:00 flash on an auto step-down).
+      if (isStaleSession()) return;
       // Safety net: the playhead moving forward means playback is not starved, whatever
       // event last turned the spinner on (`playing` does not re-fire if it never stopped).
       const localTime = video.currentTime;
@@ -912,6 +994,7 @@ export function TheaterPlayer({
       setPlaying(true);
     };
     const onPlaying = () => {
+      clearStall();
       networkRecoveryAttempts = 0;
       shouldAutoPlayRef.current = true;
       setPlaying(true);
@@ -925,6 +1008,7 @@ export function TheaterPlayer({
       }
     };
     const onCanPlay = () => {
+      clearStall();
       if (directStartupTimer !== null) {
         window.clearTimeout(directStartupTimer);
         directStartupTimer = null;
@@ -943,8 +1027,35 @@ export function TheaterPlayer({
     // Only `waiting` means playback is starved. `stalled` just means the network fetch went
     // idle for ~3s, which Chromium reports on MSE whenever hls.js stops loading because its
     // buffer is full, and on Direct Play when the browser pauses a range download.
-    const onWaiting = () => setBuffering(true);
+    const onWaiting = () => {
+      setBuffering(true);
+      if (isStaleSession()) return;
+      // A paused video is not starved: the tracker ignores stalls while paused.
+      if (stallTrackerRef.current.onStall(performance.now(), video.paused)) {
+        clearStall();
+        requestStepDownRef.current();
+        return;
+      }
+      if (!stallTrackerRef.current.stalling) return;
+      if (longStallTimer !== null) window.clearTimeout(longStallTimer);
+      const checkLongStall = () => {
+        longStallTimer = null;
+        if (isStaleSession()) return;
+        if (stallTrackerRef.current.longStallDue(performance.now(), video.paused)) {
+          requestStepDownRef.current();
+        } else if (stallTrackerRef.current.stalling) {
+          longStallTimer = window.setTimeout(checkLongStall, 1000);
+        }
+      };
+      longStallTimer = window.setTimeout(checkLongStall, LONG_STALL_MS);
+    };
+    // Seeking rebuffers by design: start the stall count over with a fresh grace period.
+    const onSeeking = () => {
+      clearStall();
+      stallTrackerRef.current.reset(performance.now());
+    };
     const onPause = () => {
+      clearStall();
       if (isStaleSession()) return;
       if (!video.ended) {
         shouldAutoPlayRef.current = false;
@@ -1002,6 +1113,7 @@ export function TheaterPlayer({
     video.addEventListener('playing', onPlaying);
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('waiting', onWaiting);
+    video.addEventListener('seeking', onSeeking);
     video.addEventListener('pause', onPause);
     video.addEventListener('error', onVideoError);
     video.addEventListener('ended', onEnded);
@@ -1046,6 +1158,8 @@ export function TheaterPlayer({
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('seeking', onSeeking);
+      clearStall();
       video.removeEventListener('pause', onPause);
       video.removeEventListener('error', onVideoError);
       video.removeEventListener('ended', onEnded);
@@ -1412,6 +1526,7 @@ export function TheaterPlayer({
       const v = videoRef.current;
       const activePlan = planRef.current;
       if (!v || !activePlan) return;
+      seekGenRef.current += 1;
       const maxDur = durationRef.current || v.duration || 0;
       const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, targetSec) : targetSec);
       // Update ref synchronously so rapid ArrowRight/ArrowLeft presses accumulate cleanly.
@@ -1964,14 +2079,124 @@ export function TheaterPlayer({
     cancelAutoSkip,
   ]);
 
+  function showQualityNotice(message: string) {
+    if (qualityNoticeTimerRef.current !== null) window.clearTimeout(qualityNoticeTimerRef.current);
+    setQualityNotice(message);
+    qualityNoticeTimerRef.current = window.setTimeout(() => {
+      qualityNoticeTimerRef.current = null;
+      setQualityNotice(null);
+    }, 4000);
+  }
+
+  // Auto step-down after repeated rebuffering (see StallTracker): only for remote sessions on
+  // Auto, when the server can transcode, outside Watch Together, while the video is playing. It
+  // negotiates the lower preset first and switches only when that succeeds, so a failure keeps
+  // the current stream playing.
+  requestStepDownRef.current = () => {
+    const current = planRef.current;
+    const video = videoRef.current;
+    if (
+      qualityId !== 'auto' ||
+      stepDownPromiseRef.current ||
+      !current?.remote ||
+      !current.can_transcode ||
+      stepDownBlockedRef.current === current.session_id ||
+      activeTogetherRef.current ||
+      !video ||
+      video.paused
+    ) {
+      return;
+    }
+    const next = nextLowerPreset(availablePresets, current, detail?.bitrate);
+    if (!next) return;
+    const seq = negotiateSeqRef.current;
+    const seekGen = seekGenRef.current;
+    const opts = buildCurrentOpts({
+      max_bitrate: next.maxBitrate,
+      max_height: next.height,
+      force_transcode: undefined,
+      quality_reason: 'auto_step_down',
+      start_position_ms: Math.floor(currentTimeRef.current * 1000),
+    });
+    stepDownPromiseRef.current = api
+      .negotiatePlayback(itemId, opts)
+      .then((p) => {
+        if (!mountedRef.current || seq !== negotiateSeqRef.current || planRef.current?.session_id !== current.session_id) {
+          // A seek, quality or item change got there first; drop this one.
+          api.stopPlaybackSession(p.session_id).catch(() => {});
+          return;
+        }
+        if (planIsLower(p, current, detail?.bitrate)) {
+          setAutoPreset(next);
+          setAutoReason('auto_step_down');
+          // This video stays at the lowered rung; the next play probes the connection again.
+          clearCachedProbe();
+          showQualityNotice('Lowered quality for a smoother picture');
+        } else {
+          stepDownBlockedRef.current = current.session_id;
+          if (current.mode === 'direct') {
+            // The server could not lower it: keep the current Direct Play stream, which outlives
+            // its replaced session, and say nothing.
+            api.stopPlaybackSession(p.session_id).catch(() => {});
+            return;
+          }
+          // The server already replaced the current HLS session, so it cannot continue: switch to
+          // the returned plan without announcing anything.
+        }
+        const v = videoRef.current;
+        if (v) shouldAutoPlayRef.current = !v.paused;
+        const restartMs = stepDownRestartMs(seekGen, seekGenRef.current, currentTimeRef.current);
+        if (restartMs !== null) {
+          // The viewer seeked meanwhile: p starts at the old position. Renegotiate the same
+          // quality where they are now (this replaces p on the server; it waits for this step-down
+          // to settle and cancels any pending debounced seek, which it covers).
+          negotiate({ ...opts, start_position_ms: restartMs });
+          return;
+        }
+        negotiate(opts, false, undefined, p);
+      })
+      .catch(() => {
+        // Keep playing the current stream.
+      })
+      .finally(() => {
+        stepDownPromiseRef.current = null;
+      });
+  };
+
+  function handleAutoQuality() {
+    setOpenMenu('none');
+    if (qualityId === 'auto') return;
+    shouldAutoPlayRef.current = videoRef.current ? !videoRef.current.paused || buffering : true;
+    setQualityId('auto');
+    setAutoPreset(null);
+    setAutoReason('auto');
+    // Same start as a fresh play: the probe (cached in the tab, or at most 1.5s) picks the rung,
+    // and server limits and step-down take it from there.
+    const seq = negotiateSeqRef.current;
+    probeNetwork()
+      .catch(() => null)
+      .then((probe) => {
+        if (!mountedRef.current || seq !== negotiateSeqRef.current) return;
+        const preset =
+          probe?.remote && probe.throughputBps
+            ? pickStartPreset(availablePresets, probe.throughputBps, detail?.bitrate)
+            : null;
+        if (preset) setAutoPreset(preset);
+        negotiate({
+          ...(preset ? { max_bitrate: preset.maxBitrate, max_height: preset.height, quality_reason: 'auto' as const } : {}),
+          audio_stream_index: selectedAudioIdx,
+          burn_subtitle_stream_index: burnSubStreamIdx,
+          start_position_ms: Math.floor(currentTimeRef.current * 1000),
+        });
+      });
+  }
+
   function handleQualityChange(preset: QualityPreset) {
     shouldAutoPlayRef.current = videoRef.current ? !videoRef.current.paused || buffering : true;
     setQualityId(preset.id);
     const posMS = Math.floor(currentTimeRef.current * 1000);
     negotiate({
-      max_bitrate: preset.maxBitrate,
-      max_height: preset.maxHeight,
-      force_transcode: preset.forceTranscode,
+      ...manualQualityOpts(preset),
       audio_stream_index: selectedAudioIdx,
       burn_subtitle_stream_index: burnSubStreamIdx,
       start_position_ms: posMS,
@@ -2437,6 +2662,12 @@ export function TheaterPlayer({
     !needsGesture &&
     Boolean(activeItem);
 
+  // The admin's remote cap or upload budget lowered what the viewer picked: say so, never silently.
+  const serverLimitNote =
+    plan && (plan.limited_by === 'user_cap' || plan.limited_by === 'budget') && plan.limit_bitrate
+      ? `Limited to ${formatMbps(plan.limit_bitrate)} by your server`
+      : '';
+
   const modeBadgeLabel = useMemo(() => {
     if (!plan) return '';
     if (plan.mode === 'direct') return 'Direct Play';
@@ -2445,6 +2676,7 @@ export function TheaterPlayer({
       ? `Transcode · ${plan.hw_accel.toUpperCase()}`
       : 'Transcode';
   }, [plan]);
+  const activeQualityDetail = [serverLimitNote, modeBadgeLabel].filter(Boolean).join(' · ') || undefined;
 
   return (
     <div
@@ -2891,6 +3123,8 @@ export function TheaterPlayer({
             }
           }
           if (!text) text = togetherNotice;
+          const qualityOnly = !text && Boolean(qualityNotice);
+          if (!text) text = qualityNotice;
           if (!text) return null;
           return (
             <div className="pointer-events-none absolute z-30 top-[76px] sm:top-[84px] inset-x-0 flex justify-center px-4">
@@ -2900,6 +3134,8 @@ export function TheaterPlayer({
               >
                 {spinner ? (
                   <Loader2 className="w-4 h-4 shrink-0 text-telemetry motion-safe:animate-spin" aria-hidden="true" />
+                ) : qualityOnly ? (
+                  <Gauge className="w-4 h-4 shrink-0 text-telemetry" aria-hidden="true" />
                 ) : (
                   <Users className="w-4 h-4 shrink-0 text-telemetry" aria-hidden="true" />
                 )}
@@ -3405,11 +3641,16 @@ export function TheaterPlayer({
                     <PanelOption
                       key={sub.index}
                       active={selectedSubIdx === sub.index}
+                      disabled={Boolean(sub.requires_burn_in && plan && !plan.transcode_enabled)}
                       onClick={() => handleSubtitleSelect(sub)}
                       label={sub.label}
                       detail={[
                         sub.format ? formatSubBadge(sub.format) : '',
-                        sub.requires_burn_in ? 'Burned in when picked' : '',
+                        sub.requires_burn_in
+                          ? plan && !plan.transcode_enabled
+                            ? 'Needs burn-in · this server doesn’t convert video'
+                            : 'Burned in when picked'
+                          : '',
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -3490,18 +3731,31 @@ export function TheaterPlayer({
             <div className="flex-1 overflow-y-auto px-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1">
               <PanelHeading>
                 Quality
-                {plan && !plan.transcode_enabled ? ' · this server only plays the original' : ''}
+                {plan && !plan.transcode_enabled ? ' · this server doesn’t convert video' : ''}
               </PanelHeading>
-              {availablePresets.map((preset) => (
-                <PanelOption
-                  key={preset.id}
-                  active={qualityId === preset.id}
-                  disabled={Boolean(preset.forceTranscode && plan && !plan.transcode_enabled)}
-                  onClick={() => handleQualityChange(preset)}
-                  label={preset.label}
-                  detail={qualityId === preset.id && modeBadgeLabel ? modeBadgeLabel : undefined}
-                />
-              ))}
+              <PanelOption
+                active={qualityId === 'auto'}
+                onClick={handleAutoQuality}
+                label={
+                  qualityId === 'auto'
+                    ? `Auto (current: ${describeCurrentQuality(plan, detail?.video_height || initialItem?.video_height || 0)})`
+                    : 'Auto'
+                }
+                detail={qualityId === 'auto' ? activeQualityDetail : undefined}
+              />
+              {availablePresets.map((preset) => {
+                const sameAsOriginal = preset.maxBitrate !== undefined && presetMeansOriginal(preset, detail?.bitrate, detail?.video_height);
+                return (
+                  <PanelOption
+                    key={preset.id}
+                    active={qualityId === preset.id}
+                    disabled={Boolean(preset.maxBitrate && !sameAsOriginal && plan && !plan.transcode_enabled)}
+                    onClick={() => handleQualityChange(preset)}
+                    label={preset.label}
+                    detail={qualityId === preset.id ? activeQualityDetail : sameAsOriginal ? 'Same as Original' : undefined}
+                  />
+                );
+              })}
               <PanelHeading>Speed</PanelHeading>
               <div role="group" aria-label="Playback speed" className="mx-3 flex gap-1 p-1 rounded-full bg-white/[0.06]">
                 {SPEEDS.map((spd) => (

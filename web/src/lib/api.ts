@@ -214,6 +214,10 @@ export interface TranscoderStatus {
 }
 
 export interface StreamingConfig {
+  /** Server-wide video transcoding switch (default true). Off: only Direct Play and Direct Stream. */
+  transcoding_enabled?: boolean;
+  /** Total upload budget for remote playback in Mbps (0 = off). Only applies when transcoding is available. */
+  remote_budget_mbps?: number;
   max_global_transcodes: number; // 0 = unlimited
   max_user_transcodes: number;   // 0 = unlimited
   idle_timeout_minutes: number;  // 1..120
@@ -1271,11 +1275,22 @@ export interface PlaybackPlan {
   segments?: SkipSegment[];
   /** Scrubbing preview sprite sheets, present once maintenance has generated them. */
   trickplay?: TrickplayInfo;
+  /** The server may re-encode video (FFmpeg available and the Transcoding setting on). */
   transcode_enabled: boolean;
   resume_position_ms: number;
   duration_ms: number;
   expires_at: string;
+  /** Client is outside the local network for quality purposes. */
+  remote?: boolean;
+  /** The server could start a transcode for this session now; auto quality changes are skipped when false. */
+  can_transcode?: boolean;
+  /** Effective bitrate limit in bits/s (0 or absent = none). */
+  limit_bitrate?: number;
+  /** What lowered quality below the source; absent when the source plays as is. */
+  limited_by?: PlaybackLimitReason;
 }
+
+export type PlaybackLimitReason = 'client' | 'auto' | 'auto_step_down' | 'user_cap' | 'budget';
 
 export interface PlaybackOptions {
   max_bitrate?: number;
@@ -1285,6 +1300,8 @@ export interface PlaybackOptions {
   burn_subtitle_stream_index?: number;
   start_position_ms?: number;
   force_transcode?: boolean;
+  /** Marks max_bitrate as picked automatically (probe or step-down); omit for a manual choice. */
+  quality_reason?: 'auto' | 'auto_step_down';
 }
 
 export interface AdminUser {
@@ -1305,6 +1322,8 @@ export interface AdminUser {
   is_managed?: boolean;
   owner_id?: string;
   household_visible?: boolean;
+  /** Bitrate cap (bits/s) for playback from outside the local network; 0 = no cap. */
+  remote_max_bitrate?: number;
   avatar_url?: string;
   avatar_icon?: string;
   active_sessions: number;
@@ -1570,6 +1589,10 @@ export interface ActiveStream {
   audio_language?: string;
   /** True when the audio is passed through rather than re-encoded. */
   audio_copy?: boolean;
+  /** Session comes from outside the local network. */
+  remote?: boolean;
+  /** What lowered this session's quality; absent when it plays the source as is. */
+  limited_by?: PlaybackLimitReason;
 }
 
 export interface AuditEvent {
@@ -2507,7 +2530,8 @@ export const api = {
     request<HistoryPage>(`/api/v1/admin/playback/history?${historyPageQuery(f, page)}`),
   adminGetPlaybackStats: (f: HistoryFilters) => request<PlaybackStats>(`/api/v1/admin/playback/stats?${historyQuery(f)}`),
   adminGetPlaybackHistoryOptions: () => request<HistoryOptions>('/api/v1/admin/playback/history/options'),
-  listActiveStreams: () => request<{ streams: ActiveStream[] }>('/api/v1/admin/streams'),
+  listActiveStreams: () =>
+    request<{ streams: ActiveStream[]; transcoding_enabled?: boolean }>('/api/v1/admin/streams'),
   listAuditEvents: (limit = 100) => request<{ events: AuditEvent[] }>(`/api/v1/admin/audit?limit=${limit}`),
   getDismissedAlerts: () => request<{ dismissed_ids: string[] }>('/api/v1/admin/alerts/dismissed'),
   dismissAlerts: (ids: string[]) =>
@@ -2546,6 +2570,7 @@ export const api = {
       is_kids?: boolean;
       household_visible?: boolean;
       pin?: string;
+      remote_max_bitrate?: number;
     },
   ) => request<AdminUser>(`/api/v1/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteUser: (id: string) => request<void>(`/api/v1/admin/users/${id}`, { method: 'DELETE' }),

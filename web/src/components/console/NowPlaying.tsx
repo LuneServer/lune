@@ -21,6 +21,14 @@ function isLocal(ip: string): boolean {
   );
 }
 
+const LIMIT_LABEL: Record<string, string> = {
+  user_cap: 'Limited by user cap',
+  budget: 'Limited by upload budget',
+  auto_step_down: 'Lowered after buffering',
+  auto: 'Auto quality for connection',
+  client: 'Quality picked by viewer',
+};
+
 interface Props {
   streams: ActiveStream[];
   stoppingId: string | null;
@@ -47,7 +55,9 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
         const base = st.position_ms || 0;
         const pos = Math.min(duration || Infinity, base + (st.paused ? 0 : Math.max(0, now - receivedAt)));
         const pct = duration > 0 ? Math.min(100, (pos / duration) * 100) : 0;
-        const local = isLocal(st.client_ip);
+        // Older servers don't send `remote`; fall back to guessing from the address.
+        const local = st.remote === undefined ? isLocal(st.client_ip) : !st.remote;
+        const limit = st.limited_by ? LIMIT_LABEL[st.limited_by] : undefined;
         const video = videoSummary(st);
         const audio = audioSummary(st);
         const res = resolutionLabel(st.video_width, st.video_height);
@@ -144,6 +154,13 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
                 <span className="truncate">
                   {local ? 'Local network' : 'Remote'}
                   <span className="text-ink-secondary"> · {st.client_ip || 'local'}</span>
+                  {limit && (
+                    <span className={st.limited_by === 'client' ? 'text-ink-secondary' : 'text-warning'}>
+                      {' · '}
+                      {limit}
+                      {st.max_bitrate ? ` (${mbps(st.max_bitrate)})` : ''}
+                    </span>
+                  )}
                 </span>
               </span>
               <span className="inline-flex items-center gap-3 tabular-nums">

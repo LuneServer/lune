@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, Info, Loader2, Save } from 'lucide-react';
 import { api, ApiError, type StreamingConfig, type TranscoderStatus } from '../../lib/api';
+import { QUALITY_LADDER, formatMbps } from '../../lib/autoQuality';
 import { Switch } from '../Switch';
 import { PANEL, PanelHeader, StatusDot } from './ui';
 
@@ -50,7 +51,12 @@ function encoderUnavailableReason(
   return `No hardware ${name} encoder was found on this server. ${restart}`;
 }
 
+// Lowest rung of the quality ladder: what a remote stream gets when the upload budget is full.
+const REMOTE_FLOOR = formatMbps(QUALITY_LADDER[QUALITY_LADDER.length - 1].maxBitrate ?? 0);
+
 const DEFAULT_CONFIG: StreamingConfig = {
+  transcoding_enabled: true,
+  remote_budget_mbps: 0,
   max_global_transcodes: 0,
   max_user_transcodes: 3,
   idle_timeout_minutes: 10,
@@ -73,7 +79,14 @@ function normalizeStreamingConfig(raw?: Partial<StreamingConfig> | null): Stream
       ? Math.min(120, Math.max(1, Math.trunc(raw.idle_timeout_minutes)))
       : DEFAULT_CONFIG.idle_timeout_minutes;
 
+  const budget =
+    typeof raw?.remote_budget_mbps === 'number' && Number.isFinite(raw.remote_budget_mbps)
+      ? Math.max(0, Math.trunc(raw.remote_budget_mbps))
+      : 0;
+
   return {
+    transcoding_enabled: raw?.transcoding_enabled ?? DEFAULT_CONFIG.transcoding_enabled,
+    remote_budget_mbps: budget,
     max_global_transcodes: maxGlobal,
     max_user_transcodes: maxUser,
     idle_timeout_minutes: idleMinutes,
@@ -89,6 +102,12 @@ export function ConsolePlayback() {
 
   const [userUnlimited, setUserUnlimited] = useState(false);
   const [userLimitInput, setUserLimitInput] = useState('3');
+
+  const [transcodingEnabled, setTranscodingEnabled] = useState(true);
+  // The saved value, for the engine panel (the switch may hold an unsaved change).
+  const [savedTranscoding, setSavedTranscoding] = useState(true);
+  const [budgetOn, setBudgetOn] = useState(false);
+  const [budgetInput, setBudgetInput] = useState('20');
 
   const [idleTimeoutInput, setIdleTimeoutInput] = useState('10');
   const [introDBEnabled, setIntroDBEnabled] = useState(true);
@@ -114,6 +133,15 @@ export function ConsolePlayback() {
     } else {
       setUserUnlimited(false);
       setUserLimitInput(String(cfg.max_user_transcodes));
+    }
+
+    setTranscodingEnabled(cfg.transcoding_enabled ?? true);
+    setSavedTranscoding(cfg.transcoding_enabled ?? true);
+    if ((cfg.remote_budget_mbps ?? 0) > 0) {
+      setBudgetOn(true);
+      setBudgetInput(String(cfg.remote_budget_mbps));
+    } else {
+      setBudgetOn(false);
     }
 
     setIdleTimeoutInput(String(cfg.idle_timeout_minutes));
@@ -183,9 +211,21 @@ export function ConsolePlayback() {
       return;
     }
 
+    let budgetMbps = 0;
+    if (budgetOn) {
+      const parsed = Number.parseInt(budgetInput.trim(), 10);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 100000) {
+        setErr('Remote upload budget must be between 1 and 100000 Mbps, or switch it off.');
+        return;
+      }
+      budgetMbps = parsed;
+    }
+
     setSaving(true);
     try {
       const payload: StreamingConfig = {
+        transcoding_enabled: transcodingEnabled,
+        remote_budget_mbps: budgetMbps,
         max_global_transcodes: maxGlobal,
         max_user_transcodes: maxUser,
         idle_timeout_minutes: idleMinutes,
@@ -232,15 +272,27 @@ export function ConsolePlayback() {
             detail="Detected FFmpeg encoders and HDR tone-mapping on this server."
             actions={
               <span className="inline-flex items-center gap-2 text-sm font-medium text-ink">
-                <StatusDot tone={!transcoder.ffmpeg_available ? 'danger' : hwActive ? 'healthy' : 'warning'} />
+                <StatusDot
+                  tone={
+                    !transcoder.ffmpeg_available ? 'danger' : !savedTranscoding ? 'idle' : hwActive ? 'healthy' : 'warning'
+                  }
+                />
                 {!transcoder.ffmpeg_available
                   ? 'FFmpeg unavailable'
-                  : hwActive
-                    ? 'Hardware acceleration on'
-                    : 'Software only'}
+                  : !savedTranscoding
+                    ? 'Transcoding off'
+                    : hwActive
+                      ? 'Hardware acceleration on'
+                      : 'Software only'}
               </span>
             }
           />
+          {transcoder.ffmpeg_available && !savedTranscoding && (
+            <p className="mb-2 text-[13px] leading-relaxed text-ink-secondary">
+              {hwActive ? 'Hardware is detected, but ' : ''}Transcoding is turned off below, so this server
+              never re-encodes video. FFmpeg is still used for Direct Stream, audio conversion and subtitles.
+            </p>
+          )}
           <dl className="divide-y divide-tone/[0.06] text-sm -mb-2">
             {([
               ['Backend', transcoder.ffmpeg_available ? formatHWAccelBackend(transcoder.hw_accel) : 'Disabled'],
@@ -301,14 +353,110 @@ export function ConsolePlayback() {
         <div>
           <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Transcoding limits</h2>
           <p className="text-sm text-ink-secondary mt-0.5">
-            Control concurrent FFmpeg transcode sessions and idle cleanup. Direct Play streams are
-            unaffected.
+            Control transcoding, remote quality and idle cleanup. Direct Play streams are unaffected.
           </p>
         </div>
 
         <div className="divide-y divide-tone/[0.08]">
-          {/* Server-Wide Concurrent Transcodes */}
+          {/* Server-wide transcoding switch */}
           <div className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-1 max-w-lg">
+              <div className="text-sm font-medium text-ink">Transcoding</div>
+              <p className="text-[13px] leading-relaxed text-ink-secondary">
+                Re-encode video when a device can&apos;t play the original, or when a quality limit needs a
+                smaller stream. When off, the server only uses Direct Play and Direct Stream (audio can still
+                be converted). Quality choices, picture subtitle burn-in and remote limits are unavailable, and
+                files a device can&apos;t decode won&apos;t play there.
+              </p>
+            </div>
+            <Switch
+              checked={transcodingEnabled}
+              loading={loading}
+              onChange={(v) => {
+                setTranscodingEnabled(v);
+                clearFeedback();
+              }}
+              label="Transcoding"
+            />
+          </div>
+
+          {/* Remote upload budget */}
+          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-1 max-w-lg">
+              <label htmlFor="lune-playback-remote-budget" className="block text-sm font-medium text-ink">
+                Remote upload budget
+              </label>
+              <p className="text-[13px] leading-relaxed text-ink-secondary">
+                Total upload for everyone watching from outside your home network at once. Each new remote
+                stream gets what&apos;s left, never less than {REMOTE_FLOOR}: a full budget lowers quality, it never
+                stops playback. About 80% of your upload speed works well. Home network playback is never
+                limited. Default: off.
+              </p>
+              <p className="text-[13px] leading-relaxed text-ink-muted">
+                Only applies to streams when transcoding is on and a transcode slot is free; downloads are not limited.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div
+                role="group"
+                aria-label="Remote upload budget mode"
+                className="inline-flex items-center gap-0.5 rounded-full bg-tone/[0.06] h-11 p-1"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!budgetOn}
+                  onClick={() => {
+                    setBudgetOn(false);
+                    clearFeedback();
+                  }}
+                  className={`h-full px-3.5 rounded-full text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                    !budgetOn ? 'bg-ink text-canvas' : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  Off
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={budgetOn}
+                  onClick={() => {
+                    setBudgetOn(true);
+                    if (!budgetInput || Number.parseInt(budgetInput, 10) < 1) setBudgetInput('20');
+                    clearFeedback();
+                  }}
+                  className={`h-full px-3.5 rounded-full text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                    budgetOn ? 'bg-ink text-canvas' : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  Limit
+                </button>
+              </div>
+
+              {budgetOn && (
+                <>
+                  <input
+                    id="lune-playback-remote-budget"
+                    type="number"
+                    min={1}
+                    max={100000}
+                    step={1}
+                    inputMode="numeric"
+                    value={budgetInput}
+                    onChange={(e) => {
+                      setBudgetInput(e.target.value);
+                      clearFeedback();
+                    }}
+                    aria-label="Remote upload budget in megabits per second"
+                    className="w-20 rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                  />
+                  <span className="text-sm text-ink-secondary">Mbps</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Server-Wide Concurrent Transcodes */}
+          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="space-y-1 max-w-lg">
               <label
                 htmlFor="lune-playback-global-limit"
