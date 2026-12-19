@@ -210,7 +210,7 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 			return
 		}
 		h := w.Header()
-		h.Set("Cache-Control", "no-store")
+		h.Set("Cache-Control", "no-store, no-transform")
 		h.Set("Content-Type", "application/octet-stream")
 		if !stream.IsRemoteForQuality(clientIPFromContext(req.Context())) {
 			h.Set("X-Lune-Network", "lan")

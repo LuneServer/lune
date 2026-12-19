@@ -115,6 +115,9 @@ func TestRemoteQualityDetectionThroughMiddleware(t *testing.T) {
 			if got := probe.Header().Get("X-Lune-Network"); got != wantNet {
 				t.Fatalf("X-Lune-Network = %q, want %q", got, wantNet)
 			}
+			if got := probe.Header().Get("Cache-Control"); got != "no-store, no-transform" {
+				t.Fatalf("probe Cache-Control = %q, want no-store, no-transform", got)
+			}
 			if probe.Body.Len() != wantLen {
 				t.Fatalf("probe body = %d bytes, want %d", probe.Body.Len(), wantLen)
 			}

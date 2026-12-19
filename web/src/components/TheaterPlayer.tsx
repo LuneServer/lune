@@ -77,6 +77,7 @@ import {
   presetsForSource,
   planIsLower,
   probeNetwork,
+  stepDownRestartMs,
   type QualityPreset,
 } from '../lib/autoQuality';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
@@ -199,6 +200,9 @@ export function TheaterPlayer({
   const stallTrackerRef = useRef(new StallTracker());
   const requestStepDownRef = useRef<() => void>(() => {});
   const stepDownPromiseRef = useRef<Promise<void> | null>(null);
+  // Bumped on every seek, including ones that never renegotiate (Direct Play, in-window HLS) or
+  // are still inside the keyboard debounce, so an in-flight step-down can tell it is out of date.
+  const seekGenRef = useRef(0);
   // The session an auto step-down could not lower (the server had no free transcode slot): stop
   // retrying on it.
   const stepDownBlockedRef = useRef<string | null>(null);
@@ -1522,6 +1526,7 @@ export function TheaterPlayer({
       const v = videoRef.current;
       const activePlan = planRef.current;
       if (!v || !activePlan) return;
+      seekGenRef.current += 1;
       const maxDur = durationRef.current || v.duration || 0;
       const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, targetSec) : targetSec);
       // Update ref synchronously so rapid ArrowRight/ArrowLeft presses accumulate cleanly.
@@ -2105,6 +2110,7 @@ export function TheaterPlayer({
     const next = nextLowerPreset(availablePresets, current, detail?.bitrate);
     if (!next) return;
     const seq = negotiateSeqRef.current;
+    const seekGen = seekGenRef.current;
     const opts = buildCurrentOpts({
       max_bitrate: next.maxBitrate,
       max_height: next.height,
@@ -2139,6 +2145,14 @@ export function TheaterPlayer({
         }
         const v = videoRef.current;
         if (v) shouldAutoPlayRef.current = !v.paused;
+        const restartMs = stepDownRestartMs(seekGen, seekGenRef.current, currentTimeRef.current);
+        if (restartMs !== null) {
+          // The viewer seeked meanwhile: p starts at the old position. Renegotiate the same
+          // quality where they are now (this replaces p on the server; it waits for this step-down
+          // to settle and cancels any pending debounced seek, which it covers).
+          negotiate({ ...opts, start_position_ms: restartMs });
+          return;
+        }
         negotiate(opts, false, undefined, p);
       })
       .catch(() => {

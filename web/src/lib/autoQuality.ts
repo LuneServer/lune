@@ -247,6 +247,16 @@ export function planIsLower(
 }
 
 /**
+ * Where to restart after an auto step-down. Its plan starts where the viewer was when it began
+ * negotiating; if any seek happened since (Direct Play, in-window HLS, or one still inside its
+ * debounce), adopting it would undo the seek. Returns null when the plan can be adopted as is,
+ * otherwise the position (ms) to renegotiate at.
+ */
+export function stepDownRestartMs(seekGenAtStart: number, seekGenNow: number, currentSec: number): number | null {
+  return seekGenNow === seekGenAtStart ? null : Math.max(0, Math.floor(currentSec * 1000));
+}
+
+/**
  * Counts rebuffering events and says when to step down: STALL_COUNT stalls within
  * STALL_WINDOW_MS, or one stall lasting LONG_STALL_MS. Stalls inside the grace period after a
  * (re)negotiation or seek are ignored.

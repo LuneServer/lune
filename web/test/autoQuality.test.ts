@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { LONG_STALL_MS, STALL_GRACE_MS, StallTracker, planIsLower } from '../src/lib/autoQuality.ts';
+import { LONG_STALL_MS, STALL_GRACE_MS, StallTracker, planIsLower, stepDownRestartMs } from '../src/lib/autoQuality.ts';
 
 const T0 = 1_000_000;
 const AFTER_GRACE = T0 + STALL_GRACE_MS + 1;
@@ -71,4 +71,12 @@ test('planIsLower only accepts a plan the server really limited below the curren
   assert.equal(planIsLower({ limit_bitrate: 4 * MBPS, limited_by: 'user_cap' }, { limit_bitrate: 4 * MBPS }), false);
   // From Direct Play of a 20 Mbps source down to 10 Mbps.
   assert.equal(planIsLower({ limit_bitrate: 10 * MBPS, limited_by: 'auto_step_down' }, { limit_bitrate: 0 }, 20 * MBPS), true);
+});
+
+test('a seek during an in-flight step-down makes it restart at the current position', () => {
+  // No seek since the step-down began: adopt its plan as is.
+  assert.equal(stepDownRestartMs(4, 4, 95.5), null);
+  // A Direct Play, in-window or still-debounced seek bumped the generation: renegotiate there.
+  assert.equal(stepDownRestartMs(4, 5, 312.25), 312_250);
+  assert.equal(stepDownRestartMs(4, 7, 0), 0);
 });
