@@ -29,7 +29,7 @@ function PlaybackMixDetail({ mix }: { mix: PlaybackMixPart[] }) {
           {mix
             .filter((p) => p.plays > 0)
             .map((p) => (
-              <div key={p.mode} className={p.color} style={{ flexGrow: p.plays, flexBasis: 0 }} />
+              <div key={p.mode} className={`${p.color} min-w-[3px]`} style={{ flexGrow: p.pct, flexBasis: 0 }} />
             ))}
         </div>
       </div>
@@ -69,7 +69,7 @@ function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => v
         { label: 'Watch time', value: formatWatched(stats.watched_ms), detail: plural(stats.plays, 'play') },
         {
           label: 'No video transcoding',
-          value: mix ? `${100 - mix[2].pct}%` : '–',
+          value: mix ? `${100 - (mix.find((p) => p.mode === 'transcode')?.pct ?? 0)}%` : '–',
           detail: mix ? <PlaybackMixDetail mix={mix} /> : 'Playback type not recorded',
         },
         { label: 'Most watched', value: top?.title ?? '–', detail: top ? formatWatched(top.watched_ms) : undefined },
