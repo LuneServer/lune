@@ -75,6 +75,7 @@ import {
   nextLowerPreset,
   pickStartPreset,
   presetsForSource,
+  planIsLower,
   probeNetwork,
   type QualityPreset,
 } from '../lib/autoQuality';
@@ -197,7 +198,10 @@ export function TheaterPlayer({
   const planRef = useRef<PlaybackPlan | null>(null);
   const stallTrackerRef = useRef(new StallTracker());
   const requestStepDownRef = useRef<() => void>(() => {});
-  const stepDownInFlightRef = useRef(false);
+  const stepDownPromiseRef = useRef<Promise<void> | null>(null);
+  // The session an auto step-down could not lower (the server had no free transcode slot): stop
+  // retrying on it.
+  const stepDownBlockedRef = useRef<string | null>(null);
   const qualityNoticeTimerRef = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -502,6 +506,13 @@ export function TheaterPlayer({
       setLoading(true);
       setError('');
       try {
+        if (!prenegotiated && stepDownPromiseRef.current) {
+          // Let an in-flight auto step-down settle first. Its server request replaces this
+          // client's session, so arriving after ours it would stop the stream we are starting.
+          // Once this call bumped the sequence, the step-down drops its own result.
+          await stepDownPromiseRef.current;
+          if (!mountedRef.current || seq !== negotiateSeqRef.current) return;
+        }
         teardownActiveStream();
         stopActiveSession();
         const p = prenegotiated ?? (await api.negotiatePlayback(itemId, opts));
@@ -691,12 +702,11 @@ export function TheaterPlayer({
     let silentAudioChecked = false;
     let pendingResumeSeek = false;
     let lastTimeUpdate = 0;
-    // Auto step-down: when the current stall began, and the timer that checks for a long stall.
-    let stallSince: number | null = null;
+    // Auto step-down: the timer that checks whether the current stall has run long.
     let longStallTimer: number | null = null;
     stallTrackerRef.current.reset(performance.now());
     const clearStall = () => {
-      stallSince = null;
+      stallTrackerRef.current.endStall();
       if (longStallTimer !== null) {
         window.clearTimeout(longStallTimer);
         longStallTimer = null;
@@ -910,6 +920,9 @@ export function TheaterPlayer({
     };
 
     const onTime = () => {
+      // The torn-down stream still fires a last timeupdate during a renegotiation; it would write
+      // the old offset over the new resume position (the 0:00 flash on an auto step-down).
+      if (isStaleSession()) return;
       // Safety net: the playhead moving forward means playback is not starved, whatever
       // event last turned the spinner on (`playing` does not re-fire if it never stopped).
       const localTime = video.currentTime;
@@ -991,6 +1004,7 @@ export function TheaterPlayer({
       }
     };
     const onCanPlay = () => {
+      clearStall();
       if (directStartupTimer !== null) {
         window.clearTimeout(directStartupTimer);
         directStartupTimer = null;
@@ -1012,21 +1026,20 @@ export function TheaterPlayer({
     const onWaiting = () => {
       setBuffering(true);
       if (isStaleSession()) return;
-      const now = performance.now();
-      if (stallSince === null) stallSince = now;
-      if (stallTrackerRef.current.onStall(now)) {
+      // A paused video is not starved: the tracker ignores stalls while paused.
+      if (stallTrackerRef.current.onStall(performance.now(), video.paused)) {
         clearStall();
         requestStepDownRef.current();
         return;
       }
+      if (!stallTrackerRef.current.stalling) return;
       if (longStallTimer !== null) window.clearTimeout(longStallTimer);
       const checkLongStall = () => {
         longStallTimer = null;
-        if (stallSince === null || isStaleSession()) return;
-        if (stallTrackerRef.current.countsAsLongStall(stallSince, performance.now())) {
-          clearStall();
+        if (isStaleSession()) return;
+        if (stallTrackerRef.current.longStallDue(performance.now(), video.paused)) {
           requestStepDownRef.current();
-        } else {
+        } else if (stallTrackerRef.current.stalling) {
           longStallTimer = window.setTimeout(checkLongStall, 1000);
         }
       };
@@ -1038,6 +1051,7 @@ export function TheaterPlayer({
       stallTrackerRef.current.reset(performance.now());
     };
     const onPause = () => {
+      clearStall();
       if (isStaleSession()) return;
       if (!video.ended) {
         shouldAutoPlayRef.current = false;
@@ -2070,22 +2084,26 @@ export function TheaterPlayer({
   }
 
   // Auto step-down after repeated rebuffering (see StallTracker): only for remote sessions on
-  // Auto, when the server can transcode, outside Watch Together. It negotiates the lower preset
-  // first and switches only when that succeeds, so a failure keeps the current stream playing.
+  // Auto, when the server can transcode, outside Watch Together, while the video is playing. It
+  // negotiates the lower preset first and switches only when that succeeds, so a failure keeps
+  // the current stream playing.
   requestStepDownRef.current = () => {
     const current = planRef.current;
+    const video = videoRef.current;
     if (
       qualityId !== 'auto' ||
-      stepDownInFlightRef.current ||
+      stepDownPromiseRef.current ||
       !current?.remote ||
       !current.can_transcode ||
-      activeTogetherRef.current
+      stepDownBlockedRef.current === current.session_id ||
+      activeTogetherRef.current ||
+      !video ||
+      video.paused
     ) {
       return;
     }
     const next = nextLowerPreset(availablePresets, current, detail?.bitrate);
     if (!next) return;
-    stepDownInFlightRef.current = true;
     const seq = negotiateSeqRef.current;
     const opts = buildCurrentOpts({
       max_bitrate: next.maxBitrate,
@@ -2094,7 +2112,7 @@ export function TheaterPlayer({
       quality_reason: 'auto_step_down',
       start_position_ms: Math.floor(currentTimeRef.current * 1000),
     });
-    api
+    stepDownPromiseRef.current = api
       .negotiatePlayback(itemId, opts)
       .then((p) => {
         if (!mountedRef.current || seq !== negotiateSeqRef.current || planRef.current?.session_id !== current.session_id) {
@@ -2102,19 +2120,32 @@ export function TheaterPlayer({
           api.stopPlaybackSession(p.session_id).catch(() => {});
           return;
         }
-        setAutoPreset(next);
-        setAutoReason('auto_step_down');
-        // This video stays at the lowered rung; the next play probes the connection again.
-        clearCachedProbe();
-        showQualityNotice('Lowered quality for a smoother picture');
-        shouldAutoPlayRef.current = true;
+        if (planIsLower(p, current, detail?.bitrate)) {
+          setAutoPreset(next);
+          setAutoReason('auto_step_down');
+          // This video stays at the lowered rung; the next play probes the connection again.
+          clearCachedProbe();
+          showQualityNotice('Lowered quality for a smoother picture');
+        } else {
+          stepDownBlockedRef.current = current.session_id;
+          if (current.mode === 'direct') {
+            // The server could not lower it: keep the current Direct Play stream, which outlives
+            // its replaced session, and say nothing.
+            api.stopPlaybackSession(p.session_id).catch(() => {});
+            return;
+          }
+          // The server already replaced the current HLS session, so it cannot continue: switch to
+          // the returned plan without announcing anything.
+        }
+        const v = videoRef.current;
+        if (v) shouldAutoPlayRef.current = !v.paused;
         negotiate(opts, false, undefined, p);
       })
       .catch(() => {
         // Keep playing the current stream.
       })
       .finally(() => {
-        stepDownInFlightRef.current = false;
+        stepDownPromiseRef.current = null;
       });
   };
 
@@ -2125,12 +2156,25 @@ export function TheaterPlayer({
     setQualityId('auto');
     setAutoPreset(null);
     setAutoReason('auto');
-    // Back to Auto starts from the original; server limits and step-down take it from there.
-    negotiate({
-      audio_stream_index: selectedAudioIdx,
-      burn_subtitle_stream_index: burnSubStreamIdx,
-      start_position_ms: Math.floor(currentTimeRef.current * 1000),
-    });
+    // Same start as a fresh play: the probe (cached in the tab, or at most 1.5s) picks the rung,
+    // and server limits and step-down take it from there.
+    const seq = negotiateSeqRef.current;
+    probeNetwork()
+      .catch(() => null)
+      .then((probe) => {
+        if (!mountedRef.current || seq !== negotiateSeqRef.current) return;
+        const preset =
+          probe?.remote && probe.throughputBps
+            ? pickStartPreset(availablePresets, probe.throughputBps, detail?.bitrate)
+            : null;
+        if (preset) setAutoPreset(preset);
+        negotiate({
+          ...(preset ? { max_bitrate: preset.maxBitrate, max_height: preset.height, quality_reason: 'auto' as const } : {}),
+          audio_stream_index: selectedAudioIdx,
+          burn_subtitle_stream_index: burnSubStreamIdx,
+          start_position_ms: Math.floor(currentTimeRef.current * 1000),
+        });
+      });
   }
 
   function handleQualityChange(preset: QualityPreset) {

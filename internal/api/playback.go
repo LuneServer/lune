@@ -223,6 +223,8 @@ func registerPlaybackRoutes(r chi.Router, api huma.API, st *store.Store, streamS
 		w.WriteHeader(http.StatusOK)
 		buf := make([]byte, 64<<10)
 		for sent := 0; sent < probeBytes; sent += len(buf) {
+			// Fresh bytes per chunk: a proxy compressing with a large window (zstd, brotli) could
+			// shrink a repeated chunk and inflate the measured throughput.
 			_, _ = rand.Read(buf)
 			if _, err := w.Write(buf[:min(len(buf), probeBytes-sent)]); err != nil {
 				return

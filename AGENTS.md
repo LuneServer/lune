@@ -80,6 +80,7 @@ gofmt -l $(git ls-files '*.go')          # must print nothing
 go vet ./...
 go test ./internal/<pkg>/...             # packages you touched; or ./... (cached)
 npm --prefix web run build               # tsc -b && vite build, when web/ changed
+npm --prefix web test                    # node --test web/test (pure helpers), when web/src/lib changed
 ```
 
 - Add `-race` to the affected packages when a change touches goroutines, channels, locks or shared state (e.g. `stream`, `together`, `events`, `edge`, store connection pools).

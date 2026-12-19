@@ -233,6 +233,20 @@ export function describeCurrentQuality(
 }
 
 /**
+ * Whether a step-down negotiation really lowered quality: the server limited the new plan below
+ * the current limit (or below the source when the current stream had no limit). The server can
+ * return the original instead, e.g. when no transcode slot is free.
+ */
+export function planIsLower(
+  next: Pick<PlaybackPlan, 'limit_bitrate' | 'limited_by'>,
+  current: Pick<PlaybackPlan, 'limit_bitrate'>,
+  sourceBitrate?: number,
+): boolean {
+  const currentLimit = current.limit_bitrate || sourceBitrate || Infinity;
+  return Boolean(next.limited_by) && !!next.limit_bitrate && next.limit_bitrate < currentLimit;
+}
+
+/**
  * Counts rebuffering events and says when to step down: STALL_COUNT stalls within
  * STALL_WINDOW_MS, or one stall lasting LONG_STALL_MS. Stalls inside the grace period after a
  * (re)negotiation or seek are ignored.
@@ -240,26 +254,53 @@ export function describeCurrentQuality(
 export class StallTracker {
   private stalls: number[] = [];
   private graceUntil = 0;
+  private since: number | null = null;
 
   /** Call on every (re)negotiation and seek. */
   reset(now: number) {
     this.stalls = [];
     this.graceUntil = now + STALL_GRACE_MS;
+    this.since = null;
   }
 
-  /** Records a `waiting` event; returns true when the stall count alone calls for a step-down. */
-  onStall(now: number): boolean {
-    if (now < this.graceUntil) return false;
-    this.stalls = this.stalls.filter((t) => now - t < STALL_WINDOW_MS);
-    this.stalls.push(now);
-    return this.stalls.length >= STALL_COUNT;
+  /** The current stall is over: playback resumed, the video can play, or the viewer paused. */
+  endStall() {
+    this.since = null;
+  }
+
+  /** Whether a stall is in progress (a `waiting` event with no resume or pause since). */
+  get stalling(): boolean {
+    return this.since !== null;
   }
 
   /**
-   * Whether a stall that began at `since` and is still going has lasted LONG_STALL_MS outside
-   * the grace period (start-up buffering that runs long past the grace period counts).
+   * Records a `waiting` event; returns true when the stall count alone calls for a step-down.
+   * A paused video is not starved, so it is never counted.
    */
-  countsAsLongStall(since: number, now: number): boolean {
-    return now - Math.max(since, this.graceUntil) >= LONG_STALL_MS;
+  onStall(now: number, paused: boolean): boolean {
+    if (paused) {
+      this.since = null;
+      return false;
+    }
+    if (this.since === null) this.since = now;
+    if (now < this.graceUntil) return false;
+    this.stalls = this.stalls.filter((t) => now - t < STALL_WINDOW_MS);
+    this.stalls.push(now);
+    if (this.stalls.length < STALL_COUNT) return false;
+    this.since = null;
+    return true;
+  }
+
+  /**
+   * Whether the stall in progress has lasted LONG_STALL_MS outside the grace period (start-up
+   * buffering that runs long past the grace period counts). Never while paused: pausing during
+   * a stall ends it.
+   */
+  longStallDue(now: number, paused: boolean): boolean {
+    if (paused) this.since = null;
+    if (this.since === null) return false;
+    if (now - Math.max(this.since, this.graceUntil) < LONG_STALL_MS) return false;
+    this.since = null;
+    return true;
   }
 }

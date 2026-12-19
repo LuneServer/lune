@@ -20,4 +20,5 @@ Official React 19 + TypeScript (`strict: true`) + Vite 6 + Tailwind CSS v4 web c
 npm --prefix web ci
 npm --prefix web run dev     # Vite on http://localhost:5173 (proxies /api, /stream to :5863)
 npm --prefix web run build   # tsc -b && vite build -> web/dist/
+npm --prefix web test        # node --test test/*.test.ts (pure helpers in src/lib)
 ```

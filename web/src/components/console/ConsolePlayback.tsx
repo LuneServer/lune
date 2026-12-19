@@ -393,7 +393,7 @@ export function ConsolePlayback() {
                 limited. Default: off.
               </p>
               <p className="text-[13px] leading-relaxed text-ink-muted">
-                Only applies when transcoding is on and a transcode slot is free.
+                Only applies to streams when transcoding is on and a transcode slot is free; downloads are not limited.
               </p>
             </div>
 
