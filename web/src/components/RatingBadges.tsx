@@ -28,7 +28,7 @@ export function hasVisibleRating(
   return effectiveRatingSources(rating, externalRatings, sources, tmdb).length > 0;
 }
 
-/** The yellow IMDb logo chip. */
+/** Neutral label chip (RT, MC, Audience); IMDb and TMDB use their brand chips below. */
 function SourceMark({ label, onPoster = false }: { label: string; onPoster?: boolean }) {
   return (
     <span
@@ -42,13 +42,33 @@ function SourceMark({ label, onPoster = false }: { label: string; onPoster?: boo
   );
 }
 
-/** Rating source marks: one quiet label style for every source, so a row of scores reads as one thing. */
-function ImdbMark({ onPoster }: { onPoster?: boolean }) {
-  return <SourceMark label="IMDb" onPoster={onPoster} />;
+const BRAND_CHIP =
+  'inline-flex items-center h-4 px-1 rounded-[5px] text-[10px] font-extrabold tracking-tight leading-none';
+
+/** The yellow IMDb logo chip. */
+function ImdbMark() {
+  return (
+    <span aria-hidden="true" className={`${BRAND_CHIP} bg-imdb text-on-imdb`}>
+      IMDb
+    </span>
+  );
 }
 
-function TmdbMark({ onPoster }: { onPoster?: boolean }) {
-  return <SourceMark label="TMDB" onPoster={onPoster} />;
+/** The TMDB logo chip (TMDB's green-to-blue gradient). */
+function TmdbMark() {
+  return (
+    <span
+      aria-hidden="true"
+      className={`${BRAND_CHIP} bg-linear-to-r from-tmdb-from to-tmdb-to text-on-tmdb`}
+    >
+      TMDB
+    </span>
+  );
+}
+
+/** Tint for a source's inline glyph (poster caption star); empty for sources without a brand colour. */
+export function sourceStarClass(source: RatingSource): string {
+  return source === 'imdb' ? 'text-imdb-star' : source === 'tmdb' ? 'text-tmdb-star' : '';
 }
 
 /** Colour only where it carries meaning: Metacritic's green / yellow / red bands. */
@@ -64,22 +84,22 @@ export function usePrimaryScore(
   rating: number | undefined,
   externalRatings: ExternalRatings | undefined,
   opts: { votes?: number; episode?: boolean } = {},
-): { label: string; value: string } | null {
+): { source: RatingSource; label: string; value: string } | null {
   const active = useActiveRatingSources();
   const source = effectiveRatingSources(rating, externalRatings, active, opts)[0];
   if (!source) return null;
   const ext = externalRatings;
   switch (source) {
     case 'imdb':
-      return ext?.imdb ? { label: 'IMDb', value: ext.imdb.toFixed(1) } : null;
+      return ext?.imdb ? { source, label: 'IMDb', value: ext.imdb.toFixed(1) } : null;
     case 'rt_critic':
-      return ext?.rt_critic ? { label: 'Rotten Tomatoes', value: `${ext.rt_critic}%` } : null;
+      return ext?.rt_critic ? { source, label: 'Rotten Tomatoes', value: `${ext.rt_critic}%` } : null;
     case 'rt_audience':
-      return ext?.rt_audience ? { label: 'Audience', value: `${ext.rt_audience}%` } : null;
+      return ext?.rt_audience ? { source, label: 'Audience', value: `${ext.rt_audience}%` } : null;
     case 'metacritic':
-      return ext?.metacritic ? { label: 'Metacritic', value: String(ext.metacritic) } : null;
+      return ext?.metacritic ? { source, label: 'Metacritic', value: String(ext.metacritic) } : null;
     default:
-      return rating ? { label: 'TMDB', value: rating.toFixed(1) } : null;
+      return rating ? { source, label: 'TMDB', value: rating.toFixed(1) } : null;
   }
 }
 
@@ -106,7 +126,7 @@ export function PosterRatingBadge({
   let value: string;
   let title: string;
   if (source === 'imdb') {
-    mark = <ImdbMark onPoster />;
+    mark = <ImdbMark />;
     value = ext?.imdb?.toFixed(1) ?? '';
     title = `IMDb ${value}`;
   } else if (source === 'rt_critic') {
@@ -135,7 +155,7 @@ export function PosterRatingBadge({
     value = String(score);
     title = `Metacritic: ${value}`;
   } else {
-    mark = <TmdbMark onPoster />;
+    mark = <TmdbMark />;
     value = rating?.toFixed(1) ?? '';
     title = `TMDB ${value}`;
   }

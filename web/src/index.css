@@ -23,6 +23,16 @@
   --color-danger: var(--lune-status-danger);
   --color-on-danger: var(--lune-text-on-danger);
 
+  /* Rating source brand colours (same as lune-apple). Chips are fixed brand fills with dark text;
+     the *-star variants tint inline glyphs and follow the theme's colour-scheme for contrast. */
+  --color-imdb: #f5c518;
+  --color-on-imdb: #09090b;
+  --color-tmdb-from: #90cea1;
+  --color-tmdb-to: #01b4e4;
+  --color-on-tmdb: #0d253f;
+  --color-imdb-star: light-dark(#8a6800, #f5c518);
+  --color-tmdb-star: light-dark(#00789a, #01b4e4);
+
   --font-sans: var(--lune-font-sans);
   --font-display: var(--lune-font-display);
   --font-mono: var(--lune-font-mono);

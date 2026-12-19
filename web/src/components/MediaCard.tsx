@@ -7,11 +7,17 @@ import {
   type MediaItemSummary,
   type PlaybackProgress,
   type PosterBadge,
+  type RatingSource,
 } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
 import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
-import { hasVisibleRating, PosterRatingBadge, usePrimaryScore } from './RatingBadges';
+import {
+  hasVisibleRating,
+  PosterRatingBadge,
+  sourceStarClass,
+  usePrimaryScore,
+} from './RatingBadges';
 import { AppLink, itemPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 import { FadeInImg } from './FadeInImg';
@@ -241,7 +247,15 @@ export function PosterCaption({
 }
 
 /** "★ 7.9" pinned to the right edge of a poster card caption; the source is exposed to screen readers. */
-export function CaptionScore({ label, value }: { label: string; value: string }) {
+export function CaptionScore({
+  source,
+  label,
+  value,
+}: {
+  source?: RatingSource;
+  label: string;
+  value: string;
+}) {
   return (
     <span className="relative shrink-0 whitespace-nowrap">
       <span className="sr-only">
@@ -249,7 +263,9 @@ export function CaptionScore({ label, value }: { label: string; value: string })
         {label} {value}
       </span>
       <span aria-hidden="true">
-        <Star className="inline w-3 h-3 -mt-0.5 mr-0.5 fill-current" />
+        <Star
+          className={`inline w-3 h-3 -mt-0.5 mr-0.5 fill-current ${source ? sourceStarClass(source) : ''}`}
+        />
         {value}
       </span>
     </span>
