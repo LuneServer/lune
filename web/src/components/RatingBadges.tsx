@@ -43,7 +43,7 @@ function SourceMark({ label, onPoster = false }: { label: string; onPoster?: boo
 }
 
 const BRAND_CHIP =
-  'inline-flex items-center h-4 px-1 rounded-[5px] text-[10px] font-extrabold tracking-tight leading-none';
+  'inline-flex items-center h-4 px-1 rounded-[5px] text-[10px] font-extrabold tracking-[0.02em] leading-none';
 
 /** The yellow IMDb logo chip. */
 function ImdbMark() {
@@ -68,7 +68,7 @@ function TmdbMark() {
 
 /** Tint for a source's inline glyph (poster caption star); empty for sources without a brand colour. */
 export function sourceStarClass(source: RatingSource): string {
-  return source === 'imdb' ? 'text-imdb-star' : source === 'tmdb' ? 'text-tmdb-star' : '';
+  return source === 'imdb' ? 'text-(--rating-imdb-star)' : source === 'tmdb' ? 'text-(--rating-tmdb-star)' : '';
 }
 
 /** Colour only where it carries meaning: Metacritic's green / yellow / red bands. */
