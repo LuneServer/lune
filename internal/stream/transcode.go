@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -459,31 +460,49 @@ func (t *Transcoder) reapIdle() {
 	}
 }
 
+// lowBitrateStereoAudioMax is the bitrate limit at or below which a transcode never copies audio
+// and never keeps surround: AC-3/E-AC-3 copy or 6ch AAC would add 384 kbps to 1.5 Mbps on top of
+// a 720p-or-lower video budget, so the audio is stereo AAC instead.
+const lowBitrateStereoAudioMax = 4_000_000
+
+func lowBitrateStereoAudio(maxBitrate int64) bool {
+	return maxBitrate > 0 && maxBitrate <= lowBitrateStereoAudioMax
+}
+
 // CheckLimits reports ErrTooManyTranscodes if starting another session for userID
 // would exceed either the global or per-user concurrency cap.
 func (t *Transcoder) CheckLimits(userID string) error {
+	return t.CheckLimitsExcluding(userID, nil)
+}
+
+// CheckLimitsExcluding is CheckLimits without counting the sessions in exclude: the sessions a
+// renegotiation (seek, quality or audio change) is about to replace, which free their slots.
+func (t *Transcoder) CheckLimitsExcluding(userID string, exclude []string) error {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.checkLimitsLocked(userID)
+	return t.checkLimitsLocked(userID, exclude)
 }
 
-func (t *Transcoder) checkLimitsLocked(userID string) error {
-	if t.maxGlobal > 0 && len(t.sessions) >= t.maxGlobal {
+func (t *Transcoder) checkLimitsLocked(userID string, exclude []string) error {
+	running := 0
+	userCount := 0
+	for id, s := range t.sessions {
+		if slices.Contains(exclude, id) {
+			continue
+		}
+		running++
+		if s.userID == userID {
+			userCount++
+		}
+	}
+	if t.maxGlobal > 0 && running >= t.maxGlobal {
 		return ErrTooManyTranscodes
 	}
-	if t.maxUser > 0 && userID != "" {
-		userCount := 0
-		for _, s := range t.sessions {
-			if s.userID == userID {
-				userCount++
-			}
-		}
-		if userCount >= t.maxUser {
-			return ErrTooManyTranscodes
-		}
+	if t.maxUser > 0 && userID != "" && userCount >= t.maxUser {
+		return ErrTooManyTranscodes
 	}
 	return nil
 }
@@ -713,7 +732,7 @@ func buildMasterPlaylist(opts TranscodeOptions) string {
 		channelsAttr = "16/JOC"
 	} else if opts.AudioCopy && opts.AudioChannels > 0 {
 		channelsAttr = strconv.Itoa(opts.AudioChannels)
-	} else if !opts.AudioCopy && opts.AudioChannels > 2 && opts.MaxAudioChannels >= 6 {
+	} else if !opts.AudioCopy && opts.AudioChannels > 2 && opts.MaxAudioChannels >= 6 && !lowBitrateStereoAudio(opts.MaxBitrate) {
 		channelsAttr = "6"
 	}
 
@@ -943,7 +962,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 	t.mu.Lock()
 	sess, exists := t.sessions[sessionID]
 	if !exists {
-		if err := t.checkLimitsLocked(userID); err != nil {
+		if err := t.checkLimitsLocked(userID, nil); err != nil {
 			t.mu.Unlock()
 			return "", false, err
 		}
@@ -2019,13 +2038,14 @@ func (t *Transcoder) buildFFmpegArgs(inputPath, outDir string, opts TranscodeOpt
 	} else {
 		audioChannels := 2
 		audioBitrate := "256k"
-		if opts.AudioChannels > 2 && opts.MaxAudioChannels >= 6 {
+		switch {
+		case opts.MaxBitrate > 0 && opts.MaxBitrate <= 1_500_000:
+			audioBitrate = "128k" // 480p and 360p rungs: keep audio a small share of the stream
+		case lowBitrateStereoAudio(opts.MaxBitrate):
+			audioBitrate = "192k"
+		case opts.AudioChannels > 2 && opts.MaxAudioChannels >= 6:
 			audioChannels = 6
 			audioBitrate = "384k"
-		} else if opts.MaxBitrate > 0 && opts.MaxBitrate <= 1_500_000 {
-			audioBitrate = "128k" // 480p and 360p rungs: keep audio a small share of the stream
-		} else if opts.MaxBitrate > 0 && opts.MaxBitrate <= 4_000_000 {
-			audioBitrate = "192k"
 		}
 		// Omit first_pts=0 so intentional container/post-seek A/V offsets are preserved,
 		// and allow up to 1000 samples/sec soft compensation so small MKV 1ms timebase offsets

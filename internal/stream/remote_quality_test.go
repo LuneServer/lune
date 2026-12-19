@@ -3,6 +3,7 @@ package stream
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +15,20 @@ import (
 	"github.com/LuneServer/lune/internal/store"
 )
 
+// stubServerIPv6Prefixes makes the server's own IPv6 prefixes deterministic for a test.
+func stubServerIPv6Prefixes(t *testing.T, prefixes ...string) {
+	t.Helper()
+	parsed := make([]netip.Prefix, 0, len(prefixes))
+	for _, p := range prefixes {
+		parsed = append(parsed, netip.MustParsePrefix(p))
+	}
+	prev := serverIPv6Prefixes
+	serverIPv6Prefixes = func() []netip.Prefix { return parsed }
+	t.Cleanup(func() { serverIPv6Prefixes = prev })
+}
+
 func TestIsRemoteForQuality(t *testing.T) {
+	stubServerIPv6Prefixes(t)
 	cases := map[string]bool{
 		"":                false, // unknown address never caps
 		"not-an-ip":       false,
@@ -33,6 +47,32 @@ func TestIsRemoteForQuality(t *testing.T) {
 	for ip, want := range cases {
 		if got := IsRemoteForQuality(ip); got != want {
 			t.Errorf("IsRemoteForQuality(%q) = %v, want %v", ip, got, want)
+		}
+	}
+}
+
+func TestIsRemoteForQuality_ServerIPv6Prefix(t *testing.T) {
+	// The server holds 2001:db8:1:2::10/64 on its LAN interface.
+	stubServerIPv6Prefixes(t, "2001:db8:1:2::/64")
+	cases := map[string]bool{
+		"2001:db8:1:2::99":                 false, // same /64 as the server: a home device on its global IPv6
+		"2001:db8:1:2:aaaa:bbbb:cccc:dddd": false,
+		"2001:db8:1:3::1":                  true, // the next /64 over is not the server's LAN
+		"2001:db8:9::1":                    true,
+		"203.0.113.7":                      true, // IPv4 is unaffected
+		"192.168.1.20":                     false,
+	}
+	for ip, want := range cases {
+		if got := IsRemoteForQuality(ip); got != want {
+			t.Errorf("IsRemoteForQuality(%q) = %v, want %v", ip, got, want)
+		}
+	}
+}
+
+func TestCachedInterfaceIPv6Prefixes(t *testing.T) {
+	for _, p := range cachedInterfaceIPv6Prefixes() {
+		if p.Bits() != 64 || !p.Addr().Is6() || p != p.Masked() {
+			t.Fatalf("interface prefix %v: want a masked IPv6 /64", p)
 		}
 	}
 }
@@ -382,6 +422,131 @@ func TestNegotiate_NoLimitsWhenTranscodeSlotsFull(t *testing.T) {
 	}
 }
 
+// holdTranscodeSlot registers a running transcode session for id, as FFmpeg would once the
+// client fetched the playlist.
+func holdTranscodeSlot(t *testing.T, svc *Service, id, userID string) {
+	t.Helper()
+	done := make(chan struct{})
+	close(done)
+	svc.transcoder.mu.Lock()
+	svc.transcoder.sessions[id] = &transcodeSession{id: id, userID: userID, dir: t.TempDir(), cancel: func() {}, done: done, lastAccess: time.Now()}
+	svc.transcoder.mu.Unlock()
+}
+
+func TestNegotiate_RenegotiationFreesItsOwnTranscodeSlot(t *testing.T) {
+	svc, db, user, item := setupRemoteQualityTest(t)
+	setRemoteCap(t, db, &user, 8_000_000)
+	svc.transcoder.mu.Lock()
+	svc.transcoder.maxUser = 1
+	svc.transcoder.mu.Unlock()
+	ctx := context.Background()
+	const remoteIP = "203.0.113.7"
+
+	plan, err := svc.Negotiate(ctx, user, item.ID, webCaps(), remoteIP)
+	if err != nil {
+		t.Fatalf("Negotiate: %v", err)
+	}
+	if plan.Mode != "transcode" || plan.LimitedBy != LimitedByUserCap {
+		t.Fatalf("first plan mode %q by %q; want transcode by user_cap", plan.Mode, plan.LimitedBy)
+	}
+	holdTranscodeSlot(t, svc, plan.SessionID, user.ID)
+
+	// A seek renegotiates while the old session still holds the only slot: the cap must stay.
+	for i := 0; i < 3; i++ {
+		caps := webCaps()
+		pos := int64(60_000 * (i + 1))
+		caps.StartPositionMS = &pos
+		next, err := svc.Negotiate(ctx, user, item.ID, caps, remoteIP)
+		if err != nil {
+			t.Fatalf("seek %d: %v", i, err)
+		}
+		if !next.CanTranscode || next.Mode != "transcode" || next.LimitBitrate != 8_000_000 || next.LimitedBy != LimitedByUserCap {
+			t.Fatalf("seek %d plan can %v mode %q limit %d by %q; want the cap kept", i, next.CanTranscode, next.Mode, next.LimitBitrate, next.LimitedBy)
+		}
+		svc.transcoder.mu.Lock()
+		_, stillRunning := svc.transcoder.sessions[plan.SessionID]
+		svc.transcoder.mu.Unlock()
+		if stillRunning {
+			t.Fatalf("seek %d: the replaced session should have been stopped", i)
+		}
+		holdTranscodeSlot(t, svc, next.SessionID, user.ID)
+		plan = next
+	}
+
+	// An auto step-down is a lower plan, not the uncapped original.
+	caps := webCaps()
+	caps.MaxBitrate = 4_000_000
+	caps.MaxHeight = 720
+	caps.QualityReason = LimitedByAutoStepDown
+	step, err := svc.Negotiate(ctx, user, item.ID, caps, remoteIP)
+	if err != nil {
+		t.Fatalf("step-down: %v", err)
+	}
+	if !step.CanTranscode || step.Mode != "transcode" || step.LimitBitrate != 4_000_000 || step.LimitedBy != LimitedByAutoStepDown {
+		t.Fatalf("step-down plan can %v mode %q limit %d by %q; want 4 Mbps by auto_step_down", step.CanTranscode, step.Mode, step.LimitBitrate, step.LimitedBy)
+	}
+	holdTranscodeSlot(t, svc, step.SessionID, user.ID)
+
+	// A different client of the same user is not replaced, so its slot still counts.
+	other := webCaps()
+	other.ClientName = "Lune TV"
+	tv, err := svc.Negotiate(ctx, user, item.ID, other, remoteIP)
+	if err != nil {
+		t.Fatalf("other client: %v", err)
+	}
+	if tv.CanTranscode || tv.Mode != "direct" || tv.LimitedBy != "" {
+		t.Fatalf("other client plan can %v mode %q by %q; want the original while the slot is busy", tv.CanTranscode, tv.Mode, tv.LimitedBy)
+	}
+}
+
+func TestNegotiate_LowRungTranscodeDoesNotCopyAudio(t *testing.T) {
+	svc, db, user, item := setupRemoteQualityTest(t)
+	item.AudioCodec = "ac3"
+	item.AudioChannels = 6
+	if err := db.UpsertMediaItem(context.Background(), item); err != nil {
+		t.Fatalf("UpsertMediaItem: %v", err)
+	}
+	caps := webCaps()
+	caps.AudioCodecs = []string{"aac", "ac3"}
+	caps.MaxAudioChannels = 6
+
+	for _, tc := range []struct {
+		capBps    int64
+		wantCopy  bool
+		wantAudio string
+	}{
+		{8_000_000, true, ""},
+		{4_000_000, false, "-ac 2 -b:a 192k"},
+		{700_000, false, "-ac 2 -b:a 128k"},
+	} {
+		setRemoteCap(t, db, &user, tc.capBps)
+		plan, err := svc.Negotiate(context.Background(), user, item.ID, caps, "203.0.113.7")
+		if err != nil {
+			t.Fatalf("cap %d: %v", tc.capBps, err)
+		}
+		if plan.Mode != "transcode" || plan.AudioCopy != tc.wantCopy {
+			t.Fatalf("cap %d: mode %q audio_copy %v; want transcode with audio_copy %v", tc.capBps, plan.Mode, plan.AudioCopy, tc.wantCopy)
+		}
+		if st := svc.activeStream(t, plan.SessionID); st.AudioCopy != tc.wantCopy {
+			t.Fatalf("cap %d: stored audio_copy %v, want %v", tc.capBps, st.AudioCopy, tc.wantCopy)
+		}
+		if tc.wantAudio == "" {
+			continue
+		}
+		args := strings.Join(svc.transcoder.buildFFmpegArgs(item.FilePath, t.TempDir(), TranscodeOptions{
+			Mode:             "transcode",
+			VideoCodec:       "h264",
+			AudioCodec:       "ac3",
+			AudioChannels:    6,
+			MaxAudioChannels: 6,
+			MaxBitrate:       tc.capBps,
+		}), " ")
+		if !strings.Contains(args, "-c:a aac "+tc.wantAudio) {
+			t.Fatalf("cap %d: want stereo AAC %q, got: %s", tc.capBps, tc.wantAudio, args)
+		}
+	}
+}
+
 func TestNegotiate_TranscodingOff(t *testing.T) {
 	svc, db, user, item := setupRemoteQualityTest(t)
 	setRemoteCap(t, db, &user, 4_000_000)
@@ -405,6 +570,30 @@ func TestNegotiate_TranscodingOff(t *testing.T) {
 	}
 	if plan.Mode != "direct" || plan.LimitedBy != "" || plan.LimitBitrate != 0 || plan.CanTranscode || plan.TranscodeEnabled || plan.BurnSubtitleStreamIdx != nil {
 		t.Fatalf("transcoding-off plan mode %q by %q limit %d can %v enabled %v; want direct, unlimited, no transcode", plan.Mode, plan.LimitedBy, plan.LimitBitrate, plan.CanTranscode, plan.TranscodeEnabled)
+	}
+
+	// A web quality pick carries max_height with it; with transcoding off the pick is ignored as a
+	// whole and the original plays, instead of the height turning into a 422.
+	for _, reason := range []string{"", LimitedByAuto} {
+		caps = webCaps()
+		caps.MaxBitrate = 4_000_000
+		caps.MaxHeight = 720
+		caps.ForceTranscode = reason == ""
+		caps.QualityReason = reason
+		plan, err = svc.Negotiate(ctx, user, item.ID, caps, "203.0.113.7")
+		if err != nil {
+			t.Fatalf("Negotiate quality pick (reason %q): %v", reason, err)
+		}
+		if plan.Mode != "direct" || plan.LimitedBy != "" {
+			t.Fatalf("quality pick (reason %q) with transcoding off: mode %q by %q; want the original", reason, plan.Mode, plan.LimitedBy)
+		}
+	}
+
+	// A max_height sent on its own is a device limit and still applies.
+	caps = webCaps()
+	caps.MaxHeight = 1080
+	if _, err := svc.Negotiate(ctx, user, item.ID, caps, "192.168.1.20"); !errors.Is(err, ErrVideoTranscodeOff) {
+		t.Fatalf("a device max_height below the 4K source should need a transcode, got %v", err)
 	}
 
 	// Direct Stream with audio conversion is still allowed (container + audio the client can't take).

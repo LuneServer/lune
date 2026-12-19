@@ -2,8 +2,10 @@ package stream
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LuneServer/lune/internal/security"
@@ -33,6 +35,11 @@ var tailscaleCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 // that is really on the LAN measures high throughput in the client probe and still gets Original.
 // Insights and AdminLANOnly keep treating Tailscale as local. An unknown address counts as local,
 // so a missing client IP never caps playback.
+//
+// A global IPv6 address inside a /64 assigned to one of the server's own interfaces is local: on a
+// dual-stack LAN, home devices reach the server over their public IPv6 addresses. Behind a
+// reverse proxy the client IP is only known when LUNE_TRUSTED_PROXIES trusts it; otherwise every
+// client looks like the proxy's (usually LAN) address and no remote limits apply.
 func IsRemoteForQuality(ip string) bool {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
@@ -42,7 +49,62 @@ func IsRemoteForQuality(ip string) bool {
 	if tailscaleCGNAT.Contains(addr) {
 		return true
 	}
-	return !security.IsPrivateOrLocalIP(addr)
+	if security.IsPrivateOrLocalIP(addr) {
+		return false
+	}
+	return !sharesServerIPv6Prefix(addr)
+}
+
+// serverIPv6Prefixes returns the /64 prefixes of the server's global IPv6 addresses. Tests replace it.
+var serverIPv6Prefixes = cachedInterfaceIPv6Prefixes
+
+func sharesServerIPv6Prefix(addr netip.Addr) bool {
+	if !addr.Is6() {
+		return false
+	}
+	for _, p := range serverIPv6Prefixes() {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+var ifacePrefixCache struct {
+	sync.Mutex
+	at       time.Time
+	prefixes []netip.Prefix
+}
+
+// cachedInterfaceIPv6Prefixes reads the interface addresses at most once a minute, so prefix
+// changes (router renumbering) are picked up without a lookup per negotiation.
+func cachedInterfaceIPv6Prefixes() []netip.Prefix {
+	c := &ifacePrefixCache
+	c.Lock()
+	defer c.Unlock()
+	if !c.at.IsZero() && time.Since(c.at) < time.Minute {
+		return c.prefixes
+	}
+	c.at = time.Now()
+	c.prefixes = nil
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		addr, ok := netip.AddrFromSlice(ipNet.IP)
+		if !ok || !addr.Is6() || addr.Is4In6() || !addr.IsGlobalUnicast() || security.IsPrivateOrLocalIP(addr) {
+			continue
+		}
+		if p, err := addr.Prefix(64); err == nil {
+			c.prefixes = append(c.prefixes, p)
+		}
+	}
+	return c.prefixes
 }
 
 // remoteBudgetShare returns the bitrate a new remote session may use from the server-wide upload
@@ -126,6 +188,11 @@ func (s *Service) applyQualityLimits(ctx context.Context, user store.User, item 
 		return caps, clientLimitReason(caps, item)
 	}
 	if !remote {
+		if auto {
+			// A cached client probe can be stale (a laptop that just came home): auto limits only
+			// make sense for remote sessions.
+			caps.MaxBitrate, caps.MaxHeight = 0, 0
+		}
 		return caps, clientLimitReason(caps, item)
 	}
 
@@ -133,9 +200,13 @@ func (s *Service) applyQualityLimits(ctx context.Context, user store.User, item 
 	var share int64
 	s.mu.Lock()
 	if budget := int64(s.remoteBudgetMbps) * 1_000_000; budget > 0 {
+		// The share is read here, but the session only reserves it once Negotiate registers it, so
+		// two remote negotiations in that window can both see the same free budget. The overshoot
+		// lasts until one of them renegotiates; the budget is off by default and already allowed to
+		// oversubscribe at the floor, so this is accepted rather than reserved atomically.
 		reserved := s.remoteReservedLocked(s.now().UTC(), func(st *ActiveStream) bool {
 			// The session this negotiation replaces (seek, quality or audio change) frees its share.
-			return st.UserID == user.ID && st.ItemID == item.ID && st.ClientName == clientName && st.ClientIP == clientIP
+			return replacesSession(st, user.ID, item.ID, clientName, clientIP)
 		})
 		share = remoteBudgetShare(budget, reserved)
 	}

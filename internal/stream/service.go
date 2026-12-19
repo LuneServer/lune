@@ -405,6 +405,26 @@ func (s *Service) Shutdown() {
 	}
 }
 
+// replacesSession reports whether a new negotiation by this user, item, client and IP replaces
+// the active session st when it starts.
+func replacesSession(st *ActiveStream, userID, itemID, clientName, clientIP string) bool {
+	return st.UserID == userID && st.ItemID == itemID && st.ClientName == clientName && st.ClientIP == clientIP
+}
+
+// replaceableSessionIDs lists the active sessions a negotiation by this user, item, client and IP
+// would replace.
+func (s *Service) replaceableSessionIDs(userID, itemID, clientName, clientIP string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	for id, st := range s.active {
+		if replacesSession(st, userID, itemID, clientName, clientIP) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // Negotiate selects direct/remux/transcode based on client capabilities and issues a signed stream URL.
 func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string, caps ClientCapabilities, clientIP string) (PlaybackPlan, error) {
 	item, err := s.store.GetMediaItem(ctx, itemID)
@@ -426,6 +446,10 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		return PlaybackPlan{}, ErrForbidden
 	}
 
+	// A bitrate or forced transcode sent with the request makes its MaxHeight part of a quality
+	// pick rather than a device limit (the web player sends max_height only with a quality rung).
+	qualityRequest := caps.ForceTranscode || caps.MaxBitrate > 0 || caps.QualityReason != ""
+
 	prefs := user.Preferences()
 	if caps.MaxBitrate == 0 && prefs.MaxBitrate > 0 {
 		// Saved preferences may predate the current quality ladder: snap to its nearest rung.
@@ -443,9 +467,13 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	videoTranscode := s.transcoder.VideoTranscodeAllowed()
 	transcodingOff := s.transcoder.Available() && !videoTranscode
 	if transcodingOff {
-		caps = withoutVideoTranscodeRequests(caps)
+		caps = withoutVideoTranscodeRequests(caps, qualityRequest)
 	}
-	canTranscode := videoTranscode && s.transcoder.CheckLimits(user.ID) == nil
+	// The sessions this negotiation replaces (seek, quality or audio change on the same client)
+	// free their transcode slots, so they must not make the server look full: otherwise a
+	// renegotiation by a capped user would drop the cap, or fail at a full server.
+	replacing := s.replaceableSessionIDs(user.ID, item.ID, clientName, clientIP)
+	canTranscode := videoTranscode && s.transcoder.CheckLimitsExcluding(user.ID, replacing) == nil
 	caps, limitedBy := s.applyQualityLimits(ctx, user, item, caps, remote, canTranscode, clientName, clientIP)
 
 	if _, err := os.Stat(item.FilePath); err != nil {
@@ -564,6 +592,10 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	}
 
 	decision := evaluatePlayback(item, streams, selectedAudioTrack, effectiveCaps, s.transcoder.Available())
+	if decision.mode == "transcode" && lowBitrateStereoAudio(effectiveCaps.MaxBitrate) {
+		// A copied AC-3/E-AC-3 track would take a large share of a low bitrate limit.
+		decision.audioCopy = false
+	}
 	mode, reason := decision.mode, decision.reason
 	if transcodingOff && !allowedWithTranscodingOff(decision) {
 		s.logger.Warn("playback refused: file needs a video transcode and transcoding is turned off",
@@ -576,7 +608,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		return PlaybackPlan{}, ErrVideoTranscodeOff
 	}
 	if mode != "direct" {
-		if err := s.transcoder.CheckLimits(user.ID); err != nil {
+		if err := s.transcoder.CheckLimitsExcluding(user.ID, replacing); err != nil {
 			return PlaybackPlan{}, err
 		}
 	}
@@ -699,10 +731,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 	historySessionID := ""
 	s.mu.Lock()
 	for id, existing := range s.active {
-		if existing.UserID == user.ID &&
-			existing.ItemID == item.ID &&
-			existing.ClientName == clientName &&
-			existing.ClientIP == clientIP {
+		if replacesSession(existing, user.ID, item.ID, clientName, clientIP) {
 			delete(s.active, id)
 			replaced = append(replaced, id)
 			if historySessionID == "" {

@@ -17,12 +17,16 @@ const directStreamConvertsAudioWhenTranscodingOff = true
 
 // withoutVideoTranscodeRequests drops the client requests that can only be met by re-encoding
 // video (forced quality, a bitrate limit, bitmap subtitle burn-in), so with transcoding off the
-// original plays instead. Device capabilities (codecs, containers, HDR, resolution) are kept: a
+// original plays instead. When qualityRequest is set, MaxHeight came with a quality pick and is
+// dropped too. Otherwise it is a device capability and kept, like codecs, containers and HDR: a
 // file the device cannot decode fails with ErrVideoTranscodeOff instead of playing broken.
-func withoutVideoTranscodeRequests(caps ClientCapabilities) ClientCapabilities {
+func withoutVideoTranscodeRequests(caps ClientCapabilities, qualityRequest bool) ClientCapabilities {
 	caps.ForceTranscode = false
 	caps.MaxBitrate = 0
 	caps.BurnSubtitleStreamIdx = nil
+	if qualityRequest {
+		caps.MaxHeight = 0
+	}
 	return caps
 }
 
