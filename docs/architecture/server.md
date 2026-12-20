@@ -135,7 +135,7 @@ lune/
 ├── deploy/
 │   ├── docker-compose.yml       # Single-container deployment (PUID/PGID/UMASK, ports 80/443 or 5863, /data, /media:ro, optional /dev/dri)
 │   └── docker-entrypoint.sh     # PUID/PGID/UMASK privilege-drop entrypoint (gosu, /data ownership sync, /dev/dri group + GID 0 permission handling, non-root --user passthrough with DRI access warning)
-├── .github/workflows/           # ci.yml (Go gofmt/vet/race-test/build + web build), edge.yml (:edge), release-please.yml (release PR, tag & GitHub Release) & release.yml (validated multi-arch GHCR publish, betas; see RELEASING.md)
+├── .github/workflows/           # ci.yml (Go gofmt/vet/race-test/build + web build), edge.yml (:edge), release-please.yml (release PR, tag & draft GitHub Release) & release.yml (validated multi-arch GHCR publish, publishes the release, betas; see RELEASING.md)
 └── Dockerfile                   # Multi-stage native cross-compile (Node 22 web-builder + Go builder) + Debian trixie-slim + FFmpeg/VA-API/Vulkan runtime
 ```
 

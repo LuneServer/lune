@@ -2,8 +2,8 @@ name: Release Please
 
 # Keeps a release PR open on main (and on any release/X.Y hotfix branch) with the
 # next version and the generated CHANGELOG.md. Merging that PR creates the tag
-# and GitHub Release, then calls release.yml to build and publish the image.
-# See RELEASING.md.
+# and a draft GitHub Release, then calls release.yml, which builds and attests
+# the image and only then publishes the release. See RELEASING.md.
 
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - id: release
-        uses: googleapis/release-please-action@v4
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         with:
           # A PAT or GitHub App token lets CI run on the release PR (pull requests
           # opened with GITHUB_TOKEN don't trigger workflows). See RELEASING.md.
@@ -52,4 +52,5 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       release_tag: ${{ needs.release-please.outputs.tag_name }}
-    secrets: inherit
+    secrets:
+      LUNE_TMDB_API_KEY: ${{ secrets.LUNE_TMDB_API_KEY }}

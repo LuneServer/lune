@@ -5,7 +5,9 @@
   "include-v-in-tag": true,
   "include-v-in-release-name": false,
   "bump-minor-pre-major": true,
-  "pull-request-header": "Merging this PR cuts a **stable** release: it tags the merge commit, creates the GitHub Release and publishes `:latest`. See [RELEASING.md](RELEASING.md).",
+  "draft": true,
+  "force-tag-creation": true,
+  "pull-request-header": "Merging this PR cuts a **stable** release: it tags the merge commit, then builds and publishes the stable container image and the GitHub Release. See [RELEASING.md](https://github.com/LuneServer/lune/blob/main/RELEASING.md).",
   "changelog-sections": [
     {
       "type": "feat",

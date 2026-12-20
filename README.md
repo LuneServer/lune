@@ -176,7 +176,7 @@ Install **Lune** from **Community Applications** ([template](https://github.com/
 | Tag | Channel | What you get |
 |---|---|---|
 | `latest` | Stable | The latest stable release. **Use this one** unless you have a reason not to. Pin `0.10` or `0.10.1` instead if you'd rather upgrade by hand. |
-| `beta` | Beta | The next release a few days early, to help test it. It follows stable too, so you're never behind `latest`. |
+| `beta` | Beta | The next release a few days early, to help test it. When a stable release ships it moves there too, until the next beta, so you're never behind `latest`. |
 | `edge` | Edge | Built from every push to `main`. For development; it can break or migrate your database at any time. |
 
 Before upgrading to a release with database migrations, back up your `/data` folder: migrations can't be undone. Each [release](https://github.com/LuneServer/lune/releases) has upgrade notes. [RELEASING.md](RELEASING.md) explains how releases are made.

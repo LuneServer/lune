@@ -3,6 +3,9 @@
 #
 #   scripts/release-notes.sh <previous-tag> <target-ref>
 #
+# Pass an empty <previous-tag> for a first release: everything up to and
+# including <target-ref> is then included.
+#
 # It collects, for every commit in <previous-tag>..<target-ref>:
 #   - breaking changes, from "type!:" / "type(scope)!:" commit subjects (pull
 #     requests are squash-merged with an empty body, so only the title counts),
@@ -23,7 +26,13 @@ fi
 
 prev="$1"
 target="$2"
-range="${prev}..${target}"
+if [[ -n "$prev" ]]; then
+  range=("${prev}..${target}")
+  diff_base="$prev"
+else
+  range=("$target")
+  diff_base="$(git hash-object -t tree /dev/null)" # the empty tree
+fi
 
 breaking_re='^[a-z]+(\([^)]*\))?!:'
 breaking=()
@@ -32,35 +41,73 @@ while IFS= read -r sha; do
   if [[ "$subject" =~ $breaking_re ]]; then
     breaking+=("$subject")
   fi
-done < <(git rev-list --no-merges "$range")
+done < <(git rev-list --no-merges "${range[@]}")
 
 migrations=()
 while IFS= read -r file; do
   [[ -n "$file" ]] && migrations+=("$(basename "$file")")
-done < <(git diff --name-only --diff-filter=A "$prev" "$target" -- internal/store/migrations/ | sort)
+done < <(git diff --name-only --diff-filter=A "$diff_base" "$target" -- internal/store/migrations/ | sort)
 
-# Pull request numbers from first-parent commits on the release branch:
-# "Merge pull request #123 from ..." and squash-merged "title (#123)".
+# Pull request numbers from first-parent commits on the release branch: only a
+# squash merge's trailing "(#123)" or an older "Merge pull request #123 from",
+# never other "#123" references in a subject. The release PR itself is skipped:
+# its description is the changelog, not upgrade notes.
+merge_re='^Merge pull request #([0-9]+) '
+squash_re='\(#([0-9]+)\)$'
+release_pr_re='^chore(\([^)]*\))?: release '
 prs=()
 while IFS= read -r subject; do
-  num="$(grep -oE '#[0-9]+' <<<"$subject" | tail -n1 | tr -d '#' || true)"
-  [[ -n "$num" ]] && prs+=("$num")
-done < <(git log --first-parent --format=%s "$range")
+  [[ "$subject" =~ $release_pr_re ]] && continue
+  if [[ "$subject" =~ $merge_re || "$subject" =~ $squash_re ]]; then
+    prs+=("${BASH_REMATCH[1]}")
+  fi
+done < <(git log --first-parent --format=%s "${range[@]}")
 
 # Extracts the upgrade notes section from a PR body on stdin: everything after a
 # heading containing "upgrade notes", up to the next heading of the same or a
-# higher level, with HTML comments removed. Prints nothing when the section is
-# missing, empty, or just says "none".
+# higher level, with HTML comments removed. Fenced code blocks are copied as
+# they are: a "# comment" inside one isn't a heading. Prints nothing when the
+# section is missing, empty, or just says "none".
 extract_notes() {
-  perl -0777 -ne '
-    s/\r//g;
-    s/<!--.*?-->//gs;
-    if (/^(#{1,6})[^\n]*upgrade notes[^\n]*\n(.*)\z/msi) {
-      my ($level, $text) = (length($1), $2);
-      # Stop at the next heading of the same or a higher level only.
-      $text =~ s/^#{1,$level} .*\z//ms;
+  perl -ne '
+    BEGIN { ($fence, $comment, $in, $level, @out) = ("", 0, 0, 0); }
+    s/\r?\n\z//;
+    my $line = $_;
+    if ($fence ne "") {
+      # Inside a fenced code block: copy until the closing fence.
+      # Closed by a line of the same character, at least as long.
+      my ($c, $n) = (substr($fence, 0, 1), length($fence));
+      $fence = "" if $line =~ /^ {0,3}\Q$c\E{$n,}\s*$/;
+      push @out, $line if $in;
+      next;
+    }
+    if ($comment) {
+      next unless $line =~ s/^.*?-->//;
+      $comment = 0;
+    }
+    $line =~ s/<!--.*?-->//g;
+    if ($line =~ s/<!--.*//) { $comment = 1; }
+    if ($line =~ /^ {0,3}(`{3,}|~{3,})/) {
+      $fence = $1;
+      push @out, $line if $in;
+      next;
+    }
+    if ($line =~ /^(#{1,6})\s/) {
+      my $l = length($1);
+      if ($in) {
+        last if $l <= $level;
+      } elsif ($line =~ /upgrade notes/i) {
+        ($in, $level) = (1, $l);
+        next;
+      }
+    }
+    push @out, $line if $in;
+    END {
+      # Close a fence the author left open, so it cannot swallow the rest of the release notes.
+      push @out, $fence if $in && $fence ne "";
+      my $text = join("\n", @out);
       $text =~ s/^\s+|\s+$//g;
-      print $text unless $text =~ /^(?:[-*]\s*)?(?:none|n\/a|no|nothing|-)\.?$/i;
+      print $text unless $text eq "" || $text =~ /^(?:[-*]\s*)?(?:none|n\/a|no|nothing|-)\.?$/i;
     }
   '
 }

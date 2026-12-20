@@ -1,15 +1,17 @@
 name: Release
 
-# Builds, attests and publishes the container image for a release, and finishes
-# its GitHub Release notes (upgrade notes and image digest). See RELEASING.md.
+# Builds, attests and publishes the container image for a release, then
+# publishes its GitHub Release with upgrade notes and the image digest. Nothing
+# is visible to users until the image exists. See RELEASING.md.
 #
 # Three ways in:
 #   - stable:    called by release-please.yml after merging the release PR has
-#                created the tag and GitHub Release. Never run this by hand.
+#                created the tag and a draft GitHub Release. Never run by hand.
 #   - beta:      workflow_dispatch, mode=beta, from main or a release/* branch.
 #                Creates the vX.Y.Z-beta.N tag and a GitHub prerelease.
 #   - republish: workflow_dispatch, mode=republish, for an existing tag whose
-#                image or notes failed. Creates no tag or release.
+#                publish failed. Rebuilds that tag's commit and (re)publishes
+#                its release. Creates no new tag or release.
 
 on:
   workflow_call:
@@ -18,10 +20,13 @@ on:
         description: "Stable tag release-please just created (e.g. v0.11.0)"
         required: true
         type: string
+    secrets:
+      LUNE_TMDB_API_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       mode:
-        description: "beta: cut a new beta from the selected branch. republish: rebuild the image and notes of an existing tag."
+        description: "beta: cut a new beta from the selected branch. republish: rebuild the image and release of an existing tag."
         required: true
         default: beta
         type: choice
@@ -36,6 +41,12 @@ on:
 
 permissions:
   contents: read
+
+# One release at a time, end to end: tag numbering, the moving image tags and
+# the GitHub Release are all decided and written inside one serialized run.
+concurrency:
+  group: lune-release
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -52,13 +63,16 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       create_release: ${{ steps.resolve.outputs.create_release }}
       is_latest: ${{ steps.resolve.outputs.is_latest }}
+      is_latest_minor: ${{ steps.resolve.outputs.is_latest_minor }}
+      move_beta: ${{ steps.resolve.outputs.move_beta }}
       prev_stable: ${{ steps.resolve.outputs.prev_stable }}
       build_date: ${{ steps.resolve.outputs.build_date }}
     steps:
-      - uses: actions/checkout@v4
+      # The workflow's own commit, with every tag; the script resolves the
+      # release commit from the tag itself.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          ref: ${{ inputs.release_tag || (inputs.mode == 'republish' && inputs.version) || github.sha }}
 
       - name: Resolve tag, channel and commit
         id: resolve
@@ -68,126 +82,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           VERSION_INPUT: ${{ inputs.version }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-
-          semver_re='^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$'
-          stable_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
-          beta_re='^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([0-9]+)$'
-
-          fail() { echo "::error::$*"; exit 1; }
-          tag_exists() { git rev-parse -q --verify "refs/tags/$1" >/dev/null; }
-          # Highest stable tag, e.g. v0.11.0 (empty if none).
-          latest_stable() { git tag -l 'v*' | { grep -E "$stable_re" || true; } | sort -V | tail -n1; }
-          # Highest beta tag, e.g. v0.11.0-beta.2 (empty if none).
-          latest_beta() { git tag -l 'v*-beta.*' | { grep -E "$beta_re" || true; } | sort -V | tail -n1; }
-          # True if SemVer core $1 is strictly greater than $2 (both without "v").
-          newer_than() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ]]; }
-
-          if [[ -n "${RELEASE_TAG}" ]]; then
-            # Stable: release-please has already created the tag and the GitHub Release.
-            tag="$RELEASE_TAG"
-            [[ "$tag" =~ $stable_re ]] || fail "release-please created '$tag', which isn't a stable vX.Y.Z tag."
-            tag_exists "$tag" || fail "Tag '$tag' doesn't exist."
-            create_release=false
-
-          elif [[ "${MODE}" == "republish" ]]; then
-            tag="$VERSION_INPUT"
-            [[ -n "$tag" ]] || fail "republish needs the existing tag in 'version' (e.g. v0.11.0)."
-            [[ "$tag" =~ $stable_re || "$tag" =~ $beta_re ]] || fail "'$tag' isn't a vX.Y.Z or vX.Y.Z-beta.N tag."
-            tag_exists "$tag" || fail "Tag '$tag' doesn't exist."
-            gh release view "$tag" --json tagName >/dev/null || fail "Tag '$tag' has no GitHub Release to update."
-            create_release=false
-
-          else
-            # Beta: cut a new prerelease from the selected branch.
-            if [[ "$REF_NAME" != "main" && "$REF_NAME" != release/* ]]; then
-              fail "Betas are cut from 'main' or a 'release/*' branch (got '$REF_NAME')."
-            fi
-
-            tag="$VERSION_INPUT"
-            if [[ -z "$tag" ]]; then
-              title="$(gh pr list --base "$REF_NAME" --state open --label 'autorelease: pending' --json title --jq '.[0].title // ""')"
-              base="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+$' <<<"$title" || true)"
-              [[ -n "$base" ]] || fail "No open release PR on '$REF_NAME' to take the version from. Pass a version such as v0.11.0-beta.1."
-              last="$(git tag -l "v${base}-beta.*" | sed -nE 's/^v[0-9.]+-beta\.([0-9]+)$/\1/p' | sort -n | tail -n1)"
-              tag="v${base}-beta.$(( ${last:-0} + 1 ))"
-              echo "The open release PR proposes ${base}; cutting ${tag}."
-            fi
-
-            [[ "$tag" =~ $beta_re ]] || fail "Betas must look like vX.Y.Z-beta.N (got '$tag')."
-            tag_exists "$tag" && fail "Tag '$tag' already exists."
-
-            base="${BASH_REMATCH[1]}"
-            stable="$(latest_stable)"
-            if [[ -n "$stable" ]] && ! newer_than "$base" "${stable#v}"; then
-              fail "'$tag' must be a beta of a version newer than the latest stable release (${stable})."
-            fi
-
-            if prev="$(git describe --tags --abbrev=0 HEAD 2>/dev/null)"; then
-              count="$(git rev-list "${prev}..HEAD" --count)"
-              [[ "$count" -gt 0 ]] || fail "No new commits since '${prev}'."
-              echo "Found ${count} new commit(s) since ${prev}."
-            fi
-            create_release=true
-          fi
-
-          [[ "$tag" =~ $semver_re ]]
-          minor_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
-
-          if tag_exists "$tag"; then
-            sha="$(git rev-parse "${tag}^{commit}")"
-          else
-            sha="$(git rev-parse HEAD)"
-          fi
-
-          # is_latest decides whether :latest (stable) and :beta move to this image, so
-          # a hotfix for an older line, or an older beta, never moves them backwards.
-          if [[ "$tag" =~ $stable_re ]]; then
-            channel=stable
-            stable="$(latest_stable)"
-            is_latest=false
-            [[ -z "$stable" || "$tag" == "$stable" ]] && is_latest=true
-          else
-            channel=beta
-            [[ "$tag" =~ $beta_re ]]
-            stable="$(latest_stable)"
-            beta="$(latest_beta)"
-            is_latest=true
-            if [[ -n "$stable" ]] && ! newer_than "${BASH_REMATCH[1]}" "${stable#v}"; then
-              is_latest=false
-            fi
-            if [[ -n "$beta" ]] && newer_than "${beta#v}" "${tag#v}"; then
-              is_latest=false
-            fi
-          fi
-
-          # Previous stable release before this commit: the base for release notes.
-          prev_stable="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "${sha}^" 2>/dev/null || true)"
-
-          {
-            echo "tag=${tag}"
-            echo "version=${tag#v}"
-            echo "minor_version=${minor_version}"
-            echo "channel=${channel}"
-            echo "sha=${sha}"
-            echo "create_release=${create_release}"
-            echo "is_latest=${is_latest}"
-            echo "prev_stable=${prev_stable}"
-            echo "build_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          } >> "$GITHUB_OUTPUT"
-
-          {
-            echo "### Release ${tag}"
-            echo
-            echo "| | |"
-            echo "|---|---|"
-            echo "| Channel | ${channel} |"
-            echo "| Commit | \`${sha}\` |"
-            echo "| Creates tag and release | ${create_release} |"
-            echo "| Moves :latest / :beta | ${is_latest} |"
-            echo "| Notes since | ${prev_stable:-the first commit} |"
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: scripts/release-version.sh
 
   validate:
     name: Vet, Test & Build
@@ -196,11 +91,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: true
@@ -210,7 +105,7 @@ jobs:
           go vet ./...
           go test -count=1 ./...
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
@@ -232,40 +127,39 @@ jobs:
       id-token: write
       attestations: write
       pull-requests: read
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # stable: X.Y.Z, X.Y, latest (and beta, so the beta channel never lags behind stable)
-      # beta:   X.Y.Z-beta.N, beta
+      # stable: X.Y.Z, plus X.Y, latest and beta when this is the newest of each
+      # beta:   X.Y.Z-beta.N, plus beta when this is the newest beta
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/luneserver/lune
           flavor: |
             latest=false
           tags: |
             type=raw,value=${{ needs.prepare.outputs.version }}
-            type=raw,value=${{ needs.prepare.outputs.minor_version }},enable=${{ needs.prepare.outputs.channel == 'stable' }}
+            type=raw,value=${{ needs.prepare.outputs.minor_version }},enable=${{ needs.prepare.outputs.channel == 'stable' && needs.prepare.outputs.is_latest_minor == 'true' }}
             type=raw,value=latest,enable=${{ needs.prepare.outputs.channel == 'stable' && needs.prepare.outputs.is_latest == 'true' }}
-            type=raw,value=beta,enable=${{ needs.prepare.outputs.is_latest == 'true' }}
+            type=raw,value=beta,enable=${{ needs.prepare.outputs.move_beta == 'true' }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
 
       - id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -281,7 +175,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ghcr.io/luneserver/lune
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -302,15 +196,18 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Use the notes script from the workflow's commit, not the release's,
+          # so a republish of an older tag picks up script fixes.
+          git show "${GITHUB_SHA}:scripts/release-notes.sh" > "${RUNNER_TEMP}/release-notes.sh"
+
           # Everything below this marker is (re)written by this workflow, so a
           # republish replaces it instead of appending a second copy.
           marker='<!-- lune-release-extras -->'
-          base="${PREV_STABLE:-$(git rev-list --max-parents=0 HEAD | tail -n1)}"
 
           {
             echo "$marker"
             echo
-            scripts/release-notes.sh "$base" "$SHA"
+            bash "${RUNNER_TEMP}/release-notes.sh" "$PREV_STABLE" "$SHA"
             echo
             echo "## Container image"
             echo
@@ -333,17 +230,27 @@ jobs:
             } > notes.md
             gh release create "$TAG" --target "$SHA" --title "$VERSION" --prerelease --notes-file notes.md
           else
+            # Stable (release-please's draft) or republish: keep the changelog
+            # above the marker, replace everything below it, and publish.
             existing="$(gh release view "$TAG" --json body --jq .body)"
             existing="${existing%%"$marker"*}"
+            # Drop CRs and trailing newlines so republishing doesn't pile up blank lines.
+            existing="$(printf '%s' "$existing" | tr -d '\r')"
             {
               printf '%s\n\n' "$existing"
               cat extras.md
             } > notes.md
-            gh release edit "$TAG" --title "$VERSION" --notes-file notes.md
-            if [[ "$CHANNEL" == "stable" && "$IS_LATEST" != "true" ]]; then
-              # A hotfix for an older line must not become the "Latest" release.
-              gh release edit "$TAG" --latest=false
+            args=(--title "$VERSION" --notes-file notes.md --draft=false)
+            if [[ "$CHANNEL" == "stable" ]]; then
+              # A hotfix for an older line, or a republish of an older patch,
+              # must never become GitHub's "Latest" release.
+              if [[ "$IS_LATEST" == "true" ]]; then
+                args+=(--latest)
+              else
+                args+=(--latest=false)
+              fi
             fi
+            gh release edit "$TAG" "${args[@]}"
           fi
 
           {
