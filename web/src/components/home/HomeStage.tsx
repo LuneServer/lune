@@ -144,13 +144,13 @@ function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: b
       </div>
     );
   }
-  // Neighbour cards sit dimmed and scaled to 0.6 (~540px CSS), so capping them at 1280w with
-  // low fetch priority keeps them from competing with the front hero on high-DPI screens.
+  // Stage cards max out at 900px CSS (neighbours sit dimmed and scaled to 0.6), so capping both
+  // at 1280w keeps Home LCP fast and avoids triggering background original artwork upgrades.
   return (
     <img
       key={src}
       src={artworkThumbUrl(src, 1280)}
-      srcSet={artworkSrcSet(src, priority ? [720, 1280, 1920] : [720, 1280])}
+      srcSet={artworkSrcSet(src, [720, 1280])}
       sizes={priority ? STAGE_FRONT_SIZES : STAGE_NEIGHBOR_SIZES}
       alt=""
       loading={lazy ? 'lazy' : 'eager'}
