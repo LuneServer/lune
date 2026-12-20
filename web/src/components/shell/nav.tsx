@@ -24,6 +24,7 @@ export interface ShellNotificationsProps {
   items: UserNotification[];
   unreadCount: number;
   togetherInvites: TogetherInvite[];
+  loading?: boolean;
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
   onDismiss: (id: string) => void;
@@ -36,6 +37,7 @@ export interface ShellNotificationsProps {
 export interface ShellNavProps {
   user: User;
   libraries: Library[];
+  librariesLoaded?: boolean;
   activeKey: ShellActiveKey;
   canAccessRequests: boolean;
   collectionsEnabled: boolean;
@@ -45,6 +47,7 @@ export interface ShellNavProps {
   notifications?: ShellNotificationsProps;
   hrefFor: (target: ShellTarget) => string;
   onNavigate: (target: ShellTarget) => void;
+  onPrefetch?: (target: ShellTarget) => void;
   onOpenSearch: () => void;
   onOpenPreferences: () => void;
   onOpenProfileSwitcher: () => void;

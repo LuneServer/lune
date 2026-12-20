@@ -17,6 +17,8 @@ import {
 import type { ConsoleSection } from '../AdminConsole';
 import { formatEventTime, getEventMeta, type ConsoleAlert } from './auditUtils';
 import { PANEL, PanelHeader, StatusDot, TEXT_LINK } from './ui';
+import { viewCache } from '../../lib/cache';
+import { CompactRowsSkeleton } from '../LoadingSkeleton';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -47,12 +49,14 @@ function PlaybackMixDetail({ mix }: { mix: PlaybackMixPart[] }) {
 
 /** Last seven days in four numbers; the full breakdown lives in Console › Insights. */
 function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => void }) {
-  const [stats, setStats] = useState<PlaybackStats | null>(null);
+  const [stats, setStats] = useState<PlaybackStats | null>(() => viewCache.getAdminWeekStats() ?? null);
   useEffect(() => {
+    if (viewCache.isAdminWeekStatsFresh()) return;
     let cancelled = false;
     api
       .adminGetPlaybackStats({ days: 7 })
       .then((res) => {
+        viewCache.setAdminWeekStats(res);
         if (!cancelled) setStats(res);
       })
       .catch(() => {});
@@ -129,6 +133,8 @@ function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => v
 interface Props {
   health: HealthStatus | null;
   libraries: Library[];
+  librariesLoading?: boolean;
+  telemetryLoaded?: boolean;
   streams: ActiveStream[];
   /** Server-wide Transcoding setting (and FFmpeg); off means every stream plays the original. */
   transcodingEnabled: boolean;
@@ -180,6 +186,8 @@ function StatusCell({
 export function ConsoleOverview({
   health,
   libraries,
+  librariesLoading = false,
+  telemetryLoaded = true,
   streams,
   transcodingEnabled,
   events,
@@ -244,7 +252,9 @@ export function ConsoleOverview({
           label="Library"
           onOpen={() => onNavigate('libraries')}
           detail={
-            scanning ? (
+            librariesLoading ? (
+              'Loading libraries…'
+            ) : scanning ? (
               <span className="text-telemetry">
                 Scanning {scanning.name}
                 {scanPercent(scanning.scan) !== null ? ` · ${scanPercent(scanning.scan)}%` : '…'}
@@ -259,20 +269,34 @@ export function ConsoleOverview({
             )
           }
         >
-          {scanning && <StatusDot tone="live" pulse />}
-          {plural(totalItems, 'item')}
+          {librariesLoading ? (
+            <span className="inline-block h-6 w-24 rounded-lg bg-tone/[0.08] animate-pulse" />
+          ) : (
+            <>
+              {scanning && <StatusDot tone="live" pulse />}
+              {plural(totalItems, 'item')}
+            </>
+          )}
         </StatusCell>
         <StatusCell
           label="People"
           onOpen={() => onNavigate('users')}
           detail={
-            <>
-              {plural(activeSessions, 'signed-in session')}
-              {activeInvites > 0 && ` · ${plural(activeInvites, 'open invite')}`}
-            </>
+            !telemetryLoaded && users.length === 0 ? (
+              'Loading accounts…'
+            ) : (
+              <>
+                {plural(activeSessions, 'signed-in session')}
+                {activeInvites > 0 && ` · ${plural(activeInvites, 'open invite')}`}
+              </>
+            )
           }
         >
-          {plural(users.length, 'user')}
+          {!telemetryLoaded && users.length === 0 ? (
+            <span className="inline-block h-6 w-20 rounded-lg bg-tone/[0.08] animate-pulse" />
+          ) : (
+            plural(users.length, 'user')
+          )}
         </StatusCell>
       </section>
 
@@ -345,7 +369,9 @@ export function ConsoleOverview({
             )
           }
         />
-        {streams.length === 0 ? (
+        {!telemetryLoaded && streams.length === 0 ? (
+          <div aria-busy="true" className="h-5 w-44 rounded-full bg-tone/[0.08] animate-pulse" />
+        ) : streams.length === 0 ? (
           <p className="text-sm text-ink-secondary">Nobody is watching right now.</p>
         ) : (
           <NowPlaying streams={streams} stoppingId={stoppingStreamId} onStop={onStopStream} />
@@ -366,7 +392,9 @@ export function ConsoleOverview({
               </button>
             }
           />
-          {recentEvents.length === 0 ? (
+          {!telemetryLoaded && recentEvents.length === 0 ? (
+            <CompactRowsSkeleton count={4} />
+          ) : recentEvents.length === 0 ? (
             <p className="text-sm text-ink-secondary">Sign-ins, scans and changes will be listed here.</p>
           ) : (
             <ul className="divide-y divide-tone/[0.06] -my-1">

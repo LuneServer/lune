@@ -121,7 +121,9 @@ export function ConsoleWatchTogether() {
 
         <div className="py-4 last:pb-1 space-y-2">
           <div className="text-sm font-medium text-ink">Active rooms</div>
-          {rooms.length === 0 ? (
+          {!cfg ? (
+            <div aria-busy="true" className="h-4 w-36 rounded-full bg-tone/[0.08] animate-pulse" />
+          ) : rooms.length === 0 ? (
             <p className="text-[13px] text-ink-secondary">No rooms right now.</p>
           ) : (
             <ul className="space-y-1.5">

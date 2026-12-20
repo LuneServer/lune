@@ -10,6 +10,12 @@ import {
   type SeriesSummary,
 } from '../../lib/api';
 import { viewCache } from '../../lib/cache';
+import {
+  artworkThumbUrl,
+  prefetchItemDetail,
+  prefetchPlayer,
+  prefetchSeriesDetail,
+} from '../../lib/prefetch';
 import { RatingBadges } from '../RatingBadges';
 import { MetaLine } from '../MetaLine';
 import { LuneMark } from '../LuneMark';
@@ -64,30 +70,22 @@ export function LibraryPreview({
     setItemDetail(cachedItem);
     setSeriesDetail(cachedSeries);
     if (cachedItem || cachedSeries) return;
-    const ctrl = new AbortController();
+    let active = true;
     // Wait for the pointer to settle so sweeping across the wall doesn't fire a request per poster.
     const t = window.setTimeout(() => {
       if (entry.type === 'item') {
-        api
-          .getItem(entry.item.id, ctrl.signal)
-          .then((d) => {
-            viewCache.setItemDetail(d.id, d);
-            setItemDetail(d);
-          })
-          .catch(() => {});
+        void prefetchItemDetail(entry.item.id).then((d) => {
+          if (active && d) setItemDetail(d);
+        });
       } else {
-        api
-          .getSeriesDetail(entry.series.library_id, entry.series.title, ctrl.signal)
-          .then((d) => {
-            viewCache.setSeriesDetail(entry.series.library_id, entry.series.title, d);
-            setSeriesDetail(d);
-          })
-          .catch(() => {});
+        void prefetchSeriesDetail(entry.series.library_id, entry.series.title).then((d) => {
+          if (active && d) setSeriesDetail(d);
+        });
       }
-    }, 280);
+    }, 220);
     return () => {
+      active = false;
       window.clearTimeout(t);
-      ctrl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -164,7 +162,11 @@ export function LibraryPreview({
         onNavigate={() => onOpen(entry)}
         className="lune-preview-art relative block shrink-0 h-[44%] min-h-[200px] max-h-[420px] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/60"
       >
-        <PreviewArt backdrop={s.backdrop_url} poster={s.poster_url} onKind={setArtKind} />
+        <PreviewArt
+          backdrop={artworkThumbUrl(s.backdrop_url, 720)}
+          poster={artworkThumbUrl(s.poster_url, 360)}
+          onKind={setArtKind}
+        />
         <h2
           key={key}
           className={`lune-preview-in lune-preview-title absolute left-6 bottom-1.5 text-ink font-bold tracking-[-0.04em] leading-[1.16] [text-wrap:balance] ${
@@ -203,6 +205,8 @@ export function LibraryPreview({
           <button
             type="button"
             disabled={!playItem}
+            onPointerEnter={() => prefetchPlayer()}
+            onFocus={() => prefetchPlayer()}
             onClick={() => playItem && onPlay(playItem)}
             aria-describedby={left ? 'lune-preview-left' : undefined}
             className={`${PRIMARY_PILL} !h-11 !pl-4 !pr-5 !text-[14.5px] shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-default`}
@@ -336,13 +340,21 @@ function PreviewArt({
               <img
                 src={l.src}
                 alt=""
+                fetchPriority="high"
                 onLoad={() => ready(l.id)}
                 onError={() => fail(l)}
                 className="absolute right-4 top-4 bottom-4 w-[var(--poster-w)] object-cover rounded-[14px] shadow-[0_18px_36px_-14px_rgba(0,0,0,0.8)]"
               />
             </>
           ) : (
-            <img src={l.src} alt="" onLoad={() => ready(l.id)} onError={() => fail(l)} className="lune-preview-fade absolute inset-0 w-full h-full object-cover" />
+            <img
+              src={l.src}
+              alt=""
+              fetchPriority="high"
+              onLoad={() => ready(l.id)}
+              onError={() => fail(l)}
+              className="lune-preview-fade absolute inset-0 w-full h-full object-cover"
+            />
           )}
         </div>
       ))}

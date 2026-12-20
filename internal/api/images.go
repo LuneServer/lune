@@ -26,6 +26,18 @@ func artVersion(path string) string {
 	return strconv.FormatUint(uint64(h.Sum32()), 36)
 }
 
+func parseArtworkWidth(req *http.Request) int {
+	raw := req.URL.Query().Get("w")
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
 func itemArtworkURL(itemID, kind, path string) string {
 	return "/api/v1/items/" + itemID + "/artwork/" + kind + "?v=" + artVersion(path)
 }
@@ -374,7 +386,7 @@ func registerImageRoutes(r chi.Router, api huma.API, libSvc *library.Service, au
 			http.NotFound(w, req)
 			return
 		}
-		resolved, err := libSvc.ResolveArtwork(req.Context(), path)
+		resolved, err := libSvc.ResolveArtworkSized(req.Context(), path, parseArtworkWidth(req))
 		if err != nil {
 			if errors.Is(err, library.ErrNotFound) {
 				http.NotFound(w, req)

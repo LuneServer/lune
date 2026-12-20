@@ -5,6 +5,7 @@ import { Ambient } from './detail/Ambient';
 import { BAR_PILL } from './detail/DetailTabs';
 import { MediaCard } from './MediaCard';
 import { MediaListRow } from './MediaListRow';
+import { ListRowsSkeleton, PosterGridSkeleton } from './LoadingSkeleton';
 
 interface Props {
   tab: 'watchlist' | 'favorites';
@@ -18,6 +19,7 @@ interface Props {
   onRemoveFavorite: (item: MediaItemSummary) => void;
   browseLabel?: string;
   onBrowse?: () => void;
+  loading?: boolean;
 }
 
 /**
@@ -36,6 +38,7 @@ export function MyListPage({
   onRemoveFavorite,
   browseLabel,
   onBrowse,
+  loading = false,
 }: Props) {
   const items = tab === 'favorites' ? favoriteItems : watchlistItems;
   const [tintItem, setTintItem] = useState<MediaItemSummary | null>(null);
@@ -66,13 +69,15 @@ export function MyListPage({
 
   const count = items.length;
   const subtitle =
-    tab === 'favorites'
-      ? count === 0
-        ? 'No favorites saved yet'
-        : `${count} ${count === 1 ? 'favorite' : 'favorites'}`
-      : count === 0
-        ? 'Nothing saved to watch yet'
-        : `${count} ${count === 1 ? 'title' : 'titles'} saved to watch`;
+    loading && count === 0
+      ? 'Loading…'
+      : tab === 'favorites'
+        ? count === 0
+          ? 'No favorites saved yet'
+          : `${count} ${count === 1 ? 'favorite' : 'favorites'}`
+        : count === 0
+          ? 'Nothing saved to watch yet'
+          : `${count} ${count === 1 ? 'title' : 'titles'} saved to watch`;
 
   function shuffle() {
     if (items.length === 0) return;
@@ -198,7 +203,9 @@ export function MyListPage({
         tabIndex={0}
         className="relative focus-visible:outline-none"
       >
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          viewMode === 'list' ? <ListRowsSkeleton count={6} /> : <PosterGridSkeleton count={10} />
+        ) : items.length === 0 ? (
           <div className="py-20 flex flex-col items-center text-center">
             <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
               {tab === 'favorites' ? (

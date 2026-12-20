@@ -73,6 +73,8 @@ export function DetailHero({ art = [], backLabel, onBack, topRight, onArtChange,
             key={src}
             src={src}
             alt=""
+            fetchPriority="high"
+            decoding="sync"
             onError={() => setFailed((f) => [...f, src])}
             className="absolute inset-0 w-full h-full object-cover object-[50%_22%]"
           />

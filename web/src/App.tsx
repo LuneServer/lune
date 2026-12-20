@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   FolderKanban,
   FolderOpen,
@@ -16,12 +16,11 @@ import {
 import { HoverAmbient, tintFrom } from './components/HoverAmbient';
 import { useTheme } from './lib/theme';
 import { LuneMark } from './components/LuneMark';
-import { AppLink } from './components/AppLink';
 import { AppSidebar } from './components/shell/AppSidebar';
 import { CommandPalette, type PaletteCommand } from './components/shell/CommandPalette';
 import { MobileTabBar, MobileTopBar, MOBILE_TAB_BAR_PADDING } from './components/shell/MobileNav';
 import { LibraryIcon, sortLibraries, type ShellNavProps, type ShellTarget } from './components/shell/nav';
-import { CONSOLE_SECTIONS, type ConsoleBadges } from './components/console/sections';
+import { CONSOLE_SECTIONS, type ConsoleBadges, type ConsoleSection } from './components/console/sections';
 import {
   api,
   type ContinueWatchingItem,
@@ -46,7 +45,20 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
-import { clearAllCaches, invalidateCatalogCache, viewCache } from './lib/cache';
+import { clearAllCaches, dedupeInFlight, invalidateCatalogCache, viewCache } from './lib/cache';
+import {
+  chunkLoaders,
+  fetchLibrariesDedupe,
+  prefetchCollectionDetail,
+  prefetchCollectionsView,
+  prefetchConsoleView,
+  prefetchItemDetail,
+  prefetchItemSimilar,
+  prefetchLibraryView,
+  prefetchMyListView,
+  prefetchSeriesDetail,
+  prefetchSeriesTrackPref,
+} from './lib/prefetch';
 import { mergeByScore } from './lib/searchMerge';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
@@ -56,34 +68,118 @@ import {
   RatingSourcesContext,
   primaryRatingSource,
 } from './lib/ratingSources';
-import { AuthScreen } from './components/AuthScreen';
-import { TotpEnrollmentScreen } from './components/TotpEnrollmentScreen';
 import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
-import { LibraryPage, countActiveFilters } from './components/library/LibraryPage';
 import { GridEmpty, GridHeader, SortMenu, ViewToggle } from './components/library/GridPage';
 import { BAR_PILL } from './components/detail/DetailTabs';
-import { MyListPage } from './components/MyListPage';
 import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
 import { HomeStage, stageTitleKeys } from './components/home/HomeStage';
 import { useHomeDiscovery } from './components/home/HomeDiscovery';
 import { itemTitleKeys, markSeen, recentTitleKeys, seenAny } from './components/home/titleKeys';
-import { ItemDetailPage } from './components/ItemDetailPage';
-import { SeriesDetailPage } from './components/SeriesDetailPage';
-import { TheaterPlayer } from './components/TheaterPlayer';
-import { WatchTogetherJoin } from './components/WatchTogetherJoin';
-import { WatchTogetherInviteToasts } from './components/WatchTogetherInviteToasts';
-import { WatchTogetherPendingInvites, WatchTogetherPeople } from './components/WatchTogetherPeople';
-import { AdminConsole, type ConsoleSection } from './components/AdminConsole';
-import { DevicePair } from './components/DevicePair';
-import { PreferencesModal } from './components/PreferencesModal';
-import { ProfileSwitcherModal } from './components/ProfileSwitcherModal';
-import { RequestsPage } from './components/RequestsPage';
-import { WatchInsights } from './components/WatchInsights';
-import { InsightsDetail } from './components/InsightsDetail';
-import { CollectionsPage } from './components/CollectionsPage';
-import { CollectionDetailPage } from './components/CollectionDetailPage';
+import { DetailHeroSkeleton } from './components/detail/DetailHero';
+import {
+  HomePageSkeleton,
+  LibraryPageSkeleton,
+  ListRowsSkeleton,
+  PosterGridSkeleton,
+  RouteFallback,
+} from './components/LoadingSkeleton';
+
+const AuthScreen = lazy(() => chunkLoaders.authScreen().then((m) => ({ default: m.AuthScreen })));
+const TotpEnrollmentScreen = lazy(() =>
+  chunkLoaders.totpScreen().then((m) => ({ default: m.TotpEnrollmentScreen })),
+);
+const LibraryPage = lazy(() => chunkLoaders.libraryPage().then((m) => ({ default: m.LibraryPage })));
+const MyListPage = lazy(() => chunkLoaders.myListPage().then((m) => ({ default: m.MyListPage })));
+const ItemDetailPage = lazy(() => chunkLoaders.itemDetail().then((m) => ({ default: m.ItemDetailPage })));
+const SeriesDetailPage = lazy(() => chunkLoaders.seriesDetail().then((m) => ({ default: m.SeriesDetailPage })));
+const TheaterPlayer = lazy(() => chunkLoaders.theaterPlayer().then((m) => ({ default: m.TheaterPlayer })));
+const AdminConsole = lazy(() => chunkLoaders.adminConsole().then((m) => ({ default: m.AdminConsole })));
+const CollectionsPage = lazy(() => chunkLoaders.collectionsPage().then((m) => ({ default: m.CollectionsPage })));
+const CollectionDetailPage = lazy(() =>
+  chunkLoaders.collectionDetail().then((m) => ({ default: m.CollectionDetailPage })),
+);
+const RequestsPage = lazy(() => chunkLoaders.requestsPage().then((m) => ({ default: m.RequestsPage })));
+const WatchInsights = lazy(() => chunkLoaders.watchInsights().then((m) => ({ default: m.WatchInsights })));
+const InsightsDetail = lazy(() => chunkLoaders.insightsDetail().then((m) => ({ default: m.InsightsDetail })));
+const DevicePair = lazy(() => chunkLoaders.devicePair().then((m) => ({ default: m.DevicePair })));
+const WatchTogetherJoin = lazy(() =>
+  chunkLoaders.watchTogetherJoin().then((m) => ({ default: m.WatchTogetherJoin })),
+);
+const WatchTogetherPeople = lazy(() =>
+  chunkLoaders.watchTogetherPeople().then((m) => ({ default: m.WatchTogetherPeople })),
+);
+const WatchTogetherPendingInvites = lazy(() =>
+  chunkLoaders.watchTogetherPeople().then((m) => ({ default: m.WatchTogetherPendingInvites })),
+);
+const WatchTogetherInviteToasts = lazy(() =>
+  import('./components/WatchTogetherInviteToasts').then((m) => ({ default: m.WatchTogetherInviteToasts })),
+);
+const PreferencesModal = lazy(() =>
+  chunkLoaders.preferencesModal().then((m) => ({ default: m.PreferencesModal })),
+);
+const ProfileSwitcherModal = lazy(() =>
+  chunkLoaders.profileSwitcher().then((m) => ({ default: m.ProfileSwitcherModal })),
+);
+
+function countActiveFilters(filters: LibraryFilters): number {
+  let count = 0;
+  if (filters.genre) count++;
+  if (filters.content_rating) count++;
+  if (filters.year || filters.decade) count++;
+  if (filters.min_rating) count++;
+  if (filters.watched) count++;
+  if (filters.resolution) count++;
+  if (filters.hdr) count++;
+  if (filters.dual_audio) count++;
+  return count;
+}
+
+/** Preloads the JS chunk for a route immediately (no auth needed) so code downloads in parallel with bootstrap. */
+function preloadRouteChunk(v: View): void {
+  switch (v.kind) {
+    case 'library':
+      void chunkLoaders.libraryPage();
+      break;
+    case 'mylist':
+      void chunkLoaders.myListPage();
+      break;
+    case 'item':
+      void chunkLoaders.itemDetail();
+      break;
+    case 'series':
+      void chunkLoaders.seriesDetail();
+      break;
+    case 'watch':
+      void chunkLoaders.theaterPlayer();
+      break;
+    case 'console':
+      prefetchConsoleView(v.section);
+      break;
+    case 'collections':
+      void chunkLoaders.collectionsPage();
+      break;
+    case 'collection':
+      void chunkLoaders.collectionDetail();
+      break;
+    case 'requests':
+      void chunkLoaders.requestsPage();
+      break;
+    case 'history':
+      void (v.insight ? chunkLoaders.insightsDetail() : chunkLoaders.watchInsights());
+      break;
+    case 'pair':
+      void chunkLoaders.devicePair();
+      break;
+    case 'together':
+      void chunkLoaders.watchTogetherPeople();
+      void chunkLoaders.watchTogetherJoin();
+      break;
+    default:
+      break;
+  }
+}
 
 type View =
   | { kind: 'home' }
@@ -372,6 +468,7 @@ export function App() {
   );
   const [historyDepth, setHistoryDepth] = useState(0);
   const [libraries, setLibraries] = useState<Library[]>(() => viewCache.getLibraries() ?? []);
+  const [librariesLoaded, setLibrariesLoaded] = useState<boolean>(() => Boolean(viewCache.getLibraries()));
   const librariesRef = useRef<Library[]>(libraries);
   librariesRef.current = libraries;
 
@@ -418,6 +515,9 @@ export function App() {
   const [homeShelves, setHomeShelves] = useState<HomeShelf[]>(
     () => viewCache.getHome()?.homeShelves ?? [],
   );
+  const [homeLoaded, setHomeLoaded] = useState<boolean>(() => Boolean(viewCache.getHome()));
+  const [myListLoaded, setMyListLoaded] = useState<boolean>(() => Boolean(viewCache.getMyList()));
+  const [favoritesLoaded, setFavoritesLoaded] = useState<boolean>(() => Boolean(viewCache.getFavorites()));
   const [homeLoading, setHomeLoading] = useState(false);
   // Read by loadData without making it re-run whenever a shelf lands.
   const homeShelvesRef = useRef(homeShelves);
@@ -449,7 +549,9 @@ export function App() {
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
 
   // Home's unwatched picks: the carousel's fallback when nothing is in progress.
-  const homeDiscovery = useHomeDiscovery(Boolean(user) && view.kind === 'home', user?.id);
+  // Skip fetching when Continue Watching / Next Up already has items to show.
+  const hasUpNext = continueItems.length > 0 || nextUpItems.length > 0;
+  const homeDiscovery = useHomeDiscovery(Boolean(user) && view.kind === 'home', user?.id, hasUpNext);
 
   // ⌘K / Ctrl+K anywhere, or "/" outside text fields, opens the command palette (not in the player).
   const isWatchRoute = view.kind === 'watch';
@@ -528,7 +630,12 @@ export function App() {
     setAnimeFilter('all');
     setFavoritesOnly(false);
     setFilters({});
-    setView(nextView);
+    // Kick off route chunk download immediately and transition the view so React 19
+    // doesn't hold a Suspense fallback for 300ms on fast chunk loads.
+    preloadRouteChunk(nextView);
+    startTransition(() => {
+      setView(nextView);
+    });
     window.scrollTo(0, 0);
   }, []);
 
@@ -617,7 +724,10 @@ export function App() {
       setAnimeFilter('all');
       setFavoritesOnly(false);
       setFilters({});
-      setView(target);
+      preloadRouteChunk(target);
+      startTransition(() => {
+        setView(target);
+      });
       window.scrollTo(0, 0);
     },
     [historyDepth],
@@ -640,7 +750,11 @@ export function App() {
       setFilters({});
       setHistoryDepth((d) => Math.max(0, d - 1));
       setInviteToken(extractInviteToken(window.location.pathname));
-      setView(pathToView(window.location.pathname));
+      const popView = pathToView(window.location.pathname);
+      preloadRouteChunk(popView);
+      startTransition(() => {
+        setView(popView);
+      });
 
       const savedY = scrollPositionsRef.current.get(targetEntryId) ?? 0;
       window.requestAnimationFrame(() => {
@@ -720,14 +834,18 @@ export function App() {
   // Per-user in-app notifications inbox, kept live by `user.notifications` SSE events.
   const [userNotifications, setUserNotifications] = useState<UserNotification[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const refreshUserNotifications = useCallback(() => {
     api
       .listUserNotifications(30)
       .then((res) => {
         setUserNotifications(res.notifications ?? []);
         setUnreadNotificationsCount(res.unread_count ?? 0);
+        setNotificationsLoaded(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        setNotificationsLoaded(true);
+      });
   }, []);
   const refreshUserNotificationsRef = useRef(refreshUserNotifications);
   refreshUserNotificationsRef.current = refreshUserNotifications;
@@ -803,13 +921,66 @@ export function App() {
   }, [together, togetherItemId, togetherCanWatch, view]);
 
   const bootstrap = useCallback(async () => {
+    const initialView = pathToView(window.location.pathname);
+    // Start downloading the active route's code chunk right away (public static asset, no auth needed)
+    // so JS downloads in parallel with /system/info and /auth/me.
+    preloadRouteChunk(initialView);
     try {
       // Fetch both at once: /auth/me simply fails (401) while setup is required or signed out.
       const mePromise = api.getMe().catch(() => null);
-      const info = await api.getSystemInfo();
+      const infoPromise = api.getSystemInfo();
+
+      // The instant /auth/me confirms a valid session, kick off libraries + route data immediately
+      // without waiting for /system/info or React re-render.
+      const earlyPrefetch = mePromise.then((me) => {
+        if (!me || (me.user.totp_required && !me.user.totp_enabled)) return;
+        const restored = viewCache.bindUser(me.user.id);
+        const restoredLibs = restored?.libraries ?? viewCache.getLibraries() ?? [];
+        const libsP = fetchLibrariesDedupe().catch(() => restoredLibs);
+        if (initialView.kind === 'item') {
+          void prefetchItemDetail(initialView.itemId);
+          prefetchItemSimilar(initialView.itemId);
+        } else if (initialView.kind === 'series') {
+          void prefetchSeriesDetail(initialView.libraryId, initialView.title);
+          prefetchSeriesTrackPref(initialView.libraryId, initialView.title);
+        } else if (initialView.kind === 'mylist') {
+          prefetchMyListView();
+        } else if (initialView.kind === 'collections') {
+          prefetchCollectionsView();
+        } else if (initialView.kind === 'collection') {
+          prefetchCollectionDetail(initialView.collectionId);
+        } else if (initialView.kind === 'library') {
+          void dedupeInFlight(`facets:${initialView.libraryId}`, () =>
+            api.getLibraryFacets(initialView.libraryId).then((f) => {
+              viewCache.setLibraryFacets(initialView.libraryId, f);
+              return f;
+            }),
+          ).catch(() => {});
+          const rSource = primaryRatingSource(
+            me.user.preferences?.rating_sources ?? DEFAULT_RATING_SOURCES,
+            DEFAULT_AVAILABLE_RATING_SOURCES,
+          );
+          const knownLib = restoredLibs.find((l) => l.id === initialView.libraryId);
+          if (knownLib) {
+            prefetchLibraryView(knownLib, 'title', rSource, GRID_PAGE_SIZE);
+          } else {
+            void libsP.then((fetchedLibs) => {
+              const found = fetchedLibs.find((l) => l.id === initialView.libraryId);
+              if (found) prefetchLibraryView(found, 'title', rSource, GRID_PAGE_SIZE);
+            });
+          }
+        } else if (initialView.kind === 'recent') {
+          void dedupeInFlight(`recent:${initialView.libraryId}`, () =>
+            api.listRecentlyAdded(initialView.libraryId, 30),
+          ).catch(() => {});
+        }
+      });
+
+      const info = await infoPromise;
       setSystemInfo(info);
       if (!info.setup_required) {
         const me = await mePromise;
+        void earlyPrefetch;
         if (me) {
           // The session is confirmed: paint this user's last Home from the reload snapshot
           // (stale, so loadData revalidates it straight away).
@@ -817,12 +988,14 @@ export function App() {
           if (restored?.libraries) {
             librariesRef.current = restored.libraries;
             setLibraries(restored.libraries);
+            setLibrariesLoaded(true);
           }
           if (restored?.home) {
             setContinueItems(restored.home.continueItems);
             setNextUpItems(restored.home.nextUpItems);
             setWatchlistItems(restored.home.watchlistItems);
             setHomeShelves(restored.home.homeShelves);
+            setHomeLoaded(true);
           }
         }
         setUser(me?.user ?? null);
@@ -875,26 +1048,60 @@ export function App() {
         : null;
       if (homeNeedsFetch) setHomeLoading(true);
 
+      // Start facets or recently-added immediately for library/recent views without blocking behind /libraries.
+      if (view.kind === 'library') {
+        if (force || !viewCache.isLibraryFacetsFresh(view.libraryId)) {
+          const facetsReq = force
+            ? api.getLibraryFacets(view.libraryId, signal)
+            : dedupeInFlight(`facets:${view.libraryId}`, () => api.getLibraryFacets(view.libraryId));
+          facetsReq
+            .then((facets) => {
+              if (signal?.aborted) return;
+              viewCache.setLibraryFacets(view.libraryId, facets);
+              setFacetsState({ libraryId: view.libraryId, facets });
+            })
+            .catch(() => {});
+        } else {
+          const cachedFacets = viewCache.getLibraryFacets(view.libraryId) ?? null;
+          setFacetsState({ libraryId: view.libraryId, facets: cachedFacets });
+        }
+      }
+      const earlyRecentPromise =
+        view.kind === 'recent' && (force || !viewCache.isGridFresh(gridKeyFor(view, search, sort, filters, ratingSource) ?? ''))
+          ? (force
+              ? api.listRecentlyAdded(view.libraryId, 30, signal)
+              : dedupeInFlight(`recent:${view.libraryId}`, () => api.listRecentlyAdded(view.libraryId, 30))
+            ).catch(() => ({ items: [] as RecentlyAddedEntry[] }))
+          : null;
+
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
       let libs = librariesRef.current;
-      const needsBlockingLibs = force || libs.length === 0;
+      const needsBlockingLibs =
+        (force || libs.length === 0) &&
+        (view.kind === 'home' || view.kind === 'library' || view.kind === 'recent' || view.kind === 'console');
       if (needsBlockingLibs) {
-        const libsRes = await api.listLibraries(signal).catch(() => null);
+        const fetchedLibs = await (force
+          ? api.listLibraries(signal).then((r) => r.libraries)
+          : fetchLibrariesDedupe()
+        ).catch(() => null);
         if (signal?.aborted) return;
-        if (libsRes) {
-          libs = libsRes.libraries;
+        if (fetchedLibs) {
+          libs = fetchedLibs;
           viewCache.setLibraries(libs);
           setLibraries(libs);
         }
-      } else if (!viewCache.isLibrariesFresh()) {
-        api
-          .listLibraries(signal)
-          .then((res) => {
+        setLibrariesLoaded(true);
+      } else if (force || !viewCache.isLibrariesFresh() || libs.length === 0) {
+        (force ? api.listLibraries(signal).then((r) => r.libraries) : fetchLibrariesDedupe())
+          .then((fetchedLibs) => {
             if (signal?.aborted) return;
-            viewCache.setLibraries(res.libraries);
-            setLibraries(res.libraries);
+            viewCache.setLibraries(fetchedLibs);
+            setLibraries(fetchedLibs);
+            setLibrariesLoaded(true);
           })
-          .catch(() => {});
+          .catch(() => {
+            if (!signal?.aborted) setLibrariesLoaded(true);
+          });
       }
 
       if (
@@ -914,7 +1121,10 @@ export function App() {
         view.kind === 'pair' ||
         view.kind === 'together' ||
         view.kind === 'console' ||
-        view.kind === 'requests'
+        view.kind === 'requests' ||
+        view.kind === 'collections' ||
+        view.kind === 'collection' ||
+        view.kind === 'history'
       ) {
         return;
       }
@@ -949,6 +1159,7 @@ export function App() {
             setNextUpItems(cached.nextUpItems ?? []);
             setWatchlistItems(cached.watchlistItems);
             setHomeShelves(cached.homeShelves);
+            setHomeLoaded(true);
           }
           setHomeLoading(false);
           return;
@@ -998,6 +1209,7 @@ export function App() {
             homeShelves: shelves,
           });
           setHomeShelves(shelves);
+          setHomeLoaded(true);
         } finally {
           if (!signal?.aborted) setHomeLoading(false);
         }
@@ -1010,17 +1222,29 @@ export function App() {
           if (cached) {
             setWatchlistItems(cached.watchlistItems);
             setFavoriteItems(cached.favoriteItems);
+            setMyListLoaded(true);
+            setFavoritesLoaded(true);
           }
           return;
         }
-        const [wlRes, favRes] = await Promise.all([
-          api.listWatchlist(200, signal).catch(() => ({ items: [], total: 0 })),
-          api.listFavorites(200, signal).catch(() => ({ items: [], total: 0 })),
-        ]);
+        const data = await (force
+          ? Promise.all([
+              api.listWatchlist(200, signal).catch(() => ({ items: [], total: 0 })),
+              api.listFavorites(200, signal).catch(() => ({ items: [], total: 0 })),
+            ]).then(([wlRes, favRes]) => ({ watchlistItems: wlRes.items, favoriteItems: favRes.items }))
+          : dedupeInFlight('mylist', async () => {
+              const [wlRes, favRes] = await Promise.all([
+                api.listWatchlist(200).catch(() => ({ items: [], total: 0 })),
+                api.listFavorites(200).catch(() => ({ items: [], total: 0 })),
+              ]);
+              return { watchlistItems: wlRes.items, favoriteItems: favRes.items };
+            }));
         if (signal?.aborted) return;
-        viewCache.setMyList({ watchlistItems: wlRes.items, favoriteItems: favRes.items });
-        setWatchlistItems(wlRes.items);
-        setFavoriteItems(favRes.items);
+        viewCache.setMyList(data);
+        setWatchlistItems(data.watchlistItems);
+        setFavoriteItems(data.favoriteItems);
+        setMyListLoaded(true);
+        setFavoritesLoaded(true);
         return;
       }
 
@@ -1030,9 +1254,8 @@ export function App() {
           if (cached) setGridState({ key: gKey, series: [], items: [], recent: cached.recent ?? [] });
           return;
         }
-        const res = await api
-          .listRecentlyAdded(view.libraryId, 30, signal)
-          .catch(() => ({ items: [] as RecentlyAddedEntry[] }));
+        const res = await (earlyRecentPromise ??
+          api.listRecentlyAdded(view.libraryId, 30, signal).catch(() => ({ items: [] as RecentlyAddedEntry[] })));
         if (signal?.aborted) return;
         viewCache.setGrid(gKey, { series: [], items: [], recent: res.items });
         setGridState({ key: gKey, series: [], items: [], recent: res.items });
@@ -1065,20 +1288,6 @@ export function App() {
       }
 
       if (view.kind === 'library' && gKey) {
-        if (force || !viewCache.isLibraryFacetsFresh(view.libraryId)) {
-          api
-            .getLibraryFacets(view.libraryId, signal)
-            .then((facets) => {
-              if (signal?.aborted) return;
-              viewCache.setLibraryFacets(view.libraryId, facets);
-              setFacetsState({ libraryId: view.libraryId, facets });
-            })
-            .catch(() => {});
-        } else {
-          const cachedFacets = viewCache.getLibraryFacets(view.libraryId) ?? null;
-          setFacetsState({ libraryId: view.libraryId, facets: cachedFacets });
-        }
-
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) {
@@ -1089,49 +1298,112 @@ export function App() {
               itemsTotal: cached.itemsTotal,
               itemsOffset: cached.itemsOffset,
             });
-            if (cached.favorites) setFavoriteItems(cached.favorites);
           }
           return;
         }
         const activeLibObj = libs.find((l) => l.id === view.libraryId);
-        const favPromise = api.listFavorites(200, signal).catch(() => ({ items: [], total: 0 }));
-        if (activeLibObj?.kind === 'shows') {
-          const [sRes, favRes] = await Promise.all([
-            api
-              .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-              .catch(() => ({ series: [] })),
-            favPromise,
-          ]);
-          if (signal?.aborted) return;
-          viewCache.setGrid(gKey, { series: sRes.series, items: [], favorites: favRes.items });
-          setGridState({ key: gKey, series: sRes.series, items: [] });
-          setFavoriteItems(favRes.items);
-        } else {
-          const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-          const [sRes, iRes, favRes] = await Promise.all([
-            api
-              .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-              .catch(() => ({ series: [] })),
-            api
-              .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-              .catch(() => ({ items: [], total: 0 })),
-            favPromise,
-          ]);
-          if (signal?.aborted) return;
-          const grid = {
-            series: sRes.series,
-            items: appendGridItems([], iRes.items),
-            itemsTotal: iRes.total,
-            itemsOffset: iRes.items.length,
-          };
-          viewCache.setGrid(gKey, { ...grid, favorites: favRes.items });
-          setGridState({ key: gKey, ...grid });
-          setFavoriteItems(favRes.items);
-        }
+        const grid = await (force
+          ? (async () => {
+              if (activeLibObj?.kind === 'shows') {
+                const sRes = await api
+                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
+                  .catch(() => ({ series: [] }));
+                return { series: sRes.series, items: [] as MediaItemSummary[] };
+              }
+              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
+              if (activeLibObj?.kind === 'movies') {
+                const iRes = await api
+                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
+                  .catch(() => ({ items: [], total: 0 }));
+                return {
+                  series: [] as SeriesSummary[],
+                  items: appendGridItems([], iRes.items),
+                  itemsTotal: iRes.total,
+                  itemsOffset: iRes.items.length,
+                };
+              }
+              const [sRes, iRes] = await Promise.all([
+                api
+                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
+                  .catch(() => ({ series: [] })),
+                api
+                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
+                  .catch(() => ({ items: [], total: 0 })),
+              ]);
+              return {
+                series: sRes.series,
+                items: appendGridItems([], iRes.items),
+                itemsTotal: iRes.total,
+                itemsOffset: iRes.items.length,
+              };
+            })()
+          : dedupeInFlight(`grid:${gKey}`, async () => {
+              if (activeLibObj?.kind === 'shows') {
+                const sRes = await api
+                  .listSeries({ library_id: view.libraryId, ...filters, sort })
+                  .catch(() => ({ series: [] }));
+                return { series: sRes.series, items: [] as MediaItemSummary[] };
+              }
+              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
+              if (activeLibObj?.kind === 'movies') {
+                const iRes = await api
+                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
+                  .catch(() => ({ items: [], total: 0 }));
+                return {
+                  series: [] as SeriesSummary[],
+                  items: appendGridItems([], iRes.items),
+                  itemsTotal: iRes.total,
+                  itemsOffset: iRes.items.length,
+                };
+              }
+              const [sRes, iRes] = await Promise.all([
+                api
+                  .listSeries({ library_id: view.libraryId, ...filters, sort })
+                  .catch(() => ({ series: [] })),
+                api
+                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
+                  .catch(() => ({ items: [], total: 0 })),
+              ]);
+              return {
+                series: sRes.series,
+                items: appendGridItems([], iRes.items),
+                itemsTotal: iRes.total,
+                itemsOffset: iRes.items.length,
+              };
+            }));
+        if (signal?.aborted) return;
+        viewCache.setGrid(gKey, grid);
+        setGridState({ key: gKey, ...grid });
       }
     },
     [user, view, search, sort, filters, ratingSource, navigateTo],
   );
+
+  // Load favorites on demand when the Favorites chip is toggled on inside a library (instead of
+  // fetching them on every library load, sort, or filter change).
+  useEffect(() => {
+    if (!user || !favoritesOnly || view.kind !== 'library') return;
+    const cached = viewCache.getFavorites();
+    if (cached) {
+      setFavoriteItems(cached);
+      setFavoritesLoaded(true);
+      if (viewCache.isFavoritesFresh()) return;
+    }
+    let active = true;
+    dedupeInFlight('favorites', () => api.listFavorites(200))
+      .then((res) => {
+        if (!active) return;
+        viewCache.setFavorites(res.items);
+        setFavoriteItems(res.items);
+        setFavoritesLoaded(true);
+      })
+      .catch(() => {
+        if (active) setFavoritesLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, favoritesOnly, view.kind]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1233,21 +1505,17 @@ export function App() {
   const notificationsEnabledRef = useRef(notificationsEnabled);
   notificationsEnabledRef.current = notificationsEnabled;
 
+  const watchTogetherBootEnabled = systemInfo?.watch_together_enabled !== false;
   useEffect(() => {
     if (!liveEventsActive) {
       setTogetherInvites([]);
       setUserNotifications([]);
       setUnreadNotificationsCount(0);
+      setNotificationsLoaded(false);
       return;
     }
-    refreshTogetherInvitesRef.current();
-    if (notificationsEnabledRef.current) {
-      refreshUserNotificationsRef.current();
-    } else {
-      setUserNotifications([]);
-      setUnreadNotificationsCount(0);
-    }
     let debounceTimer: number | null = null;
+    let unsubscribe: (() => void) | null = null;
 
     const triggerRefresh = () => {
       if (watchingRef.current) return;
@@ -1260,34 +1528,50 @@ export function App() {
       }, 300);
     };
 
-    const unsubscribe = subscribeServerEvents({
-      onEvent: (ev) => {
-        if (ev.type === 'together.invites') {
-          refreshTogetherInvitesRef.current();
-          return;
-        }
-        if (ev.type === 'user.notifications') {
+    // Defer background SSE & shell inbox fetches briefly so they don't compete with initial route
+    // API calls and hero artwork for HTTP/1.1's 6-connection-per-origin limit on cold loads.
+    const startTimer = window.setTimeout(() => {
+      if (watchTogetherBootEnabled) {
+        refreshTogetherInvitesRef.current();
+      }
+      if (notificationsEnabledRef.current) {
+        refreshUserNotificationsRef.current();
+      } else {
+        setUserNotifications([]);
+        setUnreadNotificationsCount(0);
+        setNotificationsLoaded(true);
+      }
+
+      unsubscribe = subscribeServerEvents({
+        onEvent: (ev) => {
+          if (ev.type === 'together.invites') {
+            if (watchTogetherBootEnabled) refreshTogetherInvitesRef.current();
+            return;
+          }
+          if (ev.type === 'user.notifications') {
+            if (notificationsEnabledRef.current) {
+              refreshUserNotificationsRef.current();
+            }
+            return;
+          }
+          triggerRefresh();
+        },
+        onVisibilityResume: () => {
+          if (watchTogetherBootEnabled) refreshTogetherInvitesRef.current();
           if (notificationsEnabledRef.current) {
             refreshUserNotificationsRef.current();
           }
-          return;
-        }
-        triggerRefresh();
-      },
-      onVisibilityResume: () => {
-        refreshTogetherInvitesRef.current();
-        if (notificationsEnabledRef.current) {
-          refreshUserNotificationsRef.current();
-        }
-        if (!watchingRef.current) handleCatalogMutatedRef.current();
-      },
-    });
+          if (!watchingRef.current) handleCatalogMutatedRef.current();
+        },
+      });
+    }, 150);
 
     return () => {
+      window.clearTimeout(startTimer);
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      unsubscribe();
+      unsubscribe?.();
     };
-  }, [liveEventsActive, userId, notificationsEnabled]);
+  }, [liveEventsActive, userId, notificationsEnabled, watchTogetherBootEnabled]);
 
   // Removes a Continue Watching / Next Up card. Clearing an episode's progress alone would
   // bring its series straight back as Next Up, so episodes also hide the series from Next Up
@@ -1353,6 +1637,19 @@ export function App() {
     await leaveTogether();
     await api.logout().catch(() => {});
     clearAllCaches();
+    librariesRef.current = [];
+    setLibraries([]);
+    setLibrariesLoaded(false);
+    setHomeLoaded(false);
+    setMyListLoaded(false);
+    setFavoritesLoaded(false);
+    setNotificationsLoaded(false);
+    setContinueItems([]);
+    setNextUpItems([]);
+    setWatchlistItems([]);
+    setFavoriteItems([]);
+    setHomeShelves([]);
+    setGridState({ key: '', series: [], items: [] });
     setUser(null);
     navigateTo({ kind: 'home' });
     bootstrap();
@@ -1363,6 +1660,11 @@ export function App() {
     clearAllCaches();
     librariesRef.current = [];
     setLibraries([]);
+    setLibrariesLoaded(false);
+    setHomeLoaded(false);
+    setMyListLoaded(false);
+    setFavoritesLoaded(false);
+    setNotificationsLoaded(false);
     setContinueItems([]);
     setNextUpItems([]);
     setWatchlistItems([]);
@@ -1393,41 +1695,62 @@ export function App() {
 
   if (!user) {
     return (
-      <AuthScreen
-        systemInfo={systemInfo}
-        inviteToken={inviteToken}
-        onClearInvite={() => {
-          setInviteToken(undefined);
-          window.history.replaceState({ lune: true }, '', '/');
-        }}
-        onAuthenticated={(u) => {
-          setUser(u);
-          setInviteToken(undefined);
-          if (window.location.pathname.startsWith('/invite/')) {
+      <Suspense fallback={<div className="lune-backdrop min-h-screen" />}>
+        <AuthScreen
+          systemInfo={systemInfo}
+          inviteToken={inviteToken}
+          onClearInvite={() => {
+            setInviteToken(undefined);
             window.history.replaceState({ lune: true }, '', '/');
-          }
-          setSystemInfo({ ...systemInfo, setup_required: false });
-        }}
-      />
+          }}
+          onAuthenticated={(u) => {
+            setUser(u);
+            setInviteToken(undefined);
+            if (window.location.pathname.startsWith('/invite/')) {
+              window.history.replaceState({ lune: true }, '', '/');
+            }
+            setSystemInfo({ ...systemInfo, setup_required: false });
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (user.totp_required && !user.totp_enabled) {
     return (
-      <TotpEnrollmentScreen
-        user={user}
-        onCompleted={() => setUser({ ...user, totp_enabled: true })}
-        onSignOut={handleLogout}
-      />
+      <Suspense fallback={<div className="lune-backdrop min-h-screen" />}>
+        <TotpEnrollmentScreen
+          user={user}
+          onCompleted={() => setUser({ ...user, totp_enabled: true })}
+          onSignOut={handleLogout}
+        />
+      </Suspense>
     );
   }
 
   const activeGridKey = gridKeyFor(view, search, sort, filters, ratingSource);
   const cachedGrid = activeGridKey ? viewCache.getGrid(activeGridKey) : undefined;
+  const gridReady = Boolean(activeGridKey && (gridState.key === activeGridKey || cachedGrid));
+  // When changing filters or sort inside the same library, keep the previous wall visible (dimmed)
+  // while the new query loads instead of flashing a skeleton or empty state.
+  const sameLibraryPrev =
+    !gridReady &&
+    view.kind === 'library' &&
+    gridState.key.includes(`|library:${view.libraryId}:`) &&
+    (gridState.series.length > 0 || gridState.items.length > 0);
+  const sameSearchPrev =
+    !gridReady &&
+    search.trim() !== '' &&
+    gridState.key.includes('|search:') &&
+    (gridState.series.length > 0 || gridState.items.length > 0);
   const libSeries =
-    (activeGridKey && gridState.key === activeGridKey ? gridState.series : cachedGrid?.series) ?? [];
+    (activeGridKey && gridState.key === activeGridKey
+      ? gridState.series
+      : cachedGrid?.series ?? (sameLibraryPrev || sameSearchPrev ? gridState.series : undefined)) ?? [];
   const libItems =
-    (activeGridKey && gridState.key === activeGridKey ? gridState.items : cachedGrid?.items) ?? [];
+    (activeGridKey && gridState.key === activeGridKey
+      ? gridState.items
+      : cachedGrid?.items ?? (sameLibraryPrev || sameSearchPrev ? gridState.items : undefined)) ?? [];
   const recentEntries =
     (activeGridKey && gridState.key === activeGridKey ? gridState.recent : cachedGrid?.recent) ?? [];
   const searchEntries = mergeByScore(libSeries, libItems);
@@ -1619,9 +1942,45 @@ export function App() {
     ? togetherInvites.filter((i) => i.room_id !== togetherRoom?.id)
     : [];
 
+  const prefetchShellTarget = (target: ShellTarget) => {
+    switch (target.kind) {
+      case 'library': {
+        const lib = libraries.find((l) => l.id === target.libraryId);
+        if (lib) prefetchLibraryView(lib, sort, ratingSource, GRID_PAGE_SIZE);
+        else void chunkLoaders.libraryPage();
+        break;
+      }
+      case 'mylist':
+        prefetchMyListView();
+        break;
+      case 'collections':
+        prefetchCollectionsView();
+        break;
+      case 'history':
+        void chunkLoaders.watchInsights();
+        break;
+      case 'requests':
+        void chunkLoaders.requestsPage();
+        break;
+      case 'console':
+        prefetchConsoleView(target.section);
+        break;
+      case 'pair':
+        void chunkLoaders.devicePair();
+        break;
+      case 'together':
+        void chunkLoaders.watchTogetherPeople();
+        void chunkLoaders.watchTogetherJoin();
+        break;
+      default:
+        break;
+    }
+  };
+
   const shellNav: ShellNavProps = {
     user,
     libraries,
+    librariesLoaded,
     activeKey: activeShellKey,
     canAccessRequests,
     collectionsEnabled,
@@ -1632,6 +1991,7 @@ export function App() {
           items: userNotifications,
           unreadCount: unreadNotificationsCount,
           togetherInvites: pendingTogetherInvites,
+          loading: !notificationsLoaded,
           onMarkRead: markNotificationRead,
           onMarkAllRead: markAllNotificationsRead,
           onDismiss: dismissNotification,
@@ -1643,9 +2003,16 @@ export function App() {
       : undefined,
     hrefFor: (t: ShellTarget) => viewToPath(t),
     onNavigate: (t: ShellTarget) => navigateTo(t),
+    onPrefetch: prefetchShellTarget,
     onOpenSearch: () => setPaletteOpen(true),
-    onOpenPreferences: () => setShowPrefs(true),
-    onOpenProfileSwitcher: () => setShowProfileSwitcher(true),
+    onOpenPreferences: () => {
+      void chunkLoaders.preferencesModal();
+      setShowPrefs(true);
+    },
+    onOpenProfileSwitcher: () => {
+      void chunkLoaders.profileSwitcher();
+      setShowProfileSwitcher(true);
+    },
     onSignOut: handleLogout,
     consoleNav:
       view.kind === 'console' && user.role === 'admin'
@@ -1773,42 +2140,60 @@ export function App() {
       {isFullBleedPage ? (
         <main className="flex-1 w-full">
           {view.kind === 'item' && (
-            <ItemDetailPage
-              key={view.itemId}
-              itemId={view.itemId}
-              initialItem={view.initialItem}
-              isAdmin={user.role === 'admin'}
-              collectionsEnabled={collectionsEnabled}
-              refreshKey={detailRefreshKey}
-              backLabel={backLabelFor({ kind: 'home' })}
-              onBack={() => goBack({ kind: 'home' })}
-              onPlay={(it, opts) => startPlayback(it, opts)}
-              onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
-              onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-              onSelectSeries={(libraryId, title, initialSeries) =>
-                goToTargetOrBack({ kind: 'series', libraryId, title, initialSeries })
+            <Suspense
+              fallback={
+                <DetailHeroSkeleton
+                  backLabel={backLabelFor({ kind: 'home' })}
+                  onBack={() => goBack({ kind: 'home' })}
+                />
               }
-              onSelectCollection={(collectionId) =>
-                navigateTo({ kind: 'collection', collectionId })
-              }
-              onDiscover={(filter: DiscoverFilter) =>
-                navigateTo({ kind: 'discover', filterKind: filter.kind, value: filter.value })
-              }
-              onMetadataUpdated={handleCatalogMutated}
-            />
+            >
+              <ItemDetailPage
+                key={view.itemId}
+                itemId={view.itemId}
+                initialItem={view.initialItem}
+                isAdmin={user.role === 'admin'}
+                collectionsEnabled={collectionsEnabled}
+                refreshKey={detailRefreshKey}
+                backLabel={backLabelFor({ kind: 'home' })}
+                onBack={() => goBack({ kind: 'home' })}
+                onPlay={(it, opts) => startPlayback(it, opts)}
+                onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
+                onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                onSelectSeries={(libraryId, title, initialSeries) =>
+                  goToTargetOrBack({ kind: 'series', libraryId, title, initialSeries })
+                }
+                onSelectCollection={(collectionId) =>
+                  navigateTo({ kind: 'collection', collectionId })
+                }
+                onDiscover={(filter: DiscoverFilter) =>
+                  navigateTo({ kind: 'discover', filterKind: filter.kind, value: filter.value })
+                }
+                onMetadataUpdated={handleCatalogMutated}
+              />
+            </Suspense>
           )}
           {view.kind === 'collection' && (
             collectionsEnabled ? (
-              <CollectionDetailPage
-                key={view.collectionId}
-                collectionId={view.collectionId}
-                isAdmin={user.role === 'admin'}
-                backLabel={backLabelFor({ kind: 'collections' })}
-                onBack={() => goBack({ kind: 'collections' })}
-                onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-                onPlay={(it) => startPlayback(it)}
-                onDeleted={() => navigateTo({ kind: 'collections' })}
-              />
+              <Suspense
+                fallback={
+                  <DetailHeroSkeleton
+                    backLabel={backLabelFor({ kind: 'collections' })}
+                    onBack={() => goBack({ kind: 'collections' })}
+                  />
+                }
+              >
+                <CollectionDetailPage
+                  key={view.collectionId}
+                  collectionId={view.collectionId}
+                  isAdmin={user.role === 'admin'}
+                  backLabel={backLabelFor({ kind: 'collections' })}
+                  onBack={() => goBack({ kind: 'collections' })}
+                  onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                  onPlay={(it) => startPlayback(it)}
+                  onDeleted={() => navigateTo({ kind: 'collections' })}
+                />
+              </Suspense>
             ) : (
               <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12">
                 <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
@@ -1821,25 +2206,34 @@ export function App() {
             )
           )}
           {view.kind === 'series' && (
-            <SeriesDetailPage
-              key={`${view.libraryId}:${view.title}`}
-              libraryId={view.libraryId}
-              title={view.title}
-              initialSeries={view.initialSeries}
-              isAdmin={user.role === 'admin'}
-              backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
-              onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
-              onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
-              onPlayEpisode={(ep) => startPlayback(ep)}
-              onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
-              onSelectSeries={(libraryId, title, initialSeries) =>
-                navigateTo({ kind: 'series', libraryId, title, initialSeries })
+            <Suspense
+              fallback={
+                <DetailHeroSkeleton
+                  backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
+                  onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                />
               }
-              onDiscover={(filter: DiscoverFilter) =>
-                navigateTo({ kind: 'discover', filterKind: filter.kind, value: filter.value })
-              }
-              onMetadataUpdated={handleCatalogMutated}
-            />
+            >
+              <SeriesDetailPage
+                key={`${view.libraryId}:${view.title}`}
+                libraryId={view.libraryId}
+                title={view.title}
+                initialSeries={view.initialSeries}
+                isAdmin={user.role === 'admin'}
+                backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
+                onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
+                onPlayEpisode={(ep) => startPlayback(ep)}
+                onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
+                onSelectSeries={(libraryId, title, initialSeries) =>
+                  navigateTo({ kind: 'series', libraryId, title, initialSeries })
+                }
+                onDiscover={(filter: DiscoverFilter) =>
+                  navigateTo({ kind: 'discover', filterKind: filter.kind, value: filter.value })
+                }
+                onMetadataUpdated={handleCatalogMutated}
+              />
+            </Suspense>
           )}
         </main>
       ) : (
@@ -1872,62 +2266,67 @@ export function App() {
           }`}
         >
           {view.kind === 'console' && user.role === 'admin' && (
-            <AdminConsole
-              section={view.section}
-              onSectionChange={(sec) => navigateTo({ kind: 'console', section: sec })}
-              insight={view.insight}
-              onOpenInsight={(insight) =>
-                insight
-                  ? navigateTo({ kind: 'console', section: 'insights', insight })
-                  : goToTargetOrBack({ kind: 'console', section: 'insights' })
-              }
-              onOpenInLibrary={openInsightInLibrary}
-              onBadgesChange={setConsoleBadges}
-              currentUserId={user.id}
-              libraries={libraries}
-              publicUrl={systemInfo.public_url}
-              onLibrariesChanged={handleCatalogMutated}
-              onRequestsConfigChange={(enabled) =>
-                setSystemInfo((prev) => (prev ? { ...prev, requests_enabled: enabled } : prev))
-              }
-              onCollectionsConfigChange={(enabled) =>
-                setSystemInfo((prev) => (prev ? { ...prev, collections_enabled: enabled } : prev))
-              }
-              onRatingsSourcesChange={(sources) =>
-                setSystemInfo((prev) => (prev ? { ...prev, available_rating_sources: sources } : prev))
-              }
-              onNetworkConfigChange={(cfg) =>
-                setSystemInfo((prev) => {
-                  if (!prev) return prev;
-                  const liveMode = cfg.restart_required
-                    ? cfg.active_edge_mode || cfg.edge_mode
-                    : cfg.edge_mode;
-                  let livePublicUrl: string | undefined;
-                  if (liveMode === 'acme') {
-                    livePublicUrl = cfg.domain?.trim() ? `https://${cfg.domain.trim()}` : undefined;
-                  } else if (liveMode === 'proxy' || liveMode === 'tailscale') {
-                    livePublicUrl = cfg.public_url?.trim() || undefined;
-                  } else {
-                    livePublicUrl = undefined;
-                  }
-                  return {
-                    ...prev,
-                    edge_mode: liveMode,
-                    public_url: livePublicUrl,
-                  };
-                })
-              }
-            />
+            <Suspense fallback={<RouteFallback />}>
+              <AdminConsole
+                section={view.section}
+                onSectionChange={(sec) => navigateTo({ kind: 'console', section: sec })}
+                insight={view.insight}
+                onOpenInsight={(insight) =>
+                  insight
+                    ? navigateTo({ kind: 'console', section: 'insights', insight })
+                    : goToTargetOrBack({ kind: 'console', section: 'insights' })
+                }
+                onOpenInLibrary={openInsightInLibrary}
+                onBadgesChange={setConsoleBadges}
+                currentUserId={user.id}
+                libraries={libraries}
+                librariesLoaded={librariesLoaded}
+                publicUrl={systemInfo.public_url}
+                onLibrariesChanged={handleCatalogMutated}
+                onRequestsConfigChange={(enabled) =>
+                  setSystemInfo((prev) => (prev ? { ...prev, requests_enabled: enabled } : prev))
+                }
+                onCollectionsConfigChange={(enabled) =>
+                  setSystemInfo((prev) => (prev ? { ...prev, collections_enabled: enabled } : prev))
+                }
+                onRatingsSourcesChange={(sources) =>
+                  setSystemInfo((prev) => (prev ? { ...prev, available_rating_sources: sources } : prev))
+                }
+                onNetworkConfigChange={(cfg) =>
+                  setSystemInfo((prev) => {
+                    if (!prev) return prev;
+                    const liveMode = cfg.restart_required
+                      ? cfg.active_edge_mode || cfg.edge_mode
+                      : cfg.edge_mode;
+                    let livePublicUrl: string | undefined;
+                    if (liveMode === 'acme') {
+                      livePublicUrl = cfg.domain?.trim() ? `https://${cfg.domain.trim()}` : undefined;
+                    } else if (liveMode === 'proxy' || liveMode === 'tailscale') {
+                      livePublicUrl = cfg.public_url?.trim() || undefined;
+                    } else {
+                      livePublicUrl = undefined;
+                    }
+                    return {
+                      ...prev,
+                      edge_mode: liveMode,
+                      public_url: livePublicUrl,
+                    };
+                  })
+                }
+              />
+            </Suspense>
           )}
 
           {view.kind === 'collections' && (
             collectionsEnabled ? (
-              <CollectionsPage
-                isAdmin={user.role === 'admin'}
-                onSelectCollection={(collectionId) =>
-                  navigateTo({ kind: 'collection', collectionId })
-                }
-              />
+              <Suspense fallback={<PosterGridSkeleton count={8} />}>
+                <CollectionsPage
+                  isAdmin={user.role === 'admin'}
+                  onSelectCollection={(collectionId) =>
+                    navigateTo({ kind: 'collection', collectionId })
+                  }
+                />
+              </Suspense>
             ) : (
               <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
                 <div className="text-sm font-medium text-ink">Collections are disabled</div>
@@ -1939,43 +2338,49 @@ export function App() {
           )}
 
           {view.kind === 'history' && !view.insight && (
-            <WatchInsights
-              scope="me"
-              header={
-                <header className="min-w-0">
-                  <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
-                    History
-                  </h1>
-                  <p className="mt-2 text-[15px] text-ink-secondary">
-                    What you’ve watched on this profile, and how much.
-                  </p>
-                </header>
-              }
-              onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
-            />
+            <Suspense fallback={<RouteFallback />}>
+              <WatchInsights
+                scope="me"
+                header={
+                  <header className="min-w-0">
+                    <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+                      History
+                    </h1>
+                    <p className="mt-2 text-[15px] text-ink-secondary">
+                      What you’ve watched on this profile, and how much.
+                    </p>
+                  </header>
+                }
+                onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
+              />
+            </Suspense>
           )}
 
           {view.kind === 'history' && view.insight && (
-            <InsightsDetail
-              scope="me"
-              subject={view.insight}
-              backLabel="History"
-              onBack={() => goToTargetOrBack({ kind: 'history' })}
-              onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
-              onOpenInLibrary={openInsightInLibrary}
-            />
+            <Suspense fallback={<RouteFallback />}>
+              <InsightsDetail
+                scope="me"
+                subject={view.insight}
+                backLabel="History"
+                onBack={() => goToTargetOrBack({ kind: 'history' })}
+                onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
+                onOpenInLibrary={openInsightInLibrary}
+              />
+            </Suspense>
           )}
 
           {view.kind === 'requests' && (
             canAccessRequests ? (
-              <RequestsPage
-                isAdmin={user.role === 'admin'}
-                currentUserId={user.id}
-                onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })}
-                onSelectSeries={(libraryId, title) =>
-                  navigateTo({ kind: 'series', libraryId, title })
-                }
-              />
+              <Suspense fallback={<PosterGridSkeleton count={12} />}>
+                <RequestsPage
+                  isAdmin={user.role === 'admin'}
+                  currentUserId={user.id}
+                  onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })}
+                  onSelectSeries={(libraryId, title) =>
+                    navigateTo({ kind: 'series', libraryId, title })
+                  }
+                />
+              </Suspense>
             ) : (
               <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
                 <div className="text-sm font-medium text-ink">Requests are not available</div>
@@ -1986,7 +2391,11 @@ export function App() {
             )
           )}
 
-          {view.kind === 'pair' && <DevicePair publicUrl={systemInfo.public_url} />}
+          {view.kind === 'pair' && (
+            <Suspense fallback={<RouteFallback />}>
+              <DevicePair publicUrl={systemInfo.public_url} />
+            </Suspense>
+          )}
 
           {view.kind === 'together' && (
             <div className="relative space-y-7">
@@ -1998,29 +2407,31 @@ export function App() {
                   Watch in sync with friends and family, or join a room with a code.
                 </p>
               </header>
-              {systemInfo.watch_together_enabled !== false ? (
-                <WatchTogetherPeople
-                  lead={
-                    <>
-                      <WatchTogetherPendingInvites
-                        invites={togetherInvites}
-                        onAccept={acceptTogetherInvite}
-                        onDecline={declineTogetherInvite}
-                      />
-                      <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
-                    </>
-                  }
-                />
-              ) : (
-                <div className="max-w-xl space-y-6">
-                  <WatchTogetherPendingInvites
-                    invites={togetherInvites}
-                    onAccept={acceptTogetherInvite}
-                    onDecline={declineTogetherInvite}
+              <Suspense fallback={<RouteFallback />}>
+                {systemInfo.watch_together_enabled !== false ? (
+                  <WatchTogetherPeople
+                    lead={
+                      <>
+                        <WatchTogetherPendingInvites
+                          invites={togetherInvites}
+                          onAccept={acceptTogetherInvite}
+                          onDecline={declineTogetherInvite}
+                        />
+                        <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+                      </>
+                    }
                   />
-                  <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
-                </div>
-              )}
+                ) : (
+                  <div className="max-w-xl space-y-6">
+                    <WatchTogetherPendingInvites
+                      invites={togetherInvites}
+                      onAccept={acceptTogetherInvite}
+                      onDecline={declineTogetherInvite}
+                    />
+                    <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+                  </div>
+                )}
+              </Suspense>
             </div>
           )}
 
@@ -2029,15 +2440,18 @@ export function App() {
             const firstPoster = searchEntries
               .map((e) => (e.kind === 'series' ? e.series.poster_url : e.item.poster_url))
               .find(Boolean);
+            const searchLoading = !gridReady;
             return (
               <div className="relative">
                 <HoverAmbient fallback={firstPoster} resetKey={search.trim()} />
                 <GridHeader
                   title={<>“{search.trim()}”</>}
                   subtitle={
-                    count === 0
-                      ? undefined
-                      : `${count} ${count === 1 ? 'result' : 'results'} ${activeLibrary ? `in ${activeLibrary.name}` : 'across your libraries'}`
+                    searchLoading && count === 0
+                      ? 'Searching…'
+                      : count === 0
+                        ? undefined
+                        : `${count} ${count === 1 ? 'result' : 'results'} ${activeLibrary ? `in ${activeLibrary.name}` : 'across your libraries'}`
                   }
                   tools={
                     <>
@@ -2049,12 +2463,18 @@ export function App() {
                     </>
                   }
                 />
-                {count === 0 ? (
+                {searchLoading && count === 0 ? (
+                  viewMode === 'list' ? (
+                    <ListRowsSkeleton count={6} className="relative mt-6" />
+                  ) : (
+                    <PosterGridSkeleton count={10} className="relative mt-7" />
+                  )
+                ) : count === 0 ? (
                   <GridEmpty
                     message={`Nothing ${activeLibrary ? `in ${activeLibrary.name}` : 'in your libraries'} matches “${search.trim()}”. Try a shorter word, or a person’s name.`}
                   />
                 ) : viewMode === 'list' ? (
-                  <div className="relative mt-6 flex flex-col">
+                  <div className={`relative mt-6 flex flex-col transition-opacity ${searchLoading ? 'opacity-60' : ''}`}>
                     {searchEntries.map((entry) =>
                       entry.kind === 'series' ? (
                         <SeriesListRow
@@ -2070,7 +2490,7 @@ export function App() {
                     )}
                   </div>
                 ) : (
-                  <div className="relative mt-7 lune-poster-grid">
+                  <div className={`relative mt-7 lune-poster-grid transition-opacity ${searchLoading ? 'opacity-60' : ''}`}>
                     {searchEntries.map((entry) =>
                       entry.kind === 'series' ? (
                         <SeriesCard
@@ -2123,11 +2543,8 @@ export function App() {
               )}
 
               {libraries.length === 0 ? (
-                homeLoading ? (
-                  <div className="py-16 flex items-center justify-center gap-3 text-sm text-ink-secondary">
-                    <LuneMark alt="Lune" className="w-6 h-6 animate-pulse" />
-                    <span>Loading your library…</span>
-                  </div>
+                !librariesLoaded || homeLoading ? (
+                  <HomePageSkeleton />
                 ) : (
                   <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center flex flex-col items-center">
                     <div className="w-12 h-12 rounded-2xl bg-elevated flex items-center justify-center text-ink mb-4">
@@ -2148,11 +2565,8 @@ export function App() {
                     )}
                   </div>
                 )
-              ) : homeShelves.length === 0 && homeLoading ? (
-                <div className="py-16 flex items-center justify-center gap-3 text-sm text-ink-secondary">
-                  <LuneMark alt="Lune" className="w-6 h-6 animate-pulse" />
-                  <span>Loading your library…</span>
-                </div>
+              ) : homeShelves.length === 0 && (!homeLoaded || homeLoading) ? (
+                <HomePageSkeleton />
               ) : (
                 homeRows.recent.map(({ library, entries }) => {
                   const count = entries.length;
@@ -2186,22 +2600,31 @@ export function App() {
 
           {view.kind === 'mylist' && (() => {
             const firstLib = sortLibraries(libraries)[0];
+            const listLoading =
+              view.tab === 'favorites'
+                ? !favoritesLoaded && favoriteItems.length === 0
+                : !myListLoaded && watchlistItems.length === 0;
             return (
-              <MyListPage
-                tab={view.tab}
-                onTabChange={(tab) => navigateTo({ kind: 'mylist', tab })}
-                watchlistItems={watchlistItems}
-                favoriteItems={favoriteItems}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-                onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-                onRemoveWatchlist={handleRemoveWatchlist}
-                onRemoveFavorite={handleRemoveFavorite}
-                browseLabel={firstLib ? `Browse ${firstLib.name}` : undefined}
-                onBrowse={firstLib ? () => navigateTo({ kind: 'library', libraryId: firstLib.id }) : undefined}
-              />
+              <Suspense fallback={<PosterGridSkeleton count={10} />}>
+                <MyListPage
+                  tab={view.tab}
+                  onTabChange={(tab) => navigateTo({ kind: 'mylist', tab })}
+                  watchlistItems={watchlistItems}
+                  favoriteItems={favoriteItems}
+                  loading={listLoading}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                  onRemoveWatchlist={handleRemoveWatchlist}
+                  onRemoveFavorite={handleRemoveFavorite}
+                  browseLabel={firstLib ? `Browse ${firstLib.name}` : undefined}
+                  onBrowse={firstLib ? () => navigateTo({ kind: 'library', libraryId: firstLib.id }) : undefined}
+                />
+              </Suspense>
             );
           })()}
+
+          {view.kind === 'recent' && !recentLibrary && !librariesLoaded && <LibraryPageSkeleton />}
 
           {view.kind === 'recent' && recentLibrary && (
             <div className="relative">
@@ -2214,7 +2637,11 @@ export function App() {
               <GridHeader
                 back={{ label: backLabelFor({ kind: 'home' }), onBack: () => goBack({ kind: 'home' }) }}
                 title="Recently added"
-                subtitle={`${recentLibrary.name} · the latest ${recentEntries.length} ${recentEntries.length === 1 ? 'addition' : 'additions'}`}
+                subtitle={
+                  !gridReady
+                    ? recentLibrary.name
+                    : `${recentLibrary.name} · the latest ${recentEntries.length} ${recentEntries.length === 1 ? 'addition' : 'additions'}`
+                }
                 tools={
                   <>
                     {recentEntries.length > 0 && <ViewToggle mode={viewMode} onChange={setViewMode} />}
@@ -2229,7 +2656,13 @@ export function App() {
                   </>
                 }
               />
-              {recentEntries.length === 0 ? (
+              {!gridReady ? (
+                viewMode === 'list' ? (
+                  <ListRowsSkeleton count={8} className="relative mt-6" />
+                ) : (
+                  <PosterGridSkeleton count={12} className="relative mt-7" />
+                )
+              ) : recentEntries.length === 0 ? (
                 <GridEmpty message={`Nothing has been added to ${recentLibrary.name} yet. A scan from the Console fills it.`} />
               ) : viewMode === 'list' ? (
                 <div className="relative mt-6 flex flex-col">{recentEntries.map(renderRecentRow)}</div>
@@ -2256,7 +2689,11 @@ export function App() {
                 <GridHeader
                   back={{ label: backLabelFor({ kind: 'home' }), onBack: () => goBack({ kind: 'home' }) }}
                   title={view.value}
-                  subtitle={`${kindLabel} · ${count}${gridHasMore ? '+' : ''} ${count === 1 && !gridHasMore ? 'title' : 'titles'} in your libraries`}
+                  subtitle={
+                    !gridReady
+                      ? kindLabel
+                      : `${kindLabel} · ${count}${gridHasMore ? '+' : ''} ${count === 1 && !gridHasMore ? 'title' : 'titles'} in your libraries`
+                  }
                   tools={
                     count > 0 ? (
                       <>
@@ -2266,7 +2703,13 @@ export function App() {
                     ) : undefined
                   }
                 />
-                {count === 0 ? (
+                {!gridReady ? (
+                  viewMode === 'list' ? (
+                    <ListRowsSkeleton count={8} className="relative mt-6" />
+                  ) : (
+                    <PosterGridSkeleton count={12} className="relative mt-7" />
+                  )
+                ) : count === 0 ? (
                   <GridEmpty message={`Nothing in your libraries matches “${view.value}”.`} />
                 ) : viewMode === 'list' ? (
                   <div className="relative mt-6 flex flex-col">
@@ -2294,6 +2737,10 @@ export function App() {
             );
           })()}
 
+          {view.kind === 'library' && !activeLibrary && !isSearching && !librariesLoaded && (
+            <LibraryPageSkeleton />
+          )}
+
           {view.kind === 'library' && activeLibrary && !isSearching && (() => {
             const favIdSet = favoritesOnly ? new Set(favoriteItems.map((f) => f.id)) : null;
             const favSeriesSet = favoritesOnly
@@ -2319,69 +2766,80 @@ export function App() {
             const filmTotal =
               (gridState.key === activeGridKey ? gridState.itemsTotal : cachedGrid?.itemsTotal) ?? libItems.length;
             const filtered = countActiveFilters(filters) > 0 || favoritesOnly;
+            const libraryLoading = (!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded);
             // Filtered: how many match, out of the whole library where the total is known.
             const shownFilms = favoritesOnly ? visibleItems.length : filmTotal;
-            const librarySubtitle = filtered
+            const librarySubtitle = libraryLoading
               ? activeLibrary.kind === 'movies'
-                ? `${shownFilms} of ${plural(activeLibrary.item_count, 'film', 'films')}`
-                : `Showing ${[
-                    visibleSeries.length > 0 || activeLibrary.kind === 'shows'
-                      ? plural(visibleSeries.length, 'series', 'series')
-                      : null,
-                    activeLibrary.kind !== 'shows' && (visibleItems.length > 0 || visibleSeries.length === 0)
-                      ? activeLibrary.kind === 'anime'
-                        ? plural(shownFilms, 'film', 'films')
-                        : plural(shownFilms, 'title', 'titles')
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}`
-              : activeLibrary.kind === 'shows'
-                ? `${plural(libSeries.length, 'series', 'series')} · ${plural(activeLibrary.item_count, 'episode', 'episodes')}`
-                : activeLibrary.kind === 'anime'
-                  ? [
-                      libSeries.length > 0 ? plural(libSeries.length, 'series', 'series') : null,
-                      libItems.length > 0 ? plural(filmTotal, 'film', 'films') : null,
+                ? plural(activeLibrary.item_count, 'film', 'films')
+                : activeLibrary.kind === 'shows'
+                  ? plural(activeLibrary.item_count, 'episode', 'episodes')
+                  : plural(activeLibrary.item_count, 'item', 'items')
+              : filtered
+                ? activeLibrary.kind === 'movies'
+                  ? `${shownFilms} of ${plural(activeLibrary.item_count, 'film', 'films')}`
+                  : `Showing ${[
+                      visibleSeries.length > 0 || activeLibrary.kind === 'shows'
+                        ? plural(visibleSeries.length, 'series', 'series')
+                        : null,
+                      activeLibrary.kind !== 'shows' && (visibleItems.length > 0 || visibleSeries.length === 0)
+                        ? activeLibrary.kind === 'anime'
+                          ? plural(shownFilms, 'film', 'films')
+                          : plural(shownFilms, 'title', 'titles')
+                        : null,
                     ]
                       .filter(Boolean)
-                      .join(' · ')
-                  : activeLibrary.kind === 'movies'
-                    ? plural(activeLibrary.item_count, 'film', 'films')
-                    : plural(activeLibrary.item_count, 'item', 'items');
+                      .join(' · ')}`
+                : activeLibrary.kind === 'shows'
+                  ? `${plural(libSeries.length, 'series', 'series')} · ${plural(activeLibrary.item_count, 'episode', 'episodes')}`
+                  : activeLibrary.kind === 'anime'
+                    ? [
+                        libSeries.length > 0 ? plural(libSeries.length, 'series', 'series') : null,
+                        libItems.length > 0 ? plural(filmTotal, 'film', 'films') : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : activeLibrary.kind === 'movies'
+                      ? plural(activeLibrary.item_count, 'film', 'films')
+                      : plural(activeLibrary.item_count, 'item', 'items');
             const activeFilterCount = countActiveFilters(filters);
             const showAnimeSwitch = activeLibrary.kind === 'anime' && libSeries.length > 0 && libItems.length > 0;
             return (
-              <LibraryPage
-                library={activeLibrary}
-                subtitle={librarySubtitle}
-                series={visibleSeries}
-                items={visibleItems}
-                facets={activeFacets}
-                filters={filters}
-                onFiltersChange={setFilters}
-                sort={sort}
-                onSortChange={setSort}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-                favoritesOnly={favoritesOnly}
-                onFavoritesOnlyChange={setFavoritesOnly}
-                animeFilter={showAnimeSwitch ? animeFilter : undefined}
-                onAnimeFilterChange={showAnimeSwitch ? setAnimeFilter : undefined}
-                emptyMessage={
-                  favoritesOnly
-                    ? `No favorites in ${activeLibrary.name} yet.`
-                    : activeFilterCount > 0
-                      ? `Nothing in ${activeLibrary.name} matches these filters.`
-                      : `${activeLibrary.name} is empty. Run a scan in Console to fill it.`
-                }
-                onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-                onOpenSeries={(ser) =>
-                  navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
-                }
-                onPlay={(it) => startPlayback(it)}
-                onScrollContainerChange={handleLibraryScrollContainer}
-                footer={gridLoadMoreFooter}
-              />
+              <Suspense fallback={<LibraryPageSkeleton />}>
+                <LibraryPage
+                  library={activeLibrary}
+                  subtitle={librarySubtitle}
+                  series={visibleSeries}
+                  items={visibleItems}
+                  loading={libraryLoading}
+                  refreshing={sameLibraryPrev}
+                  facets={activeFacets}
+                  filters={filters}
+                  onFiltersChange={setFilters}
+                  sort={sort}
+                  onSortChange={setSort}
+                  viewMode={viewMode}
+                  onViewModeChange={setViewMode}
+                  favoritesOnly={favoritesOnly}
+                  onFavoritesOnlyChange={setFavoritesOnly}
+                  animeFilter={showAnimeSwitch ? animeFilter : undefined}
+                  onAnimeFilterChange={showAnimeSwitch ? setAnimeFilter : undefined}
+                  emptyMessage={
+                    favoritesOnly
+                      ? `No favorites in ${activeLibrary.name} yet.`
+                      : activeFilterCount > 0
+                        ? `Nothing in ${activeLibrary.name} matches these filters.`
+                        : `${activeLibrary.name} is empty. Run a scan in Console to fill it.`
+                  }
+                  onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+                  onOpenSeries={(ser) =>
+                    navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
+                  }
+                  onPlay={(it) => startPlayback(it)}
+                  onScrollContainerChange={handleLibraryScrollContainer}
+                  footer={gridLoadMoreFooter}
+                />
+              </Suspense>
             );
           })()}
         </main>
@@ -2391,116 +2849,132 @@ export function App() {
 
       {!isWatchView && <MobileTabBar {...shellNav} />}
 
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        libraries={libraries}
-        activeLibrary={activeLibrary}
-        collectionsEnabled={collectionsEnabled}
-        commands={paletteCommands}
-        onSelectSeries={(ser) =>
-          navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
-        }
-        onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
-        onSelectCollection={(collectionId) =>
-          navigateTo({ kind: 'collection', collectionId })
-        }
-        onShowAllResults={(q, libraryId) => {
-          if (libraryId) {
-            if (view.kind !== 'library' || view.libraryId !== libraryId) {
-              navigateTo({ kind: 'library', libraryId });
-            }
-          } else if (view.kind !== 'home') {
-            navigateTo({ kind: 'home' });
+      {paletteOpen && (
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          libraries={libraries}
+          activeLibrary={activeLibrary}
+          collectionsEnabled={collectionsEnabled}
+          commands={paletteCommands}
+          onSelectSeries={(ser) =>
+            navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })
           }
-          setSearch(q);
-        }}
-      />
+          onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
+          onSelectCollection={(collectionId) =>
+            navigateTo({ kind: 'collection', collectionId })
+          }
+          onShowAllResults={(q, libraryId) => {
+            if (libraryId) {
+              if (view.kind !== 'library' || view.libraryId !== libraryId) {
+                navigateTo({ kind: 'library', libraryId });
+              }
+            } else if (view.kind !== 'home') {
+              navigateTo({ kind: 'home' });
+            }
+            setSearch(q);
+          }}
+        />
+      )}
 
       {view.kind === 'watch' && (
-        <TheaterPlayer
-          key={view.itemId}
-          itemId={view.itemId}
-          initialItem={view.initialItem ?? viewCache.getItemDetail(view.itemId) ?? undefined}
-          animeLibraryIds={new Set(libraries.filter((l) => l.kind === 'anime').map((l) => l.id))}
-          launchOptions={view.launchOptions}
-          userPreferences={user.preferences}
-          onPreferencesSaved={(preferences) =>
-            setUser((prev) => (prev ? { ...prev, preferences } : prev))
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-black flex items-center justify-center">
+              <LuneMark alt="Lune" className="w-8 h-8 animate-pulse" />
+            </div>
           }
-          onClose={() => {
-            setDetailRefreshKey((k) => k + 1);
-            goBack({ kind: 'item', itemId: view.itemId, initialItem: view.initialItem });
-          }}
-          onSelectItem={(next) => {
-            const nextView: View = { kind: 'watch', itemId: next.id, initialItem: next };
-            const state = window.history.state as LuneHistoryState | null;
-            window.history.replaceState(
-              { lune: true, entryId: currentEntryIdRef.current, prevPath: state?.prevPath } satisfies LuneHistoryState,
-              '',
-              viewToPath(nextView),
-            );
-            setView(nextView);
-          }}
-          onProgressUpdated={() => {
-            handleCatalogMutated();
-            setDetailRefreshKey((k) => k + 1);
-          }}
-          together={together}
-          publicUrl={systemInfo.public_url}
-          onLeaveTogether={() => void leaveTogether()}
-        />
+        >
+          <TheaterPlayer
+            key={view.itemId}
+            itemId={view.itemId}
+            initialItem={view.initialItem ?? viewCache.getItemDetail(view.itemId) ?? undefined}
+            animeLibraryIds={new Set(libraries.filter((l) => l.kind === 'anime').map((l) => l.id))}
+            launchOptions={view.launchOptions}
+            userPreferences={user.preferences}
+            onPreferencesSaved={(preferences) =>
+              setUser((prev) => (prev ? { ...prev, preferences } : prev))
+            }
+            onClose={() => {
+              setDetailRefreshKey((k) => k + 1);
+              goBack({ kind: 'item', itemId: view.itemId, initialItem: view.initialItem });
+            }}
+            onSelectItem={(next) => {
+              const nextView: View = { kind: 'watch', itemId: next.id, initialItem: next };
+              const state = window.history.state as LuneHistoryState | null;
+              window.history.replaceState(
+                { lune: true, entryId: currentEntryIdRef.current, prevPath: state?.prevPath } satisfies LuneHistoryState,
+                '',
+                viewToPath(nextView),
+              );
+              setView(nextView);
+            }}
+            onProgressUpdated={() => {
+              handleCatalogMutated();
+              setDetailRefreshKey((k) => k + 1);
+            }}
+            together={together}
+            publicUrl={systemInfo.public_url}
+            onLeaveTogether={() => void leaveTogether()}
+          />
+        </Suspense>
       )}
 
       {showPrefs && (
-        <PreferencesModal
-          displayName={user.display_name}
-          username={user.username}
-          avatarUrl={user.avatar_url}
-          avatarIcon={user.avatar_icon}
-          initialPrefs={user.preferences}
-          isManaged={Boolean(user.is_managed)}
-          serverVersion={systemInfo.version}
-          tagline={systemInfo.tagline}
-          onClose={() => setShowPrefs(false)}
-          onSaved={(displayName, preferences) =>
-            setUser((prev) => (prev ? { ...prev, display_name: displayName, preferences } : prev))
-          }
-          onAvatarChanged={({ avatar_url, avatar_icon }) =>
-            setUser((prev) => (prev ? { ...prev, avatar_url, avatar_icon } : prev))
-          }
-          onWatchStateImported={() => {
-            handleCatalogMutated();
-            setDetailRefreshKey((k) => k + 1);
-          }}
-          onOpenProfiles={() => {
-            setShowPrefs(false);
-            setShowProfileSwitcher(true);
-          }}
-          watchTogetherEnabled={watchTogetherEnabled}
-          onOpenWatchTogether={() => {
-            setShowPrefs(false);
-            navigateTo({ kind: 'together' });
-          }}
-        />
+        <Suspense fallback={null}>
+          <PreferencesModal
+            displayName={user.display_name}
+            username={user.username}
+            avatarUrl={user.avatar_url}
+            avatarIcon={user.avatar_icon}
+            initialPrefs={user.preferences}
+            isManaged={Boolean(user.is_managed)}
+            serverVersion={systemInfo.version}
+            tagline={systemInfo.tagline}
+            onClose={() => setShowPrefs(false)}
+            onSaved={(displayName, preferences) =>
+              setUser((prev) => (prev ? { ...prev, display_name: displayName, preferences } : prev))
+            }
+            onAvatarChanged={({ avatar_url, avatar_icon }) =>
+              setUser((prev) => (prev ? { ...prev, avatar_url, avatar_icon } : prev))
+            }
+            onWatchStateImported={() => {
+              handleCatalogMutated();
+              setDetailRefreshKey((k) => k + 1);
+            }}
+            onOpenProfiles={() => {
+              setShowPrefs(false);
+              setShowProfileSwitcher(true);
+            }}
+            watchTogetherEnabled={watchTogetherEnabled}
+            onOpenWatchTogether={() => {
+              setShowPrefs(false);
+              navigateTo({ kind: 'together' });
+            }}
+          />
+        </Suspense>
       )}
 
-      {watchTogetherEnabled && view.kind !== 'together' && (
-        <WatchTogetherInviteToasts
-          // Already in the room you were invited to: nothing to answer.
-          invites={togetherInvites.filter((i) => i.room_id !== togetherRoom?.id)}
-          onAccept={acceptTogetherInvite}
-          onDecline={declineTogetherInvite}
-        />
+      {watchTogetherEnabled && view.kind !== 'together' && pendingTogetherInvites.length > 0 && (
+        <Suspense fallback={null}>
+          <WatchTogetherInviteToasts
+            // Already in the room you were invited to: nothing to answer.
+            invites={pendingTogetherInvites}
+            onAccept={acceptTogetherInvite}
+            onDecline={declineTogetherInvite}
+          />
+        </Suspense>
       )}
 
       {showProfileSwitcher && (
-        <ProfileSwitcherModal
-          currentUser={user}
-          onClose={() => setShowProfileSwitcher(false)}
-          onSwitched={handleProfileSwitched}
-          onUserUpdated={setUser}
-        />
+        <Suspense fallback={null}>
+          <ProfileSwitcherModal
+            currentUser={user}
+            onClose={() => setShowProfileSwitcher(false)}
+            onSwitched={handleProfileSwitched}
+            onUserUpdated={setUser}
+          />
+        </Suspense>
       )}
     </div>
     </RatingSourcesContext.Provider>

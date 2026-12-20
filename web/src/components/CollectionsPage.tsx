@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Plus, Search, X } from 'lucide-react';
 import { api, ApiError, type CollectionDetail, type CollectionSummary } from '../lib/api';
+import { dedupeInFlight, viewCache } from '../lib/cache';
+import { artworkThumbUrl, prefetchCollectionDetail } from '../lib/prefetch';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { PosterGridSkeleton } from './LoadingSkeleton';
 import { AppLink, collectionPath } from './AppLink';
 import { Ambient } from './detail/Ambient';
 import { FadeInImg } from './FadeInImg';
@@ -17,27 +20,44 @@ const MODAL_INPUT =
   'w-full rounded-[12px] bg-tone/[0.06] border border-tone/[0.1] focus:border-tone/40 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none transition-colors';
 
 export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) {
-  const [collections, setCollections] = useState<CollectionSummary[]>([]);
-  const [total, setTotal] = useState(0);
+  const initialCached = viewCache.getCollections('');
+  const [collections, setCollections] = useState<CollectionSummary[]>(() => initialCached?.collections ?? []);
+  const [total, setTotal] = useState(() => initialCached?.total ?? 0);
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(() => (initialCached ? '' : null));
+  const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [tintCol, setTintCol] = useState<CollectionSummary | null>(null);
 
   useEffect(() => {
+    const trimmed = query.trim();
+    const cached = viewCache.getCollections(trimmed);
+    if (cached) {
+      setCollections(cached.collections);
+      setTotal(cached.total);
+      setLoadedQuery(trimmed);
+      if (viewCache.isCollectionsFresh(trimmed)) {
+        setLoading(false);
+        return;
+      }
+    }
     const controller = new AbortController();
     let active = true;
-    const trimmed = query.trim();
+    setLoading(true);
     const timer = window.setTimeout(
       () => {
-        setLoading(true);
-        api
-          .listCollections({ q: trimmed || undefined, limit: 200 }, controller.signal)
+        const req = trimmed
+          ? api.listCollections({ q: trimmed, limit: 200 }, controller.signal)
+          : dedupeInFlight('collections:', () => api.listCollections({ limit: 200 }));
+        req
           .then((res) => {
             if (!active) return;
-            setCollections(res.collections ?? []);
-            setTotal(res.total ?? 0);
+            const next = { collections: res.collections ?? [], total: res.total ?? 0 };
+            viewCache.setCollections(trimmed, next);
+            setCollections(next.collections);
+            setTotal(next.total);
+            setLoadedQuery(trimmed);
             setError('');
           })
           .catch((err) => {
@@ -59,8 +79,13 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
 
   function handleCreated(created: CollectionDetail) {
     setShowCreate(false);
-    setCollections((prev) => [created, ...prev]);
+    setCollections((prev) => {
+      const next = [created, ...prev];
+      viewCache.setCollections('', { collections: next, total: next.length });
+      return next;
+    });
     setTotal((prev) => prev + 1);
+    viewCache.setCollectionDetail(created.id, created);
     onSelectCollection(created.id);
   }
 
@@ -68,6 +93,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
     (tintCol && collections.some((c) => c.id === tintCol.id) ? tintCol : null) ?? collections[0] ?? null;
   const ambientSrc = activeCol?.poster_url || activeCol?.backdrop_url;
   const showSearch = total > 0 || query.trim() !== '';
+  const waitingForInitial = loading || loadedQuery !== query.trim();
 
   return (
     <div className="relative space-y-7">
@@ -122,18 +148,8 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
         </div>
       )}
 
-      {loading && collections.length === 0 ? (
-        <div className="relative lune-poster-grid">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="animate-pulse">
-              <div className="aspect-[2/3] w-full rounded-2xl bg-tone/[0.07]" />
-              <div className="pt-2.5 space-y-1.5">
-                <div className="h-4 w-3/4 rounded-full bg-tone/[0.07]" />
-                <div className="h-3 w-1/3 rounded-full bg-tone/[0.06]" />
-              </div>
-            </div>
-          ))}
-        </div>
+      {waitingForInitial && collections.length === 0 ? (
+        <PosterGridSkeleton count={8} className="relative" />
       ) : collections.length === 0 ? (
         <div className="relative py-20 flex flex-col items-center text-center">
           <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
@@ -151,14 +167,22 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
           </p>
         </div>
       ) : (
-        <div className="relative lune-poster-grid">
+        <div className={`relative lune-poster-grid transition-opacity ${loading ? 'opacity-60' : ''}`}>
           {collections.map((col) => (
             <AppLink
               key={col.id}
               href={collectionPath(col.id)}
               onNavigate={() => onSelectCollection(col.id)}
-              onPointerEnter={(e) => e.pointerType === 'mouse' && setTintCol(col)}
-              onFocus={() => setTintCol(col)}
+              onPointerEnter={(e) => {
+                if (e.pointerType === 'mouse') {
+                  setTintCol(col);
+                  prefetchCollectionDetail(col.id);
+                }
+              }}
+              onFocus={() => {
+                setTintCol(col);
+                prefetchCollectionDetail(col.id);
+              }}
               className="group block w-full min-w-0 text-left rounded-2xl focus-visible:outline-none cursor-pointer"
             >
               {/* Two-step card-stack silhouette behind the poster so collections read distinctly from single titles in both themes. */}
@@ -174,7 +198,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
                 <div className="lune-poster">
                   {col.poster_url ? (
                     <FadeInImg
-                      src={col.poster_url}
+                      src={artworkThumbUrl(col.poster_url, 360)}
                       alt=""
                       loading="lazy"
                       decoding="async"

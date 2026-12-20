@@ -1,9 +1,11 @@
+import { useRef } from 'react';
 import { Layers, Sparkles } from 'lucide-react';
 import { POSTER_PILL, PosterCaption, WatchedBadge } from './MediaCard';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
 import { newEpisodesCaption, seriesCaption } from '../lib/posterCaption';
+import { artworkThumbUrl, prefetchSeriesDetail, scheduleHoverPrefetch } from '../lib/prefetch';
 import { useActiveRatingSources } from '../lib/ratingSources';
 import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, seriesPath } from './AppLink';
@@ -41,19 +43,44 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
   const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || showRating);
   const meta = newEpisodeCount ? newEpisodesCaption(newEpisodeCount) : seriesCaption(series);
 
+  const cancelPrefetchRef = useRef<(() => void) | null>(null);
+  const startPrefetch = () => {
+    cancelPrefetchRef.current?.();
+    cancelPrefetchRef.current = scheduleHoverPrefetch(
+      () => void prefetchSeriesDetail(series.library_id, series.title),
+      90,
+    );
+  };
+  const stopPrefetch = () => {
+    cancelPrefetchRef.current?.();
+    cancelPrefetchRef.current = null;
+  };
+
   return (
     <AppLink
       href={seriesPath(series.library_id, series.title)}
-      onNavigate={() => onSelect(series)}
-      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(series) : undefined}
-      onFocus={onPreview ? () => onPreview(series) : undefined}
+      onNavigate={() => {
+        stopPrefetch();
+        onSelect(series);
+      }}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        onPreview?.(series);
+        startPrefetch();
+      }}
+      onPointerLeave={stopPrefetch}
+      onFocus={() => {
+        onPreview?.(series);
+        startPrefetch();
+      }}
+      onBlur={stopPrefetch}
       data-selected={selected || undefined}
       className="group block w-full min-w-0 text-left rounded-2xl focus-visible:outline-none cursor-pointer"
     >
       <div className="lune-poster">
         {series.poster_url ? (
           <FadeInImg
-            src={series.poster_url}
+            src={artworkThumbUrl(series.poster_url, 360)}
             alt=""
             loading="lazy"
             decoding="async"

@@ -12,6 +12,7 @@ import {
 } from '../../lib/api';
 import { MediaFolderInput } from './MediaFolderInput';
 import { Switch } from '../Switch';
+import { CompactRowsSkeleton } from '../LoadingSkeleton';
 
 /** A library's kind as a word, shown only when the name doesn't already say it. */
 const KIND_WORD: Record<Library['kind'], string> = {
@@ -50,6 +51,7 @@ function guessKind(folderName: string): Library['kind'] | null {
 
 interface Props {
   libraries: Library[];
+  loading?: boolean;
   onLibrariesChanged: () => void;
   onRefreshTelemetry: () => void;
   onCollectionsConfigChange?: (enabled: boolean) => void;
@@ -58,6 +60,7 @@ interface Props {
 
 export function ConsoleLibraries({
   libraries,
+  loading = false,
   onLibrariesChanged,
   onRefreshTelemetry,
   onCollectionsConfigChange,
@@ -524,7 +527,9 @@ export function ConsoleLibraries({
       )}
 
       <div className="divide-y divide-tone/[0.08]">
-        {libraries.length === 0 ? (
+        {loading && libraries.length === 0 ? (
+          <CompactRowsSkeleton count={3} />
+        ) : libraries.length === 0 ? (
           <p className="text-sm text-ink-secondary py-4">No libraries configured yet.</p>
         ) : (
           libraries.map((lib) => {

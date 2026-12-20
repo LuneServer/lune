@@ -17,6 +17,12 @@ import { useActiveRatingSources } from '../../lib/ratingSources';
 import { episodeCode, timeLabelFor } from './BackdropCard';
 import { itemTitleKeys, seriesTitleKeys } from './titleKeys';
 import { HoverAmbient, clearTint } from '../HoverAmbient';
+import {
+  artworkThumbUrl,
+  prefetchItemDetail,
+  prefetchPlayer,
+  prefetchSeriesDetail,
+} from '../../lib/prefetch';
 
 export interface StageUpNext {
   item: MediaItemSummary;
@@ -120,7 +126,7 @@ interface CardContent {
 }
 
 /** Card artwork that never shows a broken image: backdrop, else poster, else the Lune placeholder. */
-function StageArt({ sources }: { sources: string[] }) {
+function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: boolean; lazy?: boolean }) {
   const [failed, setFailed] = useState(0);
   const src = sources[failed];
   if (!src) {
@@ -135,7 +141,9 @@ function StageArt({ sources }: { sources: string[] }) {
       key={src}
       src={src}
       alt=""
-      decoding="async"
+      loading={lazy ? 'lazy' : 'eager'}
+      fetchPriority={priority ? 'high' : undefined}
+      decoding={priority ? 'sync' : 'async'}
       onError={() => setFailed((n) => n + 1)}
       className="absolute inset-0 w-full h-full object-cover bg-elevated"
     />
@@ -474,7 +482,11 @@ export function HomeStage({
                 style={placement(offset)}
               >
                 <div className="lune-stage-clip">
-                  <StageArt sources={c.sources} />
+                  <StageArt
+                    sources={c.sources.map((u) => artworkThumbUrl(u, 720) ?? u)}
+                    priority={isFront}
+                    lazy={Math.abs(offset) > 1}
+                  />
                   {isFront ? (
                     <StageCardInfo
                       entry={entry}
@@ -597,13 +609,25 @@ function StageCardInfo({
         />
         <div className="flex flex-wrap items-center gap-2.5 mt-1.5 sm:mt-2">
           {entry.kind === 'series' ? (
-            <AppLink href={detailsHref} onNavigate={openDetails} className={`${primaryClass} pl-6 pr-5`}>
+            <AppLink
+              href={detailsHref}
+              onNavigate={openDetails}
+              onPointerEnter={() => void prefetchSeriesDetail(entry.series.library_id, entry.series.title)}
+              onFocus={() => void prefetchSeriesDetail(entry.series.library_id, entry.series.title)}
+              className={`${primaryClass} pl-6 pr-5`}
+            >
               View series
               <ChevronRight className="w-[18px] h-[18px]" aria-hidden="true" />
             </AppLink>
           ) : (
             <>
-              <button type="button" onClick={() => onPlay(entry.item)} className={`${primaryClass} pl-5 pr-6 cursor-pointer`}>
+              <button
+                type="button"
+                onPointerEnter={() => prefetchPlayer()}
+                onFocus={() => prefetchPlayer()}
+                onClick={() => onPlay(entry.item)}
+                className={`${primaryClass} pl-5 pr-6 cursor-pointer`}
+              >
                 <Play className="w-[17px] h-[17px] fill-current" aria-hidden="true" />
                 {entry.resumable ? 'Resume' : 'Play'}
                 {c.progress > 0 && (
@@ -615,6 +639,8 @@ function StageCardInfo({
               <AppLink
                 href={detailsHref}
                 onNavigate={openDetails}
+                onPointerEnter={() => void prefetchItemDetail(entry.item.id)}
+                onFocus={() => void prefetchItemDetail(entry.item.id)}
                 aria-label="Details"
                 className="lune-glass inline-flex items-center justify-center gap-2 w-11 sm:w-auto h-11 sm:h-12 sm:px-5 rounded-full text-ink text-[15px] font-semibold hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >

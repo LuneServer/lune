@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Play,
   RotateCcw,
@@ -44,13 +44,10 @@ import {
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
-import { viewCache } from '../lib/cache';
+import { dedupeInFlight, viewCache } from '../lib/cache';
+import { prefetchPlayer } from '../lib/prefetch';
 import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
 import { RatingBadges, hasVisibleRating } from './RatingBadges';
-import { IdentifyModal } from './IdentifyModal';
-import { MediaInfoModal } from './MediaInfoModal';
-import { ImageEditorModal } from './ImageEditorModal';
-import { SubtitleManagerModal } from './SubtitleManagerModal';
 import { formatHDRLabel } from '../lib/hdr';
 import { copyText } from '../lib/clipboard';
 import {
@@ -60,6 +57,13 @@ import {
   parseListField,
   type MetadataFieldDef,
 } from './MetadataEditorModal';
+
+const IdentifyModal = lazy(() => import('./IdentifyModal').then((m) => ({ default: m.IdentifyModal })));
+const MediaInfoModal = lazy(() => import('./MediaInfoModal').then((m) => ({ default: m.MediaInfoModal })));
+const ImageEditorModal = lazy(() => import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal })));
+const SubtitleManagerModal = lazy(() =>
+  import('./SubtitleManagerModal').then((m) => ({ default: m.SubtitleManagerModal })),
+);
 import { MetaLine } from './MetaLine';
 import { Ambient } from './detail/Ambient';
 import {
@@ -394,8 +398,10 @@ export function ItemDetailPage({
     if (!force && viewCache.isItemDetailFresh(itemId)) {
       setLoading(false);
     } else {
-      api
-        .getItem(itemId, controller.signal)
+      const req = force
+        ? api.getItem(itemId, controller.signal)
+        : dedupeInFlight(`item:${itemId}`, () => api.getItem(itemId));
+      req
         .then((d) => {
           if (!active) return;
           viewCache.setItemDetail(itemId, d);
@@ -416,8 +422,10 @@ export function ItemDetailPage({
     }
 
     if (force || !viewCache.isItemSimilarFresh(itemId)) {
-      api
-        .getSimilarItems(itemId, 12, controller.signal)
+      const simReq = force
+        ? api.getSimilarItems(itemId, 12, controller.signal)
+        : dedupeInFlight(`similar:${itemId}`, () => api.getSimilarItems(itemId, 12));
+      simReq
         .then((res) => {
           if (!active) return;
           viewCache.setItemSimilar(itemId, res);
@@ -869,7 +877,13 @@ export function ItemDetailPage({
         {/* Phones: Play, tracks and More on one line; Watch Together and Watchlist share the next. */}
         <div className="flex flex-wrap items-center gap-2.5 mt-1 sm:mt-2">
           <span aria-hidden="true" className="hidden max-sm:block max-sm:order-5 basis-full h-0 -my-[5px]" />
-          <button type="button" onClick={() => launchPlayback()} className={`${PRIMARY_PILL} max-sm:order-1 max-sm:flex-1 max-sm:justify-center`}>
+          <button
+            type="button"
+            onPointerEnter={() => prefetchPlayer()}
+            onFocus={() => prefetchPlayer()}
+            onClick={() => launchPlayback()}
+            className={`${PRIMARY_PILL} max-sm:order-1 max-sm:flex-1 max-sm:justify-center`}
+          >
             <Play className="w-[17px] h-[17px] fill-current shrink-0" aria-hidden="true" />
             <span className="truncate">
               {hasResume ? 'Resume' : 'Play'}
@@ -1310,27 +1324,65 @@ export function ItemDetailPage({
         </DetailTabs>
       </div>
 
-      {showMediaInfo && detail && (
-        <MediaInfoModal detail={detail} onClose={() => setShowMediaInfo(false)} />
-      )}
+      <Suspense fallback={null}>
+        {showMediaInfo && detail && (
+          <MediaInfoModal detail={detail} onClose={() => setShowMediaInfo(false)} />
+        )}
 
-      {showRematch && isAdmin && (
-        <IdentifyModal
-          kind={activeItem.kind === 'episode' ? 'tv' : 'movie'}
-          heading={activeItem.series_title || activeItem.title}
-          subtitle={
-            activeItem.kind === 'episode'
-              ? 'Choose the exact TV or Anime series from TMDB to re-match this episode.'
-              : 'Choose the exact movie from TMDB to update metadata and artwork.'
-          }
-          initialQuery={activeItem.series_title || activeItem.title}
-          initialYear={activeItem.year}
-          currentTMDBID={detail?.tmdb_id}
-          lockedFields={detail?.locked_fields}
-          onSelectCandidate={handleSelectIdentifyCandidate}
-          onClose={() => setShowRematch(false)}
-        />
-      )}
+        {showRematch && isAdmin && (
+          <IdentifyModal
+            kind={activeItem.kind === 'episode' ? 'tv' : 'movie'}
+            heading={activeItem.series_title || activeItem.title}
+            subtitle={
+              activeItem.kind === 'episode'
+                ? 'Choose the exact TV or Anime series from TMDB to re-match this episode.'
+                : 'Choose the exact movie from TMDB to update metadata and artwork.'
+            }
+            initialQuery={activeItem.series_title || activeItem.title}
+            initialYear={activeItem.year}
+            currentTMDBID={detail?.tmdb_id}
+            lockedFields={detail?.locked_fields}
+            onSelectCandidate={handleSelectIdentifyCandidate}
+            onClose={() => setShowRematch(false)}
+          />
+        )}
+
+        {showImages && isAdmin && detail && (
+          <ImageEditorModal
+            heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
+            subtitle={
+              detail.kind === 'episode'
+                ? "TMDB choices come from the show's artwork."
+                : undefined
+            }
+            posterURL={detail.poster_url ? withCacheBust(detail.poster_url, artBust) : undefined}
+            backdropURL={detail.backdrop_url ? withCacheBust(detail.backdrop_url, artBust) : undefined}
+            locked={{
+              poster: Boolean(detail.locked_fields?.includes('poster')),
+              backdrop: Boolean(detail.locked_fields?.includes('backdrop')),
+            }}
+            {...imageHandlers}
+            onClose={() => setShowImages(false)}
+          />
+        )}
+
+        {showSubtitles && isAdmin && detail && (
+          <SubtitleManagerModal
+            itemId={detail.id}
+            heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
+            subtitles={subtitleTracks}
+            onSubtitlesChanged={(nextSubs) => {
+              const nextDetail = { ...detail, subtitles: nextSubs };
+              setDetail(nextDetail);
+              viewCache.setItemDetail(detail.id, nextDetail);
+              if (selectedSubIdx !== null && !nextSubs.some((s) => s.index === selectedSubIdx)) {
+                setSelectedSubIdx(null);
+              }
+            }}
+            onClose={() => setShowSubtitles(false)}
+          />
+        )}
+      </Suspense>
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal
@@ -1347,42 +1399,6 @@ export function ItemDetailPage({
             setShowEditor(false);
             setShowImages(true);
           }}
-        />
-      )}
-
-      {showImages && isAdmin && detail && (
-        <ImageEditorModal
-          heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
-          subtitle={
-            detail.kind === 'episode'
-              ? "TMDB choices come from the show's artwork."
-              : undefined
-          }
-          posterURL={detail.poster_url ? withCacheBust(detail.poster_url, artBust) : undefined}
-          backdropURL={detail.backdrop_url ? withCacheBust(detail.backdrop_url, artBust) : undefined}
-          locked={{
-            poster: Boolean(detail.locked_fields?.includes('poster')),
-            backdrop: Boolean(detail.locked_fields?.includes('backdrop')),
-          }}
-          {...imageHandlers}
-          onClose={() => setShowImages(false)}
-        />
-      )}
-
-      {showSubtitles && isAdmin && detail && (
-        <SubtitleManagerModal
-          itemId={detail.id}
-          heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
-          subtitles={subtitleTracks}
-          onSubtitlesChanged={(nextSubs) => {
-            const nextDetail = { ...detail, subtitles: nextSubs };
-            setDetail(nextDetail);
-            viewCache.setItemDetail(detail.id, nextDetail);
-            if (selectedSubIdx !== null && !nextSubs.some((s) => s.index === selectedSubIdx)) {
-              setSelectedSubIdx(null);
-            }
-          }}
-          onClose={() => setShowSubtitles(false)}
         />
       )}
     </div>

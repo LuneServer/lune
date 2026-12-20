@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { GLASS_ROUND } from './detail/DetailHero';
 import {
@@ -14,23 +14,53 @@ import {
   type InsightSubject,
   type PlaybackHistoryEntry,
 } from '../lib/api';
+import { viewCache } from '../lib/cache';
+import { chunkLoaders } from '../lib/prefetch';
 import { ConsoleOverview } from './console/ConsoleOverview';
-import { ConsoleLibraries } from './console/ConsoleLibraries';
-import { ConsoleUsers } from './console/ConsoleUsers';
-import { ConsoleInvites } from './console/ConsoleInvites';
-import { ConsoleActivity } from './console/ConsoleActivity';
-import { ConsoleRequests } from './console/ConsoleRequests';
-import { ConsolePlayback } from './console/ConsolePlayback';
-import { ConsoleWatchTogether } from './console/ConsoleWatchTogether';
-import { ConsoleNetwork } from './console/ConsoleNetwork';
-import { ConsoleNotifications } from './console/ConsoleNotifications';
-import { ConsoleAPIKeys } from './console/ConsoleAPIKeys';
-import { WatchInsights } from './WatchInsights';
-import { InsightsDetail } from './InsightsDetail';
-import { ConsoleMaintenance } from './console/ConsoleMaintenance';
 import { buildConsoleAlerts } from './console/auditUtils';
 import { AppLink, consolePath } from './AppLink';
 import { CONSOLE_SECTIONS, type ConsoleBadges, type ConsoleSection } from './console/sections';
+import { CompactRowsSkeleton } from './LoadingSkeleton';
+
+const ConsoleLibraries = lazy(() =>
+  chunkLoaders.consoleLibraries().then((m) => ({ default: m.ConsoleLibraries })),
+);
+const ConsoleUsers = lazy(() =>
+  chunkLoaders.consoleUsers().then((m) => ({ default: m.ConsoleUsers })),
+);
+const ConsoleInvites = lazy(() =>
+  chunkLoaders.consoleInvites().then((m) => ({ default: m.ConsoleInvites })),
+);
+const ConsoleActivity = lazy(() =>
+  chunkLoaders.consoleActivity().then((m) => ({ default: m.ConsoleActivity })),
+);
+const ConsoleRequests = lazy(() =>
+  chunkLoaders.consoleRequests().then((m) => ({ default: m.ConsoleRequests })),
+);
+const ConsolePlayback = lazy(() =>
+  chunkLoaders.consolePlayback().then((m) => ({ default: m.ConsolePlayback })),
+);
+const ConsoleWatchTogether = lazy(() =>
+  chunkLoaders.consoleWatchTogether().then((m) => ({ default: m.ConsoleWatchTogether })),
+);
+const ConsoleNetwork = lazy(() =>
+  chunkLoaders.consoleNetwork().then((m) => ({ default: m.ConsoleNetwork })),
+);
+const ConsoleNotifications = lazy(() =>
+  chunkLoaders.consoleNotifications().then((m) => ({ default: m.ConsoleNotifications })),
+);
+const ConsoleAPIKeys = lazy(() =>
+  chunkLoaders.consoleAPIKeys().then((m) => ({ default: m.ConsoleAPIKeys })),
+);
+const ConsoleMaintenance = lazy(() =>
+  chunkLoaders.consoleMaintenance().then((m) => ({ default: m.ConsoleMaintenance })),
+);
+const WatchInsights = lazy(() =>
+  chunkLoaders.watchInsights().then((m) => ({ default: m.WatchInsights })),
+);
+const InsightsDetail = lazy(() =>
+  chunkLoaders.insightsDetail().then((m) => ({ default: m.InsightsDetail })),
+);
 
 export type { ConsoleSection } from './console/sections';
 
@@ -65,6 +95,7 @@ interface Props {
   onOpenInLibrary: (subject: InsightSubject, entry: PlaybackHistoryEntry) => void;
   currentUserId: string;
   libraries: Library[];
+  librariesLoaded?: boolean;
   publicUrl?: string;
   onLibrariesChanged: () => void;
   onRequestsConfigChange?: (enabled: boolean) => void;
@@ -130,6 +161,7 @@ export function AdminConsole({
   onOpenInLibrary,
   currentUserId,
   libraries,
+  librariesLoaded = true,
   publicUrl,
   onLibrariesChanged,
   onRequestsConfigChange,
@@ -138,15 +170,21 @@ export function AdminConsole({
   onNetworkConfigChange,
   onBadgesChange,
 }: Props) {
-  const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [streams, setStreams] = useState<ActiveStream[]>([]);
-  const [transcodingEnabled, setTranscodingEnabled] = useState(true);
-  const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [invites, setInvites] = useState<Invite[]>([]);
-  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
-  const [restorePending, setRestorePending] = useState(false);
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set(loadLocalDismissed()));
+  const cached = viewCache.getAdminConsole();
+  const [health, setHealth] = useState<HealthStatus | null>(() => cached?.health ?? null);
+  const [streams, setStreams] = useState<ActiveStream[]>(() => cached?.streams ?? []);
+  const [transcodingEnabled, setTranscodingEnabled] = useState(() => cached?.transcodingEnabled ?? true);
+  const [events, setEvents] = useState<AuditEvent[]>(() => cached?.events ?? []);
+  const [users, setUsers] = useState<AdminUser[]>(() => cached?.users ?? []);
+  const [invites, setInvites] = useState<Invite[]>(() => cached?.invites ?? []);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(() => cached?.pendingRequestsCount ?? 0);
+  const [restorePending, setRestorePending] = useState(() => cached?.restorePending ?? false);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => {
+    const base = new Set(loadLocalDismissed());
+    for (const id of cached?.dismissedIds ?? []) base.add(id);
+    return base;
+  });
+  const [telemetryLoaded, setTelemetryLoaded] = useState(Boolean(cached));
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingStreamId, setStoppingStreamId] = useState('');
   const sectionStripRef = useRef<HTMLElement>(null);
@@ -172,33 +210,54 @@ export function AdminConsole({
         api.listRequests({ scope: 'all', status: 'pending', limit: 1 }).catch(() => null),
         api.adminGetMaintenance().catch(() => null),
       ]);
+      const nextTranscoding = 'transcoding_enabled' in s ? s.transcoding_enabled !== false : true;
+      const nextPendingReqs = reqs ? reqs.pending_count : 0;
+      const nextRestorePending = maint ? Boolean(maint.restart_required || maint.staged_restore) : false;
       setHealth(h);
       setStreams(s.streams);
-      setTranscodingEnabled('transcoding_enabled' in s ? s.transcoding_enabled !== false : true);
+      setTranscodingEnabled(nextTranscoding);
       setEvents(a.events);
       setUsers(u.users);
       setInvites(inv.invites);
       if (reqs) {
-        setPendingRequestsCount(reqs.pending_count);
+        setPendingRequestsCount(nextPendingReqs);
       }
       if (maint) {
-        setRestorePending(Boolean(maint.restart_required || maint.staged_restore));
+        setRestorePending(nextRestorePending);
       }
+      const nextDismissed = new Set(loadLocalDismissed());
+      for (const id of dis?.dismissed_ids ?? []) nextDismissed.add(id);
       if (dis?.dismissed_ids) {
         setDismissedIds((prev) => {
-          const next = new Set(prev);
-          for (const id of dis.dismissed_ids) next.add(id);
-          saveLocalDismissed(next);
-          return next;
+          const merged = new Set(prev);
+          for (const id of dis.dismissed_ids) merged.add(id);
+          saveLocalDismissed(merged);
+          return merged;
         });
       }
+      viewCache.setAdminConsole({
+        health: h,
+        streams: s.streams,
+        transcodingEnabled: nextTranscoding,
+        events: a.events,
+        users: u.users,
+        invites: inv.invites,
+        pendingRequestsCount: nextPendingReqs,
+        restorePending: nextRestorePending,
+        dismissedIds: Array.from(nextDismissed),
+      });
+      setTelemetryLoaded(true);
     } finally {
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    refreshTelemetry();
+    if (viewCache.isAdminConsoleFresh()) {
+      setTelemetryLoaded(true);
+      return;
+    }
+    void refreshTelemetry();
   }, [refreshTelemetry]);
 
   // Overview keeps full telemetry fresh every 15s, and polls just the (in-memory, cheap) streams list
@@ -351,6 +410,8 @@ export function AdminConsole({
             <ConsoleOverview
               health={health}
               libraries={libraries}
+              librariesLoading={!librariesLoaded && libraries.length === 0}
+              telemetryLoaded={telemetryLoaded}
               streams={streams}
               transcodingEnabled={transcodingEnabled}
               events={events}
@@ -364,89 +425,102 @@ export function AdminConsole({
             />
           )}
 
-          {section === 'libraries' && (
-            <ConsoleLibraries
-              libraries={libraries}
-              onLibrariesChanged={onLibrariesChanged}
-              onRefreshTelemetry={refreshTelemetry}
-              onCollectionsConfigChange={onCollectionsConfigChange}
-              onRatingsSourcesChange={onRatingsSourcesChange}
-            />
-          )}
-
-          {section === 'requests' && (
-            <ConsoleRequests
-              onRequestsConfigChange={onRequestsConfigChange}
-              onPendingCountChange={setPendingRequestsCount}
-            />
-          )}
-
-          {section === 'users' && (
-            <ConsoleUsers
-              currentUserId={currentUserId}
-              users={users}
-              libraries={libraries}
-              publicUrl={publicUrl}
-              onChanged={refreshTelemetry}
-            />
-          )}
-
-          {section === 'invites' && (
-            <ConsoleInvites
-              invites={invites}
-              libraries={libraries}
-              publicUrl={publicUrl}
-              onChanged={refreshTelemetry}
-            />
-          )}
-
-          {section === 'playback' && (
-            <div className="space-y-6">
-              <ConsolePlayback />
-              <ConsoleWatchTogether />
-            </div>
-          )}
-
-          {section === 'insights' &&
-            (insight ? (
-              <InsightsDetail
-                scope="admin"
-                subject={insight}
-                backLabel="All insights"
-                onBack={() => onOpenInsight(undefined)}
-                onOpenUser={(userId) => onOpenInsight({ kind: 'user', userId })}
-                onOpenTitle={onOpenInsight}
-                onOpenInLibrary={onOpenInLibrary}
+          <Suspense
+            fallback={
+              <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6">
+                <CompactRowsSkeleton count={5} />
+              </div>
+            }
+          >
+            {section === 'libraries' && (
+              <ConsoleLibraries
+                libraries={libraries}
+                loading={!librariesLoaded && libraries.length === 0}
+                onLibrariesChanged={onLibrariesChanged}
+                onRefreshTelemetry={refreshTelemetry}
+                onCollectionsConfigChange={onCollectionsConfigChange}
+                onRatingsSourcesChange={onRatingsSourcesChange}
               />
-            ) : (
-              <WatchInsights
-                scope="admin"
-                onOpenUser={(userId) => onOpenInsight({ kind: 'user', userId })}
-                onOpenTitle={onOpenInsight}
+            )}
+
+            {section === 'requests' && (
+              <ConsoleRequests
+                onRequestsConfigChange={onRequestsConfigChange}
+                onPendingCountChange={setPendingRequestsCount}
               />
-            ))}
+            )}
 
-          {section === 'network' && (
-            <ConsoleNetwork
-              onNetworkConfigChange={(cfg) => {
-                onNetworkConfigChange?.(cfg);
-                refreshTelemetry();
-              }}
-            />
-          )}
+            {section === 'users' && (
+              <ConsoleUsers
+                currentUserId={currentUserId}
+                users={users}
+                loading={!telemetryLoaded && users.length === 0}
+                libraries={libraries}
+                publicUrl={publicUrl}
+                onChanged={refreshTelemetry}
+              />
+            )}
 
-          {section === 'notifications' && (
-            <div className="space-y-6">
-              <ConsoleNotifications />
-              <ConsoleAPIKeys libraries={libraries} publicUrl={publicUrl} />
-            </div>
-          )}
+            {section === 'invites' && (
+              <ConsoleInvites
+                invites={invites}
+                loading={!telemetryLoaded && invites.length === 0}
+                libraries={libraries}
+                publicUrl={publicUrl}
+                onChanged={refreshTelemetry}
+              />
+            )}
 
-          {section === 'maintenance' && (
-            <ConsoleMaintenance onStagedRestoreChange={setRestorePending} />
-          )}
+            {section === 'playback' && (
+              <div className="space-y-6">
+                <ConsolePlayback />
+                <ConsoleWatchTogether />
+              </div>
+            )}
 
-          {section === 'activity' && <ConsoleActivity events={events} />}
+            {section === 'insights' &&
+              (insight ? (
+                <InsightsDetail
+                  scope="admin"
+                  subject={insight}
+                  backLabel="All insights"
+                  onBack={() => onOpenInsight(undefined)}
+                  onOpenUser={(userId) => onOpenInsight({ kind: 'user', userId })}
+                  onOpenTitle={onOpenInsight}
+                  onOpenInLibrary={onOpenInLibrary}
+                />
+              ) : (
+                <WatchInsights
+                  scope="admin"
+                  onOpenUser={(userId) => onOpenInsight({ kind: 'user', userId })}
+                  onOpenTitle={onOpenInsight}
+                />
+              ))}
+
+            {section === 'network' && (
+              <ConsoleNetwork
+                onNetworkConfigChange={(cfg) => {
+                  onNetworkConfigChange?.(cfg);
+                  refreshTelemetry();
+                }}
+              />
+            )}
+
+            {section === 'notifications' && (
+              <div className="space-y-6">
+                <ConsoleNotifications />
+                <ConsoleAPIKeys libraries={libraries} publicUrl={publicUrl} />
+              </div>
+            )}
+
+            {section === 'maintenance' && (
+              <ConsoleMaintenance onStagedRestoreChange={setRestorePending} />
+            )}
+
+            {section === 'activity' && (
+              <ConsoleActivity events={events} loading={!telemetryLoaded && events.length === 0} />
+            )}
+          </Suspense>
         </div>
       </div>
     </div>

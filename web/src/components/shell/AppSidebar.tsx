@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { ArrowLeft, Bookmark, History, Home, Inbox, Search, Server, Users } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
+import { scheduleHoverPrefetch } from '../../lib/prefetch';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
@@ -25,6 +26,7 @@ export function AppSidebar(props: ShellNavProps) {
     watchTogetherInviteCount,
     hrefFor,
     onNavigate,
+    onPrefetch,
     onOpenSearch,
     consoleNav,
   } = props;
@@ -35,6 +37,7 @@ export function AppSidebar(props: ShellNavProps) {
       key={key}
       href={hrefFor(target)}
       onNavigate={() => onNavigate(target)}
+      onPrefetch={onPrefetch ? () => onPrefetch(target) : undefined}
       active={activeKey === key}
       icon={icon}
       label={label}
@@ -86,6 +89,7 @@ export function AppSidebar(props: ShellNavProps) {
                   key={sec.id}
                   href={hrefFor({ kind: 'console', section: sec.id })}
                   onNavigate={() => onNavigate({ kind: 'console', section: sec.id })}
+                  onPrefetch={onPrefetch ? () => onPrefetch({ kind: 'console', section: sec.id }) : undefined}
                   active={consoleNav.section === sec.id}
                   icon={<Icon className="w-[18px] h-[18px]" aria-hidden="true" />}
                   label={sec.label}
@@ -199,6 +203,7 @@ export function AppSidebar(props: ShellNavProps) {
 function SidebarLink({
   href,
   onNavigate,
+  onPrefetch,
   active,
   icon,
   label,
@@ -207,6 +212,7 @@ function SidebarLink({
 }: {
   href: string;
   onNavigate: () => void;
+  onPrefetch?: () => void;
   active: boolean;
   icon: ReactNode;
   label: string;
@@ -214,10 +220,29 @@ function SidebarLink({
   /** Small status mark drawn on the icon when the label is hidden (md). */
   dot?: ReactNode;
 }) {
+  const cancelPrefetchRef = useRef<(() => void) | null>(null);
+  const startPrefetch = () => {
+    if (!onPrefetch || active) return;
+    cancelPrefetchRef.current?.();
+    cancelPrefetchRef.current = scheduleHoverPrefetch(onPrefetch, 60);
+  };
+  const stopPrefetch = () => {
+    cancelPrefetchRef.current?.();
+    cancelPrefetchRef.current = null;
+  };
   return (
     <AppLink
       href={href}
-      onNavigate={onNavigate}
+      onNavigate={() => {
+        stopPrefetch();
+        onNavigate();
+      }}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') startPrefetch();
+      }}
+      onPointerLeave={stopPrefetch}
+      onFocus={startPrefetch}
+      onBlur={stopPrefetch}
       aria-current={active ? 'page' : undefined}
       title={label}
       className={`flex items-center justify-center lg:justify-start gap-3 h-10 px-0 lg:px-3 rounded-[12px] text-sm transition-colors ${

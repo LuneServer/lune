@@ -26,6 +26,7 @@ import { Ambient } from '../detail/Ambient';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { BAR_PILL } from '../detail/DetailTabs';
 import { LibraryPreview, entryArt, entryKey, type LibraryEntry } from './LibraryPreview';
+import { LibraryWallSkeleton } from '../LoadingSkeleton';
 
 type ViewMode = 'poster' | 'list';
 type AnimeFilter = 'all' | 'series' | 'movies';
@@ -98,6 +99,8 @@ export function LibraryPage({
   onPlay,
   onScrollContainerChange,
   footer,
+  loading = false,
+  refreshing = false,
 }: {
   library: Library;
   subtitle: string;
@@ -124,6 +127,10 @@ export function LibraryPage({
   onScrollContainerChange?: (el: HTMLDivElement | null) => void;
   /** Paging footer (load-more sentinel). */
   footer?: ReactNode;
+  /** True while the library's initial data has not loaded yet (suppresses the empty state). */
+  loading?: boolean;
+  /** True while a new filter/sort is fetching and the previous wall stays on screen dimmed. */
+  refreshing?: boolean;
 }) {
   const entries = useMemo<LibraryEntry[]>(
     () => [
@@ -375,7 +382,9 @@ export function LibraryPage({
         onFavoritesOnlyChange={onFavoritesOnlyChange}
       />
 
-      {entries.length === 0 ? (
+      {loading && entries.length === 0 ? (
+        <LibraryWallSkeleton viewMode={viewMode} />
+      ) : entries.length === 0 ? (
         <div className="relative mt-10 py-16 flex flex-col items-center gap-4 text-center">
           <p className="text-[15px] text-ink-secondary max-w-md">{emptyMessage}</p>
           {anyFilter && (
@@ -392,7 +401,7 @@ export function LibraryPage({
           )}
         </div>
       ) : viewMode === 'list' ? (
-        <div className="relative mt-5 flex flex-col">
+        <div className={`relative mt-5 flex flex-col transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
           {series.map((s) => (
             <SeriesListRow
               key={`${s.library_id}:${s.title}`}
@@ -412,7 +421,11 @@ export function LibraryPage({
           {footer}
         </div>
       ) : (
-        <div className="relative mt-6 xl:flex-1 xl:min-h-0 xl:grid xl:grid-cols-[minmax(340px,400px)_minmax(0,1fr)] 2xl:grid-cols-[440px_minmax(0,1fr)] xl:gap-8">
+        <div
+          className={`relative mt-6 xl:flex-1 xl:min-h-0 xl:grid xl:grid-cols-[minmax(340px,400px)_minmax(0,1fr)] 2xl:grid-cols-[440px_minmax(0,1fr)] xl:gap-8 transition-opacity ${
+            refreshing ? 'opacity-60' : ''
+          }`}
+        >
           {showPreview && (
             <div className="hidden xl:flex flex-col min-h-0 h-full">
               <LibraryPreview entry={selected} onOpen={openEntry} onPlay={onPlay} />

@@ -1,17 +1,26 @@
 import type {
+  ActiveStream,
+  AdminUser,
+  AuditEvent,
+  CollectionDetail,
+  CollectionSummary,
   ContinueWatchingItem,
   DiscoverItem,
   DiscoverSort,
+  HealthStatus,
+  Invite,
   Library,
   LibraryFacets,
   MediaItemDetail,
   MediaItemSummary,
   MediaRequest,
   NextUpItem,
+  PlaybackStats,
   RatingSource,
   RecentlyAddedEntry,
   SeriesDetail,
   SeriesSummary,
+  SeriesTrackPreference,
   SimilarMediaResponse,
 } from './api';
 
@@ -46,6 +55,23 @@ export interface GridViewData {
   itemsTotal?: number;
   /** Raw rows fetched so far (before client-side episode filtering); the next page's `offset`. */
   itemsOffset?: number;
+}
+
+export interface CollectionsListData {
+  collections: CollectionSummary[];
+  total: number;
+}
+
+export interface AdminConsoleCacheData {
+  health: HealthStatus | null;
+  streams: ActiveStream[];
+  transcodingEnabled: boolean;
+  events: AuditEvent[];
+  users: AdminUser[];
+  invites: Invite[];
+  pendingRequestsCount: number;
+  restorePending: boolean;
+  dismissedIds: string[];
 }
 
 export interface RequestsViewState {
@@ -95,6 +121,24 @@ function isFresh<T>(entry: CacheEntry<T> | undefined, freshMs = DEFAULT_FRESH_MS
 }
 
 // ---------------------------------------------------------------------------
+// In-flight request deduplication: when hover prefetching or early bootstrap
+// starts a request before a component mounts, the component awaits the exact
+// same Promise instead of firing a duplicate HTTP request.
+// ---------------------------------------------------------------------------
+
+const inFlight = new Map<string, Promise<unknown>>();
+
+export function dedupeInFlight<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+  const existing = inFlight.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const p = fetcher().finally(() => {
+    if (inFlight.get(key) === p) inFlight.delete(key);
+  });
+  inFlight.set(key, p);
+  return p;
+}
+
+// ---------------------------------------------------------------------------
 // Reload persistence: libraries + Home are mirrored to localStorage for the signed-in user,
 // so a browser refresh paints the last Home immediately and revalidates in the background.
 // Restored entries are always stale (fetchedAt 0). Nothing is restored until the caller has
@@ -118,6 +162,7 @@ let persistUserId: string | null = null;
 
 function readSnapshot(): HomeSnapshot | null {
   try {
+    if (typeof window === 'undefined') return null;
     const raw = window.localStorage.getItem(SNAPSHOT_KEY);
     if (!raw) return null;
     const snap = JSON.parse(raw) as HomeSnapshot;
@@ -130,6 +175,7 @@ function readSnapshot(): HomeSnapshot | null {
 
 function removeSnapshot(): void {
   try {
+    if (typeof window === 'undefined') return;
     window.localStorage.removeItem(SNAPSHOT_KEY);
   } catch {
     // ignore storage errors
@@ -137,7 +183,7 @@ function removeSnapshot(): void {
 }
 
 function writeSnapshot(): void {
-  if (!persistUserId) return;
+  if (!persistUserId || typeof window === 'undefined') return;
   const snap: HomeSnapshot = {
     v: SNAPSHOT_VERSION,
     userId: persistUserId,
@@ -155,13 +201,20 @@ function writeSnapshot(): void {
 
 let librariesCache: CacheEntry<Library[]> | undefined;
 let homeCache: CacheEntry<HomeData> | undefined;
+let homeDiscoveryCache: (CacheEntry<MediaItemSummary[]> & { userId: string }) | undefined;
 let myListCache: CacheEntry<MyListData> | undefined;
+let favoritesCache: CacheEntry<MediaItemSummary[]> | undefined;
 let requestsStateCache: RequestsViewState | undefined;
+let adminConsoleCache: CacheEntry<AdminConsoleCacheData> | undefined;
+let adminWeekStatsCache: CacheEntry<PlaybackStats> | undefined;
+const collectionsListCache = new Map<string, CacheEntry<CollectionsListData>>();
+const collectionDetailCache = new Map<string, CacheEntry<CollectionDetail>>();
 const libraryFacetsCache = new Map<string, CacheEntry<LibraryFacets>>();
 const gridCache = new Map<string, CacheEntry<GridViewData>>();
 const itemDetailCache = new Map<string, CacheEntry<MediaItemDetail>>();
 const itemSimilarCache = new Map<string, CacheEntry<SimilarMediaResponse>>();
 const seriesDetailCache = new Map<string, CacheEntry<SeriesDetail>>();
+const seriesTrackPrefCache = new Map<string, CacheEntry<SeriesTrackPreference>>();
 
 export function seriesCacheKey(libraryId: string, title: string): string {
   return `${libraryId}:${title.toLowerCase()}`;
@@ -180,15 +233,23 @@ export function clearAllCaches(): void {
   catalogEpoch += 1;
   persistUserId = null;
   removeSnapshot();
+  inFlight.clear();
   librariesCache = undefined;
   homeCache = undefined;
+  homeDiscoveryCache = undefined;
   myListCache = undefined;
+  favoritesCache = undefined;
   requestsStateCache = undefined;
+  adminConsoleCache = undefined;
+  adminWeekStatsCache = undefined;
+  collectionsListCache.clear();
+  collectionDetailCache.clear();
   libraryFacetsCache.clear();
   gridCache.clear();
   itemDetailCache.clear();
   itemSimilarCache.clear();
   seriesDetailCache.clear();
+  seriesTrackPrefCache.clear();
 }
 
 export const viewCache = {
@@ -245,6 +306,16 @@ export const viewCache = {
     writeSnapshot();
   },
 
+  getHomeDiscovery(userId: string): MediaItemSummary[] | undefined {
+    return homeDiscoveryCache?.userId === userId ? homeDiscoveryCache.value : undefined;
+  },
+  isHomeDiscoveryFresh(userId: string, freshMs = 120_000): boolean {
+    return homeDiscoveryCache?.userId === userId && isFresh(homeDiscoveryCache, freshMs);
+  },
+  setHomeDiscovery(userId: string, items: MediaItemSummary[]): void {
+    homeDiscoveryCache = { userId, value: items, fetchedAt: Date.now(), epoch: catalogEpoch };
+  },
+
   getMyList(): MyListData | undefined {
     return myListCache?.value;
   },
@@ -252,7 +323,45 @@ export const viewCache = {
     return isFresh(myListCache, freshMs);
   },
   setMyList(data: MyListData): void {
-    myListCache = { value: data, fetchedAt: Date.now(), epoch: catalogEpoch };
+    const now = Date.now();
+    myListCache = { value: data, fetchedAt: now, epoch: catalogEpoch };
+    favoritesCache = { value: data.favoriteItems, fetchedAt: now, epoch: catalogEpoch };
+  },
+
+  getFavorites(): MediaItemSummary[] | undefined {
+    return favoritesCache?.value ?? myListCache?.value.favoriteItems;
+  },
+  isFavoritesFresh(freshMs = DEFAULT_FRESH_MS): boolean {
+    return isFresh(favoritesCache, freshMs) || isFresh(myListCache, freshMs);
+  },
+  setFavorites(items: MediaItemSummary[]): void {
+    favoritesCache = { value: items, fetchedAt: Date.now(), epoch: catalogEpoch };
+    if (myListCache) {
+      myListCache = {
+        ...myListCache,
+        value: { ...myListCache.value, favoriteItems: items },
+      };
+    }
+  },
+
+  getCollections(query = ''): CollectionsListData | undefined {
+    return getEntry(collectionsListCache, query)?.value;
+  },
+  isCollectionsFresh(query = '', freshMs = DEFAULT_FRESH_MS): boolean {
+    return isFresh(getEntry(collectionsListCache, query), freshMs);
+  },
+  setCollections(query: string, data: CollectionsListData): void {
+    putBounded(collectionsListCache, query, data);
+  },
+
+  getCollectionDetail(collectionId: string): CollectionDetail | undefined {
+    return getEntry(collectionDetailCache, collectionId)?.value;
+  },
+  isCollectionDetailFresh(collectionId: string, freshMs = DEFAULT_FRESH_MS): boolean {
+    return isFresh(getEntry(collectionDetailCache, collectionId), freshMs);
+  },
+  setCollectionDetail(collectionId: string, detail: CollectionDetail): void {
+    putBounded(collectionDetailCache, collectionId, detail);
   },
 
   getLibraryFacets(libraryId: string): LibraryFacets | undefined {
@@ -303,6 +412,36 @@ export const viewCache = {
   },
   setSeriesDetail(libraryId: string, title: string, detail: SeriesDetail): void {
     putBounded(seriesDetailCache, seriesCacheKey(libraryId, title), detail);
+  },
+
+  getSeriesTrackPref(libraryId: string, title: string): SeriesTrackPreference | undefined {
+    return getEntry(seriesTrackPrefCache, seriesCacheKey(libraryId, title))?.value;
+  },
+  isSeriesTrackPrefFresh(libraryId: string, title: string, freshMs = 60_000): boolean {
+    return isFresh(getEntry(seriesTrackPrefCache, seriesCacheKey(libraryId, title)), freshMs);
+  },
+  setSeriesTrackPref(libraryId: string, title: string, pref: SeriesTrackPreference): void {
+    putBounded(seriesTrackPrefCache, seriesCacheKey(libraryId, title), pref);
+  },
+
+  getAdminConsole(): AdminConsoleCacheData | undefined {
+    return adminConsoleCache?.value;
+  },
+  isAdminConsoleFresh(freshMs = 15_000): boolean {
+    return isFresh(adminConsoleCache, freshMs);
+  },
+  setAdminConsole(data: AdminConsoleCacheData): void {
+    adminConsoleCache = { value: data, fetchedAt: Date.now(), epoch: catalogEpoch };
+  },
+
+  getAdminWeekStats(): PlaybackStats | undefined {
+    return adminWeekStatsCache?.value;
+  },
+  isAdminWeekStatsFresh(freshMs = 60_000): boolean {
+    return isFresh(adminWeekStatsCache, freshMs);
+  },
+  setAdminWeekStats(stats: PlaybackStats): void {
+    adminWeekStatsCache = { value: stats, fetchedAt: Date.now(), epoch: catalogEpoch };
   },
 
   getRequestsState(): RequestsViewState | undefined {

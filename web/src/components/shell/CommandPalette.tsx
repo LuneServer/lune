@@ -10,6 +10,7 @@ import {
 } from '../../lib/api';
 import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
 import { mergeByScore } from '../../lib/searchMerge';
+import { artworkThumbUrl } from '../../lib/prefetch';
 
 export interface PaletteCommand {
   id: string;
@@ -173,7 +174,7 @@ function PaletteDialog({
             group: 'Titles',
             title: s.title,
             detail: withKind('Series', libraryName(s.library_id), [seasons]),
-            thumb: { url: s.poster_url, shape: 'poster' },
+            thumb: { url: artworkThumbUrl(s.poster_url, 160), shape: 'poster' },
             run: close(() => onSelectSeries(s)),
           });
           continue;
@@ -187,7 +188,7 @@ function PaletteDialog({
             it.year ? String(it.year) : undefined,
             it.duration_ms > 0 ? formatDuration(it.duration_ms) : undefined,
           ]),
-          thumb: { url: it.poster_url, shape: 'poster' },
+          thumb: { url: artworkThumbUrl(it.poster_url, 160), shape: 'poster' },
           run: close(() => onSelectItem(it)),
         });
       }
@@ -204,7 +205,7 @@ function PaletteDialog({
           group: 'Episodes',
           title: ep.title,
           detail: [ep.series_title, code].filter(Boolean).join(' · '),
-          thumb: { url: ep.backdrop_url ?? ep.poster_url, shape: 'still' },
+          thumb: { url: artworkThumbUrl(ep.backdrop_url ?? ep.poster_url, 160), shape: 'still' },
           run: close(() => onSelectItem(ep)),
         });
       }
@@ -216,7 +217,7 @@ function PaletteDialog({
             group: 'Collections',
             title: col.name,
             detail: `${col.item_count} ${col.item_count === 1 ? 'title' : 'titles'}`,
-            thumb: { url: col.poster_url, shape: 'poster' },
+            thumb: { url: artworkThumbUrl(col.poster_url, 160), shape: 'poster' },
             run: close(() => onSelectCollection(col.id)),
           });
         }
@@ -285,6 +286,7 @@ function PaletteDialog({
     }
   };
 
+  const isSearching = loading || (q !== '' && results.q !== q);
   const activeRowId = rows[active] ? `palette-row-${active}` : undefined;
   let lastGroup = '';
 
@@ -315,7 +317,7 @@ function PaletteDialog({
             spellCheck={false}
             className="flex-1 min-w-0 h-full bg-transparent text-base sm:text-[17px] text-ink placeholder:text-ink-secondary focus:outline-none"
           />
-          {loading && (
+          {isSearching && (
             <span
               className="w-4 h-4 rounded-full border-2 border-tone/20 border-t-tone/70 motion-safe:animate-spin shrink-0"
               aria-label="Searching"
@@ -334,7 +336,7 @@ function PaletteDialog({
         <div ref={listRef} id="palette-list" role="listbox" aria-label="Results" className="flex-1 min-h-0 overflow-y-auto p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-2">
           {rows.length === 0 && (
             <div className="px-3 py-10 text-center text-sm text-ink-secondary">
-              {loading ? 'Searching…' : 'Nothing matches.'}
+              {isSearching ? 'Searching…' : 'Nothing matches.'}
             </div>
           )}
           {rows.map((row, i) => {

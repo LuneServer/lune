@@ -979,7 +979,11 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                   </div>
                 )}
 
-                {airlockDevices.length === 0 ? (
+                {loading && airlockDevices.length === 0 ? (
+                  <div aria-busy="true" className="rounded-2xl bg-canvas border border-tone/[0.06] px-4 py-4 animate-pulse">
+                    <div className="h-3.5 w-48 mx-auto rounded-full bg-tone/[0.08]" />
+                  </div>
+                ) : airlockDevices.length === 0 ? (
                   <div className="rounded-2xl bg-canvas border border-tone/[0.06] px-4 py-4 text-center text-xs text-ink-secondary">
                     No devices admitted yet. Share an invite link or open a pairing code to admit a
                     device.
@@ -1459,7 +1463,11 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
           </div>
         )}
 
-        {bans.length === 0 ? (
+        {loading && bans.length === 0 ? (
+          <div aria-busy="true" className="rounded-2xl bg-canvas border border-tone/[0.06] px-4 py-5 animate-pulse">
+            <div className="h-3.5 w-36 mx-auto rounded-full bg-tone/[0.08]" />
+          </div>
+        ) : bans.length === 0 ? (
           <div className="rounded-2xl bg-canvas border border-tone/[0.06] px-4 py-5 text-center text-sm text-ink-secondary">
             No active IP bans.
           </div>
