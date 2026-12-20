@@ -26,7 +26,7 @@ func TestTMDBListAndDownloadImages(t *testing.T) {
 			http.NotFound(w, r)
 		case strings.HasPrefix(r.URL.Path, "/img/w780/"):
 			_, _ = w.Write([]byte("poster-bytes"))
-		case strings.HasPrefix(r.URL.Path, "/img/original/"):
+		case strings.HasPrefix(r.URL.Path, "/img/w1280/"):
 			_, _ = w.Write([]byte("backdrop-bytes"))
 		default:
 			http.NotFound(w, r)
@@ -63,7 +63,7 @@ func TestTMDBListAndDownloadImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(bgPath); string(b) != "backdrop-bytes" || !strings.Contains(bgPath, "/tmdb/original/") {
+	if b, _ := os.ReadFile(bgPath); string(b) != "backdrop-bytes" || !strings.Contains(bgPath, "/tmdb/w1280/") {
 		t.Fatalf("downloaded backdrop %q = %q", bgPath, b)
 	}
 	if _, err := c.DownloadImage(ctx, "poster", "/../x.jpg"); !errors.Is(err, ErrInvalidImage) {

@@ -402,17 +402,20 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 		case "/w780/ExpansePoster.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte("series-poster-bytes"))
-		case "/original/InterstellarBG.jpg":
+		case "/w1280/InterstellarBG.jpg":
 			backdropHits.Add(1)
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte("backdrop-bytes"))
-		case "/original/Ep1Still.jpg":
+		case "/w1280/Ep1Still.jpg":
 			stillHits.Add(1)
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte("still-bytes"))
-		case "/w1280/LegacyBG.jpg":
+		case "/original/InterstellarBG.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("legacy-w1280-bytes"))
+			_, _ = w.Write([]byte("original-backdrop-bytes"))
+		case "/original/OversizedBG.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte(strings.Repeat("x", 2048)))
 		default:
 			http.NotFound(w, r)
 		}
@@ -442,8 +445,8 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 		t.Fatalf("expected 1 poster download across two movie versions, got %d", posterHits.Load())
 	}
 
-	// 2. Movie backdrop is recorded deterministically at original resolution but NOT downloaded during scan.
-	wantBackdrop := filepath.Join(dataDir, "artwork", "tmdb", "original", "in", "InterstellarBG.jpg")
+	// 2. Movie backdrop is recorded deterministically at w1280 and NOT downloaded during scan.
+	wantBackdrop := filepath.Join(dataDir, "artwork", "tmdb", "w1280", "in", "InterstellarBG.jpg")
 	if m1.BackdropPath != wantBackdrop {
 		t.Fatalf("expected lazy sharded backdrop %q, got %q", wantBackdrop, m1.BackdropPath)
 	}
@@ -473,7 +476,7 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnrichEpisodeByTMDBID: %v", err)
 	}
-	wantStill := filepath.Join(dataDir, "artwork", "tmdb", "original", "ep", "Ep1Still.jpg")
+	wantStill := filepath.Join(dataDir, "artwork", "tmdb", "w1280", "ep", "Ep1Still.jpg")
 	if ep.BackdropPath != wantStill {
 		t.Fatalf("expected lazy sharded still %q, got %q", wantStill, ep.BackdropPath)
 	}
@@ -491,10 +494,28 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 		t.Fatalf("expected 1 lazy still download, got %d", stillHits.Load())
 	}
 
-	// Legacy w1280 paths remain valid for existing libraries.
-	legacyW1280 := filepath.Join(dataDir, "artwork", "tmdb", "w1280", "le", "LegacyBG.jpg")
-	if p, err := client.EnsureArtwork(ctx, legacyW1280); err != nil || p != legacyW1280 {
-		t.Fatalf("expected legacy w1280 EnsureArtwork to succeed, got (%q, %v)", p, err)
+	// Original-resolution paths remain allowed for lazy HiDPI upgrades and must not block on personArtSem.
+	for i := 0; i < cap(client.personArtSem); i++ {
+		client.personArtSem <- struct{}{}
+	}
+	origBackdrop := filepath.Join(dataDir, "artwork", "tmdb", "original", "in", "InterstellarBG.jpg")
+	if p, err := client.EnsureArtwork(ctx, origBackdrop); err != nil || p != origBackdrop {
+		t.Fatalf("expected original EnsureArtwork to bypass personArtSem and succeed, got (%q, %v)", p, err)
+	}
+	for i := 0; i < cap(client.personArtSem); i++ {
+		<-client.personArtSem
+	}
+
+	// Over-limit upstream responses must be rejected instead of silently truncated.
+	prevLimit := maxArtworkDownloadBytes
+	maxArtworkDownloadBytes = 1024
+	t.Cleanup(func() { maxArtworkDownloadBytes = prevLimit })
+	oversized := filepath.Join(dataDir, "artwork", "tmdb", "original", "ov", "OversizedBG.jpg")
+	if _, err := client.EnsureArtwork(ctx, oversized); err == nil {
+		t.Fatalf("expected error for over-limit artwork download, got nil")
+	}
+	if _, err := os.Stat(oversized); !os.IsNotExist(err) {
+		t.Fatalf("expected over-limit artwork file not to be left on disk, stat err=%v", err)
 	}
 
 	// 4. Security: EnsureArtwork rejects paths outside artwork/tmdb, wrong shards, or invalid sizes.

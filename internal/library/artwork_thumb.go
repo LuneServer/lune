@@ -62,9 +62,18 @@ const passthroughSuffix = ".orig"
 // maxConcurrentThumbs caps concurrent thumbnail generation regardless of core count.
 const maxConcurrentThumbs = 3
 
+// origUpgradeNegTTL suppresses repeated upstream TMDB original fetches after a failure or 404.
+// A var so tests can shorten it.
+var origUpgradeNegTTL = 10 * time.Minute
+
 var (
-	thumbInFlight  sync.Map // thumbPath -> *thumbCall
-	decodeInFlight sync.Map // source key -> *decodeCall
+	thumbInFlight       sync.Map // thumbPath -> *thumbCall
+	decodeInFlight      sync.Map // source key -> *decodeCall
+	origUpgradeInFlight sync.Map // origPath -> struct{}
+	origUpgradeFail     sync.Map // origPath -> time.Time (negative cache expiry)
+	// origUpgradeSem bounds concurrent background TMDB original fetches independently of
+	// thumbSem and TMDBClient.personArtSem.
+	origUpgradeSem = make(chan struct{}, maxConcurrentThumbs)
 	// thumbSem bounds concurrent thumbnail decodes/encodes across all requests. A decode near the
 	// pixel cap can hold ~280 MB (RGBA plus the RGB working buffer), so stay at 3 even on big
 	// machines to keep peak memory sane on low-RAM NAS boxes.
@@ -87,27 +96,34 @@ type decodeCall struct {
 // thumbnail bucket smaller than the source image, generates and caches a resized JPEG
 // under <artworkDir>/thumbs/. Unsupported formats, transparent images, oversized sources
 // and decode errors fall back to the original file so artwork always renders.
-func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, requestedWidth int) (string, error) {
+//
+// fallback is true when a temporary lower-resolution source was served (for example while
+// a TMDB original backdrop upgrade is downloading in the background, or on a transient
+// resize error), signaling HTTP handlers to avoid long-lived browser caching.
+func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, requestedWidth int) (path string, fallback bool, err error) {
 	resolved, err := s.ResolveArtwork(ctx, artPath)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	bucket := NormalizeArtworkWidth(requestedWidth)
 	if bucket == 0 || s.artworkDir == "" {
-		return resolved, nil
+		return resolved, false, nil
 	}
-	// Existing libraries may still have sharded TMDB backdrops indexed at w1280. When a
-	// high-DPI or large viewport asks for a bucket above 1280, lazily upgrade to the
-	// matching TMDB original so sharp 1920/2560 heroes work without a full library rescan.
-	// Falls back to the w1280 file if TMDB is unconfigured or unreachable.
+	// Sharded TMDB backdrops are stored at w1280 so clients that omit ?w= never pull raw 4K
+	// files. When a request asks for a bucket above 1280, use the cached TMDB original if
+	// already on disk; otherwise serve w1280 immediately (as a non-cacheable fallback) and
+	// materialize the original in the background for subsequent views.
 	if bucket > 1280 {
-		if upgraded := s.upgradeTMDBBackdrop(ctx, resolved); upgraded != "" {
+		upgraded, pending := s.resolveOrQueueTMDBOriginal(resolved)
+		if upgraded != "" {
 			resolved = upgraded
+		} else if pending {
+			return resolved, true, nil
 		}
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() || info.Size() == 0 {
-		return resolved, nil
+		return resolved, false, nil
 	}
 
 	srcSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", resolved, info.ModTime().UnixNano(), info.Size())))
@@ -116,11 +132,11 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 	markerPath := thumbPath + passthroughSuffix
 	if ti, statErr := os.Stat(thumbPath); statErr == nil && !ti.IsDir() && ti.Size() > 0 {
 		touchThumb(thumbPath, ti)
-		return thumbPath, nil
+		return thumbPath, false, nil
 	}
 	if mi, statErr := os.Stat(markerPath); statErr == nil && !mi.IsDir() {
 		touchThumb(markerPath, mi)
-		return resolved, nil
+		return resolved, false, nil
 	}
 
 	call := &thumbCall{done: make(chan struct{})}
@@ -129,11 +145,11 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 		select {
 		case <-c.done:
 			if c.err == nil && c.path != "" {
-				return c.path, nil
+				return c.path, false, nil
 			}
-			return resolved, nil
+			return resolved, true, nil
 		case <-ctx.Done():
-			return resolved, nil
+			return resolved, true, nil
 		}
 	}
 
@@ -146,21 +162,21 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 	case thumbSem <- struct{}{}:
 	case <-ctx.Done():
 		call.err = ctx.Err()
-		return resolved, nil
+		return resolved, true, nil
 	}
 	outPath, passthrough, genErr := generateThumb(resolved, srcKey, thumbPath, bucket)
 	<-thumbSem
 	if passthrough {
 		writePassthroughMarker(markerPath)
 		call.path = resolved
-		return resolved, nil
+		return resolved, false, nil
 	}
 	if genErr != nil {
 		call.err = genErr
-		return resolved, nil
+		return resolved, true, nil
 	}
 	call.path = outPath
-	return outPath, nil
+	return outPath, false, nil
 }
 
 // touchThumb refreshes a cached thumbnail's mtime at most once per thumbTouchInterval, so
@@ -182,11 +198,12 @@ func writePassthroughMarker(markerPath string) {
 	}
 }
 
-// upgradeTMDBBackdrop maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
-// <artworkDir>/tmdb/original/<shard>/<file> and materializes it lazily via the configured
-// enricher if needed. Returns "" when resolved is not a sharded w1280 TMDB file or when
-// the original cannot be obtained.
-func (s *Service) upgradeTMDBBackdrop(ctx context.Context, resolved string) string {
+// resolveOrQueueTMDBOriginal maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
+// <artworkDir>/tmdb/original/<shard>/<file>. If the original is already on disk, it is
+// returned immediately. Otherwise, when a LazyArtFetcher is configured and the path is not in
+// the negative cache, an asynchronous background fetch is started and pending=true is returned
+// so the caller can serve the w1280 fallback without blocking.
+func (s *Service) resolveOrQueueTMDBOriginal(resolved string) (origPath string, pending bool) {
 	w1280Root := filepath.Clean(filepath.Join(s.artworkDir, "tmdb", "w1280"))
 	cleanResolved := filepath.Clean(resolved)
 	if filepath.IsAbs(w1280Root) != filepath.IsAbs(cleanResolved) {
@@ -199,25 +216,47 @@ func (s *Service) upgradeTMDBBackdrop(ctx context.Context, resolved string) stri
 	}
 	rel, err := filepath.Rel(w1280Root, cleanResolved)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return ""
+		return "", false
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	if len(parts) != 2 {
-		return ""
+		return "", false
 	}
-	origPath := filepath.Join(s.artworkDir, "tmdb", "original", parts[0], parts[1])
-	if info, statErr := os.Stat(origPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
-		return origPath
+	candidate := filepath.Join(s.artworkDir, "tmdb", "original", parts[0], parts[1])
+	if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() && info.Size() > 0 {
+		origUpgradeFail.Delete(candidate)
+		return candidate, false
 	}
 	fetcher, ok := s.enricher.(metadata.LazyArtFetcher)
 	if !ok || fetcher == nil {
-		return ""
+		return "", false
 	}
-	p, err := fetcher.EnsureArtwork(ctx, origPath)
-	if err != nil {
-		return ""
+	if exp, failed := origUpgradeFail.Load(candidate); failed {
+		if time.Now().Before(exp.(time.Time)) {
+			return "", true
+		}
+		origUpgradeFail.Delete(candidate)
 	}
-	return p
+	if _, already := origUpgradeInFlight.LoadOrStore(candidate, struct{}{}); !already {
+		negTTL := origUpgradeNegTTL
+		go func() {
+			defer origUpgradeInFlight.Delete(candidate)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			select {
+			case origUpgradeSem <- struct{}{}:
+				defer func() { <-origUpgradeSem }()
+			case <-bgCtx.Done():
+				return
+			}
+			if _, fetchErr := fetcher.EnsureArtwork(bgCtx, candidate); fetchErr != nil {
+				origUpgradeFail.Store(candidate, time.Now().Add(negTTL))
+				return
+			}
+			origUpgradeFail.Delete(candidate)
+		}()
+	}
+	return "", true
 }
 
 // generateThumb writes a targetW-wide JPEG of srcPath to dstPath. passthrough reports that the

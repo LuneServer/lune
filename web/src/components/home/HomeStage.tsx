@@ -126,6 +126,13 @@ interface CardContent {
   progress: number;
 }
 
+// Stage container width is viewport minus the sticky sidebar rail (0px < md, 88px md, 256px lg).
+// Card --W follows @container rules: calc(100cqw - 64px) <= 640, 76cqw <= 900, min(900px, 64cqw) above.
+const STAGE_FRONT_SIZES =
+  '(max-width: 640px) calc(100vw - 64px), (max-width: 767px) 76vw, (max-width: 988px) calc(76vw - 67px), (max-width: 1023px) calc(64vw - 56px), (max-width: 1156px) calc(76vw - 195px), min(900px, calc(64vw - 164px))';
+const STAGE_NEIGHBOR_SIZES =
+  '(max-width: 640px) calc(60vw - 38px), (max-width: 767px) 46vw, (max-width: 988px) calc(46vw - 40px), (max-width: 1023px) calc(38vw - 34px), (max-width: 1156px) calc(46vw - 117px), min(540px, calc(38vw - 98px))';
+
 /** Card artwork that never shows a broken image: backdrop, else poster, else the Lune placeholder. */
 function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: boolean; lazy?: boolean }) {
   const [failed, setFailed] = useState(0);
@@ -144,11 +151,7 @@ function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: b
       key={src}
       src={artworkThumbUrl(src, 1280)}
       srcSet={artworkSrcSet(src, priority ? [720, 1280, 1920] : [720, 1280])}
-      sizes={
-        priority
-          ? '(max-width: 640px) calc(100vw - 64px), (max-width: 1024px) 76vw, min(900px, 64vw)'
-          : '(max-width: 640px) 60vw, 540px'
-      }
+      sizes={priority ? STAGE_FRONT_SIZES : STAGE_NEIGHBOR_SIZES}
       alt=""
       loading={lazy ? 'lazy' : 'eager'}
       fetchPriority={priority ? 'high' : 'low'}

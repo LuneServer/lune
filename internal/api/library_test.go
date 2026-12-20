@@ -176,6 +176,7 @@ func TestItemArtworkLazyResolutionAndStatusMapping(t *testing.T) {
 
 	authSvc := auth.NewService(db, nil)
 	libSvc := library.NewService(db, stubProber{}, nil)
+	libSvc.SetArtworkDir(filepath.Join(dataDir, "artwork"))
 
 	h := NewHandler(Dependencies{
 		Config:    config.Config{EdgeMode: config.EdgeModeDev, DataDir: dataDir},
@@ -259,6 +260,27 @@ func TestItemArtworkLazyResolutionAndStatusMapping(t *testing.T) {
 	}})
 	if r := doJSON(t, h, http.MethodGet, artURL, nil, cookie, ""); r.Code != http.StatusOK || r.Body.String() != "lazy-backdrop-bytes" || r.Header().Get("Cache-Control") != "private, max-age=86400" {
 		t.Fatalf("expected 200 lazy backdrop, got status=%d cc=%q body=%q", r.Code, r.Header().Get("Cache-Control"), r.Body.String())
+	}
+
+	// 4b. Requesting w=2560 on a w1280 backdrop serves fallback immediately with no-store
+	// while materializing tmdb/original in the background; the next view gets private max-age.
+	upgraded := make(chan struct{})
+	libSvc.SetEnricher(stubLazyArtEnricher{fn: func(_ context.Context, p string) (string, error) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(p, []byte("original-backdrop-bytes"), 0o644); err != nil {
+			return "", err
+		}
+		close(upgraded)
+		return p, nil
+	}})
+	if r := doJSON(t, h, http.MethodGet, artURL+"?w=2560", nil, cookie, ""); r.Code != http.StatusOK || r.Body.String() != "lazy-backdrop-bytes" || r.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected immediate w1280 fallback with no-store, got status=%d cc=%q body=%q", r.Code, r.Header().Get("Cache-Control"), r.Body.String())
+	}
+	<-upgraded
+	if r := doJSON(t, h, http.MethodGet, artURL+"?w=2560", nil, cookie, ""); r.Code != http.StatusOK || r.Body.String() != "original-backdrop-bytes" || r.Header().Get("Cache-Control") != "private, max-age=86400" {
+		t.Fatalf("expected upgraded backdrop with 24h cache on second view, got status=%d cc=%q body=%q", r.Code, r.Header().Get("Cache-Control"), r.Body.String())
 	}
 
 	// 5. Directory path must not be served as artwork.

@@ -97,7 +97,7 @@ func (c *TMDBClient) ListImages(ctx context.Context, mediaType, tmdbID string) (
 	return append(out, convert("backdrop", "w780", resp.Backdrops)...), nil
 }
 
-// DownloadImage implements ImageProvider, caching posters at w780 and backdrops at original in the
+// DownloadImage implements ImageProvider, caching posters at w780 and backdrops at w1280 in the
 // same sharded <DataDir>/artwork/tmdb cache scans use.
 func (c *TMDBClient) DownloadImage(ctx context.Context, kind, filePath string) (string, error) {
 	size := ""
@@ -105,7 +105,7 @@ func (c *TMDBClient) DownloadImage(ctx context.Context, kind, filePath string) (
 	case "poster":
 		size = "w780"
 	case "backdrop":
-		size = "original"
+		size = "w1280"
 	default:
 		return "", fmt.Errorf("%w: unknown image kind %q", ErrInvalidImage, kind)
 	}
