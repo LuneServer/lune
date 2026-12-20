@@ -717,7 +717,7 @@ export function SeriesDetailPage({
                   </span>
                 )}
                 {detail.seasons.length > 1 ? (
-                  <label className={`${BAR_PILL} pr-9`}>
+                  <label className={`${BAR_PILL} pr-9 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ink/50`}>
                     <span className="sr-only">Season</span>
                     <select
                       value={activeSeason.season_number}
