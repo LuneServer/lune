@@ -841,3 +841,20 @@ func TestPairContractForNativeApps(t *testing.T) {
 		t.Fatalf("rate-limited valid self-forget expected 204, got %d", rec.Code)
 	}
 }
+
+func TestSafeRedirectPathRejectsOffOriginTargets(t *testing.T) {
+	for _, bad := range []string{
+		"", "evil.com", "https://evil.com", "//evil.com", "/\\evil.com", "\\\\evil.com",
+		"/a\\b", "/\t/evil.com", "/\r\nLocation: https://evil.com", "/\x00", "/x\x7f",
+		" //evil.com", "javascript:alert(1)", "/%zz",
+	} {
+		if got := SafeRedirectPath(bad); got != "/" {
+			t.Errorf("SafeRedirectPath(%q) = %q; want \"/\"", bad, got)
+		}
+	}
+	for _, ok := range []string{"/", "/ok?a=1", "/movies/abc#top", "/a/b/c?next=%2Fx", " /library "} {
+		if got := SafeRedirectPath(ok); got != strings.TrimSpace(ok) {
+			t.Errorf("SafeRedirectPath(%q) = %q; want it kept", ok, got)
+		}
+	}
+}
