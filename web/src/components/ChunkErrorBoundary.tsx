@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { isChunkLoadError } from '../lib/chunkReload';
 
 interface Props {
   /** Changing this key resets a caught error (e.g. when navigating to another route). */
@@ -11,6 +12,8 @@ interface Props {
 
 interface State {
   hasError: boolean;
+  /** A failed chunk load: React.lazy caches the rejection, so only Reload can recover. */
+  chunkError: boolean;
 }
 
 /**
@@ -18,10 +21,10 @@ interface State {
  * render crashes around lazy Suspense boundaries so the tab never goes blank.
  */
 export class ChunkErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false };
+  state: State = { hasError: false, chunkError: false };
 
-  static getDerivedStateFromError(): State {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): State {
+    return { hasError: true, chunkError: isChunkLoadError(error) };
   }
 
   componentDidCatch(_error: Error, _info: ErrorInfo): void {
@@ -30,7 +33,7 @@ export class ChunkErrorBoundary extends Component<Props, State> {
 
   componentDidUpdate(prevProps: Props): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false });
+      this.setState({ hasError: false, chunkError: false });
     }
   }
 
@@ -62,13 +65,15 @@ export class ChunkErrorBoundary extends Component<Props, State> {
             <RefreshCw className="w-4 h-4" aria-hidden="true" />
             Reload
           </button>
-          <button
-            type="button"
-            onClick={() => this.setState({ hasError: false })}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink font-medium text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
-          >
-            Try again
-          </button>
+          {!this.state.chunkError && (
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, chunkError: false })}
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink font-medium text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+            >
+              Try again
+            </button>
+          )}
         </div>
       </div>
     );

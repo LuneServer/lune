@@ -52,6 +52,7 @@ import {
 import { formatHDRLabel } from '../lib/hdr';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { viewCache } from '../lib/cache';
+import { warmChunk } from '../lib/prefetch';
 import {
   NO_SKIP,
   SkipSegmentTracker,
@@ -591,6 +592,12 @@ export function TheaterPlayer({
     },
     [qualityId, autoPreset, autoReason, selectedAudioIdx, burnSubStreamIdx, detail?.bitrate, detail?.video_height],
   );
+
+  // Fetch hls.js as soon as the player opens, even for Direct Play: a later switch to a
+  // transcode then never first loads it mid-session (after a deploy, an old chunk would 404).
+  useEffect(() => {
+    warmChunk(() => import('hls.js'));
+  }, []);
 
   // Initial load on item change
   useEffect(() => {

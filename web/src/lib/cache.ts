@@ -232,6 +232,17 @@ let adminConsoleCache: CacheEntry<AdminConsoleCacheData> | undefined;
 let adminWeekStatsCache: CacheEntry<PlaybackStats> | undefined;
 const collectionsListCache = new Map<string, CacheEntry<CollectionsListData>>();
 const collectionDetailCache = new Map<string, CacheEntry<CollectionDetail>>();
+/** Bumped by every local collection edit, so collection fetches started before it can't write pre-edit data back. */
+let collectionsVersion = 1;
+
+/** Capture with getCacheEpoch() when a collections list or detail fetch starts; pass both to the setter. */
+export function getCollectionsVersion(): number {
+  return collectionsVersion;
+}
+
+function acceptCollectionsVersion(expected?: number): boolean {
+  return expected === undefined || expected === collectionsVersion;
+}
 const libraryFacetsCache = new Map<string, CacheEntry<LibraryFacets>>();
 const gridCache = new Map<string, CacheEntry<GridViewData>>();
 const itemDetailCache = new Map<string, CacheEntry<MediaItemDetail>>();
@@ -386,8 +397,13 @@ export const viewCache = {
   isCollectionsFresh(query = '', freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(getEntry(collectionsListCache, query), freshMs);
   },
-  setCollections(query: string, data: CollectionsListData, expectedEpoch?: number): boolean {
-    if (!acceptEpoch(expectedEpoch)) return false;
+  setCollections(
+    query: string,
+    data: CollectionsListData,
+    expectedEpoch?: number,
+    expectedCollectionsVersion?: number,
+  ): boolean {
+    if (!acceptEpoch(expectedEpoch) || !acceptCollectionsVersion(expectedCollectionsVersion)) return false;
     putBounded(collectionsListCache, query, data);
     return true;
   },
@@ -398,8 +414,13 @@ export const viewCache = {
   isCollectionDetailFresh(collectionId: string, freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(getEntry(collectionDetailCache, collectionId), freshMs);
   },
-  setCollectionDetail(collectionId: string, detail: CollectionDetail, expectedEpoch?: number): boolean {
-    if (!acceptEpoch(expectedEpoch)) return false;
+  setCollectionDetail(
+    collectionId: string,
+    detail: CollectionDetail,
+    expectedEpoch?: number,
+    expectedCollectionsVersion?: number,
+  ): boolean {
+    if (!acceptEpoch(expectedEpoch) || !acceptCollectionsVersion(expectedCollectionsVersion)) return false;
     putBounded(collectionDetailCache, collectionId, detail);
     return true;
   },
@@ -409,6 +430,7 @@ export const viewCache = {
    * list entries since the edit may change which searches it matches.
    */
   upsertCollectionDetail(detail: CollectionDetail): void {
+    collectionsVersion += 1;
     putBounded(collectionDetailCache, detail.id, detail);
     const unfiltered = collectionsListCache.get('');
     collectionsListCache.clear();
@@ -428,6 +450,7 @@ export const viewCache = {
   },
   /** Removes a deleted collection from both the detail and list caches. */
   deleteCollection(collectionId: string): void {
+    collectionsVersion += 1;
     collectionDetailCache.delete(collectionId);
     for (const [key, entry] of Array.from(collectionsListCache.entries())) {
       const filtered = entry.value.collections.filter((c) => c.id !== collectionId);

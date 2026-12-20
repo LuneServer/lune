@@ -230,3 +230,9 @@ func TestResolveArtworkSizedConcurrentBuckets(t *testing.T) {
 		t.Fatalf("got %d thumbnails, want 4 (one per bucket)", thumbs)
 	}
 }
+
+func TestThumbSemaphoreCapped(t *testing.T) {
+	if got := cap(thumbSem); got < 1 || got > maxConcurrentThumbs {
+		t.Fatalf("thumbnail semaphore capacity = %d, want 1..%d", got, maxConcurrentThumbs)
+	}
+}

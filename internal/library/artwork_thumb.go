@@ -51,11 +51,16 @@ const thumbTouchInterval = 24 * time.Hour
 // already small enough, too large to decode, transparent, or in a format we can't decode.
 const passthroughSuffix = ".orig"
 
+// maxConcurrentThumbs caps concurrent thumbnail generation regardless of core count.
+const maxConcurrentThumbs = 3
+
 var (
 	thumbInFlight  sync.Map // thumbPath -> *thumbCall
 	decodeInFlight sync.Map // source key -> *decodeCall
-	// thumbSem bounds concurrent thumbnail decodes/encodes across all requests.
-	thumbSem = make(chan struct{}, max(1, runtime.NumCPU()))
+	// thumbSem bounds concurrent thumbnail decodes/encodes across all requests. A decode near the
+	// pixel cap can hold ~280 MB (RGBA plus the RGB working buffer), so stay at 3 even on big
+	// machines to keep peak memory sane on low-RAM NAS boxes.
+	thumbSem = make(chan struct{}, min(max(1, runtime.NumCPU()), maxConcurrentThumbs))
 )
 
 type thumbCall struct {

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Plus, Search, X } from 'lucide-react';
 import { api, ApiError, type CollectionDetail, type CollectionSummary } from '../lib/api';
-import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
+import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
 import { artworkThumbUrl, prefetchCollectionDetail } from '../lib/prefetch';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { PosterGridSkeleton } from './LoadingSkeleton';
@@ -45,6 +45,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
     const controller = new AbortController();
     let active = true;
     const epoch = getCacheEpoch();
+    const version = getCollectionsVersion();
     setLoading(true);
     const timer = window.setTimeout(
       () => {
@@ -53,9 +54,10 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
           : dedupeInFlight('collections:', () => api.listCollections({ limit: 200 }));
         req
           .then((res) => {
-            if (!active) return;
+            // A collection created meanwhile is already in the list: don't replace it with the older response.
+            if (!active || getCollectionsVersion() !== version) return;
             const next = { collections: res.collections ?? [], total: res.total ?? 0 };
-            viewCache.setCollections(trimmed, next, epoch);
+            viewCache.setCollections(trimmed, next, epoch, version);
             setCollections(next.collections);
             setTotal(next.total);
             setLoadedQuery(trimmed);

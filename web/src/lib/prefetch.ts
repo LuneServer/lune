@@ -6,7 +6,7 @@ import {
   type SeriesDetail,
   type SortOption,
 } from './api';
-import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from './cache';
+import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, seriesCacheKey, viewCache } from './cache';
 export { artworkThumbUrl } from './artworkUrl';
 
 /**
@@ -213,10 +213,11 @@ export function prefetchCollectionsView(): void {
   warmChunk(chunkLoaders.collectionsPage);
   if (viewCache.isCollectionsFresh('')) return;
   const epoch = getCacheEpoch();
+  const version = getCollectionsVersion();
   void dedupeInFlight('collections:', async () => {
     const res = await api.listCollections({ limit: 200 });
     const data = { collections: res.collections ?? [], total: res.total ?? 0 };
-    viewCache.setCollections('', data, epoch);
+    viewCache.setCollections('', data, epoch, version);
     return data;
   }).catch(() => {});
 }
@@ -225,9 +226,10 @@ export function prefetchCollectionDetail(collectionId: string): void {
   warmChunk(chunkLoaders.collectionDetail);
   if (viewCache.isCollectionDetailFresh(collectionId)) return;
   const epoch = getCacheEpoch();
+  const version = getCollectionsVersion();
   void dedupeInFlight(`collection:${collectionId}`, async () => {
     const res = await api.getCollection(collectionId);
-    viewCache.setCollectionDetail(collectionId, res, epoch);
+    viewCache.setCollectionDetail(collectionId, res, epoch, version);
     return res;
   }).catch(() => {});
 }

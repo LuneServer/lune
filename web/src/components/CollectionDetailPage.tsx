@@ -18,7 +18,7 @@ import {
   type CollectionDetail,
   type MediaItemSummary,
 } from '../lib/api';
-import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
+import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
 import { artworkThumbUrl } from '../lib/prefetch';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { Ambient } from './detail/Ambient';
@@ -89,11 +89,13 @@ export function CollectionDetailPage({
     }
     let active = true;
     const epoch = getCacheEpoch();
+    const version = getCollectionsVersion();
     setLoading(!cached);
     dedupeInFlight(`collection:${collectionId}`, () => api.getCollection(collectionId))
       .then((res) => {
-        if (!active) return;
-        viewCache.setCollectionDetail(collectionId, res, epoch);
+        // An edit made while this was in flight wins over the older response.
+        if (!active || getCollectionsVersion() !== version) return;
+        viewCache.setCollectionDetail(collectionId, res, epoch, version);
         setDetail(res);
       })
       .catch((err) => {

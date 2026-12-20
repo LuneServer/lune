@@ -4,6 +4,7 @@ import {
   clearAllCaches,
   dedupeInFlight,
   getCacheEpoch,
+  getCollectionsVersion,
   getSessionEpoch,
   invalidateCatalogCache,
   viewCache,
@@ -194,4 +195,27 @@ test('dedupeInFlight never hands a pre-invalidation request to a new caller', as
   assert.notEqual(stale, fresh);
   assert.equal(calls, 2);
   await Promise.all([stale, fresh]);
+});
+
+test('a collections fetch started before a local edit cannot write the pre-edit data back', () => {
+  clearAllCaches();
+  const a = sampleCollection('a', 'Alien');
+  viewCache.setCollections('', { collections: [a], total: 1 });
+
+  // A list and a detail fetch start (e.g. hover prefetch) ...
+  const epoch = getCacheEpoch();
+  const version = getCollectionsVersion();
+  // ... then the user renames the collection before they resolve.
+  viewCache.upsertCollectionDetail({ ...a, name: 'Aliens' });
+
+  assert.equal(viewCache.setCollections('', { collections: [a], total: 1 }, epoch, version), false);
+  assert.equal(viewCache.setCollectionDetail('a', a, epoch, version), false);
+  assert.equal(viewCache.getCollections('')?.collections[0].name, 'Aliens');
+  assert.equal(viewCache.getCollectionDetail('a')?.name, 'Aliens');
+
+  // Deletes count as edits too; fetches started afterwards write normally.
+  const beforeDelete = getCollectionsVersion();
+  viewCache.deleteCollection('a');
+  assert.equal(viewCache.setCollectionDetail('a', a, getCacheEpoch(), beforeDelete), false);
+  assert.equal(viewCache.setCollections('', { collections: [], total: 0 }, getCacheEpoch(), getCollectionsVersion()), true);
 });
