@@ -3,10 +3,8 @@ package auth
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,6 +99,10 @@ type Service struct {
 	pairMu      sync.Mutex
 	pairTickets map[string]pairTicket
 	pairLoaded  bool
+	// pairCodeKey keys pairing-code hashes (HMAC-SHA256). It is the shared Airlock secret,
+	// so ticket keys match the hashes Airlock records on admitted devices. Without it,
+	// pair tickets are disabled.
+	pairCodeKey []byte
 }
 
 // pairTicket is persisted (as JSON in server_settings) so a TV waiting up to 24h for admin
@@ -151,7 +153,7 @@ func (s *Service) SetSetupToken(token string) {
 		s.setupTokenHash = ""
 		return
 	}
-	s.setupTokenHash = hashToken(normalizeSetupToken(token))
+	s.setupTokenHash = hashOpaqueToken(normalizeSetupToken(token))
 }
 
 func (s *Service) setupTokenMatches(provided string) bool {
@@ -161,7 +163,7 @@ func (s *Service) setupTokenMatches(provided string) bool {
 	if want == "" || strings.TrimSpace(provided) == "" {
 		return false
 	}
-	got := hashToken(normalizeSetupToken(provided))
+	got := hashOpaqueToken(normalizeSetupToken(provided))
 	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
@@ -592,7 +594,7 @@ func (s *Service) Authenticate(ctx context.Context, rawToken, clientIP string) (
 		return store.User{}, store.Session{}, ErrUnauthorized
 	}
 
-	sess, err := s.store.GetSessionByTokenHash(ctx, hashToken(rawToken))
+	sess, err := s.store.GetSessionByTokenHash(ctx, hashOpaqueToken(rawToken))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return store.User{}, store.Session{}, ErrUnauthorized
@@ -648,7 +650,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, clientIP string)
 		s.limiter.RecordFailure("refresh:"+clientIP, "")
 		return AuthResult{}, ErrUnauthorized
 	}
-	oldRefreshHash := hashToken(rawRefreshToken)
+	oldRefreshHash := hashOpaqueToken(rawRefreshToken)
 	sess, err := s.store.GetSessionByRefreshHash(ctx, oldRefreshHash)
 	if errors.Is(err, store.ErrNotFound) {
 		if prev, perr := s.store.GetSessionByPrevRefreshHash(ctx, oldRefreshHash); perr == nil {
@@ -700,7 +702,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, clientIP string)
 	newExp := now.Add(appAccessTokenTTL)
 	newRefreshExp := now.Add(appRefreshTokenTTL)
 
-	if err := s.store.RotateSessionTokens(ctx, sess.ID, oldRefreshHash, hashToken(newAccess), hashToken(newRefresh), newExp, newRefreshExp, clientIP); err != nil {
+	if err := s.store.RotateSessionTokens(ctx, sess.ID, oldRefreshHash, hashOpaqueToken(newAccess), hashOpaqueToken(newRefresh), newExp, newRefreshExp, clientIP); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.limiter.RecordFailure("refresh:"+clientIP, "")
 			return AuthResult{}, ErrUnauthorized
@@ -770,7 +772,7 @@ func (s *Service) StartDeviceFlow(ctx context.Context, clientName, clientIP stri
 	}
 
 	dc := store.DeviceCode{
-		DeviceCodeHash: hashToken(rawDeviceCode),
+		DeviceCodeHash: hashOpaqueToken(rawDeviceCode),
 		UserCode:       userCode,
 		ClientName:     clientName,
 		ClientIP:       clientIP,
@@ -876,7 +878,7 @@ func (s *Service) PollDeviceFlow(ctx context.Context, rawDeviceCode, clientIP, u
 		return AuthResult{}, ErrUnauthorized
 	}
 	now := s.now().UTC()
-	codeHash := hashToken(rawDeviceCode)
+	codeHash := hashOpaqueToken(rawDeviceCode)
 	dc, consumedNow, err := s.store.ConsumeApprovedDeviceCode(ctx, codeHash, now)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -1086,7 +1088,7 @@ func (s *Service) issueSession(ctx context.Context, user store.User, clientKind,
 	sess := store.Session{
 		ID:         uuid.NewString(),
 		UserID:     user.ID,
-		TokenHash:  hashToken(accessToken),
+		TokenHash:  hashOpaqueToken(accessToken),
 		ClientName: clientName,
 		ClientKind: clientKind,
 		IPAddress:  clientIP,
@@ -1099,7 +1101,7 @@ func (s *Service) issueSession(ctx context.Context, user store.User, clientKind,
 		if err != nil {
 			return AuthResult{}, err
 		}
-		sess.RefreshHash = hashToken(refreshToken)
+		sess.RefreshHash = hashOpaqueToken(refreshToken)
 		sess.ExpiresAt = now.Add(appAccessTokenTTL)
 		re := now.Add(appRefreshTokenTTL)
 		sess.RefreshExpiresAt = &re
@@ -1181,6 +1183,29 @@ func (s *Service) prunePairTicketsLocked(now time.Time) bool {
 	return changed
 }
 
+// SetPairCodeKey sets the server-side key used to hash one-time pairing codes. Pass the
+// shared Airlock secret: Airlock hashes the same codes with it (airlock.HashPairCode), and
+// pair tickets are matched to devices by that hash. Keys shorter than 16 bytes disable
+// pair tickets.
+func (s *Service) SetPairCodeKey(key []byte) {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	if len(key) < 16 {
+		s.pairCodeKey = nil
+		return
+	}
+	s.pairCodeKey = append([]byte(nil), key...)
+}
+
+// pairCodeHashLocked returns the keyed hash of a normalized pairing code, or "" when no
+// key is configured. Caller holds pairMu.
+func (s *Service) pairCodeHashLocked(norm string) string {
+	if len(s.pairCodeKey) == 0 || norm == "" {
+		return ""
+	}
+	return hashLowEntropyCode(s.pairCodeKey, PairCodeHashDomain, norm)
+}
+
 // CreatePairTicket binds a short-lived, single-use Lune sign-in ticket to an Airlock pairing code
 // so a TV or native app can complete Airlock admission and Lune sign-in with one code.
 // When pendingApproval is true, the ticket stays valid up to 24 hours while awaiting admin approval.
@@ -1200,9 +1225,12 @@ func (s *Service) CreatePairTicket(userID, rawCode, clientName, issuedByID, issu
 	if expiresAt.IsZero() || expiresAt.Sub(now) > maxTTL {
 		expiresAt = now.Add(maxTTL)
 	}
-	h := hashToken("pair-ticket:" + norm)
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
+	h := s.pairCodeHashLocked(norm)
+	if h == "" {
+		return
+	}
 	s.loadPairTicketsLocked(now)
 	s.prunePairTicketsLocked(now)
 	for {
@@ -1305,9 +1333,9 @@ func (s *Service) RedeemPairTicket(
 		return AuthResult{}, PairTicketMeta{}, ErrPairTicketInvalid
 	}
 	now := s.now().UTC()
-	h := hashToken("pair-ticket:" + norm)
 
 	s.pairMu.Lock()
+	h := s.pairCodeHashLocked(norm)
 	s.loadPairTicketsLocked(now)
 	if s.prunePairTicketsLocked(now) {
 		s.savePairTicketsLocked()
@@ -1723,11 +1751,6 @@ func randomToken(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-func hashToken(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
 }
 
 // Unambiguous uppercase alphabet (no 0/O/1/I/L) for TV remote readability.

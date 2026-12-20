@@ -112,9 +112,19 @@ func HashToken(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func HashPairCode(code string) string {
-	sum := sha256.Sum256([]byte("pair-ticket:" + NormalizePairingCode(code)))
-	return hex.EncodeToString(sum[:])
+// PairCodeHashDomain separates pairing-code hashes from every other use of the shared
+// secret. Lune's auth service uses the same domain and construction for pair tickets.
+const PairCodeHashDomain = "lune-airlock:pair-code:v1:"
+
+// HashPairCode hashes a one-time pairing code with HMAC-SHA256 under the shared Airlock
+// secret. A pairing code carries only about 40 bits, so an unkeyed hash stored on a device
+// record could be brute-forced offline; with the key, a leaked state file or database alone
+// is not enough. Lune matches pair tickets to devices by this value.
+func HashPairCode(secret []byte, code string) string {
+	m := hmac.New(sha256.New, secret)
+	m.Write([]byte(PairCodeHashDomain))
+	m.Write([]byte(NormalizePairingCode(code)))
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 func GeneratePairingCode() (string, error) {

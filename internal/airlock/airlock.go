@@ -506,7 +506,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request, pathCode, cl
 	// A label typed by the user when opening the code ("Living Room") wins over the device's own name.
 	label := fallbackStr(win.Label, fallbackStr(trimStr(devName, 64), "Paired Device"))
 	admitted, ev := e.stageDeviceLocked(devID, rawTok, label, win.UserID, win.Username, kind, e.requireAppr && !win.AdminApproved, clientIP, r.UserAgent(), "pairing code", now)
-	admitted.PairCodeHash = HashPairCode(norm)
+	admitted.PairCodeHash = HashPairCode(e.secret, norm)
 	ev.PairCodeHash = admitted.PairCodeHash
 	if err := e.persistLocked(now); err != nil {
 		delete(e.devices, admitted.ID)

@@ -1348,7 +1348,7 @@ func (s *Service) CreateInvite(ctx context.Context, actor store.User, req Create
 	now := s.now().UTC()
 	inv := store.UserInvite{
 		ID:           uuid.NewString(),
-		TokenHash:    hashToken(rawToken),
+		TokenHash:    hashOpaqueToken(rawToken),
 		TokenPrefix:  prefix,
 		Label:        label,
 		Role:         role,
@@ -1424,7 +1424,7 @@ func (s *Service) InspectInvite(ctx context.Context, rawToken, clientIP string) 
 	if rawToken == "" {
 		return store.UserInvite{}, ErrNotFound
 	}
-	inv, err := s.store.GetUserInviteByTokenHash(ctx, hashToken(rawToken))
+	inv, err := s.store.GetUserInviteByTokenHash(ctx, hashOpaqueToken(rawToken))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.limiter.RecordFailure("invite:"+clientIP, "")
@@ -1456,7 +1456,7 @@ func (s *Service) AcceptInvite(ctx context.Context, rawToken, username, displayN
 		s.limiter.RecordFailure("invite:"+clientIP, "")
 		return AuthResult{}, ErrNotFound
 	}
-	tokenHash := hashToken(rawToken)
+	tokenHash := hashOpaqueToken(rawToken)
 	inviteKey := "invite:" + tokenHash[:12]
 	if allowed, retryAfter := s.limiter.Check("invite:"+clientIP, inviteKey); !allowed {
 		return AuthResult{}, &RateLimitError{RetryAfter: retryAfter}

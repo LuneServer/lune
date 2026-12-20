@@ -759,7 +759,7 @@ func TestPairContractForNativeApps(t *testing.T) {
 	}
 	devs := eng.ListDevices("u1")
 	for _, d := range devs {
-		if d.ID == tv1.DeviceID && d.PairCodeHash != HashPairCode(w1.Code) {
+		if d.ID == tv1.DeviceID && d.PairCodeHash != HashPairCode(testSecret(), w1.Code) {
 			t.Fatalf("device not bound to its pairing code hash")
 		}
 	}

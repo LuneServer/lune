@@ -123,6 +123,8 @@ func NewHandler(deps Dependencies) http.Handler {
 	if deps.Config.DataDir != "" {
 		deps.Auth.SetDataDir(deps.Config.DataDir)
 	}
+	// Pair tickets are keyed by the same HMAC Airlock records on devices (airlock.HashPairCode).
+	deps.Auth.SetPairCodeKey(deps.AirlockSecret)
 	if deps.Library == nil {
 		deps.Library = library.NewService(deps.Store, nil, nil)
 	}

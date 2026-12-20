@@ -100,10 +100,13 @@ func normalizeTOTPCode(code string) string {
 	return b.String()
 }
 
+const recoveryCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
 // GenerateRecoveryCodes generates 8 human-readable one-time recovery codes (XXXX-XXXX)
-// along with their SHA-256 hex digests for storage.
+// along with their Argon2id (PHC) hashes for storage. Each code carries only 40 bits and
+// lives as long as two-factor stays enabled, so it gets the same slow, salted hash as a
+// password rather than a fast digest.
 func GenerateRecoveryCodes() (plain []string, hashes []string, err error) {
-	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	plain = make([]string, 0, recoveryCodeCount)
 	hashes = make([]string, 0, recoveryCodeCount)
 	buf := make([]byte, 8)
@@ -113,26 +116,67 @@ func GenerateRecoveryCodes() (plain []string, hashes []string, err error) {
 		}
 		var raw [8]byte
 		for j := 0; j < 8; j++ {
-			raw[j] = alphabet[int(buf[j])%len(alphabet)]
+			raw[j] = recoveryCodeAlphabet[int(buf[j])%len(recoveryCodeAlphabet)]
 		}
 		code := string(raw[:4]) + "-" + string(raw[4:])
+		h, err := hashArgon2id(normalizeRecoveryCode(code))
+		if err != nil {
+			return nil, nil, err
+		}
 		plain = append(plain, code)
-		hashes = append(hashes, hashRecoveryCode(code))
+		hashes = append(hashes, h)
 	}
 	return plain, hashes, nil
 }
 
-func hashRecoveryCode(code string) string {
-	norm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
+// normalizeRecoveryCode strips spaces and dashes and upper-cases, so "abcd-efgh",
+// "ABCD EFGH" and "ABCDEFGH" are the same code.
+func normalizeRecoveryCode(code string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(code)))
+}
+
+// isRecoveryCodeShape reports whether a normalized code could be a recovery code. It
+// keeps six-digit TOTP codes (and junk) from costing several Argon2id verifications.
+func isRecoveryCodeShape(norm string) bool {
+	if len(norm) != 8 {
+		return false
+	}
+	for i := 0; i < len(norm); i++ {
+		if strings.IndexByte(recoveryCodeAlphabet, norm[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// legacyRecoveryCodeDigest is the unsalted SHA-256 format recovery codes were stored in
+// before Argon2id. It is only used to verify codes issued before the switch; a matched
+// legacy code is consumed like any other, so legacy hashes disappear as they are used or
+// when the user next regenerates codes.
+func legacyRecoveryCodeDigest(norm string) string {
 	sum := sha256.Sum256([]byte("lune-recovery:" + norm))
 	return hex.EncodeToString(sum[:])
 }
 
-// consumeRecoveryCode checks code against stored hashes and returns (matched, remainingHashes).
+// consumeRecoveryCode checks code against stored hashes (Argon2id, or legacy SHA-256)
+// and returns (matched, remainingHashes).
 func consumeRecoveryCode(code string, hashes []string) (bool, []string) {
-	cand := hashRecoveryCode(code)
+	norm := normalizeRecoveryCode(code)
+	if !isRecoveryCodeShape(norm) {
+		return false, hashes
+	}
+	legacy := ""
 	for i, h := range hashes {
-		if subtle.ConstantTimeCompare([]byte(cand), []byte(h)) == 1 {
+		var matched bool
+		if strings.HasPrefix(h, "$argon2id$") {
+			matched = VerifyPassword(norm, h)
+		} else {
+			if legacy == "" {
+				legacy = legacyRecoveryCodeDigest(norm)
+			}
+			matched = subtle.ConstantTimeCompare([]byte(legacy), []byte(h)) == 1
+		}
+		if matched {
 			remaining := make([]string, 0, len(hashes)-1)
 			remaining = append(remaining, hashes[:i]...)
 			remaining = append(remaining, hashes[i+1:]...)

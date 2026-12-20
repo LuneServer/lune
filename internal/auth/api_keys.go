@@ -15,7 +15,10 @@ import (
 
 const (
 	// APIKeyPrefix distinguishes scoped API keys from session tokens.
-	APIKeyPrefix = "lune_k_"
+	APIKeyPrefix = scopedTokenPrefix
+	// scopedTokenPrefix is the literal prefix. A scoped API key is that prefix plus 256
+	// random bits, an opaque token stored as hashOpaqueToken, never a user-chosen secret.
+	scopedTokenPrefix = "lune_k_"
 
 	ScopeLibraryRead   = "library:read"
 	ScopeLibraryScan   = "library:scan"
@@ -103,7 +106,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, actor store.User, name strin
 	if err != nil {
 		return APIKeyCreateResult{}, err
 	}
-	rawKey := APIKeyPrefix + tok
+	rawKey := scopedTokenPrefix + tok
 	prefix := rawKey
 	if len(prefix) > 14 {
 		prefix = prefix[:14]
@@ -119,7 +122,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, actor store.User, name strin
 		ID:        uuid.NewString(),
 		Name:      name,
 		KeyPrefix: prefix,
-		KeyHash:   hashToken(rawKey),
+		KeyHash:   hashOpaqueToken(rawKey),
 		Scopes:    normScopes,
 		CreatedBy: actor.ID,
 		ExpiresAt: expiresAt,
@@ -200,7 +203,7 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, rawKey, clientIP strin
 	if !strings.HasPrefix(rawKey, APIKeyPrefix) {
 		return store.User{}, store.APIKey{}, ErrUnauthorized
 	}
-	key, err := s.store.GetAPIKeyByHash(ctx, hashToken(rawKey))
+	key, err := s.store.GetAPIKeyByHash(ctx, hashOpaqueToken(rawKey))
 	if err != nil {
 		return store.User{}, store.APIKey{}, ErrUnauthorized
 	}
