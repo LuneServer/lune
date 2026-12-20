@@ -89,8 +89,6 @@
   </tr>
 </table>
 
-<sub>The artwork, titles and people in these screenshots are made up for the demo.</sub>
-
 > [!WARNING]
 > **Lune is in early development.** It moves quickly and may be unstable between releases. If you're a developer who wants to help shape it, contributions and feedback are very welcome.
 
@@ -288,8 +286,8 @@ Lune Direct Plays whenever it can, repackages the file on the fly when only the 
 | | Platform | Status |
 |---|---|---|
 | **Web** | Any modern browser, desktop or phone | Included with the server |
-| **[Lune for Apple](https://github.com/LuneServer/lune-apple)** | Apple TV, iPhone and iPad (tvOS and iOS 26+) | In development |
-| **[Lune for Android TV](https://github.com/LuneServer/lune-android)** | Android TV and Google TV (Android 8.0+) | In development |
+| **[Lune for Apple](https://github.com/LuneServer/lune-apple)** | Apple TV, iPhone and iPad (tvOS and iOS 26+) | Beta |
+| **[Lune for Android TV](https://github.com/LuneServer/lune-android)** | Android TV and Google TV (Android 8.0+) | Beta |
 
 All three talk to the same server and use the same terms, so what you learn in one carries over to the others. The Android TV app follows the same design as the web client and Apple TV, with the same quality ladder, Auto quality and Transcoding switch.
 
