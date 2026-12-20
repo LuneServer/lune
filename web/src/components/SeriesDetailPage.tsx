@@ -722,7 +722,7 @@ export function SeriesDetailPage({
                     <select
                       value={activeSeason.season_number}
                       onChange={(e) => setSelectedSeason(Number(e.target.value))}
-                      className="absolute inset-0 opacity-0 cursor-pointer"
+                      className="absolute inset-0 z-10 opacity-0 cursor-pointer"
                     >
                       {detail.seasons.map((s) => (
                         <option key={s.season_number} value={s.season_number}>
