@@ -419,3 +419,58 @@ func TestBatchedMediaAddedSummary(t *testing.T) {
 		t.Fatalf("unexpected batched message: %q", ev.Message)
 	}
 }
+
+func TestBuildEmailMessageResistsHeaderInjection(t *testing.T) {
+	ev := Event{
+		Title:     "Heat\r\nBcc: victim@example.com",
+		Message:   "line one\nline two\r\n\r\nX-Injected: yes\x00\x1b",
+		Timestamp: time.Unix(0, 0),
+		URL:       "https://lune.example.com/\r\nBcc: x@example.com",
+		Fields: []EventField{
+			{Name: "Device\r\nBcc", Value: "Living room\nTo: other@example.com"},
+		},
+	}
+	msg := buildEmailMessage("Lune <lune@example.com>", []string{"admin@example.com"}, ev)
+
+	headers, body, ok := strings.Cut(msg, "\r\n\r\n")
+	if !ok {
+		t.Fatalf("message has no header/body separator:\n%s", msg)
+	}
+	for _, line := range strings.Split(headers, "\r\n") {
+		name, _, _ := strings.Cut(line, ":")
+		switch name {
+		case "From", "To", "Subject", "Date", "MIME-Version", "Content-Type":
+		default:
+			t.Fatalf("unexpected header line %q in:\n%s", line, headers)
+		}
+	}
+	if !strings.Contains(headers, "Subject: [Lune] Heat  Bcc: victim@example.com\r\n") {
+		t.Fatalf("subject not collapsed to one line:\n%s", headers)
+	}
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case c == '\n' && (i == 0 || body[i-1] != '\r'):
+			t.Fatalf("bare LF at byte %d in body:\n%q", i, body)
+		case c == '\r' && (i+1 >= len(body) || body[i+1] != '\n'):
+			t.Fatalf("bare CR at byte %d in body:\n%q", i, body)
+		case c < 0x20 && c != '\r' && c != '\n' && c != '\t':
+			t.Fatalf("control byte %#x in body:\n%q", c, body)
+		}
+	}
+	for _, want := range []string{
+		"line one\r\nline two\r\n\r\nX-Injected: yes\r\n",
+		"Device  Bcc: Living room To: other@example.com\r\n",
+		"Open in Lune: https://lune.example.com/  Bcc: x@example.com\r\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %q:\n%q", want, body)
+		}
+	}
+}
+
+func TestBuildEmailMessageEncodesNonASCIISubject(t *testing.T) {
+	msg := buildEmailMessage("lune@example.com", []string{"a@example.com"}, Event{Title: "Amélie", Timestamp: time.Unix(0, 0)})
+	if !strings.Contains(msg, "Subject: =?utf-8?q?[Lune]_Am=C3=A9lie?=\r\n") {
+		t.Fatalf("subject not RFC 2047 encoded:\n%s", msg)
+	}
+}
