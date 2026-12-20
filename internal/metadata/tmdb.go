@@ -388,7 +388,7 @@ func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID
 		}
 	}
 	if detail.BackdropPath != "" {
-		if _, _, p, ok := c.tmdbArtworkPath("w1280", detail.BackdropPath); ok {
+		if _, _, p, ok := c.tmdbArtworkPath("original", detail.BackdropPath); ok {
 			info.BackdropPath = p
 		}
 	}
@@ -405,7 +405,7 @@ type tmdbBelongsToCollection struct {
 }
 
 // collectionFromTMDB converts belongs_to_collection into a TMDBCollection, caching the poster
-// (w780) and resolving the lazy backdrop path (w1280). Returns nil when there is none.
+// (w780) and resolving the lazy backdrop path (original). Returns nil when there is none.
 func (c *TMDBClient) collectionFromTMDB(ctx context.Context, btc *tmdbBelongsToCollection, forceArtwork bool) *TMDBCollection {
 	if btc == nil || btc.ID <= 0 || strings.TrimSpace(btc.Name) == "" {
 		return nil
@@ -420,7 +420,7 @@ func (c *TMDBClient) collectionFromTMDB(ctx context.Context, btc *tmdbBelongsToC
 		}
 	}
 	if btc.BackdropPath != "" {
-		if _, _, p, ok := c.tmdbArtworkPath("w1280", btc.BackdropPath); ok {
+		if _, _, p, ok := c.tmdbArtworkPath("original", btc.BackdropPath); ok {
 			col.BackdropPath = p
 		}
 	}
@@ -634,7 +634,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 				}
 			}
 			if epDetail.StillPath != "" {
-				if _, _, p, ok := c.tmdbArtworkPath("w1280", epDetail.StillPath); ok {
+				if _, _, p, ok := c.tmdbArtworkPath("original", epDetail.StillPath); ok {
 					info.BackdropPath = p
 				}
 			}
@@ -652,7 +652,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 		}
 	}
 	if info.BackdropPath == "" && show.backdropPath != "" {
-		if _, _, p, ok := c.tmdbArtworkPath("w1280", show.backdropPath); ok {
+		if _, _, p, ok := c.tmdbArtworkPath("original", show.backdropPath); ok {
 			info.BackdropPath = p
 		}
 	}
@@ -1799,7 +1799,7 @@ func (c *TMDBClient) tmdbArtworkPath(size, rawPath string) (subdir, clean, fullP
 }
 
 func isAllowedTMDBArtSize(size string) bool {
-	return size == "w780" || size == "w1280" || size == "w185"
+	return size == "w780" || size == "w1280" || size == "w185" || size == "original"
 }
 
 func artShard(filename string) string {

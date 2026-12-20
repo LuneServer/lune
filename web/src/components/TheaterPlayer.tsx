@@ -6,6 +6,7 @@ import {
   isNativeVideoFullscreen,
   unlockOrientation,
 } from '../lib/fullscreen';
+import { artworkSrcSet, artworkThumbUrl } from '../lib/artworkUrl';
 import type Hls from 'hls.js';
 import {
   ArrowLeft,
@@ -2731,7 +2732,13 @@ export function TheaterPlayer({
         {upNextActive && nextItem && (
           <div aria-hidden="true" className="absolute inset-0 z-0 bg-[#06070e]">
             {nextItem.backdrop_url && (
-              <img src={nextItem.backdrop_url} alt="" className="w-full h-full object-cover object-top" />
+              <img
+                src={artworkThumbUrl(nextItem.backdrop_url, 1280)}
+                srcSet={artworkSrcSet(nextItem.backdrop_url, [720, 1280, 1920, 2560])}
+                sizes="100vw"
+                alt=""
+                className="w-full h-full object-cover object-top"
+              />
             )}
             <div className="absolute inset-0 bg-gradient-to-r from-[#06070e] via-[#06070e]/78 via-38% to-transparent to-76%" />
             <div className="absolute inset-0 bg-gradient-to-t from-[#06070e] via-[#06070e]/35 via-36% to-transparent" />
@@ -3891,7 +3898,18 @@ export function TheaterPlayer({
                             setOpenMenu('none');
                             if (!isCurrent) selectItem(ep);
                           }}
-                          thumb={ep.backdrop_url ? <img src={ep.backdrop_url} alt="" loading="lazy" className="w-full h-full object-cover" /> : null}
+                          thumb={
+                            ep.backdrop_url ? (
+                              <img
+                                src={artworkThumbUrl(ep.backdrop_url, 360)}
+                                srcSet={artworkSrcSet(ep.backdrop_url, [160, 360])}
+                                sizes="112px"
+                                alt=""
+                                loading="lazy"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : null
+                          }
                           progressPct={isCurrent ? progressPct : watched ? 100 : pct}
                           title={ep.episode_number != null ? `${ep.episode_number}. ${ep.title}` : ep.title}
                           detail={

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Loader2, Plus, X } from 'lucide-react';
 import type { DiscoverItem } from '../lib/api';
+import { tmdbSrcSet } from '../lib/artworkUrl';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { LuneMark } from './LuneMark';
 import { MetaLine } from './MetaLine';
@@ -114,6 +115,11 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
             >
               <img
                 src={item.backdrop_url}
+                srcSet={tmdbSrcSet(item.backdrop_url, [
+                  ['w780', 780],
+                  ['w1280', 1280],
+                ])}
+                sizes="(max-width: 640px) 100vw, 576px"
                 alt=""
                 onError={() => setBackdropFailed(true)}
                 className="w-full h-full object-cover opacity-25"

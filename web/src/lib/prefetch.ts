@@ -7,7 +7,7 @@ import {
   type SortOption,
 } from './api';
 import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, seriesCacheKey, viewCache } from './cache';
-export { artworkThumbUrl } from './artworkUrl';
+export { artworkSrcSet, artworkThumbUrl, tmdbSrcSet, type ArtworkWidth } from './artworkUrl';
 
 /**
  * Shared dynamic-import chunk loaders so React.lazy and hover/focus/bootstrap prefetching

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LuneServer/lune/internal/metadata"
 )
 
 func TestNormalizeArtworkWidth(t *testing.T) {
@@ -27,7 +29,14 @@ func TestNormalizeArtworkWidth(t *testing.T) {
 		{800, 720},
 		{1200, 1280},
 		{1440, 1280},
-		{1500, 0},
+		{1600, 1920},
+		{1920, 1920},
+		{2048, 1920},
+		{2200, 2560},
+		{2560, 2560},
+		{2880, 2560},
+		{2881, 0},
+		{3840, 0},
 	}
 	for _, tc := range cases {
 		if got := NormalizeArtworkWidth(tc.in); got != tc.want {
@@ -208,9 +217,9 @@ func TestResolveArtworkSizedConcurrentBuckets(t *testing.T) {
 	dir := t.TempDir()
 	svc := &Service{artworkDir: filepath.Join(dir, "artwork")}
 	src := filepath.Join(dir, "backdrop.jpg")
-	writeTestImage(t, src, image.NewRGBA(image.Rect(0, 0, 1920, 1080)))
+	writeTestImage(t, src, image.NewRGBA(image.Rect(0, 0, 3840, 2160)))
 
-	buckets := []int{160, 360, 720, 1280, 160, 360, 720, 1280}
+	buckets := []int{160, 360, 720, 1280, 1920, 2560, 160, 360, 720, 1280, 1920, 2560}
 	results := make(chan string, len(buckets))
 	for _, w := range buckets {
 		go func() {
@@ -226,8 +235,110 @@ func TestResolveArtworkSizedConcurrentBuckets(t *testing.T) {
 			t.Errorf("expected a thumbnail, got original")
 		}
 	}
-	if thumbs, _ := thumbFiles(t, svc.artworkDir); thumbs != 4 {
-		t.Fatalf("got %d thumbnails, want 4 (one per bucket)", thumbs)
+	if thumbs, _ := thumbFiles(t, svc.artworkDir); thumbs != 6 {
+		t.Fatalf("got %d thumbnails, want 6 (one per bucket)", thumbs)
+	}
+}
+
+func TestResolveArtworkSizedHiResDimensions(t *testing.T) {
+	dir := t.TempDir()
+	svc := &Service{artworkDir: filepath.Join(dir, "artwork")}
+	src := filepath.Join(dir, "backdrop4k.jpg")
+	img := image.NewRGBA(image.Rect(0, 0, 3840, 2160))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 80, 140, 200, 255
+	}
+	writeTestImage(t, src, img)
+
+	for _, wantW := range []int{1280, 1920, 2560} {
+		wantH := (2160*wantW + 1920) / 3840
+		got, err := svc.ResolveArtworkSized(context.Background(), src, wantW)
+		if err != nil || got == src {
+			t.Fatalf("ResolveArtworkSized(%d) = (%q, %v), want thumbnail", wantW, got, err)
+		}
+		f, err := os.Open(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := image.DecodeConfig(f)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Width != wantW || cfg.Height != wantH {
+			t.Fatalf("bucket %d: got %dx%d, want %dx%d", wantW, cfg.Width, cfg.Height, wantW, wantH)
+		}
+	}
+}
+
+type stubUpgradeEnricher struct {
+	metadata.Enricher
+	fetch func(ctx context.Context, localPath string) (string, error)
+}
+
+func (s stubUpgradeEnricher) EnsureArtwork(ctx context.Context, localPath string) (string, error) {
+	return s.fetch(ctx, localPath)
+}
+
+func TestResolveArtworkSizedUpgradesTMDBW1280ForHiRes(t *testing.T) {
+	dir := t.TempDir()
+	artDir := filepath.Join(dir, "artwork")
+	w1280Path := filepath.Join(artDir, "tmdb", "w1280", "ab", "Abc123.jpg")
+	if err := os.MkdirAll(filepath.Dir(w1280Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestImage(t, w1280Path, image.NewRGBA(image.Rect(0, 0, 1280, 720)))
+
+	fetchCalls := 0
+	svc := &Service{
+		artworkDir: artDir,
+		enricher: stubUpgradeEnricher{fetch: func(_ context.Context, localPath string) (string, error) {
+			fetchCalls++
+			if !strings.Contains(filepath.ToSlash(localPath), "/tmdb/original/ab/Abc123.jpg") {
+				t.Errorf("unexpected upgrade path %q", localPath)
+			}
+			if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
+				return "", err
+			}
+			writeTestImage(t, localPath, image.NewRGBA(image.Rect(0, 0, 3840, 2160)))
+			return localPath, nil
+		}},
+	}
+
+	// Requesting <= 1280 must NOT trigger an upstream original upgrade.
+	got1280, err := svc.ResolveArtworkSized(context.Background(), w1280Path, 1280)
+	if err != nil || got1280 != w1280Path {
+		t.Fatalf("w=1280: got (%q, %v), want passthrough %q", got1280, err, w1280Path)
+	}
+	if fetchCalls != 0 {
+		t.Fatalf("w=1280 triggered %d upgrade fetches, want 0", fetchCalls)
+	}
+
+	// Requesting 1920 lazily fetches tmdb/original and generates a 1920x1080 thumbnail.
+	got1920, err := svc.ResolveArtworkSized(context.Background(), w1280Path, 1920)
+	if err != nil || got1920 == w1280Path {
+		t.Fatalf("w=1920: got (%q, %v), want resized thumbnail", got1920, err)
+	}
+	if fetchCalls != 1 {
+		t.Fatalf("w=1920 triggered %d upgrade fetches, want 1", fetchCalls)
+	}
+	f, err := os.Open(got1920)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := image.DecodeConfig(f)
+	_ = f.Close()
+	if err != nil || cfg.Width != 1920 || cfg.Height != 1080 {
+		t.Fatalf("w=1920 dims = %dx%d (err=%v), want 1920x1080", cfg.Width, cfg.Height, err)
+	}
+
+	// Subsequent 2560 request reuses the on-disk tmdb/original without calling TMDB again.
+	got2560, err := svc.ResolveArtworkSized(context.Background(), w1280Path, 2560)
+	if err != nil || got2560 == w1280Path {
+		t.Fatalf("w=2560: got (%q, %v), want resized thumbnail", got2560, err)
+	}
+	if fetchCalls != 1 {
+		t.Fatalf("w=2560 triggered extra fetch (%d total), want 1", fetchCalls)
 	}
 }
 

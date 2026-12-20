@@ -11,13 +11,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/LuneServer/lune/internal/metadata"
 )
 
 // NormalizeArtworkWidth maps an optional requested thumbnail width (?w=) onto a small
-// fixed set of safe buckets (160, 360, 720, 1280) so arbitrary query parameters cannot cause
-// unbounded thumbnail cache growth. Zero means serve the original image untouched.
+// fixed set of safe buckets (160, 360, 720, 1280, 1920, 2560) so arbitrary query
+// parameters cannot cause unbounded thumbnail cache growth. Zero means serve the original
+// image untouched.
 func NormalizeArtworkWidth(requested int) int {
 	switch {
 	case requested <= 0:
@@ -30,6 +34,10 @@ func NormalizeArtworkWidth(requested int) int {
 		return 720
 	case requested <= 1440:
 		return 1280
+	case requested <= 2048:
+		return 1920
+	case requested <= 2880:
+		return 2560
 	default:
 		return 0
 	}
@@ -87,6 +95,15 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 	bucket := NormalizeArtworkWidth(requestedWidth)
 	if bucket == 0 || s.artworkDir == "" {
 		return resolved, nil
+	}
+	// Existing libraries may still have sharded TMDB backdrops indexed at w1280. When a
+	// high-DPI or large viewport asks for a bucket above 1280, lazily upgrade to the
+	// matching TMDB original so sharp 1920/2560 heroes work without a full library rescan.
+	// Falls back to the w1280 file if TMDB is unconfigured or unreachable.
+	if bucket > 1280 {
+		if upgraded := s.upgradeTMDBBackdrop(ctx, resolved); upgraded != "" {
+			resolved = upgraded
+		}
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() || info.Size() == 0 {
@@ -163,6 +180,44 @@ func writePassthroughMarker(markerPath string) {
 	if f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
 		_ = f.Close()
 	}
+}
+
+// upgradeTMDBBackdrop maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
+// <artworkDir>/tmdb/original/<shard>/<file> and materializes it lazily via the configured
+// enricher if needed. Returns "" when resolved is not a sharded w1280 TMDB file or when
+// the original cannot be obtained.
+func (s *Service) upgradeTMDBBackdrop(ctx context.Context, resolved string) string {
+	w1280Root := filepath.Clean(filepath.Join(s.artworkDir, "tmdb", "w1280"))
+	cleanResolved := filepath.Clean(resolved)
+	if filepath.IsAbs(w1280Root) != filepath.IsAbs(cleanResolved) {
+		if absRoot, err := filepath.Abs(w1280Root); err == nil {
+			w1280Root = absRoot
+		}
+		if absRes, err := filepath.Abs(cleanResolved); err == nil {
+			cleanResolved = absRes
+		}
+	}
+	rel, err := filepath.Rel(w1280Root, cleanResolved)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) != 2 {
+		return ""
+	}
+	origPath := filepath.Join(s.artworkDir, "tmdb", "original", parts[0], parts[1])
+	if info, statErr := os.Stat(origPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
+		return origPath
+	}
+	fetcher, ok := s.enricher.(metadata.LazyArtFetcher)
+	if !ok || fetcher == nil {
+		return ""
+	}
+	p, err := fetcher.EnsureArtwork(ctx, origPath)
+	if err != nil {
+		return ""
+	}
+	return p
 }
 
 // generateThumb writes a targetW-wide JPEG of srcPath to dstPath. passthrough reports that the
@@ -257,100 +312,159 @@ func decodeShared(srcKey, srcPath string) (image.Image, error) {
 	return call.img, call.err
 }
 
-// downscaleBox performs area-averaging downscaling from src into an opaque RGBA image of size (dstW, dstH).
-// Pure Go with zero CGO or external dependencies; preserves sharp edges without aliasing on poster art.
+type areaSpan struct {
+	i0, i1 int
+	w0, w1 uint32 // 16-bit fractional weights for endpoints; interior samples have weight 65536
+	inv    uint64 // fixed-point reciprocal (1<<32)/totalWeight
+}
+
+func buildAreaSpans(srcLen, dstLen int) []areaSpan {
+	spans := make([]areaSpan, dstLen)
+	scale := float64(srcLen) / float64(dstLen)
+	for d := 0; d < dstLen; d++ {
+		f0 := float64(d) * scale
+		f1 := float64(d+1) * scale
+		i0 := int(f0)
+		i1 := int(f1)
+		if i1 >= srcLen {
+			i1 = srcLen - 1
+			f1 = float64(srcLen)
+		}
+		var w0, w1 uint32
+		if i0 == i1 {
+			w0 = uint32((f1 - f0) * 65536.0)
+			if w0 == 0 {
+				w0 = 1
+			}
+		} else {
+			w0 = uint32((float64(i0+1) - f0) * 65536.0)
+			w1 = uint32((f1 - float64(i1)) * 65536.0)
+			if w1 == 0 {
+				i1--
+				w1 = 65536
+			}
+		}
+		total := uint64(w0)
+		if i1 > i0 {
+			total += uint64(w1) + uint64(i1-i0-1)*65536
+		}
+		spans[d] = areaSpan{i0: i0, i1: i1, w0: w0, w1: w1, inv: (1 << 32) / total}
+	}
+	return spans
+}
+
+// downscaleBox performs separable exact fractional area-averaging from src into an opaque RGBA
+// image of size (dstW, dstH). Pure Go with zero CGO or external dependencies; handles non-integer
+// ratios (such as 3840->2560 or 1920->1280) without alternating-pixel aliasing and processes one
+// source row at a time to avoid allocating a full-resolution RGB copy.
 func downscaleBox(src image.Image, dstW, dstH int) *image.RGBA {
 	sb := src.Bounds()
 	srcW := sb.Dx()
 	srcH := sb.Dy()
-	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
 
-	// Fast path for *image.YCbCr / *image.RGBA / *image.NRGBA could be specialized,
-	// while src.At works for all stdlib image types and executes in a few ms for 780x1170 posters.
-	// Pre-extract 8-bit RGB once so the inner box loop avoids repeated interface dispatch.
-	rgb := make([]uint8, srcW*srcH*3)
-	switch img := src.(type) {
-	case *image.YCbCr:
-		for y := 0; y < srcH; y++ {
-			sy := sb.Min.Y + y
-			row := y * srcW * 3
+	// Horizontal pass: extract one source row into rowBuf and write dstW RGB pixels into tmp.
+	rowBuf := make([]uint8, srcW*3)
+	tmp := make([]uint8, dstW*srcH*3)
+	xSpans := buildAreaSpans(srcW, dstW)
+
+	ycbcr, isYCbCr := src.(*image.YCbCr)
+	rgba, isRGBA := src.(*image.RGBA)
+	nrgba, isNRGBA := src.(*image.NRGBA)
+
+	for y := 0; y < srcH; y++ {
+		sy := sb.Min.Y + y
+		switch {
+		case isYCbCr:
 			for x := 0; x < srcW; x++ {
 				sx := sb.Min.X + x
-				yi := img.YOffset(sx, sy)
-				ci := img.COffset(sx, sy)
-				r, g, bl := ycbcrToRGB(img.Y[yi], img.Cb[ci], img.Cr[ci])
-				off := row + x*3
-				rgb[off] = r
-				rgb[off+1] = g
-				rgb[off+2] = bl
+				yi := ycbcr.YOffset(sx, sy)
+				ci := ycbcr.COffset(sx, sy)
+				r, g, bl := ycbcrToRGB(ycbcr.Y[yi], ycbcr.Cb[ci], ycbcr.Cr[ci])
+				off := x * 3
+				rowBuf[off] = r
+				rowBuf[off+1] = g
+				rowBuf[off+2] = bl
 			}
-		}
-	case *image.RGBA:
-		for y := 0; y < srcH; y++ {
-			srcOff := (sb.Min.Y+y-img.Rect.Min.Y)*img.Stride + (sb.Min.X-img.Rect.Min.X)*4
-			dstOff := y * srcW * 3
+		case isRGBA:
+			srcOff := (sy-rgba.Rect.Min.Y)*rgba.Stride + (sb.Min.X-rgba.Rect.Min.X)*4
 			for x := 0; x < srcW; x++ {
-				rgb[dstOff] = img.Pix[srcOff]
-				rgb[dstOff+1] = img.Pix[srcOff+1]
-				rgb[dstOff+2] = img.Pix[srcOff+2]
+				off := x * 3
+				rowBuf[off] = rgba.Pix[srcOff]
+				rowBuf[off+1] = rgba.Pix[srcOff+1]
+				rowBuf[off+2] = rgba.Pix[srcOff+2]
 				srcOff += 4
-				dstOff += 3
 			}
-		}
-	case *image.NRGBA:
-		for y := 0; y < srcH; y++ {
-			srcOff := (sb.Min.Y+y-img.Rect.Min.Y)*img.Stride + (sb.Min.X-img.Rect.Min.X)*4
-			dstOff := y * srcW * 3
+		case isNRGBA:
+			srcOff := (sy-nrgba.Rect.Min.Y)*nrgba.Stride + (sb.Min.X-nrgba.Rect.Min.X)*4
 			for x := 0; x < srcW; x++ {
-				rgb[dstOff] = img.Pix[srcOff]
-				rgb[dstOff+1] = img.Pix[srcOff+1]
-				rgb[dstOff+2] = img.Pix[srcOff+2]
+				off := x * 3
+				rowBuf[off] = nrgba.Pix[srcOff]
+				rowBuf[off+1] = nrgba.Pix[srcOff+1]
+				rowBuf[off+2] = nrgba.Pix[srcOff+2]
 				srcOff += 4
-				dstOff += 3
 			}
-		}
-	default:
-		for y := 0; y < srcH; y++ {
-			sy := sb.Min.Y + y
-			row := y * srcW * 3
+		default:
 			for x := 0; x < srcW; x++ {
 				r, g, bl, _ := src.At(sb.Min.X+x, sy).RGBA()
-				off := row + x*3
-				rgb[off] = uint8(r >> 8)
-				rgb[off+1] = uint8(g >> 8)
-				rgb[off+2] = uint8(bl >> 8)
+				off := x * 3
+				rowBuf[off] = uint8(r >> 8)
+				rowBuf[off+1] = uint8(g >> 8)
+				rowBuf[off+2] = uint8(bl >> 8)
 			}
+		}
+
+		tRow := y * dstW * 3
+		for dx, sp := range xSpans {
+			off := sp.i0 * 3
+			r := uint64(rowBuf[off]) * uint64(sp.w0)
+			g := uint64(rowBuf[off+1]) * uint64(sp.w0)
+			b := uint64(rowBuf[off+2]) * uint64(sp.w0)
+			for sx := sp.i0 + 1; sx < sp.i1; sx++ {
+				off += 3
+				r += uint64(rowBuf[off]) << 16
+				g += uint64(rowBuf[off+1]) << 16
+				b += uint64(rowBuf[off+2]) << 16
+			}
+			if sp.i1 > sp.i0 {
+				off = sp.i1 * 3
+				r += uint64(rowBuf[off]) * uint64(sp.w1)
+				g += uint64(rowBuf[off+1]) * uint64(sp.w1)
+				b += uint64(rowBuf[off+2]) * uint64(sp.w1)
+			}
+			to := tRow + dx*3
+			tmp[to] = uint8((r*sp.inv + (1 << 31)) >> 32)
+			tmp[to+1] = uint8((g*sp.inv + (1 << 31)) >> 32)
+			tmp[to+2] = uint8((b*sp.inv + (1 << 31)) >> 32)
 		}
 	}
 
-	for dy := 0; dy < dstH; dy++ {
-		y0 := (dy * srcH) / dstH
-		y1 := ((dy + 1) * srcH) / dstH
-		if y1 <= y0 {
-			y1 = min(srcH, y0+1)
-		}
+	// Vertical pass: dstW x srcH -> dstW x dstH.
+	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	ySpans := buildAreaSpans(srcH, dstH)
+	stride := dstW * 3
+	for dy, sp := range ySpans {
 		dRow := dy * dst.Stride
 		for dx := 0; dx < dstW; dx++ {
-			x0 := (dx * srcW) / dstW
-			x1 := ((dx + 1) * srcW) / dstW
-			if x1 <= x0 {
-				x1 = min(srcW, x0+1)
+			off := sp.i0*stride + dx*3
+			r := uint64(tmp[off]) * uint64(sp.w0)
+			g := uint64(tmp[off+1]) * uint64(sp.w0)
+			b := uint64(tmp[off+2]) * uint64(sp.w0)
+			for sy := sp.i0 + 1; sy < sp.i1; sy++ {
+				off += stride
+				r += uint64(tmp[off]) << 16
+				g += uint64(tmp[off+1]) << 16
+				b += uint64(tmp[off+2]) << 16
 			}
-			var rSum, gSum, bSum, count uint32
-			for sy := y0; sy < y1; sy++ {
-				base := sy*srcW*3 + x0*3
-				for sx := x0; sx < x1; sx++ {
-					rSum += uint32(rgb[base])
-					gSum += uint32(rgb[base+1])
-					bSum += uint32(rgb[base+2])
-					base += 3
-					count++
-				}
+			if sp.i1 > sp.i0 {
+				off = sp.i1*stride + dx*3
+				r += uint64(tmp[off]) * uint64(sp.w1)
+				g += uint64(tmp[off+1]) * uint64(sp.w1)
+				b += uint64(tmp[off+2]) * uint64(sp.w1)
 			}
 			di := dRow + dx*4
-			dst.Pix[di] = uint8(rSum / count)
-			dst.Pix[di+1] = uint8(gSum / count)
-			dst.Pix[di+2] = uint8(bSum / count)
+			dst.Pix[di] = uint8((r*sp.inv + (1 << 31)) >> 32)
+			dst.Pix[di+1] = uint8((g*sp.inv + (1 << 31)) >> 32)
+			dst.Pix[di+2] = uint8((b*sp.inv + (1 << 31)) >> 32)
 			dst.Pix[di+3] = 255
 		}
 	}

@@ -26,6 +26,8 @@ func TestTMDBListAndDownloadImages(t *testing.T) {
 			http.NotFound(w, r)
 		case strings.HasPrefix(r.URL.Path, "/img/w780/"):
 			_, _ = w.Write([]byte("poster-bytes"))
+		case strings.HasPrefix(r.URL.Path, "/img/original/"):
+			_, _ = w.Write([]byte("backdrop-bytes"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -56,6 +58,13 @@ func TestTMDBListAndDownloadImages(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != "poster-bytes" || !strings.Contains(path, "/tmdb/w780/") {
 		t.Fatalf("downloaded %q = %q", path, b)
+	}
+	bgPath, err := c.DownloadImage(ctx, "backdrop", "/wide.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(bgPath); string(b) != "backdrop-bytes" || !strings.Contains(bgPath, "/tmdb/original/") {
+		t.Fatalf("downloaded backdrop %q = %q", bgPath, b)
 	}
 	if _, err := c.DownloadImage(ctx, "poster", "/../x.jpg"); !errors.Is(err, ErrInvalidImage) {
 		t.Fatalf("traversal err = %v", err)

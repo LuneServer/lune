@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Globe, Home, Pause, Radio, Square } from 'lucide-react';
 import type { ActiveStream } from '../../lib/api';
+import { artworkThumbUrl } from '../../lib/artworkUrl';
 import {
   MODE_LABEL,
   audioSummary,
@@ -67,7 +68,7 @@ export function NowPlaying({ streams, stoppingId, onStop }: Props) {
             className="relative overflow-hidden rounded-[24px] bg-surface border border-tone/[0.08]"
           >
             <img
-              src={`/api/v1/items/${encodeURIComponent(st.item_id)}/artwork/poster`}
+              src={artworkThumbUrl(`/api/v1/items/${encodeURIComponent(st.item_id)}/artwork/poster`, 160)}
               alt=""
               aria-hidden="true"
               className="absolute inset-0 w-full h-full object-cover opacity-[0.14] blur-2xl scale-125 pointer-events-none"

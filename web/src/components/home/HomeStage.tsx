@@ -18,6 +18,7 @@ import { episodeCode, timeLabelFor } from './BackdropCard';
 import { itemTitleKeys, seriesTitleKeys } from './titleKeys';
 import { HoverAmbient, clearTint } from '../HoverAmbient';
 import {
+  artworkSrcSet,
   artworkThumbUrl,
   prefetchItemDetail,
   prefetchPlayer,
@@ -136,13 +137,21 @@ function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: b
       </div>
     );
   }
+  // Neighbour cards sit dimmed and scaled to 0.6 (~540px CSS), so capping them at 1280w with
+  // low fetch priority keeps them from competing with the front hero on high-DPI screens.
   return (
     <img
       key={src}
-      src={src}
+      src={artworkThumbUrl(src, 1280)}
+      srcSet={artworkSrcSet(src, priority ? [720, 1280, 1920] : [720, 1280])}
+      sizes={
+        priority
+          ? '(max-width: 640px) calc(100vw - 64px), (max-width: 1024px) 76vw, min(900px, 64vw)'
+          : '(max-width: 640px) 60vw, 540px'
+      }
       alt=""
       loading={lazy ? 'lazy' : 'eager'}
-      fetchPriority={priority ? 'high' : undefined}
+      fetchPriority={priority ? 'high' : 'low'}
       decoding={priority ? 'sync' : 'async'}
       onError={() => setFailed((n) => n + 1)}
       className="absolute inset-0 w-full h-full object-cover bg-elevated"
@@ -483,7 +492,7 @@ export function HomeStage({
               >
                 <div className="lune-stage-clip">
                   <StageArt
-                    sources={c.sources.map((u) => artworkThumbUrl(u, 1280) ?? u)}
+                    sources={c.sources}
                     priority={isFront}
                     lazy={Math.abs(offset) > 1}
                   />

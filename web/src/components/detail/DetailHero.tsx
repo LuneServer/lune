@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
+import { artworkSrcSet, artworkThumbUrl } from '../../lib/artworkUrl';
 
 /*
  * Shared pieces of the title pages (film, episode, series): one big picture with the copy and
@@ -71,7 +72,9 @@ export function DetailHero({ art = [], backLabel, onBack, topRight, onArtChange,
         {src ? (
           <img
             key={src}
-            src={src}
+            src={artworkThumbUrl(src, 1280)}
+            srcSet={artworkSrcSet(src, [720, 1280, 1920, 2560])}
+            sizes="100vw"
             alt=""
             fetchPriority="high"
             decoding="sync"
