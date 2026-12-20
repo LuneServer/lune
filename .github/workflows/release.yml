@@ -1,8 +1,14 @@
 name: Release
 
-# Builds, attests and publishes the container image for a release, then
-# publishes its GitHub Release with upgrade notes and the image digest. Nothing
-# is visible to users until the image exists. See RELEASING.md.
+# Builds, tests and publishes a release. See RELEASING.md.
+#
+#   prepare  resolve the version and moving tags, write the release notes
+#            (read-only token, runs this workflow's own scripts)
+#   build    vet, test, and build the multi-arch image into an OCI archive
+#            (read-only token, no caches, no write credentials)
+#   publish  in the "release" environment, so it waits for approval: push the
+#            built image by digest, attest it, move tags, publish the release
+#            (write token, never checks out or runs repository code)
 #
 # Three ways in:
 #   - stable:    called by release-please.yml after merging the release PR has
@@ -10,8 +16,8 @@ name: Release
 #   - beta:      workflow_dispatch, mode=beta, from main or a release/* branch.
 #                Creates the vX.Y.Z-beta.N tag and a GitHub prerelease.
 #   - republish: workflow_dispatch, mode=republish, for an existing tag whose
-#                publish failed. Rebuilds that tag's commit and (re)publishes
-#                its release. Creates no new tag or release.
+#                publish failed. Reuses the image already pushed for that
+#                version if there is one; otherwise rebuilds the tag.
 
 on:
   workflow_call:
@@ -23,10 +29,12 @@ on:
     secrets:
       LUNE_TMDB_API_KEY:
         required: false
+      RELEASE_PLEASE_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       mode:
-        description: "beta: cut a new beta from the selected branch. republish: rebuild the image and release of an existing tag."
+        description: "beta: cut a new beta from the selected branch. republish: finish publishing an existing tag."
         required: true
         default: beta
         type: choice
@@ -48,34 +56,40 @@ concurrency:
   group: lune-release
   cancel-in-progress: false
 
+env:
+  IMAGE: ghcr.io/luneserver/lune
+
 jobs:
   prepare:
-    name: Resolve & Check Version
+    name: Resolve Version & Notes
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
+      packages: read
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
       minor_version: ${{ steps.resolve.outputs.minor_version }}
       channel: ${{ steps.resolve.outputs.channel }}
       sha: ${{ steps.resolve.outputs.sha }}
+      build_tag: ${{ steps.resolve.outputs.build_tag }}
       create_release: ${{ steps.resolve.outputs.create_release }}
       is_latest: ${{ steps.resolve.outputs.is_latest }}
       is_latest_minor: ${{ steps.resolve.outputs.is_latest_minor }}
       move_beta: ${{ steps.resolve.outputs.move_beta }}
       prev_stable: ${{ steps.resolve.outputs.prev_stable }}
-      skipped_releases: ${{ steps.resolve.outputs.skipped_releases }}
       build_date: ${{ steps.resolve.outputs.build_date }}
+      existing_digest: ${{ steps.image.outputs.digest }}
     steps:
-      # The workflow's own commit, with every tag; the script resolves the
-      # release commit from the tag itself.
+      # This workflow's own commit (main or a release branch), with every tag.
+      # Only its scripts run here; the release commit is resolved from the tag.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Resolve tag, channel and commit
+      - name: Resolve tag, channel and moving tags
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -85,19 +99,83 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: scripts/release-version.sh
 
-  validate:
-    name: Vet, Test & Build
+      # Republish reuses the image already pushed for this version, so a retry
+      # never rebuilds (or re-runs) old code when it doesn't have to.
+      - name: Look for an image already published for this version
+        id: image
+        if: inputs.mode == 'republish'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          if digest="$(skopeo inspect --creds "${GITHUB_ACTOR}:${GH_TOKEN}" --format '{{.Digest}}' "docker://${IMAGE}:${VERSION}" 2>/dev/null)"; then
+            echo "Found ${IMAGE}:${VERSION} at ${digest}; republish reuses it without rebuilding."
+            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          else
+            echo "No ${IMAGE}:${VERSION} yet; republish rebuilds the tag."
+          fi
+
+      - name: Write release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          PREV_STABLE: ${{ steps.resolve.outputs.prev_stable }}
+          SKIPPED_RELEASES: ${{ steps.resolve.outputs.skipped_releases }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/notes"
+          {
+            # Stable tags since the last published release whose own release
+            # was abandoned: ship their changelog with this one.
+            for skipped in $SKIPPED_RELEASES; do
+              echo "## Also includes ${skipped#v}"
+              echo
+              echo "${skipped#v} was tagged but never published, so its changes ship in this release:"
+              echo
+              # Its CHANGELOG.md section, without the version heading.
+              git show "${SHA}:CHANGELOG.md" 2>/dev/null | awk -v v="${skipped#v}" '
+                /^##+ \[?[0-9]+\.[0-9]+\.[0-9]+/ { if (on) exit; if (index($0, "[" v "]")) { on = 1; next } }
+                on { print }
+              ' || true
+              echo
+            done
+            scripts/release-notes.sh "$PREV_STABLE" "$SHA"
+          } > "${RUNNER_TEMP}/notes/upgrade-notes.md"
+          cat "${RUNNER_TEMP}/notes/upgrade-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes/upgrade-notes.md
+          retention-days: 1
+
+  build:
+    name: Vet, Test & Build Image
     needs: prepare
+    if: needs.prepare.outputs.existing_digest == ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
+      # An existing tag is built from the tag (v* tags can only be created by
+      # admins); a new beta from this workflow's own commit.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ needs.prepare.outputs.build_tag }}
+          persist-credentials: false
 
-      # No dependency caches here: a release builds a ref chosen at dispatch
-      # time, and must neither read nor write caches shared with main.
+      - name: Check the checkout is the release commit
+        env:
+          EXPECTED: ${{ needs.prepare.outputs.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          [[ "$actual" == "$EXPECTED" ]] || { echo "::error::Checked out ${actual}, expected ${EXPECTED}. Did the tag move?"; exit 1; }
+
+      # No caches anywhere in a release: it must neither read nor write caches
+      # shared with CI and edge builds.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
@@ -118,66 +196,36 @@ jobs:
           npm ci
           npm run build
 
-  publish:
-    name: Build Container & Publish Release
-    needs: [prepare, validate]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-      attestations: write
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          fetch-depth: 0
-
-      # Fail fast, before the build, if there's no release to publish into.
-      # Draft releases are only visible to a token with contents: write, which
-      # this job has and prepare doesn't.
-      - name: Check the GitHub Release exists
-        if: needs.prepare.outputs.create_release != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          gh release view "$TAG" --json tagName,isDraft --jq '"Found release \(.tagName) (draft: \(.isDraft))"' ||
-            { echo "::error::Tag '$TAG' has no GitHub Release (draft or published) to update."; exit 1; }
-
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create the image output folder
+        run: mkdir -p "${RUNNER_TEMP}/image"
 
-      # stable: X.Y.Z, plus X.Y, latest and beta when this is the newest of each
-      # beta:   X.Y.Z-beta.N, plus beta when this is the newest beta
       - id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ghcr.io/luneserver/lune
+          images: ${{ env.IMAGE }}
           flavor: |
             latest=false
           tags: |
             type=raw,value=${{ needs.prepare.outputs.version }}
-            type=raw,value=${{ needs.prepare.outputs.minor_version }},enable=${{ needs.prepare.outputs.channel == 'stable' && needs.prepare.outputs.is_latest_minor == 'true' }}
-            type=raw,value=latest,enable=${{ needs.prepare.outputs.channel == 'stable' && needs.prepare.outputs.is_latest == 'true' }}
-            type=raw,value=beta,enable=${{ needs.prepare.outputs.move_beta == 'true' }}
           labels: |
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
 
+      # Built into an OCI archive, not pushed: this job has no registry
+      # credentials. publish pushes exactly these bytes, by digest.
+      # The TMDB key is the one secret here. It isn't a credential for anything
+      # of ours, and it ends up inside every published image anyway.
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          push: false
+          outputs: type=oci,dest=${{ runner.temp }}/image/image.tar
+          provenance: false
+          sbom: false
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
@@ -185,34 +233,128 @@ jobs:
             BUILD_DATE=${{ needs.prepare.outputs.build_date }}
           secrets: |
             tmdb_api_key=${{ secrets.LUNE_TMDB_API_KEY }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          no-cache: true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image/image.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    name: Publish (needs approval)
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment approve every publish.
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+    # No checkout: this job only moves bytes built and tested above, and calls
+    # the GitHub API.
+    steps:
+      # Draft releases are only visible to a token with contents: write.
+      - name: Check the GitHub Release exists
+        if: needs.prepare.outputs.create_release != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$TAG" --json tagName,isDraft --jq '"Found release \(.tagName) (draft: \(.isDraft))"' ||
+            { echo "::error::Tag '$TAG' has no GitHub Release (draft or published) to update."; exit 1; }
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build.result == 'success'
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the image by digest
+        id: push
+        env:
+          BUILT_DIGEST: ${{ needs.build.outputs.digest }}
+          EXISTING_DIGEST: ${{ needs.prepare.outputs.existing_digest }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$EXISTING_DIGEST" ]]; then
+            digest="$EXISTING_DIGEST"
+            echo "Reusing ${IMAGE}:${VERSION} at ${digest}."
+          else
+            skopeo copy --authfile "${HOME}/.docker/config.json" --all --preserve-digests \
+              --digestfile "${RUNNER_TEMP}/digest" \
+              "oci-archive:${RUNNER_TEMP}/image/image.tar" "docker://${IMAGE}:${VERSION}"
+            digest="$(cat "${RUNNER_TEMP}/digest")"
+            if [[ -n "$BUILT_DIGEST" && "$digest" != "$BUILT_DIGEST" ]]; then
+              echo "::error::Pushed ${digest}, but the build produced ${BUILT_DIGEST}."
+              exit 1
+            fi
+            echo "Pushed ${IMAGE}:${VERSION} at ${digest}."
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
-          subject-name: ghcr.io/luneserver/lune
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+
+      # stable: X.Y, latest and beta, each only when this is the newest of it
+      # beta:   beta, only when this is the newest beta
+      - name: Move tags
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          MINOR_VERSION: ${{ needs.prepare.outputs.minor_version }}
+          IS_LATEST: ${{ needs.prepare.outputs.is_latest }}
+          IS_LATEST_MINOR: ${{ needs.prepare.outputs.is_latest_minor }}
+          MOVE_BETA: ${{ needs.prepare.outputs.move_beta }}
+        run: |
+          set -euo pipefail
+          echo "- \`${IMAGE}:${VERSION}\` → \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
+          tags=()
+          if [[ "$CHANNEL" == "stable" ]]; then
+            [[ "$IS_LATEST_MINOR" == "true" ]] && tags+=("$MINOR_VERSION")
+            [[ "$IS_LATEST" == "true" ]] && tags+=(latest)
+          fi
+          [[ "$MOVE_BETA" == "true" ]] && tags+=(beta)
+          for t in "${tags[@]+"${tags[@]}"}"; do
+            skopeo copy --authfile "${HOME}/.docker/config.json" --all --preserve-digests \
+              "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${t}"
+            echo "- \`${IMAGE}:${t}\` → \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Write release notes and publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          CHANNEL: ${{ needs.prepare.outputs.channel }}
-          SHA: ${{ needs.prepare.outputs.sha }}
+          # New beta tags are created by an admin token, so a tag ruleset can
+          # limit v* tags to admins (see RELEASING.md).
+          TAG_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
           CREATE_RELEASE: ${{ needs.prepare.outputs.create_release }}
           IS_LATEST: ${{ needs.prepare.outputs.is_latest }}
           PREV_STABLE: ${{ needs.prepare.outputs.prev_stable }}
-          SKIPPED_RELEASES: ${{ needs.prepare.outputs.skipped_releases }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-
-          # Use the notes script from the workflow's commit, not the release's,
-          # so a republish of an older tag picks up script fixes.
-          git show "${GITHUB_SHA}:scripts/release-notes.sh" > "${RUNNER_TEMP}/release-notes.sh"
 
           # Everything below this marker is (re)written by this workflow, so a
           # republish replaces it instead of appending a second copy.
@@ -221,42 +363,28 @@ jobs:
           {
             echo "$marker"
             echo
-            # Stable tags since the last published release whose own release
-            # was abandoned: ship their changelog with this one.
-            for skipped in $SKIPPED_RELEASES; do
-              echo "## Also includes ${skipped#v}"
-              echo
-              echo "${skipped#v} was tagged but never published, so its changes ship in this release:"
-              echo
-              # Its CHANGELOG.md section, without the version heading.
-              awk -v v="${skipped#v}" '
-                /^##+ \[?[0-9]+\.[0-9]+\.[0-9]+/ { if (on) exit; if (index($0, "[" v "]")) { on = 1; next } }
-                on { print }
-              ' CHANGELOG.md 2>/dev/null || true
-              echo
-            done
-            bash "${RUNNER_TEMP}/release-notes.sh" "$PREV_STABLE" "$SHA"
+            cat "${RUNNER_TEMP}/notes/upgrade-notes.md"
             echo
             echo "## Container image"
             echo
             # shellcheck disable=SC2016 # literal backticks for Markdown code spans
-            printf '`ghcr.io/luneserver/lune:%s` (`%s`)\n' "$VERSION" "$DIGEST"
-          } > extras.md
+            printf '`%s:%s` (`%s`)\n' "$IMAGE" "$VERSION" "$DIGEST"
+          } > "${RUNNER_TEMP}/extras.md"
 
           if [[ "$CREATE_RELEASE" == "true" ]]; then
             # Beta: notes are GitHub's generated list of pull requests since the last stable release.
             args=(-f "tag_name=${TAG}" -f "target_commitish=${SHA}")
             [[ -n "$PREV_STABLE" ]] && args+=(-f "previous_tag_name=${PREV_STABLE}")
-            generated="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${args[@]}" --jq .body)"
+            generated="$(gh api "repos/${GH_REPO}/releases/generate-notes" "${args[@]}" --jq .body)"
             {
               echo "> [!WARNING]"
               echo "> This is a **beta**. It's for testing before the next stable release, so expect rough edges and back up \`/data\` first. Use the \`:beta\` image tag to follow betas."
               echo
               echo "$generated"
               echo
-              cat extras.md
-            } > notes.md
-            gh release create "$TAG" --target "$SHA" --title "$VERSION" --prerelease --notes-file notes.md
+              cat "${RUNNER_TEMP}/extras.md"
+            } > "${RUNNER_TEMP}/notes.md"
+            GH_TOKEN="$TAG_TOKEN" gh release create "$TAG" --target "$SHA" --title "$VERSION" --prerelease --notes-file "${RUNNER_TEMP}/notes.md"
           else
             # Stable (release-please's draft) or republish: keep the changelog
             # above the marker, replace everything below it, and publish.
@@ -266,9 +394,9 @@ jobs:
             existing="$(printf '%s' "$existing" | tr -d '\r')"
             {
               printf '%s\n\n' "$existing"
-              cat extras.md
-            } > notes.md
-            args=(--title "$VERSION" --notes-file notes.md --draft=false)
+              cat "${RUNNER_TEMP}/extras.md"
+            } > "${RUNNER_TEMP}/notes.md"
+            args=(--title "$VERSION" --notes-file "${RUNNER_TEMP}/notes.md" --draft=false)
             if [[ "$CHANNEL" == "stable" ]]; then
               # A hotfix for an older line, or a republish of an older patch,
               # must never become GitHub's "Latest" release.
@@ -280,12 +408,4 @@ jobs:
             fi
             gh release edit "$TAG" "${args[@]}"
           fi
-
-          {
-            echo "### Published ${TAG}"
-            echo
-            echo '```'
-            echo "$IMAGE_TAGS"
-            echo '```'
-            echo "Digest: \`${DIGEST}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Published ${TAG} with ${IMAGE}@${DIGEST}." >> "$GITHUB_STEP_SUMMARY"

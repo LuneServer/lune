@@ -1,0 +1,94 @@
+name: Release Pipeline Smoke Test
+
+# Temporary: exercises release.yml's build-to-OCI-archive, artifact hand-off and
+# push-by-digest mechanics against a local registry, with a tiny image.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Write a tiny multi-arch Dockerfile
+        run: |
+          mkdir -p "${RUNNER_TEMP}/ctx" "${RUNNER_TEMP}/image"
+          echo hello > "${RUNNER_TEMP}/ctx/hello.txt"
+          # shellcheck disable=SC2016 # literal $VERSION for the Dockerfile
+          printf 'FROM scratch\nARG VERSION\nLABEL test.version=$VERSION\nCOPY hello.txt /hello.txt\n' > "${RUNNER_TEMP}/ctx/Dockerfile"
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ runner.temp }}/ctx
+          platforms: linux/amd64,linux/arm64
+          push: false
+          outputs: type=oci,dest=${{ runner.temp }}/image/image.tar
+          provenance: false
+          sbom: false
+          build-args: |
+            VERSION=1.2.3
+          no-cache: true
+      - name: Show build digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "build digest: ${DIGEST}"
+          [[ "$DIGEST" == sha256:* ]]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image/image.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  push:
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:2
+        ports:
+          - 5000:5000
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+      - name: Push by digest, inspect, re-tag
+        env:
+          BUILT_DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          skopeo --version
+          repo=localhost:5000/lune
+          skopeo copy --dest-tls-verify=false --all --preserve-digests --digestfile "${RUNNER_TEMP}/digest" \
+            "oci-archive:${RUNNER_TEMP}/image/image.tar" "docker://${repo}:1.2.3"
+          digest="$(cat "${RUNNER_TEMP}/digest")"
+          echo "pushed: ${digest}  built: ${BUILT_DIGEST}"
+          [[ "$digest" == "$BUILT_DIGEST" ]]
+          inspected="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://${repo}:1.2.3")"
+          echo "inspected: ${inspected}"
+          [[ "$inspected" == "$digest" ]]
+          skopeo inspect --tls-verify=false --raw "docker://${repo}:1.2.3" | jq '{mediaType, manifests: [.manifests[] | .platform]}'
+          for t in 1.2 latest beta; do
+            skopeo copy --src-tls-verify=false --dest-tls-verify=false --all --preserve-digests \
+              "docker://${repo}@${digest}" "docker://${repo}:${t}"
+            got="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://${repo}:${t}")"
+            echo "${t}: ${got}"
+            [[ "$got" == "$digest" ]]
+          done
+          if skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://${repo}:9.9.9" 2>/dev/null; then
+            echo "missing tag should fail"; exit 1
+          fi
+          echo "All checks passed."

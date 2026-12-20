@@ -15,8 +15,13 @@ When a stable release ships, `beta` moves to it too, so people on the beta chann
 ## How it fits together
 
 - **[release-please](https://github.com/googleapis/release-please)** (`.github/workflows/release-please.yml`) runs on every push to `main`. It keeps one pull request open, titled like `chore(main): release 0.11.0`, with the next version and the new `CHANGELOG.md` entry, worked out from the conventional commit titles since the last release. `feat` bumps the minor version, `fix` and `perf` bump the patch version, and a breaking change (`!` in the title, like `feat(api)!:`) bumps the minor version while Lune is below 1.0.
-- **Merging the release PR is the stable release.** release-please creates the `vX.Y.Z` tag and a **draft** GitHub Release (nobody is notified yet), then calls `.github/workflows/release.yml`. That vets, tests and builds again, builds the multi-arch image with a provenance attestation, pushes the stable image tags, and only then publishes the release, with the upgrade notes and the image digest added. If validation or the image build fails, the release stays a draft and no image tag moves. If attestation or publishing the release fails after the image was pushed, the image tags have already moved but the release is still a draft: run `republish` (below) to finish it.
-- **Betas** come from the same `release.yml`, started by hand. After the image is built, it creates the `vX.Y.Z-beta.N` tag and a GitHub prerelease itself. release-please ignores beta tags: it only tracks the version in `.release-please-manifest.json`.
+- **Merging the release PR is the stable release.** release-please creates the `vX.Y.Z` tag and a **draft** GitHub Release (nobody is notified yet), then calls `.github/workflows/release.yml`, which runs three jobs:
+  1. **prepare** works out the version, which moving tags may move, and the release notes.
+  2. **build** checks out the tag, vets, tests, and builds the multi-arch image into an archive. It has a read-only token, no caches and no registry credentials.
+  3. **publish** waits for your approval (it runs in the `release` environment), then pushes exactly the image that was built and tested, by digest, attests it, moves the tags, and publishes the release with the upgrade notes and the image digest. It never checks out or runs repository code.
+
+  If anything fails before publish, nothing is pushed and the release stays a draft. If publish fails part-way, run `republish` (below) to finish it.
+- **Betas** come from the same `release.yml`, started by hand, through the same three jobs and the same approval. Once the image is pushed, publish creates the `vX.Y.Z-beta.N` tag and a GitHub prerelease, using `RELEASE_PLEASE_TOKEN` so the tag is created by an admin. release-please ignores beta tags: it only tracks the version in `.release-please-manifest.json`.
 - **One release at a time.** `release.yml` runs are queued, never in parallel, so two betas can't take the same number and the moving tags are always decided against the latest state. GitHub keeps only one run waiting in the queue, so if you start a third while two are queued, the waiting one is cancelled: start it again afterwards, or use `republish` if it was a stable release.
 - **The version lives in the git tag.** The release build passes it to the binary with `-ldflags` (`internal/version.Version`, without the leading `v`). `.release-please-manifest.json` records the last stable version for release-please. There's no version file to edit by hand.
 
@@ -27,7 +32,8 @@ Pull requests are squash-merged: the title becomes the commit on `main` and the 
 1. **Merge freely to `main`.** Every push builds `edge`. Run `edge` on your own server.
 2. **Cut a beta when a batch is ready.** Go to **Actions → Release → Run workflow**, choose `main`, leave mode on `beta` and the version empty. It reads the version from the open release PR (say `0.11.0`) and cuts the next beta, `v0.11.0-beta.1`, then `beta.2` the next time. To pick the name yourself, type it in (it must be newer than the latest stable release).
 3. **Let it run for a few days.** If something's wrong, fix it on `main` and cut another beta.
-4. **Promote to stable by merging the release PR.** Read through its changelog first. Don't edit the release PR's description: release-please rewrites it on every push, and anything a server owner needs belongs in the upgrade notes of the pull request that made the change. The image, tags and published release follow on their own once the build finishes.
+4. **Promote to stable by merging the release PR.** Read through its changelog first. Don't edit the release PR's description: release-please rewrites it on every push, and anything a server owner needs belongs in the upgrade notes of the pull request that made the change.
+5. **Approve the publish.** Every release (stable, beta or republish) stops before publishing and waits for a reviewer of the `release` environment. Open the run (**Actions → Release**, or the link in the notification), check that build passed and the summary shows the right tag and moving tags, then choose **Review deployments → release → Approve and deploy**. The image, tags and published release follow within a few minutes. If you reject it, nothing is published; the stable release stays a draft until you run `republish`.
 
 Always merge the release PR from the same commit you beta-tested, or close to it. If a lot has landed on `main` since the last beta, cut another one first.
 
@@ -44,7 +50,12 @@ Each GitHub Release has:
   So write upgrade notes in the pull request, for the person running the server, when you merge it.
 - **The container image** reference with its digest.
 
-If a run fails after the tag exists (a stable release left as a draft, or a flaky build), run **Actions → Release → Run workflow** from `main` with mode `republish` and the tag (e.g. `v0.11.0`). It rebuilds **that tag's commit**, so it's for failures outside the code: a flaky runner, a registry outage, a fix to the workflow or to `scripts/release-notes.sh` (it always uses those from `main`). It rewrites the generated part of the notes and publishes the release if it was still a draft, without creating a new tag or release. A bug in Lune itself needs a new patch release instead.
+If a run fails after the tag exists (a stable release left as a draft, or a publish that stopped part-way), run **Actions → Release → Run workflow** from `main` with mode `republish` and the tag (e.g. `v0.11.0`):
+
+- **If the image for that version was already pushed**, it reuses it: no build, no tests, no repository code. It only re-tags, re-attests and finishes the release.
+- **If no image exists yet**, it rebuilds **that tag's commit** in the unprivileged build job, then publishes as usual.
+
+Either way it uses the workflow and `scripts/release-notes.sh` from `main`, rewrites the generated part of the notes, and publishes the release if it was still a draft, without creating a new tag or release. It's for failures outside the code (a flaky runner, a registry outage, a workflow fix). A bug in Lune itself needs a new patch release instead.
 
 ### Abandoning a failed release
 
@@ -87,7 +98,30 @@ The Apple and Android apps update on their own schedule, and not everyone update
 - If a change really can't be compatible, call it out as a breaking change in the pull request title (`feat!:`) and in its upgrade notes, and ship the app updates first.
 - Land server API changes on `main` before building app changes against them.
 
+## Security of the release pipeline
+
+- **Approval.** Only the `publish` job has write access (packages, attestations, releases), and it runs in the `release` environment, so it waits for a required reviewer every time.
+- **Build and publish are separate.** The job that runs repository code (tests, Docker build) has a read-only token, no caches and no registry credentials; its only secret is the TMDB API key, which is baked into every published image anyway. The job that publishes never checks out or runs repository code: it pushes the archive build produced, by digest, and checks the digest matches.
+- **No caches in releases.** Release jobs neither read nor write the Actions cache, so nothing a release builds can be influenced by, or influence, CI and edge caches.
+- **Tags.** `v*` tags are restricted to repository admins by a tag ruleset. Every tag is created with `RELEASE_PLEASE_TOKEN` (the owner's token): release-please creates stable tags, and publish creates beta tags. Nothing creates tags with `GITHUB_TOKEN`.
+
+### When you add maintainers
+
+Write access lets someone merge pull requests (which publishes `edge`) and push branches, but it shouldn't let them publish a release. Check these when you give someone write access:
+
+- **Keep the `release` environment's reviewers to people you trust to publish.** Add a maintainer as a reviewer only if they should be able to approve releases. Consider turning on **Prevent self-review** once there's more than one reviewer, so nobody approves their own release.
+- **Keep the deployment rule** on the `release` environment (only `main` and `release/*`), so a workflow run from any other branch can't use it.
+- **Protect `release/*` branches** like `main` (pull requests and required checks), since merging a hotfix release PR there publishes a stable release.
+- **Keep `v*` tags admin-only**, and don't give maintainers the admin role. If someone else needs to cut releases, give them a reviewer seat on the environment, not admin.
+- **Restrict who can push images.** A write user could still edit a workflow on their own branch to push to the package with `GITHUB_TOKEN`. To close that, in the package settings (**Packages → lune → Package settings → Manage Actions access**) give this repository **Read** only, store a token with `write:packages` as an environment secret on `release`, and log in with it in publish and in `edge.yml`.
+- **Review changes to `.github/` closely.** `CODEOWNERS` already asks for your review on every file; turn on **Require review from Code Owners** in the `main` ruleset so that review is enforced, including for workflow changes.
+
 ## One-time setup
 
-- **`RELEASE_PLEASE_TOKEN` secret** (done). Pull requests opened with the built-in `GITHUB_TOKEN` don't trigger other workflows, so without this the release PR never gets its required CI checks. Create a fine-grained personal access token (or a GitHub App token) for `LuneServer/lune` only, with **Contents: read and write**, **Pull requests: read and write** and **Issues: read and write** (release-please labels its pull requests `autorelease: pending` and `autorelease: tagged` through the Issues API, and beta numbering relies on that label), and save it as the `RELEASE_PLEASE_TOKEN` Actions secret. Until it's set, release-please falls back to `GITHUB_TOKEN`; close and reopen the release PR to make CI run.
+- **`RELEASE_PLEASE_TOKEN` secret** (done). Pull requests opened with the built-in `GITHUB_TOKEN` don't trigger other workflows, so without this the release PR never gets its required CI checks. Create a fine-grained personal access token (or a GitHub App token) for `LuneServer/lune` only, with **Contents: read and write**, **Pull requests: read and write** and **Issues: read and write** (release-please labels its pull requests `autorelease: pending` and `autorelease: tagged` through the Issues API, and beta numbering relies on that label), and save it as the `RELEASE_PLEASE_TOKEN` Actions secret. Without it, release-please falls back to `GITHUB_TOKEN`: CI won't run on the release PR until you close and reopen it, and once the tag ruleset is on, tag creation fails.
+- **`release` environment** (Settings → Environments → New environment, name `release`):
+  - **Required reviewers:** the owner. Leave **Prevent self-review** off while you're the only reviewer, so you can approve your own releases.
+  - **Deployment branches and tags:** **Selected branches and tags**, with branch rules `main` and `release/*` (and the tag rule `v*` if you like; no run currently deploys from a tag ref). Every release run comes from `main` or a `release/*` branch.
+  - No environment secrets are needed.
+- **Tag ruleset** (Settings → Rules → Rulesets → New tag ruleset): target `v*` (`refs/tags/v*`), restrict creations, updates and deletions, bypass list **Repository admin** only. `RELEASE_PLEASE_TOKEN` belongs to an admin, so release-please and beta tags pass. Don't add GitHub Actions as a bypass actor.
 - **Squash merging only** (done). The repository allows only squash merges, with the pull request title as the commit title and an empty body, so each pull request is one conventional commit on `main`. Keep it that way: merge commits would bring every work-in-progress commit into the changelog.

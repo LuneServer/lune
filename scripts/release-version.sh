@@ -95,10 +95,15 @@ core="$(core_of "$tag")"
 IFS=. read -r major minor _ <<<"$core"
 minor_version="${major}.${minor}"
 
+# build_tag: what the unprivileged build job checks out. An existing tag (stable,
+# republish) is built from the tag itself; a new beta from the workflow's own
+# commit (empty build_tag), which is HEAD here.
 if tag_exists "$tag"; then
   sha="$(git rev-parse "${tag}^{commit}")"
+  build_tag="$tag"
 else
   sha="$(git rev-parse HEAD)"
+  build_tag=""
 fi
 
 # Which moving tags this release may update, so that a hotfix for an older line,
@@ -158,6 +163,7 @@ done < <(git tag -l 'v*' --merged "${sha}^" --sort=-v:refname 2>/dev/null || tru
   echo "minor_version=${minor_version}"
   echo "channel=${channel}"
   echo "sha=${sha}"
+  echo "build_tag=${build_tag}"
   echo "create_release=${create_release}"
   echo "is_latest=${is_latest}"
   echo "is_latest_minor=${is_latest_minor}"
