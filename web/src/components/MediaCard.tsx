@@ -169,14 +169,14 @@ export function MediaCard({
 
 /** Small dark pill on a poster (resolution, HDR, dual audio). */
 export const POSTER_PILL =
-  'px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white';
+  'px-1.5 py-0.5 rounded-md bg-black/75 border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white';
 
 export function WatchedBadge() {
   return (
     <span
       title="Watched"
       aria-label="Watched"
-      className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center"
+      className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/75 border border-white/20 text-white flex items-center justify-center"
     >
       <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
     </span>

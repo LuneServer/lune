@@ -1776,7 +1776,9 @@ export function App() {
             aria-live="polite"
             className={`inline-flex items-center gap-2 transition-opacity ${loadingMore ? 'opacity-100' : 'opacity-0'}`}
           >
-            <span className="w-3.5 h-3.5 rounded-full border-2 border-tone/20 border-t-tone/70 animate-spin" />
+            <span
+              className={`w-3.5 h-3.5 rounded-full border-2 border-tone/20 border-t-tone/70 ${loadingMore ? 'motion-safe:animate-spin' : ''}`}
+            />
             Loading more…
           </span>
         )}
