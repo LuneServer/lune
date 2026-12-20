@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowUpDown,
   Check,
@@ -25,10 +25,10 @@ import {
 } from '../lib/api';
 import { minRatingOptions, primaryRatingSource, RatingSourcesContext } from '../lib/ratingSources';
 import { viewCache } from '../lib/cache';
-import { Ambient } from './detail/Ambient';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
 import { BAR_PILL } from './detail/DetailTabs';
 import { FadeInImg } from './FadeInImg';
+import { HoverAmbient, tintFrom } from './HoverAmbient';
 import { LuneMark } from './LuneMark';
 import { POSTER_PILL } from './MediaCard';
 import { PosterRatingBadge, RatingBadges } from './RatingBadges';
@@ -185,7 +185,7 @@ function StatusBadge({ status }: { status: RequestStatus }) {
     case 'processing':
       return (
         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-telemetry/15 border border-telemetry/25 text-ink text-xs font-medium">
-          <Loader2 className="w-3.5 h-3.5 text-telemetry motion-safe:animate-spin" aria-hidden="true" />
+          <Loader2 className="w-3.5 h-3.5 text-telemetry" aria-hidden="true" />
           Processing
         </span>
       );
@@ -221,6 +221,235 @@ function FilterGroup({ label, children }: { label: string; children: ReactNode }
     </div>
   );
 }
+
+function canNavigateToLibrary(item: DiscoverItem): boolean {
+  return (
+    item.in_library &&
+    Boolean(
+      (item.media_type === 'tv' && item.library_id && item.library_series_title) ||
+        item.library_item_id,
+    )
+  );
+}
+
+const DiscoverPosterCard = memo(function DiscoverPosterCard({
+  item,
+  showMixedTypes,
+  onOpenLibraryItem,
+  onRequestItem,
+}: {
+  item: DiscoverItem;
+  showMixedTypes: boolean;
+  onOpenLibraryItem: (item: DiscoverItem) => void;
+  onRequestItem: (item: DiscoverItem) => void;
+}) {
+  const typeLabel = mediaTypeLabel(item.media_type, item.is_anime);
+  const libKind = mediaLibKind(item.media_type, item.is_anime);
+  const canNavigate = canNavigateToLibrary(item);
+  const clickable = canNavigate || (!item.in_library && !item.request_status);
+
+  return (
+    <div
+      onPointerEnter={(e) => e.pointerType === 'mouse' && tintFrom(item)}
+      onFocus={() => tintFrom(item)}
+      className="min-w-0"
+    >
+      <button
+        type="button"
+        disabled={!clickable}
+        onClick={() => {
+          if (canNavigate) {
+            onOpenLibraryItem(item);
+          } else if (!item.in_library && !item.request_status) {
+            onRequestItem(item);
+          }
+        }}
+        className={`${clickable ? 'group cursor-pointer' : 'cursor-default'} block w-full text-left rounded-2xl focus-visible:outline-none`}
+      >
+        <div className="lune-poster">
+          {item.poster_url ? (
+            <FadeInImg
+              src={item.poster_url}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center">
+              <LuneMark alt="" className="w-10 h-10 opacity-30 mb-3" />
+              <span className="text-xs font-medium text-ink-secondary line-clamp-3">
+                {item.title}
+              </span>
+            </div>
+          )}
+
+          <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-1">
+            {showMixedTypes ? (
+              <span className={`${POSTER_PILL} inline-flex items-center gap-1`}>
+                <LibraryIcon kind={libKind} className="w-2.5 h-2.5" />
+                {typeLabel}
+              </span>
+            ) : (
+              <span />
+            )}
+            <PosterRatingBadge
+              rating={item.rating}
+              externalRatings={item.external_ratings}
+              ratingVotes={item.rating_votes}
+            />
+          </div>
+
+          {(item.in_library || item.request_status) && (
+            <div className="absolute bottom-2.5 left-2.5">
+              {item.in_library ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-white/15 text-[11px] font-semibold text-[#30D158]">
+                  <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                  In Library
+                </span>
+              ) : item.request_status ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-white/15 text-[11px] font-semibold text-white">
+                  {item.request_status === 'processing' && (
+                    <Loader2 className="w-3 h-3 text-[#64D2FF]" aria-hidden="true" />
+                  )}
+                  {item.request_status === 'pending' && (
+                    <Clock className="w-3 h-3 text-[#F5C451]" aria-hidden="true" />
+                  )}
+                  {item.request_status === 'approved' && (
+                    <Check className="w-3 h-3 text-white" aria-hidden="true" />
+                  )}
+                  {(item.request_status === 'declined' || item.request_status === 'failed') && (
+                    <XCircle className="w-3 h-3 text-[#FF6961]" aria-hidden="true" />
+                  )}
+                  {item.request_status.charAt(0).toUpperCase() + item.request_status.slice(1)}
+                </span>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        <div className="pt-2.5 px-0.5 min-w-0">
+          <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
+            {item.title}
+          </div>
+          <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-secondary tabular-nums">
+            <span>{item.year ?? 'TBA'}</span>
+            {!item.in_library && !item.request_status && (
+              <span className="inline-flex items-center gap-0.5 font-medium text-ink-secondary group-hover:text-ink transition-colors">
+                <Plus className="w-3 h-3" aria-hidden="true" />
+                Request
+              </span>
+            )}
+          </div>
+        </div>
+      </button>
+    </div>
+  );
+});
+
+const DiscoverListRow = memo(function DiscoverListRow({
+  item,
+  onOpenLibraryItem,
+  onRequestItem,
+}: {
+  item: DiscoverItem;
+  onOpenLibraryItem: (item: DiscoverItem) => void;
+  onRequestItem: (item: DiscoverItem) => void;
+}) {
+  const typeLabel = mediaTypeLabel(item.media_type, item.is_anime);
+  const libKind = mediaLibKind(item.media_type, item.is_anime);
+  const canNavigate = canNavigateToLibrary(item);
+  const openAction = () => {
+    if (canNavigate) {
+      onOpenLibraryItem(item);
+    } else if (!item.in_library && !item.request_status) {
+      onRequestItem(item);
+    }
+  };
+  const listClickable = canNavigate || (!item.in_library && !item.request_status);
+  const thumbInner = item.poster_url ? (
+    <img
+      src={item.poster_url}
+      alt={listClickable ? item.title : ''}
+      loading="lazy"
+      decoding="async"
+      className="w-full h-full object-cover"
+    />
+  ) : (
+    <LuneMark alt="" className="w-5 h-5 opacity-30" />
+  );
+
+  return (
+    <div
+      onPointerEnter={(e) => e.pointerType === 'mouse' && tintFrom(item)}
+      className="flex flex-wrap sm:flex-nowrap items-center gap-4 border-t border-tone/[0.06] first:border-t-0 hover:bg-tone/[0.04] rounded-2xl px-3 py-3 transition-colors"
+    >
+      {listClickable ? (
+        <button
+          type="button"
+          onClick={openAction}
+          className="w-12 h-[72px] rounded-xl overflow-hidden bg-tone/[0.07] shrink-0 flex items-center justify-center shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+        >
+          {thumbInner}
+        </button>
+      ) : (
+        <div className="w-12 h-[72px] rounded-xl overflow-hidden bg-tone/[0.07] shrink-0 flex items-center justify-center shadow-sm">
+          {thumbInner}
+        </div>
+      )}
+
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink truncate">
+            {item.title}
+          </span>
+          <span className="text-xs text-ink-secondary tabular-nums">
+            {item.year ?? 'TBA'}
+          </span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tone/[0.07] text-[11px] font-medium text-ink-secondary">
+            <LibraryIcon kind={libKind} className="w-3 h-3" />
+            {typeLabel}
+          </span>
+          <RatingBadges
+            rating={item.rating}
+            externalRatings={item.external_ratings}
+            ratingVotes={item.rating_votes}
+          />
+        </div>
+        {item.overview && (
+          <p className="text-sm text-ink-secondary line-clamp-2 leading-relaxed">
+            {item.overview}
+          </p>
+        )}
+      </div>
+
+      <div className="shrink-0">
+        {item.in_library ? (
+          <button
+            type="button"
+            disabled={!canNavigate}
+            onClick={() => onOpenLibraryItem(item)}
+            className="inline-flex items-center gap-1.5 h-9 rounded-full bg-healthy/15 hover:bg-healthy/25 text-healthy text-xs font-semibold px-3.5 transition-colors cursor-pointer disabled:cursor-default"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            Available
+          </button>
+        ) : item.request_status ? (
+          <StatusBadge status={item.request_status} />
+        ) : (
+          <button
+            type="button"
+            onClick={() => onRequestItem(item)}
+            className="inline-flex items-center gap-1.5 h-9 rounded-full bg-ink hover:opacity-90 text-canvas text-xs font-semibold px-4 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            Request
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
 
 export function RequestsPage({
   isAdmin,
@@ -272,7 +501,6 @@ export function RequestsPage({
   });
   const [sortOpen, setSortOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [tintItem, setTintItem] = useState<DiscoverItem | null>(null);
   const [searchInput, setSearchInput] = useState(initialCache?.searchInput ?? '');
   const [debouncedQuery, setDebouncedQuery] = useState(initialCache?.debouncedQuery ?? '');
   const [discoverItems, setDiscoverItems] = useState<DiscoverItem[]>(() =>
@@ -612,7 +840,7 @@ export function RequestsPage({
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) loadMoreDiscover();
       },
-      { rootMargin: '1200px 0px' },
+      { rootMargin: '1600px 0px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -740,13 +968,21 @@ export function RequestsPage({
     }
   }
 
-  function handleOpenLibraryItem(item: DiscoverItem) {
-    if (item.media_type === 'tv' && item.library_id && item.library_series_title) {
-      onSelectSeries(item.library_id, item.library_series_title);
-    } else if (item.library_item_id) {
-      onSelectItem(item.library_item_id);
-    }
-  }
+  const handleOpenLibraryItem = useCallback(
+    (item: DiscoverItem) => {
+      if (item.media_type === 'tv' && item.library_id && item.library_series_title) {
+        onSelectSeries(item.library_id, item.library_series_title);
+      } else if (item.library_item_id) {
+        onSelectItem(item.library_item_id);
+      }
+    },
+    [onSelectItem, onSelectSeries],
+  );
+
+  const handleRequestItem = useCallback((item: DiscoverItem) => {
+    setSubmitErr('');
+    setConfirmItem(item);
+  }, []);
 
   const tabs: { id: PageTab; label: string; badge?: number }[] = [
     { id: 'discover', label: 'Discover' },
@@ -767,18 +1003,11 @@ export function RequestsPage({
     tabListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   }
 
-  const activeAmbientItem =
+  const fallbackAmbientSrc =
     activeTab === 'discover'
-      ? (tintItem &&
-          filteredDiscoverItems.some(
-            (it) => it.tmdb_id === tintItem.tmdb_id && it.media_type === tintItem.media_type,
-          )
-          ? tintItem
-          : filteredDiscoverItems[0]) ?? null
-      : null;
-  const ambientSrc =
-    activeTab === 'discover' ? activeAmbientItem?.poster_url || activeAmbientItem?.backdrop_url : undefined;
-  const overWash = activeTab === 'discover' && Boolean(ambientSrc);
+      ? filteredDiscoverItems[0]?.poster_url || filteredDiscoverItems[0]?.backdrop_url
+      : undefined;
+  const overWash = activeTab === 'discover' && Boolean(fallbackAmbientSrc);
   const pillClass = overWash ? BAR_PILL : CANVAS_PILL;
   const switchClass = overWash ? 'lune-glass' : 'bg-tone/[0.07] border border-tone/[0.08]';
   const sortInfo = SORTS.find((s) => s.value === sort) ?? SORTS[0];
@@ -826,7 +1055,9 @@ export function RequestsPage({
 
   return (
     <div className="relative space-y-5 sm:space-y-7">
-      {overWash && <Ambient src={ambientSrc} />}
+      {overWash && (
+        <HoverAmbient fallback={fallbackAmbientSrc} resetKey={`${discoverQueryKey}|${availability}`} />
+      )}
 
       <header className="relative flex flex-wrap items-end justify-between gap-x-6 gap-y-3 sm:gap-y-4">
         <div className="min-w-0">
@@ -1257,7 +1488,10 @@ export function RequestsPage({
                           loadingMore ? 'opacity-100' : 'opacity-0'
                         }`}
                       >
-                        <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                        <Loader2
+                          className={`w-3.5 h-3.5 ${loadingMore ? 'motion-safe:animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
                         Loading more…
                       </span>
                     )}
@@ -1273,232 +1507,26 @@ export function RequestsPage({
               >
                 {viewMode === 'list' ? (
                   <div className="flex flex-col">
-                    {filteredDiscoverItems.map((item) => {
-                      const key = `${item.media_type}:${item.tmdb_id}`;
-                      const typeLabel = mediaTypeLabel(item.media_type, item.is_anime);
-                      const libKind = mediaLibKind(item.media_type, item.is_anime);
-                      const canNavigate =
-                        item.in_library &&
-                        Boolean(
-                          (item.media_type === 'tv' &&
-                            item.library_id &&
-                            item.library_series_title) ||
-                            item.library_item_id,
-                        );
-                      const openAction = () => {
-                        if (canNavigate) {
-                          handleOpenLibraryItem(item);
-                        } else if (!item.in_library && !item.request_status) {
-                          setSubmitErr('');
-                          setConfirmItem(item);
-                        }
-                      };
-
-                      const listClickable = canNavigate || (!item.in_library && !item.request_status);
-                      const thumbInner = item.poster_url ? (
-                        <img
-                          src={item.poster_url}
-                          alt={listClickable ? item.title : ''}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <LuneMark alt="" className="w-5 h-5 opacity-30" />
-                      );
-
-                      return (
-                        <div
-                          key={key}
-                          onPointerEnter={(e) => e.pointerType === 'mouse' && setTintItem(item)}
-                          className="flex flex-wrap sm:flex-nowrap items-center gap-4 border-t border-tone/[0.06] first:border-t-0 hover:bg-tone/[0.04] rounded-2xl px-3 py-3 transition-colors"
-                        >
-                          {listClickable ? (
-                            <button
-                              type="button"
-                              onClick={openAction}
-                              className="w-12 h-[72px] rounded-xl overflow-hidden bg-tone/[0.07] shrink-0 flex items-center justify-center shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
-                            >
-                              {thumbInner}
-                            </button>
-                          ) : (
-                            <div className="w-12 h-[72px] rounded-xl overflow-hidden bg-tone/[0.07] shrink-0 flex items-center justify-center shadow-sm">
-                              {thumbInner}
-                            </div>
-                          )}
-
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink truncate">
-                                {item.title}
-                              </span>
-                              <span className="text-xs text-ink-secondary tabular-nums">
-                                {item.year ?? 'TBA'}
-                              </span>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tone/[0.07] text-[11px] font-medium text-ink-secondary">
-                                <LibraryIcon kind={libKind} className="w-3 h-3" />
-                                {typeLabel}
-                              </span>
-                              <RatingBadges
-                                rating={item.rating}
-                                externalRatings={item.external_ratings}
-                                ratingVotes={item.rating_votes}
-                              />
-                            </div>
-                            {item.overview && (
-                              <p className="text-sm text-ink-secondary line-clamp-2 leading-relaxed">
-                                {item.overview}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="shrink-0">
-                            {item.in_library ? (
-                              <button
-                                type="button"
-                                disabled={!canNavigate}
-                                onClick={() => handleOpenLibraryItem(item)}
-                                className="inline-flex items-center gap-1.5 h-9 rounded-full bg-healthy/15 hover:bg-healthy/25 text-healthy text-xs font-semibold px-3.5 transition-colors cursor-pointer disabled:cursor-default"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                Available
-                              </button>
-                            ) : item.request_status ? (
-                              <StatusBadge status={item.request_status} />
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSubmitErr('');
-                                  setConfirmItem(item);
-                                }}
-                                className="inline-flex items-center gap-1.5 h-9 rounded-full bg-ink hover:opacity-90 text-canvas text-xs font-semibold px-4 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
-                              >
-                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                                Request
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {filteredDiscoverItems.map((item) => (
+                      <DiscoverListRow
+                        key={`${item.media_type}:${item.tmdb_id}`}
+                        item={item}
+                        onOpenLibraryItem={handleOpenLibraryItem}
+                        onRequestItem={handleRequestItem}
+                      />
+                    ))}
                   </div>
                 ) : (
                   <div className="lune-poster-grid">
-                    {filteredDiscoverItems.map((item) => {
-                      const key = `${item.media_type}:${item.tmdb_id}`;
-                      const typeLabel = mediaTypeLabel(item.media_type, item.is_anime);
-                      const libKind = mediaLibKind(item.media_type, item.is_anime);
-                      const canNavigate =
-                        item.in_library &&
-                        Boolean(
-                          (item.media_type === 'tv' &&
-                            item.library_id &&
-                            item.library_series_title) ||
-                            item.library_item_id,
-                        );
-                      const clickable = canNavigate || (!item.in_library && !item.request_status);
-
-                      return (
-                        <div
-                          key={key}
-                          onPointerEnter={(e) => e.pointerType === 'mouse' && setTintItem(item)}
-                          onFocus={() => setTintItem(item)}
-                          className="min-w-0"
-                        >
-                          <button
-                            type="button"
-                            disabled={!clickable}
-                            onClick={() => {
-                              if (canNavigate) {
-                                handleOpenLibraryItem(item);
-                              } else if (!item.in_library && !item.request_status) {
-                                setSubmitErr('');
-                                setConfirmItem(item);
-                              }
-                            }}
-                            className={`${clickable ? 'group cursor-pointer' : 'cursor-default'} block w-full text-left rounded-2xl focus-visible:outline-none`}
-                          >
-                            <div className="lune-poster">
-                              {item.poster_url ? (
-                                <FadeInImg
-                                  src={item.poster_url}
-                                  alt=""
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center">
-                                  <LuneMark alt="" className="w-10 h-10 opacity-30 mb-3" />
-                                  <span className="text-xs font-medium text-ink-secondary line-clamp-3">
-                                    {item.title}
-                                  </span>
-                                </div>
-                              )}
-
-                              <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-1">
-                                {showMixedTypes ? (
-                                  <span className={`${POSTER_PILL} inline-flex items-center gap-1`}>
-                                    <LibraryIcon kind={libKind} className="w-2.5 h-2.5" />
-                                    {typeLabel}
-                                  </span>
-                                ) : (
-                                  <span />
-                                )}
-                                <PosterRatingBadge
-                                  rating={item.rating}
-                                  externalRatings={item.external_ratings}
-                                  ratingVotes={item.rating_votes}
-                                />
-                              </div>
-
-                              {(item.in_library || item.request_status) && (
-                                <div className="absolute bottom-2.5 left-2.5">
-                                  {item.in_library ? (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-[#30D158]">
-                                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                                      In Library
-                                    </span>
-                                  ) : item.request_status ? (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white">
-                                      {item.request_status === 'processing' && (
-                                        <Loader2 className="w-3 h-3 motion-safe:animate-spin text-[#64D2FF]" aria-hidden="true" />
-                                      )}
-                                      {item.request_status === 'pending' && (
-                                        <Clock className="w-3 h-3 text-[#F5C451]" aria-hidden="true" />
-                                      )}
-                                      {item.request_status === 'approved' && (
-                                        <Check className="w-3 h-3 text-white" aria-hidden="true" />
-                                      )}
-                                      {(item.request_status === 'declined' || item.request_status === 'failed') && (
-                                        <XCircle className="w-3 h-3 text-[#FF6961]" aria-hidden="true" />
-                                      )}
-                                      {item.request_status.charAt(0).toUpperCase() + item.request_status.slice(1)}
-                                    </span>
-                                  ) : null}
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="pt-2.5 px-0.5 min-w-0">
-                              <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
-                                {item.title}
-                              </div>
-                              <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-secondary tabular-nums">
-                                <span>{item.year ?? 'TBA'}</span>
-                                {!item.in_library && !item.request_status && (
-                                  <span className="inline-flex items-center gap-0.5 font-medium text-ink-secondary group-hover:text-ink transition-colors">
-                                    <Plus className="w-3 h-3" aria-hidden="true" />
-                                    Request
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </button>
-                        </div>
-                      );
-                    })}
+                    {filteredDiscoverItems.map((item) => (
+                      <DiscoverPosterCard
+                        key={`${item.media_type}:${item.tmdb_id}`}
+                        item={item}
+                        showMixedTypes={showMixedTypes}
+                        onOpenLibraryItem={handleOpenLibraryItem}
+                        onRequestItem={handleRequestItem}
+                      />
+                    ))}
                   </div>
                 )}
 
@@ -1518,7 +1546,10 @@ export function RequestsPage({
                           loadingMore ? 'opacity-100' : 'opacity-0'
                         }`}
                       >
-                        <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                        <Loader2
+                          className={`w-3.5 h-3.5 ${loadingMore ? 'motion-safe:animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
                         Loading more…
                       </span>
                     )}

@@ -130,7 +130,7 @@ export function PosterRatingBadge({
   return (
     <span
       title={title}
-      className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[11px] font-semibold text-white"
+      className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-md bg-black/75 border border-white/15 tabular-nums text-[11px] font-semibold text-white"
     >
       {mark}
       <span>{value}</span>
