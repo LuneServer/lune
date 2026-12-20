@@ -37,6 +37,6 @@ test('does not resolve entity names from Object.prototype', () => {
 });
 
 test('decodes direction marks to the invisible control characters', () => {
-  assert.equal(cleanCueText('&lrm;abc&rlm;'), '‎abc‏');
-  assert.equal(cleanCueText('&LRM;'), '‎');
+  assert.equal(cleanCueText('&lrm;abc&rlm;'), '\u200eabc\u200f');
+  assert.equal(cleanCueText('&LRM;'), '\u200e');
 });
