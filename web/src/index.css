@@ -36,19 +36,6 @@
   --font-mono: var(--lune-font-mono);
 }
 
-/* Star tints: dark-theme brand colours, theme-aware where light-dark() exists. */
-:root {
-  --rating-imdb-star: #f5c518;
-  --rating-tmdb-star: #01b4e4;
-}
-
-@supports (color: light-dark(red, blue)) {
-  :root {
-    --rating-imdb-star: light-dark(#8a6800, #f5c518);
-    --rating-tmdb-star: light-dark(#00789a, #01b4e4);
-  }
-}
-
 html,
 body {
   background-color: var(--lune-bg-canvas);
