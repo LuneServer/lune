@@ -16,7 +16,7 @@ export function FadeInImg({ className = '', style, onLoad, onError, ...rest }: I
   useLayoutEffect(() => {
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) setShown(true);
-  }, [rest.src]);
+  }, [rest.src, rest.srcSet]);
 
   const handleLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {

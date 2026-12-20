@@ -410,6 +410,12 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 			stillHits.Add(1)
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte("still-bytes"))
+		case "/original/InterstellarBG.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("original-backdrop-bytes"))
+		case "/original/OversizedBG.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte(strings.Repeat("x", 2048)))
 		default:
 			http.NotFound(w, r)
 		}
@@ -439,7 +445,7 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 		t.Fatalf("expected 1 poster download across two movie versions, got %d", posterHits.Load())
 	}
 
-	// 2. Movie backdrop is recorded deterministically but NOT downloaded during scan.
+	// 2. Movie backdrop is recorded deterministically at w1280 and NOT downloaded during scan.
 	wantBackdrop := filepath.Join(dataDir, "artwork", "tmdb", "w1280", "in", "InterstellarBG.jpg")
 	if m1.BackdropPath != wantBackdrop {
 		t.Fatalf("expected lazy sharded backdrop %q, got %q", wantBackdrop, m1.BackdropPath)
@@ -488,10 +494,34 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 		t.Fatalf("expected 1 lazy still download, got %d", stillHits.Load())
 	}
 
+	// Original-resolution paths remain allowed for lazy HiDPI upgrades and must not block on personArtSem.
+	for i := 0; i < cap(client.personArtSem); i++ {
+		client.personArtSem <- struct{}{}
+	}
+	origBackdrop := filepath.Join(dataDir, "artwork", "tmdb", "original", "in", "InterstellarBG.jpg")
+	if p, err := client.EnsureArtwork(ctx, origBackdrop); err != nil || p != origBackdrop {
+		t.Fatalf("expected original EnsureArtwork to bypass personArtSem and succeed, got (%q, %v)", p, err)
+	}
+	for i := 0; i < cap(client.personArtSem); i++ {
+		<-client.personArtSem
+	}
+
+	// Over-limit upstream responses must be rejected instead of silently truncated.
+	prevLimit := maxArtworkDownloadBytes
+	maxArtworkDownloadBytes = 1024
+	t.Cleanup(func() { maxArtworkDownloadBytes = prevLimit })
+	oversized := filepath.Join(dataDir, "artwork", "tmdb", "original", "ov", "OversizedBG.jpg")
+	if _, err := client.EnsureArtwork(ctx, oversized); err == nil {
+		t.Fatalf("expected error for over-limit artwork download, got nil")
+	}
+	if _, err := os.Stat(oversized); !os.IsNotExist(err) {
+		t.Fatalf("expected over-limit artwork file not to be left on disk, stat err=%v", err)
+	}
+
 	// 4. Security: EnsureArtwork rejects paths outside artwork/tmdb, wrong shards, or invalid sizes.
 	badPaths := []string{
 		filepath.Join(dataDir, "artwork", "legacy-uuid", "poster.jpg"),
-		filepath.Join(dataDir, "artwork", "tmdb", "original", "ep", "Ep1Still.jpg"),
+		filepath.Join(dataDir, "artwork", "tmdb", "w9999", "ep", "Ep1Still.jpg"),
 		filepath.Join(dataDir, "artwork", "tmdb", "w1280", "zz", "Ep1Still.jpg"),
 		filepath.Join(dataDir, "artwork", "tmdb", "w1280", "ep", "..", "secret.jpg"),
 		"/etc/passwd",

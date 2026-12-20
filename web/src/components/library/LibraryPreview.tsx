@@ -11,6 +11,7 @@ import {
 } from '../../lib/api';
 import { viewCache } from '../../lib/cache';
 import {
+  artworkSrcSet,
   artworkThumbUrl,
   prefetchItemDetail,
   prefetchPlayer,
@@ -163,8 +164,8 @@ export function LibraryPreview({
         className="lune-preview-art relative block shrink-0 h-[44%] min-h-[200px] max-h-[420px] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/60"
       >
         <PreviewArt
-          backdrop={artworkThumbUrl(s.backdrop_url, 1280)}
-          poster={artworkThumbUrl(s.poster_url, 720)}
+          backdrop={s.backdrop_url}
+          poster={s.poster_url}
           onKind={setArtKind}
         />
         <h2
@@ -336,9 +337,11 @@ function PreviewArt({
         >
           {l.poster ? (
             <>
-              <img src={l.src} alt="" aria-hidden="true" className="lune-preview-fade absolute inset-0 w-full h-full object-cover scale-125 blur-2xl saturate-150 opacity-70" />
+              <img src={artworkThumbUrl(l.src, 360)} alt="" aria-hidden="true" className="lune-preview-fade absolute inset-0 w-full h-full object-cover scale-125 blur-2xl saturate-150 opacity-70" />
               <img
-                src={l.src}
+                src={artworkThumbUrl(l.src, 720)}
+                srcSet={artworkSrcSet(l.src, [360, 720])}
+                sizes="260px"
                 alt=""
                 fetchPriority="high"
                 onLoad={() => ready(l.id)}
@@ -348,7 +351,9 @@ function PreviewArt({
             </>
           ) : (
             <img
-              src={l.src}
+              src={artworkThumbUrl(l.src, 1280)}
+              srcSet={artworkSrcSet(l.src, [720, 1280])}
+              sizes="(min-width: 1536px) 440px, 400px"
               alt=""
               fetchPriority="high"
               onLoad={() => ready(l.id)}

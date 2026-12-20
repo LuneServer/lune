@@ -1678,6 +1678,9 @@ func (c *TMDBClient) downloadArtworkOpts(ctx context.Context, subdir, name, size
 	return c.fetchAndSaveArtwork(ctx, dir, dst, sizeAndPath)
 }
 
+// maxArtworkDownloadBytes caps a single TMDB artwork download (10 MiB); var so tests can lower it.
+var maxArtworkDownloadBytes int64 = 10 << 20
+
 func (c *TMDBClient) fetchAndSaveArtwork(ctx context.Context, dir, dst, sizeAndPath string) (string, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
@@ -1702,10 +1705,17 @@ func (c *TMDBClient) fetchAndSaveArtwork(ctx context.Context, dir, dst, sizeAndP
 		return "", err
 	}
 	tmpPath := tmp.Name()
-	if _, err := io.Copy(tmp, io.LimitReader(resp.Body, 10<<20)); err != nil {
+	limit := maxArtworkDownloadBytes
+	n, err := io.Copy(tmp, io.LimitReader(resp.Body, limit+1))
+	if err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
 		return "", err
+	}
+	if n > limit {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("artwork exceeds %d byte limit", limit)
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
@@ -1766,7 +1776,9 @@ func (c *TMDBClient) EnsureArtwork(ctx context.Context, localPath string) (strin
 	if info, err := os.Stat(cleanPath); err == nil && !info.IsDir() && info.Size() > 0 {
 		return cleanPath, nil
 	}
-	if c.personArtSem != nil {
+	// Background HiDPI original upgrades must not hold personArtSem, which gates interactive
+	// cast headshots and w1280 stills.
+	if size != "original" && c.personArtSem != nil {
 		select {
 		case c.personArtSem <- struct{}{}:
 			defer func() { <-c.personArtSem }()
@@ -1799,7 +1811,7 @@ func (c *TMDBClient) tmdbArtworkPath(size, rawPath string) (subdir, clean, fullP
 }
 
 func isAllowedTMDBArtSize(size string) bool {
-	return size == "w780" || size == "w1280" || size == "w185"
+	return size == "w780" || size == "w1280" || size == "w185" || size == "original"
 }
 
 func artShard(filename string) string {

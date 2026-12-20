@@ -27,6 +27,8 @@ func TestService_RunNowGuardrailsAndCleanup(t *testing.T) {
 
 	artDir := filepath.Join(dataDir, "artwork")
 	refPoster := filepath.Join(artDir, "item-1", "poster.jpg")
+	refW1280Backdrop := filepath.Join(artDir, "tmdb", "w1280", "du", "DuneBG.jpg")
+	upgradedOrigBackdrop := filepath.Join(artDir, "tmdb", "original", "du", "DuneBG.jpg")
 	orphanOldPoster := filepath.Join(artDir, "deleted-item", "poster.jpg")
 	orphanRecentPoster := filepath.Join(artDir, "brand-new", "poster.jpg")
 	refPerson := filepath.Join(artDir, "people", "actor1.jpg")
@@ -37,26 +39,27 @@ func TestService_RunNowGuardrailsAndCleanup(t *testing.T) {
 	activeMarker := filepath.Join(artDir, "thumbs", "ab", "abcd_w1280.jpg.orig")
 	idleThumb := filepath.Join(artDir, "thumbs", "cd", "cdef_w360.jpg")
 
-	for _, p := range []string{refPoster, orphanOldPoster, orphanRecentPoster, refPerson, orphanOldPerson, activeThumb, activeMarker, idleThumb} {
+	for _, p := range []string{refPoster, refW1280Backdrop, upgradedOrigBackdrop, orphanOldPoster, orphanRecentPoster, refPerson, orphanOldPerson, activeThumb, activeMarker, idleThumb} {
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, []byte("jpeg-data"), 0o644)
 	}
 	oldTime := time.Now().Add(-72 * time.Hour)
-	for _, p := range []string{refPoster, orphanOldPoster, refPerson, orphanOldPerson, activeThumb, activeMarker} {
+	for _, p := range []string{refPoster, refW1280Backdrop, upgradedOrigBackdrop, orphanOldPoster, refPerson, orphanOldPerson, activeThumb, activeMarker} {
 		_ = os.Chtimes(p, oldTime, oldTime)
 	}
 	idleTime := time.Now().Add(-31 * 24 * time.Hour)
 	_ = os.Chtimes(idleThumb, idleTime, idleTime)
 
 	if err := db.UpsertMediaItem(ctx, store.MediaItem{
-		ID:         "item-1",
-		LibraryID:  lib.ID,
-		Kind:       "movie",
-		Title:      "Dune",
-		SortTitle:  "Dune",
-		FilePath:   filepath.Join(lib.RootPath, "Dune.mkv"),
-		PosterPath: refPoster,
-		CastJSON:   `[{"name":"Actor One","profile_path":"/actor1.jpg"}]`,
+		ID:           "item-1",
+		LibraryID:    lib.ID,
+		Kind:         "movie",
+		Title:        "Dune",
+		SortTitle:    "Dune",
+		FilePath:     filepath.Join(lib.RootPath, "Dune.mkv"),
+		PosterPath:   refPoster,
+		BackdropPath: refW1280Backdrop,
+		CastJSON:     `[{"name":"Actor One","profile_path":"/actor1.jpg"}]`,
 	}); err != nil {
 		t.Fatalf("UpsertMediaItem: %v", err)
 	}
@@ -140,6 +143,9 @@ func TestService_RunNowGuardrailsAndCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(refPoster); err != nil {
 		t.Fatalf("expected referenced poster preserved: %v", err)
+	}
+	if _, err := os.Stat(upgradedOrigBackdrop); err != nil {
+		t.Fatalf("expected lazily upgraded TMDB original backdrop preserved while w1280 sibling is referenced: %v", err)
 	}
 	if _, err := os.Stat(refPerson); err != nil {
 		t.Fatalf("expected referenced person photo preserved: %v", err)

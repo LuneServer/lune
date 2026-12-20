@@ -18,6 +18,7 @@ import { episodeCode, timeLabelFor } from './BackdropCard';
 import { itemTitleKeys, seriesTitleKeys } from './titleKeys';
 import { HoverAmbient, clearTint } from '../HoverAmbient';
 import {
+  artworkSrcSet,
   artworkThumbUrl,
   prefetchItemDetail,
   prefetchPlayer,
@@ -125,6 +126,13 @@ interface CardContent {
   progress: number;
 }
 
+// Stage container width is viewport minus the sticky sidebar rail (0px < md, 88px md, 256px lg).
+// Card --W follows @container rules: calc(100cqw - 64px) <= 640, 76cqw <= 900, min(900px, 64cqw) above.
+const STAGE_FRONT_SIZES =
+  '(max-width: 640px) calc(100vw - 64px), (max-width: 767px) 76vw, (max-width: 988px) calc(76vw - 67px), (max-width: 1023px) calc(64vw - 56px), (max-width: 1156px) calc(76vw - 195px), min(900px, calc(64vw - 164px))';
+const STAGE_NEIGHBOR_SIZES =
+  '(max-width: 640px) calc(60vw - 38px), (max-width: 767px) 46vw, (max-width: 988px) calc(46vw - 40px), (max-width: 1023px) calc(38vw - 34px), (max-width: 1156px) calc(46vw - 117px), min(540px, calc(38vw - 98px))';
+
 /** Card artwork that never shows a broken image: backdrop, else poster, else the Lune placeholder. */
 function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: boolean; lazy?: boolean }) {
   const [failed, setFailed] = useState(0);
@@ -136,13 +144,17 @@ function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: b
       </div>
     );
   }
+  // Stage cards max out at 900px CSS (neighbours sit dimmed and scaled to 0.6), so capping both
+  // at 1280w keeps Home LCP fast and avoids triggering background original artwork upgrades.
   return (
     <img
       key={src}
-      src={src}
+      src={artworkThumbUrl(src, 1280)}
+      srcSet={artworkSrcSet(src, [720, 1280])}
+      sizes={priority ? STAGE_FRONT_SIZES : STAGE_NEIGHBOR_SIZES}
       alt=""
       loading={lazy ? 'lazy' : 'eager'}
-      fetchPriority={priority ? 'high' : undefined}
+      fetchPriority={priority ? 'high' : 'low'}
       decoding={priority ? 'sync' : 'async'}
       onError={() => setFailed((n) => n + 1)}
       className="absolute inset-0 w-full h-full object-cover bg-elevated"
@@ -483,7 +495,7 @@ export function HomeStage({
               >
                 <div className="lune-stage-clip">
                   <StageArt
-                    sources={c.sources.map((u) => artworkThumbUrl(u, 1280) ?? u)}
+                    sources={c.sources}
                     priority={isFront}
                     lazy={Math.abs(offset) > 1}
                   />

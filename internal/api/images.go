@@ -38,6 +38,14 @@ func parseArtworkWidth(req *http.Request) int {
 	return n
 }
 
+func setArtworkCacheControl(w http.ResponseWriter, fallback bool) {
+	if fallback {
+		w.Header().Set("Cache-Control", "no-store")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+}
+
 func itemArtworkURL(itemID, kind, path string) string {
 	return "/api/v1/items/" + itemID + "/artwork/" + kind + "?v=" + artVersion(path)
 }
@@ -386,7 +394,7 @@ func registerImageRoutes(r chi.Router, api huma.API, libSvc *library.Service, au
 			http.NotFound(w, req)
 			return
 		}
-		resolved, err := libSvc.ResolveArtworkSized(req.Context(), path, parseArtworkWidth(req))
+		resolved, fallback, err := libSvc.ResolveArtworkSized(req.Context(), path, parseArtworkWidth(req))
 		if err != nil {
 			if errors.Is(err, library.ErrNotFound) {
 				http.NotFound(w, req)
@@ -396,7 +404,7 @@ func registerImageRoutes(r chi.Router, api huma.API, libSvc *library.Service, au
 			}
 			return
 		}
-		w.Header().Set("Cache-Control", "private, max-age=86400")
+		setArtworkCacheControl(w, fallback)
 		http.ServeFile(w, req, resolved)
 	})
 }

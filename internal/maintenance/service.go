@@ -1157,6 +1157,8 @@ func (s *Service) cleanOrphanedArtwork(ctx context.Context, graceCutoff time.Tim
 	chaptersRoot := filepath.Join(artRoot, "chapters")
 	trickplayRoot := filepath.Join(artRoot, "trickplay")
 	thumbsRoot := filepath.Join(artRoot, artworkThumbsDirName)
+	tmdbOriginalRoot := filepath.Join(artRoot, "tmdb", "original")
+	tmdbW1280Root := filepath.Join(artRoot, "tmdb", "w1280")
 	var removed int
 	var bytesFreed int64
 	var dirs []string
@@ -1204,6 +1206,12 @@ func (s *Service) cleanOrphanedArtwork(ctx context.Context, graceCutoff time.Tim
 		} else {
 			if _, ok := refFiles[cleanPath]; ok {
 				return nil
+			}
+			// A lazily upgraded TMDB original backdrop is still live while its w1280 sibling is referenced.
+			if rel, relErr := filepath.Rel(tmdbOriginalRoot, cleanPath); relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+				if _, ok := refFiles[filepath.Join(tmdbW1280Root, rel)]; ok {
+					return nil
+				}
 			}
 		}
 

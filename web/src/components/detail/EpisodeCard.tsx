@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from 'react';
 import { Check, Play } from 'lucide-react';
 import { formatTimeLeft, type MediaItemSummary, type PlaybackProgress } from '../../lib/api';
+import { artworkSrcSet, artworkThumbUrl } from '../../lib/artworkUrl';
 import { LuneMark } from '../LuneMark';
 
 /**
@@ -56,7 +57,9 @@ export function EpisodeCard({
       >
         {ep.backdrop_url && !imgFailed ? (
           <img
-            src={ep.backdrop_url}
+            src={artworkThumbUrl(ep.backdrop_url, 720)}
+            srcSet={artworkSrcSet(ep.backdrop_url, [360, 720])}
+            sizes="(max-width: 640px) calc(100vw - 32px), 340px"
             alt=""
             onError={() => setImgFailed(true)}
             loading="lazy"

@@ -973,7 +973,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			http.NotFound(w, req)
 			return
 		}
-		resolvedPath, err := libSvc.ResolveArtworkSized(req.Context(), artPath, parseArtworkWidth(req))
+		resolvedPath, fallback, err := libSvc.ResolveArtworkSized(req.Context(), artPath, parseArtworkWidth(req))
 		if err != nil {
 			switch {
 			case errors.Is(err, library.ErrNotFound):
@@ -987,7 +987,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			}
 			return
 		}
-		w.Header().Set("Cache-Control", "private, max-age=86400")
+		setArtworkCacheControl(w, fallback)
 		http.ServeFile(w, req, resolvedPath)
 	})
 

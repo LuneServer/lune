@@ -1,5 +1,6 @@
 import { Check, Play, X } from 'lucide-react';
 import { formatDuration, formatTimeLeft, type MediaItemSummary, type PlaybackProgress } from '../../lib/api';
+import { artworkSrcSet, artworkThumbUrl } from '../../lib/artworkUrl';
 import { AppLink, itemPath } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { FadeInImg } from '../FadeInImg';
@@ -88,7 +89,9 @@ export function BackdropCard({
         <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-elevated border border-tone/[0.08] transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-[0_10px_24px_-8px_rgba(0,0,0,0.35)] group-hover:border-tone/25 group-focus-visible:ring-2 group-focus-visible:ring-tone/60">
           {art ? (
             <FadeInImg
-              src={art}
+              src={artworkThumbUrl(art, 720)}
+              srcSet={artworkSrcSet(art, [360, 720])}
+              sizes="(max-width: 640px) 248px, (max-width: 1024px) 288px, 320px"
               alt=""
               loading="lazy"
               decoding="async"

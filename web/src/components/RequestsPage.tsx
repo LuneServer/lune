@@ -23,6 +23,7 @@ import {
   type MediaRequest,
   type RequestStatus,
 } from '../lib/api';
+import { tmdbSrcSet } from '../lib/artworkUrl';
 import { minRatingOptions, primaryRatingSource, RatingSourcesContext } from '../lib/ratingSources';
 import { viewCache } from '../lib/cache';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
@@ -270,6 +271,11 @@ const DiscoverPosterCard = memo(function DiscoverPosterCard({
           {item.poster_url ? (
             <FadeInImg
               src={item.poster_url}
+              srcSet={tmdbSrcSet(item.poster_url, [
+                ['w342', 342],
+                ['w500', 500],
+              ])}
+              sizes="(max-width: 640px) 150px, 200px"
               alt=""
               loading="lazy"
               decoding="async"

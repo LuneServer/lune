@@ -1,5 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
+import { artworkSrcSet, artworkThumbUrl } from '../../lib/artworkUrl';
+import { useTheme } from '../../lib/theme';
+
+const DARK_HERO_SIZES = '100vw';
+const LIGHT_HERO_SIZES =
+  '(min-width: 1024px) calc(100vw - 268px), (min-width: 768px) calc(100vw - 100px), calc(100vw - 16px)';
 
 /*
  * Shared pieces of the title pages (film, episode, series): one big picture with the copy and
@@ -59,6 +65,7 @@ interface HeroProps {
 }
 
 export function DetailHero({ art = [], backLabel, onBack, topRight, onArtChange, children }: HeroProps) {
+  const { resolvedTheme } = useTheme();
   const [failed, setFailed] = useState<string[]>([]);
   const src = art.find((a): a is string => Boolean(a) && !failed.includes(a!));
   useEffect(() => {
@@ -71,7 +78,9 @@ export function DetailHero({ art = [], backLabel, onBack, topRight, onArtChange,
         {src ? (
           <img
             key={src}
-            src={src}
+            src={artworkThumbUrl(src, 1280)}
+            srcSet={artworkSrcSet(src, [720, 1280, 1920, 2560])}
+            sizes={resolvedTheme === 'light' ? LIGHT_HERO_SIZES : DARK_HERO_SIZES}
             alt=""
             fetchPriority="high"
             decoding="sync"

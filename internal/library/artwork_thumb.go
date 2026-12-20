@@ -11,13 +11,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/LuneServer/lune/internal/metadata"
 )
 
 // NormalizeArtworkWidth maps an optional requested thumbnail width (?w=) onto a small
-// fixed set of safe buckets (160, 360, 720, 1280) so arbitrary query parameters cannot cause
-// unbounded thumbnail cache growth. Zero means serve the original image untouched.
+// fixed set of safe buckets (160, 360, 720, 1280, 1920, 2560) so arbitrary query
+// parameters cannot cause unbounded thumbnail cache growth. Zero means serve the original
+// image untouched.
 func NormalizeArtworkWidth(requested int) int {
 	switch {
 	case requested <= 0:
@@ -30,6 +34,10 @@ func NormalizeArtworkWidth(requested int) int {
 		return 720
 	case requested <= 1440:
 		return 1280
+	case requested <= 2048:
+		return 1920
+	case requested <= 2880:
+		return 2560
 	default:
 		return 0
 	}
@@ -54,9 +62,18 @@ const passthroughSuffix = ".orig"
 // maxConcurrentThumbs caps concurrent thumbnail generation regardless of core count.
 const maxConcurrentThumbs = 3
 
+// origUpgradeNegTTL suppresses repeated upstream TMDB original fetches after a failure or 404.
+// A var so tests can shorten it.
+var origUpgradeNegTTL = 10 * time.Minute
+
 var (
-	thumbInFlight  sync.Map // thumbPath -> *thumbCall
-	decodeInFlight sync.Map // source key -> *decodeCall
+	thumbInFlight       sync.Map // thumbPath -> *thumbCall
+	decodeInFlight      sync.Map // source key -> *decodeCall
+	origUpgradeInFlight sync.Map // origPath -> struct{}
+	origUpgradeFail     sync.Map // origPath -> time.Time (negative cache expiry)
+	// origUpgradeSem bounds concurrent background TMDB original fetches independently of
+	// thumbSem and TMDBClient.personArtSem.
+	origUpgradeSem = make(chan struct{}, maxConcurrentThumbs)
 	// thumbSem bounds concurrent thumbnail decodes/encodes across all requests. A decode near the
 	// pixel cap can hold ~280 MB (RGBA plus the RGB working buffer), so stay at 3 even on big
 	// machines to keep peak memory sane on low-RAM NAS boxes.
@@ -79,18 +96,34 @@ type decodeCall struct {
 // thumbnail bucket smaller than the source image, generates and caches a resized JPEG
 // under <artworkDir>/thumbs/. Unsupported formats, transparent images, oversized sources
 // and decode errors fall back to the original file so artwork always renders.
-func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, requestedWidth int) (string, error) {
+//
+// fallback is true when a temporary lower-resolution source was served (for example while
+// a TMDB original backdrop upgrade is downloading in the background, or on a transient
+// resize error), signaling HTTP handlers to avoid long-lived browser caching.
+func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, requestedWidth int) (path string, fallback bool, err error) {
 	resolved, err := s.ResolveArtwork(ctx, artPath)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	bucket := NormalizeArtworkWidth(requestedWidth)
 	if bucket == 0 || s.artworkDir == "" {
-		return resolved, nil
+		return resolved, false, nil
+	}
+	// Sharded TMDB backdrops are stored at w1280 so clients that omit ?w= never pull raw 4K
+	// files. When a request asks for a bucket above 1280, use the cached TMDB original if
+	// already on disk; otherwise serve w1280 immediately (as a non-cacheable fallback) and
+	// materialize the original in the background for subsequent views.
+	if bucket > 1280 {
+		upgraded, pending := s.resolveOrQueueTMDBOriginal(resolved)
+		if upgraded != "" {
+			resolved = upgraded
+		} else if pending {
+			return resolved, true, nil
+		}
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() || info.Size() == 0 {
-		return resolved, nil
+		return resolved, false, nil
 	}
 
 	srcSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", resolved, info.ModTime().UnixNano(), info.Size())))
@@ -99,11 +132,11 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 	markerPath := thumbPath + passthroughSuffix
 	if ti, statErr := os.Stat(thumbPath); statErr == nil && !ti.IsDir() && ti.Size() > 0 {
 		touchThumb(thumbPath, ti)
-		return thumbPath, nil
+		return thumbPath, false, nil
 	}
 	if mi, statErr := os.Stat(markerPath); statErr == nil && !mi.IsDir() {
 		touchThumb(markerPath, mi)
-		return resolved, nil
+		return resolved, false, nil
 	}
 
 	call := &thumbCall{done: make(chan struct{})}
@@ -112,11 +145,11 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 		select {
 		case <-c.done:
 			if c.err == nil && c.path != "" {
-				return c.path, nil
+				return c.path, false, nil
 			}
-			return resolved, nil
+			return resolved, true, nil
 		case <-ctx.Done():
-			return resolved, nil
+			return resolved, true, nil
 		}
 	}
 
@@ -129,21 +162,21 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 	case thumbSem <- struct{}{}:
 	case <-ctx.Done():
 		call.err = ctx.Err()
-		return resolved, nil
+		return resolved, true, nil
 	}
 	outPath, passthrough, genErr := generateThumb(resolved, srcKey, thumbPath, bucket)
 	<-thumbSem
 	if passthrough {
 		writePassthroughMarker(markerPath)
 		call.path = resolved
-		return resolved, nil
+		return resolved, false, nil
 	}
 	if genErr != nil {
 		call.err = genErr
-		return resolved, nil
+		return resolved, true, nil
 	}
 	call.path = outPath
-	return outPath, nil
+	return outPath, false, nil
 }
 
 // touchThumb refreshes a cached thumbnail's mtime at most once per thumbTouchInterval, so
@@ -163,6 +196,67 @@ func writePassthroughMarker(markerPath string) {
 	if f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
 		_ = f.Close()
 	}
+}
+
+// resolveOrQueueTMDBOriginal maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
+// <artworkDir>/tmdb/original/<shard>/<file>. If the original is already on disk, it is
+// returned immediately. Otherwise, when a LazyArtFetcher is configured and the path is not in
+// the negative cache, an asynchronous background fetch is started and pending=true is returned
+// so the caller can serve the w1280 fallback without blocking.
+func (s *Service) resolveOrQueueTMDBOriginal(resolved string) (origPath string, pending bool) {
+	w1280Root := filepath.Clean(filepath.Join(s.artworkDir, "tmdb", "w1280"))
+	cleanResolved := filepath.Clean(resolved)
+	if filepath.IsAbs(w1280Root) != filepath.IsAbs(cleanResolved) {
+		if absRoot, err := filepath.Abs(w1280Root); err == nil {
+			w1280Root = absRoot
+		}
+		if absRes, err := filepath.Abs(cleanResolved); err == nil {
+			cleanResolved = absRes
+		}
+	}
+	rel, err := filepath.Rel(w1280Root, cleanResolved)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) != 2 {
+		return "", false
+	}
+	candidate := filepath.Join(s.artworkDir, "tmdb", "original", parts[0], parts[1])
+	if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() && info.Size() > 0 {
+		origUpgradeFail.Delete(candidate)
+		return candidate, false
+	}
+	fetcher, ok := s.enricher.(metadata.LazyArtFetcher)
+	if !ok || fetcher == nil {
+		return "", false
+	}
+	if exp, failed := origUpgradeFail.Load(candidate); failed {
+		if time.Now().Before(exp.(time.Time)) {
+			return "", true
+		}
+		origUpgradeFail.Delete(candidate)
+	}
+	if _, already := origUpgradeInFlight.LoadOrStore(candidate, struct{}{}); !already {
+		negTTL := origUpgradeNegTTL
+		go func() {
+			defer origUpgradeInFlight.Delete(candidate)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			select {
+			case origUpgradeSem <- struct{}{}:
+				defer func() { <-origUpgradeSem }()
+			case <-bgCtx.Done():
+				return
+			}
+			if _, fetchErr := fetcher.EnsureArtwork(bgCtx, candidate); fetchErr != nil {
+				origUpgradeFail.Store(candidate, time.Now().Add(negTTL))
+				return
+			}
+			origUpgradeFail.Delete(candidate)
+		}()
+	}
+	return "", true
 }
 
 // generateThumb writes a targetW-wide JPEG of srcPath to dstPath. passthrough reports that the
@@ -257,100 +351,159 @@ func decodeShared(srcKey, srcPath string) (image.Image, error) {
 	return call.img, call.err
 }
 
-// downscaleBox performs area-averaging downscaling from src into an opaque RGBA image of size (dstW, dstH).
-// Pure Go with zero CGO or external dependencies; preserves sharp edges without aliasing on poster art.
+type areaSpan struct {
+	i0, i1 int
+	w0, w1 uint32 // 16-bit fractional weights for endpoints; interior samples have weight 65536
+	inv    uint64 // fixed-point reciprocal (1<<32)/totalWeight
+}
+
+func buildAreaSpans(srcLen, dstLen int) []areaSpan {
+	spans := make([]areaSpan, dstLen)
+	scale := float64(srcLen) / float64(dstLen)
+	for d := 0; d < dstLen; d++ {
+		f0 := float64(d) * scale
+		f1 := float64(d+1) * scale
+		i0 := int(f0)
+		i1 := int(f1)
+		if i1 >= srcLen {
+			i1 = srcLen - 1
+			f1 = float64(srcLen)
+		}
+		var w0, w1 uint32
+		if i0 == i1 {
+			w0 = uint32((f1 - f0) * 65536.0)
+			if w0 == 0 {
+				w0 = 1
+			}
+		} else {
+			w0 = uint32((float64(i0+1) - f0) * 65536.0)
+			w1 = uint32((f1 - float64(i1)) * 65536.0)
+			if w1 == 0 {
+				i1--
+				w1 = 65536
+			}
+		}
+		total := uint64(w0)
+		if i1 > i0 {
+			total += uint64(w1) + uint64(i1-i0-1)*65536
+		}
+		spans[d] = areaSpan{i0: i0, i1: i1, w0: w0, w1: w1, inv: (1 << 32) / total}
+	}
+	return spans
+}
+
+// downscaleBox performs separable exact fractional area-averaging from src into an opaque RGBA
+// image of size (dstW, dstH). Pure Go with zero CGO or external dependencies; handles non-integer
+// ratios (such as 3840->2560 or 1920->1280) without alternating-pixel aliasing and processes one
+// source row at a time to avoid allocating a full-resolution RGB copy.
 func downscaleBox(src image.Image, dstW, dstH int) *image.RGBA {
 	sb := src.Bounds()
 	srcW := sb.Dx()
 	srcH := sb.Dy()
-	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
 
-	// Fast path for *image.YCbCr / *image.RGBA / *image.NRGBA could be specialized,
-	// while src.At works for all stdlib image types and executes in a few ms for 780x1170 posters.
-	// Pre-extract 8-bit RGB once so the inner box loop avoids repeated interface dispatch.
-	rgb := make([]uint8, srcW*srcH*3)
-	switch img := src.(type) {
-	case *image.YCbCr:
-		for y := 0; y < srcH; y++ {
-			sy := sb.Min.Y + y
-			row := y * srcW * 3
+	// Horizontal pass: extract one source row into rowBuf and write dstW RGB pixels into tmp.
+	rowBuf := make([]uint8, srcW*3)
+	tmp := make([]uint8, dstW*srcH*3)
+	xSpans := buildAreaSpans(srcW, dstW)
+
+	ycbcr, isYCbCr := src.(*image.YCbCr)
+	rgba, isRGBA := src.(*image.RGBA)
+	nrgba, isNRGBA := src.(*image.NRGBA)
+
+	for y := 0; y < srcH; y++ {
+		sy := sb.Min.Y + y
+		switch {
+		case isYCbCr:
 			for x := 0; x < srcW; x++ {
 				sx := sb.Min.X + x
-				yi := img.YOffset(sx, sy)
-				ci := img.COffset(sx, sy)
-				r, g, bl := ycbcrToRGB(img.Y[yi], img.Cb[ci], img.Cr[ci])
-				off := row + x*3
-				rgb[off] = r
-				rgb[off+1] = g
-				rgb[off+2] = bl
+				yi := ycbcr.YOffset(sx, sy)
+				ci := ycbcr.COffset(sx, sy)
+				r, g, bl := ycbcrToRGB(ycbcr.Y[yi], ycbcr.Cb[ci], ycbcr.Cr[ci])
+				off := x * 3
+				rowBuf[off] = r
+				rowBuf[off+1] = g
+				rowBuf[off+2] = bl
 			}
-		}
-	case *image.RGBA:
-		for y := 0; y < srcH; y++ {
-			srcOff := (sb.Min.Y+y-img.Rect.Min.Y)*img.Stride + (sb.Min.X-img.Rect.Min.X)*4
-			dstOff := y * srcW * 3
+		case isRGBA:
+			srcOff := (sy-rgba.Rect.Min.Y)*rgba.Stride + (sb.Min.X-rgba.Rect.Min.X)*4
 			for x := 0; x < srcW; x++ {
-				rgb[dstOff] = img.Pix[srcOff]
-				rgb[dstOff+1] = img.Pix[srcOff+1]
-				rgb[dstOff+2] = img.Pix[srcOff+2]
+				off := x * 3
+				rowBuf[off] = rgba.Pix[srcOff]
+				rowBuf[off+1] = rgba.Pix[srcOff+1]
+				rowBuf[off+2] = rgba.Pix[srcOff+2]
 				srcOff += 4
-				dstOff += 3
 			}
-		}
-	case *image.NRGBA:
-		for y := 0; y < srcH; y++ {
-			srcOff := (sb.Min.Y+y-img.Rect.Min.Y)*img.Stride + (sb.Min.X-img.Rect.Min.X)*4
-			dstOff := y * srcW * 3
+		case isNRGBA:
+			srcOff := (sy-nrgba.Rect.Min.Y)*nrgba.Stride + (sb.Min.X-nrgba.Rect.Min.X)*4
 			for x := 0; x < srcW; x++ {
-				rgb[dstOff] = img.Pix[srcOff]
-				rgb[dstOff+1] = img.Pix[srcOff+1]
-				rgb[dstOff+2] = img.Pix[srcOff+2]
+				off := x * 3
+				rowBuf[off] = nrgba.Pix[srcOff]
+				rowBuf[off+1] = nrgba.Pix[srcOff+1]
+				rowBuf[off+2] = nrgba.Pix[srcOff+2]
 				srcOff += 4
-				dstOff += 3
 			}
-		}
-	default:
-		for y := 0; y < srcH; y++ {
-			sy := sb.Min.Y + y
-			row := y * srcW * 3
+		default:
 			for x := 0; x < srcW; x++ {
 				r, g, bl, _ := src.At(sb.Min.X+x, sy).RGBA()
-				off := row + x*3
-				rgb[off] = uint8(r >> 8)
-				rgb[off+1] = uint8(g >> 8)
-				rgb[off+2] = uint8(bl >> 8)
+				off := x * 3
+				rowBuf[off] = uint8(r >> 8)
+				rowBuf[off+1] = uint8(g >> 8)
+				rowBuf[off+2] = uint8(bl >> 8)
 			}
+		}
+
+		tRow := y * dstW * 3
+		for dx, sp := range xSpans {
+			off := sp.i0 * 3
+			r := uint64(rowBuf[off]) * uint64(sp.w0)
+			g := uint64(rowBuf[off+1]) * uint64(sp.w0)
+			b := uint64(rowBuf[off+2]) * uint64(sp.w0)
+			for sx := sp.i0 + 1; sx < sp.i1; sx++ {
+				off += 3
+				r += uint64(rowBuf[off]) << 16
+				g += uint64(rowBuf[off+1]) << 16
+				b += uint64(rowBuf[off+2]) << 16
+			}
+			if sp.i1 > sp.i0 {
+				off = sp.i1 * 3
+				r += uint64(rowBuf[off]) * uint64(sp.w1)
+				g += uint64(rowBuf[off+1]) * uint64(sp.w1)
+				b += uint64(rowBuf[off+2]) * uint64(sp.w1)
+			}
+			to := tRow + dx*3
+			tmp[to] = uint8((r*sp.inv + (1 << 31)) >> 32)
+			tmp[to+1] = uint8((g*sp.inv + (1 << 31)) >> 32)
+			tmp[to+2] = uint8((b*sp.inv + (1 << 31)) >> 32)
 		}
 	}
 
-	for dy := 0; dy < dstH; dy++ {
-		y0 := (dy * srcH) / dstH
-		y1 := ((dy + 1) * srcH) / dstH
-		if y1 <= y0 {
-			y1 = min(srcH, y0+1)
-		}
+	// Vertical pass: dstW x srcH -> dstW x dstH.
+	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	ySpans := buildAreaSpans(srcH, dstH)
+	stride := dstW * 3
+	for dy, sp := range ySpans {
 		dRow := dy * dst.Stride
 		for dx := 0; dx < dstW; dx++ {
-			x0 := (dx * srcW) / dstW
-			x1 := ((dx + 1) * srcW) / dstW
-			if x1 <= x0 {
-				x1 = min(srcW, x0+1)
+			off := sp.i0*stride + dx*3
+			r := uint64(tmp[off]) * uint64(sp.w0)
+			g := uint64(tmp[off+1]) * uint64(sp.w0)
+			b := uint64(tmp[off+2]) * uint64(sp.w0)
+			for sy := sp.i0 + 1; sy < sp.i1; sy++ {
+				off += stride
+				r += uint64(tmp[off]) << 16
+				g += uint64(tmp[off+1]) << 16
+				b += uint64(tmp[off+2]) << 16
 			}
-			var rSum, gSum, bSum, count uint32
-			for sy := y0; sy < y1; sy++ {
-				base := sy*srcW*3 + x0*3
-				for sx := x0; sx < x1; sx++ {
-					rSum += uint32(rgb[base])
-					gSum += uint32(rgb[base+1])
-					bSum += uint32(rgb[base+2])
-					base += 3
-					count++
-				}
+			if sp.i1 > sp.i0 {
+				off = sp.i1*stride + dx*3
+				r += uint64(tmp[off]) * uint64(sp.w1)
+				g += uint64(tmp[off+1]) * uint64(sp.w1)
+				b += uint64(tmp[off+2]) * uint64(sp.w1)
 			}
 			di := dRow + dx*4
-			dst.Pix[di] = uint8(rSum / count)
-			dst.Pix[di+1] = uint8(gSum / count)
-			dst.Pix[di+2] = uint8(bSum / count)
+			dst.Pix[di] = uint8((r*sp.inv + (1 << 31)) >> 32)
+			dst.Pix[di+1] = uint8((g*sp.inv + (1 << 31)) >> 32)
+			dst.Pix[di+2] = uint8((b*sp.inv + (1 << 31)) >> 32)
 			dst.Pix[di+3] = 255
 		}
 	}
