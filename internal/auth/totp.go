@@ -159,17 +159,23 @@ func legacyRecoveryCodeDigest(norm string) string {
 }
 
 // consumeRecoveryCode checks code against stored hashes (Argon2id, or legacy SHA-256)
-// and returns (matched, remainingHashes).
-func consumeRecoveryCode(code string, hashes []string) (bool, []string) {
+// and returns (matched, remainingHashes). It is reached from login, so Argon2id checks use
+// the public hash queue: when that queue is full it returns ErrServerBusy, which callers
+// must pass up (503) rather than count as a wrong code.
+func consumeRecoveryCode(code string, hashes []string) (bool, []string, error) {
 	norm := normalizeRecoveryCode(code)
 	if !isRecoveryCodeShape(norm) {
-		return false, hashes
+		return false, hashes, nil
 	}
 	legacy := ""
 	for i, h := range hashes {
 		var matched bool
 		if strings.HasPrefix(h, "$argon2id$") {
-			matched = VerifyPassword(norm, h)
+			ok, err := VerifyPasswordPublic(norm, h)
+			if err != nil {
+				return false, hashes, err
+			}
+			matched = ok
 		} else {
 			if legacy == "" {
 				legacy = legacyRecoveryCodeDigest(norm)
@@ -180,8 +186,8 @@ func consumeRecoveryCode(code string, hashes []string) (bool, []string) {
 			remaining := make([]string, 0, len(hashes)-1)
 			remaining = append(remaining, hashes[:i]...)
 			remaining = append(remaining, hashes[i+1:]...)
-			return true, remaining
+			return true, remaining, nil
 		}
 	}
-	return false, hashes
+	return false, hashes, nil
 }

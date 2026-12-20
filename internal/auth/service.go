@@ -390,7 +390,11 @@ func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totpCod
 		if code == "" {
 			return AuthResult{}, ErrTOTPRequired
 		}
-		if !s.verifyUserTOTPOrRecovery(ctx, user, code, clientIP) {
+		ok, err := s.verifyUserTOTPOrRecovery(ctx, user, code, clientIP)
+		if err != nil {
+			return AuthResult{}, err
+		}
+		if !ok {
 			s.recordLoginFailure(ctx, clientIP, username, "bad totp code")
 			return AuthResult{}, ErrInvalidTOTPCode
 		}
@@ -415,10 +419,12 @@ func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totpCod
 	return res, nil
 }
 
-func (s *Service) verifyUserTOTPOrRecovery(ctx context.Context, user store.User, code, clientIP string) bool {
+// verifyUserTOTPOrRecovery reports whether code is a valid TOTP code or unused recovery
+// code for user. A non-nil error (ErrServerBusy) means the check could not run.
+func (s *Service) verifyUserTOTPOrRecovery(ctx context.Context, user store.User, code, clientIP string) (bool, error) {
 	if step, ok := VerifyTOTPCodeStep(user.TOTPSecret, code, s.now()); ok {
 		if s.claimTOTPStep(user.ID, step) {
-			return true
+			return true, nil
 		}
 		_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 			EventType: "auth.totp_replay",
@@ -426,24 +432,27 @@ func (s *Service) verifyUserTOTPOrRecovery(ctx context.Context, user store.User,
 			ClientIP:  clientIP,
 			Detail:    "rejected an already-used two-factor code",
 		})
-		return false
+		return false, nil
 	}
 	if strings.TrimSpace(user.TOTPRecoveryHashes) == "" {
-		return false
+		return false, nil
 	}
 	var hashes []string
 	if err := json.Unmarshal([]byte(user.TOTPRecoveryHashes), &hashes); err != nil || len(hashes) == 0 {
-		return false
+		return false, nil
 	}
-	matched, remaining := consumeRecoveryCode(code, hashes)
+	matched, remaining, err := consumeRecoveryCode(code, hashes)
+	if err != nil {
+		return false, err
+	}
 	if !matched {
-		return false
+		return false, nil
 	}
 	raw, _ := json.Marshal(remaining)
 	// Compare-and-swap so two concurrent requests cannot both spend the same recovery code.
 	consumed, err := s.store.ConsumeUserTOTPRecoveryHashes(ctx, user.ID, user.TOTPRecoveryHashes, string(raw))
 	if err != nil || !consumed {
-		return false
+		return false, nil
 	}
 	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 		EventType: "auth.totp_recovery_used",
@@ -451,7 +460,7 @@ func (s *Service) verifyUserTOTPOrRecovery(ctx context.Context, user store.User,
 		ClientIP:  clientIP,
 		Detail:    fmt.Sprintf("recovery code consumed (%d remaining)", len(remaining)),
 	})
-	return true
+	return true, nil
 }
 
 // claimTOTPStep records step as used for userID, refusing it if that step (or a newer one) was
@@ -549,7 +558,9 @@ func (s *Service) DisableTOTP(ctx context.Context, user store.User, password, co
 	if !VerifyPassword(password, fresh.PasswordHash) {
 		return ErrInvalidCredentials
 	}
-	if !s.verifyUserTOTPOrRecovery(ctx, fresh, code, clientIP) {
+	if ok, err := s.verifyUserTOTPOrRecovery(ctx, fresh, code, clientIP); err != nil {
+		return err
+	} else if !ok {
 		return ErrInvalidTOTPCode
 	}
 	if err := s.store.DisableUserTOTP(ctx, fresh.ID); err != nil {
