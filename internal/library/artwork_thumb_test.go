@@ -5,8 +5,10 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +25,9 @@ func TestNormalizeArtworkWidth(t *testing.T) {
 		{480, 360},
 		{720, 720},
 		{800, 720},
-		{1200, 0},
+		{1200, 1280},
+		{1440, 1280},
+		{1500, 0},
 	}
 	for _, tc := range cases {
 		if got := NormalizeArtworkWidth(tc.in); got != tc.want {
@@ -96,5 +100,133 @@ func TestResolveArtworkSized(t *testing.T) {
 	gotSmall, err := svc.ResolveArtworkSized(context.Background(), smallPath, 360)
 	if err != nil || gotSmall != smallPath {
 		t.Fatalf("small image should not upscale: got (%q, %v), want %q", gotSmall, err, smallPath)
+	}
+}
+
+func writeTestImage(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if strings.HasSuffix(path, ".png") {
+		err = png.Encode(f, img)
+	} else {
+		err = jpeg.Encode(f, img, &jpeg.Options{Quality: 90})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func thumbFiles(t *testing.T, artworkDir string) (thumbs, markers int) {
+	t.Helper()
+	_ = filepath.WalkDir(filepath.Join(artworkDir, ArtworkThumbsDirName), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		switch {
+		case strings.HasSuffix(p, passthroughSuffix):
+			markers++
+		case strings.HasSuffix(p, ".jpg"):
+			thumbs++
+		}
+		return nil
+	})
+	return thumbs, markers
+}
+
+func TestResolveArtworkSizedRecordsPassthrough(t *testing.T) {
+	dir := t.TempDir()
+	svc := &Service{artworkDir: filepath.Join(dir, "artwork")}
+
+	small := filepath.Join(dir, "small.jpg")
+	writeTestImage(t, small, image.NewRGBA(image.Rect(0, 0, 200, 300)))
+	for range 2 {
+		got, err := svc.ResolveArtworkSized(context.Background(), small, 360)
+		if err != nil || got != small {
+			t.Fatalf("small source: got (%q, %v), want original", got, err)
+		}
+	}
+	if thumbs, markers := thumbFiles(t, svc.artworkDir); thumbs != 0 || markers != 1 {
+		t.Fatalf("small source: %d thumbs, %d markers; want 0 thumbs and 1 passthrough marker", thumbs, markers)
+	}
+}
+
+func TestResolveArtworkSizedKeepsTransparentPNG(t *testing.T) {
+	dir := t.TempDir()
+	svc := &Service{artworkDir: filepath.Join(dir, "artwork")}
+
+	logo := filepath.Join(dir, "logo.png")
+	img := image.NewNRGBA(image.Rect(0, 0, 800, 400))
+	img.SetNRGBA(10, 10, color.NRGBA{R: 255, A: 255}) // the rest stays fully transparent
+	writeTestImage(t, logo, img)
+	got, err := svc.ResolveArtworkSized(context.Background(), logo, 360)
+	if err != nil || got != logo {
+		t.Fatalf("transparent PNG: got (%q, %v), want original", got, err)
+	}
+
+	opaque := filepath.Join(dir, "opaque.png")
+	op := image.NewNRGBA(image.Rect(0, 0, 800, 400))
+	for i := 3; i < len(op.Pix); i += 4 {
+		op.Pix[i] = 255
+	}
+	writeTestImage(t, opaque, op)
+	got, err = svc.ResolveArtworkSized(context.Background(), opaque, 360)
+	if err != nil || got == opaque || !strings.HasSuffix(got, "_w360.jpg") {
+		t.Fatalf("opaque PNG: got (%q, %v), want a JPEG thumbnail", got, err)
+	}
+}
+
+func TestResolveArtworkSizedPixelCap(t *testing.T) {
+	prev := maxThumbSourcePixels
+	maxThumbSourcePixels = 1000 * 1000
+	t.Cleanup(func() { maxThumbSourcePixels = prev })
+
+	dir := t.TempDir()
+	svc := &Service{artworkDir: filepath.Join(dir, "artwork")}
+	big := filepath.Join(dir, "big.jpg")
+	writeTestImage(t, big, image.NewRGBA(image.Rect(0, 0, 1200, 1000))) // 1.2 MP > cap
+	got, err := svc.ResolveArtworkSized(context.Background(), big, 360)
+	if err != nil || got != big {
+		t.Fatalf("over-cap source: got (%q, %v), want original", got, err)
+	}
+	if thumbs, markers := thumbFiles(t, svc.artworkDir); thumbs != 0 || markers != 1 {
+		t.Fatalf("over-cap source: %d thumbs, %d markers; want 0 thumbs and 1 marker", thumbs, markers)
+	}
+
+	under := filepath.Join(dir, "under.jpg")
+	writeTestImage(t, under, image.NewRGBA(image.Rect(0, 0, 900, 1000)))
+	got, err = svc.ResolveArtworkSized(context.Background(), under, 360)
+	if err != nil || got == under {
+		t.Fatalf("under-cap source: got (%q, %v), want a thumbnail", got, err)
+	}
+}
+
+func TestResolveArtworkSizedConcurrentBuckets(t *testing.T) {
+	dir := t.TempDir()
+	svc := &Service{artworkDir: filepath.Join(dir, "artwork")}
+	src := filepath.Join(dir, "backdrop.jpg")
+	writeTestImage(t, src, image.NewRGBA(image.Rect(0, 0, 1920, 1080)))
+
+	buckets := []int{160, 360, 720, 1280, 160, 360, 720, 1280}
+	results := make(chan string, len(buckets))
+	for _, w := range buckets {
+		go func() {
+			got, err := svc.ResolveArtworkSized(context.Background(), src, w)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- got
+		}()
+	}
+	for range buckets {
+		if got := <-results; got == src {
+			t.Errorf("expected a thumbnail, got original")
+		}
+	}
+	if thumbs, _ := thumbFiles(t, svc.artworkDir); thumbs != 4 {
+		t.Fatalf("got %d thumbnails, want 4 (one per bucket)", thumbs)
 	}
 }

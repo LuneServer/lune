@@ -866,6 +866,15 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 			if err != nil && runCtx.Err() == nil {
 				report.Errors = append(report.Errors, "artwork cleanup: "+err.Error())
 			}
+			// Resized artwork thumbnails are a cache, not orphaned artwork: prune the ones nobody
+			// has requested for a while (their source changed, vanished, or just went unviewed).
+			thumbsRemoved, thumbsFreed, thumbErr := s.pruneArtworkThumbs(runCtx, started.Add(-artworkThumbMaxIdle))
+			if thumbErr != nil && runCtx.Err() == nil {
+				report.Errors = append(report.Errors, "artwork thumbnail cleanup: "+thumbErr.Error())
+			}
+			if thumbsRemoved > 0 {
+				s.logger.Info("pruned idle artwork thumbnails", "removed", thumbsRemoved, "bytes_freed", thumbsFreed)
+			}
 		}
 		setProgress("artwork", "Cleaning orphaned artwork", "", 1, 1, 1)
 	}
@@ -1073,6 +1082,62 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	return report, nil
 }
 
+// artworkThumbsDirName matches library.ArtworkThumbsDirName: the resized-artwork cache under
+// <data>/artwork. Its files are named by content hash, so they're never DB-referenced.
+const artworkThumbsDirName = "thumbs"
+
+// artworkThumbMaxIdle is how long a resized-artwork thumbnail may go unrequested before it is
+// pruned. Cache hits refresh a thumbnail's mtime about once a day, so a thumbnail whose source
+// changed or disappeared (it is keyed by the source's path, size and mtime) ages out too.
+const artworkThumbMaxIdle = 30 * 24 * time.Hour
+
+// pruneArtworkThumbs removes thumbnails (and their passthrough markers) last served before
+// idleCutoff, plus temp files left behind by an interrupted encode.
+func (s *Service) pruneArtworkThumbs(ctx context.Context, idleCutoff time.Time) (int, int64, error) {
+	root := filepath.Join(s.dataDir, "artwork", artworkThumbsDirName)
+	if _, err := os.Stat(root); os.IsNotExist(err) {
+		return 0, 0, nil
+	}
+	tmpCutoff := time.Now().Add(-time.Hour)
+	var removed int
+	var bytesFreed int64
+	var dirs []string
+	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if d.IsDir() {
+			if path != root {
+				dirs = append(dirs, path)
+			}
+			return nil
+		}
+		info, statErr := d.Info()
+		if statErr != nil {
+			return nil
+		}
+		cutoff := idleCutoff
+		if strings.HasSuffix(d.Name(), ".tmp") {
+			cutoff = tmpCutoff
+		}
+		if !info.ModTime().Before(cutoff) {
+			return nil
+		}
+		if os.Remove(path) == nil {
+			removed++
+			bytesFreed += info.Size()
+		}
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i]) // only succeeds when empty
+	}
+	return removed, bytesFreed, walkErr
+}
+
 func (s *Service) cleanOrphanedArtwork(ctx context.Context, graceCutoff time.Time) (int, int64, error) {
 	artRoot := filepath.Clean(filepath.Join(s.dataDir, "artwork"))
 	if _, err := os.Stat(artRoot); os.IsNotExist(err) {
@@ -1091,6 +1156,7 @@ func (s *Service) cleanOrphanedArtwork(ctx context.Context, graceCutoff time.Tim
 	peopleRoot := filepath.Join(artRoot, "people")
 	chaptersRoot := filepath.Join(artRoot, "chapters")
 	trickplayRoot := filepath.Join(artRoot, "trickplay")
+	thumbsRoot := filepath.Join(artRoot, artworkThumbsDirName)
 	var removed int
 	var bytesFreed int64
 	var dirs []string
@@ -1104,6 +1170,9 @@ func (s *Service) cleanOrphanedArtwork(ctx context.Context, graceCutoff time.Tim
 		}
 		cleanPath := filepath.Clean(path)
 		if d.IsDir() {
+			if cleanPath == thumbsRoot {
+				return filepath.SkipDir // pruned separately by pruneArtworkThumbs
+			}
 			if parent := filepath.Dir(cleanPath); parent == chaptersRoot || parent == trickplayRoot {
 				if _, ok := liveItemIDs[d.Name()]; ok {
 					return filepath.SkipDir

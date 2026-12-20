@@ -34,8 +34,9 @@ import {
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
-import { dedupeInFlight, seriesCacheKey, viewCache } from '../lib/cache';
+import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
+import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
 import { RatingBadges, hasVisibleRating } from './RatingBadges';
 import {
@@ -212,10 +213,11 @@ export function SeriesDetailPage({
     setTrackPref(cached?.has_override ? cached : null);
     if (cached && viewCache.isSeriesTrackPrefFresh(libraryId, title)) return;
     let active = true;
+    const epoch = getCacheEpoch();
     const key = `series-track:${seriesCacheKey(libraryId, title)}`;
     dedupeInFlight(key, () => api.getSeriesTrackPreference(libraryId, title))
       .then((pref) => {
-        viewCache.setSeriesTrackPref(libraryId, title, pref);
+        viewCache.setSeriesTrackPref(libraryId, title, pref, epoch);
         if (active) setTrackPref(pref.has_override ? pref : null);
       })
       .catch(() => {});
@@ -229,6 +231,7 @@ export function SeriesDetailPage({
     setClearingTrackPref(true);
     try {
       await api.clearSeriesTrackPreference(libraryId, title);
+      viewCache.deleteSeriesTrackPref(libraryId, title);
       setTrackPref(null);
     } catch {
       // ignore
@@ -239,11 +242,12 @@ export function SeriesDetailPage({
 
   const loadSeries = useCallback(
     async (signal?: AbortSignal, force = false) => {
+      const epoch = getCacheEpoch();
       const key = `series:${seriesCacheKey(libraryId, title)}`;
       const d = force
         ? await api.getSeriesDetail(libraryId, title, signal)
         : await dedupeInFlight(key, () => api.getSeriesDetail(libraryId, title));
-      viewCache.setSeriesDetail(libraryId, title, d);
+      viewCache.setSeriesDetail(libraryId, title, d, epoch);
       setDetail(d);
       setSelectedSeason((cur) => {
         if (cur !== null && d.seasons.some((s) => s.season_number === cur)) return cur;
@@ -282,11 +286,12 @@ export function SeriesDetailPage({
 
     const loadSimilar = (repId: string) => {
       if (viewCache.isItemSimilarFresh(repId)) return;
+      const simEpoch = getCacheEpoch();
       api
         .getSimilarItems(repId, 12, controller.signal)
         .then((res) => {
           if (!active) return;
-          viewCache.setItemSimilar(repId, res);
+          viewCache.setItemSimilar(repId, res, simEpoch);
           setSimilar(res);
         })
         .catch(() => {});
@@ -844,7 +849,8 @@ export function SeriesDetailPage({
         </DetailTabs>
       </div>
 
-      <Suspense fallback={null}>
+      <ChunkErrorBoundary resetKey={`${libraryId}:${title}:${showRematch}:${showImages}`} compact>
+        <Suspense fallback={null}>
         {showRematch && isAdmin && (
           <IdentifyModal
             kind="tv"
@@ -873,7 +879,8 @@ export function SeriesDetailPage({
             onClose={() => setShowImages(false)}
           />
         )}
-      </Suspense>
+        </Suspense>
+      </ChunkErrorBoundary>
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal

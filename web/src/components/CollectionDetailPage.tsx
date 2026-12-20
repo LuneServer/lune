@@ -18,7 +18,7 @@ import {
   type CollectionDetail,
   type MediaItemSummary,
 } from '../lib/api';
-import { dedupeInFlight, viewCache } from '../lib/cache';
+import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { artworkThumbUrl } from '../lib/prefetch';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { Ambient } from './detail/Ambient';
@@ -88,11 +88,12 @@ export function CollectionDetailPage({
       return;
     }
     let active = true;
+    const epoch = getCacheEpoch();
     setLoading(!cached);
     dedupeInFlight(`collection:${collectionId}`, () => api.getCollection(collectionId))
       .then((res) => {
         if (!active) return;
-        viewCache.setCollectionDetail(collectionId, res);
+        viewCache.setCollectionDetail(collectionId, res, epoch);
         setDetail(res);
       })
       .catch((err) => {
@@ -111,15 +112,13 @@ export function CollectionDetailPage({
     if (!detail) return;
     try {
       await api.removeCollectionItem(detail.id, item.id);
-      setDetail((prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.filter((it) => it.id !== item.id),
-              item_count: Math.max(0, prev.item_count - 1),
-            }
-          : prev,
-      );
+      const next: CollectionDetail = {
+        ...detail,
+        items: detail.items.filter((it) => it.id !== item.id),
+        item_count: Math.max(0, detail.item_count - 1),
+      };
+      setDetail(next);
+      viewCache.upsertCollectionDetail(next);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to remove item');
     }
@@ -130,6 +129,7 @@ export function CollectionDetailPage({
     setDeleting(true);
     try {
       await api.deleteCollection(detail.id);
+      viewCache.deleteCollection(detail.id);
       onDeleted();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete collection');
@@ -158,6 +158,7 @@ export function CollectionDetailPage({
         detail.items.map((it) => it.id),
       );
       setDetail(updated);
+      viewCache.upsertCollectionDetail(updated);
       setReordering(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to save order');
@@ -394,6 +395,7 @@ export function CollectionDetailPage({
           collection={detail}
           onSaved={(updated) => {
             setDetail(updated);
+            viewCache.upsertCollectionDetail(updated);
             setShowEdit(false);
           }}
           onClose={() => setShowEdit(false)}
@@ -404,7 +406,10 @@ export function CollectionDetailPage({
         <AddCollectionItemsModal
           collectionId={detail.id}
           existingIds={new Set(detail.items.map((it) => it.id))}
-          onAdded={(updated) => setDetail(updated)}
+          onAdded={(updated) => {
+            setDetail(updated);
+            viewCache.upsertCollectionDetail(updated);
+          }}
           onClose={() => setShowAddItems(false)}
         />
       )}

@@ -100,6 +100,29 @@ const MAX_CACHE_ENTRIES = 80;
 
 let catalogEpoch = 1;
 
+/** Bumped only by clearAllCaches (sign-out / profile switch), unlike catalogEpoch. */
+let sessionEpoch = 1;
+
+/**
+ * Returns the current cache epoch. Capture it when a request starts and pass it to viewCache.set*
+ * so a response that lands after an invalidation, sign-out or profile switch isn't stored as fresh.
+ */
+export function getCacheEpoch(): number {
+  return catalogEpoch;
+}
+
+/**
+ * Returns the current session epoch. Compare it before applying a response to UI state: a change
+ * means the user signed out or switched profile, so the response belongs to someone else.
+ */
+export function getSessionEpoch(): number {
+  return sessionEpoch;
+}
+
+function acceptEpoch(expectedEpoch?: number): boolean {
+  return expectedEpoch === undefined || expectedEpoch === catalogEpoch;
+}
+
 function putBounded<T>(map: Map<string, CacheEntry<T>>, key: string, value: T): void {
   if (map.has(key)) {
     map.delete(key);
@@ -121,20 +144,20 @@ function isFresh<T>(entry: CacheEntry<T> | undefined, freshMs = DEFAULT_FRESH_MS
 }
 
 // ---------------------------------------------------------------------------
-// In-flight request deduplication: when hover prefetching or early bootstrap
-// starts a request before a component mounts, the component awaits the exact
-// same Promise instead of firing a duplicate HTTP request.
+// In-flight request deduplication: scoped to the current catalogEpoch so a
+// post-invalidation or post-profile-switch caller never awaits a stale request.
 // ---------------------------------------------------------------------------
 
 const inFlight = new Map<string, Promise<unknown>>();
 
 export function dedupeInFlight<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
-  const existing = inFlight.get(key) as Promise<T> | undefined;
+  const scopedKey = `${catalogEpoch}:${key}`;
+  const existing = inFlight.get(scopedKey) as Promise<T> | undefined;
   if (existing) return existing;
   const p = fetcher().finally(() => {
-    if (inFlight.get(key) === p) inFlight.delete(key);
+    if (inFlight.get(scopedKey) === p) inFlight.delete(scopedKey);
   });
-  inFlight.set(key, p);
+  inFlight.set(scopedKey, p);
   return p;
 }
 
@@ -223,14 +246,17 @@ export function seriesCacheKey(libraryId: string, title: string): string {
 /**
  * Marks all cached views stale without evicting them, so Back/Forward navigation
  * still renders immediately on frame 0 while revalidating silently in the background.
+ * Clears in-flight deduplication entries so new callers never reuse pre-mutation fetches.
  */
 export function invalidateCatalogCache(): void {
   catalogEpoch += 1;
+  inFlight.clear();
 }
 
 /** Completely clears all caches, including the reload snapshot (call on sign-out / profile switch). */
 export function clearAllCaches(): void {
   catalogEpoch += 1;
+  sessionEpoch += 1;
   persistUserId = null;
   removeSnapshot();
   inFlight.clear();
@@ -290,9 +316,11 @@ export const viewCache = {
   isLibrariesFresh(freshMs = 60_000): boolean {
     return isFresh(librariesCache, freshMs);
   },
-  setLibraries(libs: Library[]): void {
+  setLibraries(libs: Library[], expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     librariesCache = { value: libs, fetchedAt: Date.now(), epoch: catalogEpoch };
     writeSnapshot();
+    return true;
   },
 
   getHome(): HomeData | undefined {
@@ -301,9 +329,11 @@ export const viewCache = {
   isHomeFresh(freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(homeCache, freshMs);
   },
-  setHome(data: HomeData): void {
+  setHome(data: HomeData, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     homeCache = { value: data, fetchedAt: Date.now(), epoch: catalogEpoch };
     writeSnapshot();
+    return true;
   },
 
   getHomeDiscovery(userId: string): MediaItemSummary[] | undefined {
@@ -312,8 +342,10 @@ export const viewCache = {
   isHomeDiscoveryFresh(userId: string, freshMs = 120_000): boolean {
     return homeDiscoveryCache?.userId === userId && isFresh(homeDiscoveryCache, freshMs);
   },
-  setHomeDiscovery(userId: string, items: MediaItemSummary[]): void {
+  setHomeDiscovery(userId: string, items: MediaItemSummary[], expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     homeDiscoveryCache = { userId, value: items, fetchedAt: Date.now(), epoch: catalogEpoch };
+    return true;
   },
 
   getMyList(): MyListData | undefined {
@@ -322,10 +354,12 @@ export const viewCache = {
   isMyListFresh(freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(myListCache, freshMs);
   },
-  setMyList(data: MyListData): void {
+  setMyList(data: MyListData, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     const now = Date.now();
     myListCache = { value: data, fetchedAt: now, epoch: catalogEpoch };
     favoritesCache = { value: data.favoriteItems, fetchedAt: now, epoch: catalogEpoch };
+    return true;
   },
 
   getFavorites(): MediaItemSummary[] | undefined {
@@ -334,7 +368,8 @@ export const viewCache = {
   isFavoritesFresh(freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(favoritesCache, freshMs) || isFresh(myListCache, freshMs);
   },
-  setFavorites(items: MediaItemSummary[]): void {
+  setFavorites(items: MediaItemSummary[], expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     favoritesCache = { value: items, fetchedAt: Date.now(), epoch: catalogEpoch };
     if (myListCache) {
       myListCache = {
@@ -342,6 +377,7 @@ export const viewCache = {
         value: { ...myListCache.value, favoriteItems: items },
       };
     }
+    return true;
   },
 
   getCollections(query = ''): CollectionsListData | undefined {
@@ -350,8 +386,10 @@ export const viewCache = {
   isCollectionsFresh(query = '', freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(getEntry(collectionsListCache, query), freshMs);
   },
-  setCollections(query: string, data: CollectionsListData): void {
+  setCollections(query: string, data: CollectionsListData, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(collectionsListCache, query, data);
+    return true;
   },
 
   getCollectionDetail(collectionId: string): CollectionDetail | undefined {
@@ -360,8 +398,46 @@ export const viewCache = {
   isCollectionDetailFresh(collectionId: string, freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(getEntry(collectionDetailCache, collectionId), freshMs);
   },
-  setCollectionDetail(collectionId: string, detail: CollectionDetail): void {
+  setCollectionDetail(collectionId: string, detail: CollectionDetail, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(collectionDetailCache, collectionId, detail);
+    return true;
+  },
+  /**
+   * Records a collection after any local edit, add, remove, reorder or create (collections have no
+   * SSE event): updates its detail entry, patches it into the unfiltered list, and drops filtered
+   * list entries since the edit may change which searches it matches.
+   */
+  upsertCollectionDetail(detail: CollectionDetail): void {
+    putBounded(collectionDetailCache, detail.id, detail);
+    const unfiltered = collectionsListCache.get('');
+    collectionsListCache.clear();
+    if (!unfiltered) return;
+    const { items: _items, ...summary } = detail;
+    const list = unfiltered.value.collections;
+    const exists = list.some((c) => c.id === detail.id);
+    collectionsListCache.set('', {
+      ...unfiltered,
+      value: {
+        collections: exists
+          ? list.map((c) => (c.id === detail.id ? summary : c))
+          : [summary, ...list],
+        total: exists ? unfiltered.value.total : unfiltered.value.total + 1,
+      },
+    });
+  },
+  /** Removes a deleted collection from both the detail and list caches. */
+  deleteCollection(collectionId: string): void {
+    collectionDetailCache.delete(collectionId);
+    for (const [key, entry] of Array.from(collectionsListCache.entries())) {
+      const filtered = entry.value.collections.filter((c) => c.id !== collectionId);
+      if (filtered.length !== entry.value.collections.length) {
+        putBounded(collectionsListCache, key, {
+          collections: filtered,
+          total: Math.max(0, entry.value.total - 1),
+        });
+      }
+    }
   },
 
   getLibraryFacets(libraryId: string): LibraryFacets | undefined {
@@ -370,8 +446,10 @@ export const viewCache = {
   isLibraryFacetsFresh(libraryId: string, freshMs = 60_000): boolean {
     return isFresh(getEntry(libraryFacetsCache, libraryId), freshMs);
   },
-  setLibraryFacets(libraryId: string, facets: LibraryFacets): void {
+  setLibraryFacets(libraryId: string, facets: LibraryFacets, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(libraryFacetsCache, libraryId, facets);
+    return true;
   },
 
   getGrid(key: string): GridViewData | undefined {
@@ -380,8 +458,10 @@ export const viewCache = {
   isGridFresh(key: string, freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(getEntry(gridCache, key), freshMs);
   },
-  setGrid(key: string, data: GridViewData): void {
+  setGrid(key: string, data: GridViewData, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(gridCache, key, data);
+    return true;
   },
 
   getItemDetail(itemId: string): MediaItemDetail | undefined {
@@ -390,8 +470,10 @@ export const viewCache = {
   isItemDetailFresh(itemId: string, freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(getEntry(itemDetailCache, itemId), freshMs);
   },
-  setItemDetail(itemId: string, detail: MediaItemDetail): void {
+  setItemDetail(itemId: string, detail: MediaItemDetail, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(itemDetailCache, itemId, detail);
+    return true;
   },
 
   getItemSimilar(itemId: string): SimilarMediaResponse | undefined {
@@ -400,8 +482,10 @@ export const viewCache = {
   isItemSimilarFresh(itemId: string, freshMs = 120_000): boolean {
     return isFresh(getEntry(itemSimilarCache, itemId), freshMs);
   },
-  setItemSimilar(itemId: string, res: SimilarMediaResponse): void {
+  setItemSimilar(itemId: string, res: SimilarMediaResponse, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(itemSimilarCache, itemId, res);
+    return true;
   },
 
   getSeriesDetail(libraryId: string, title: string): SeriesDetail | undefined {
@@ -410,8 +494,10 @@ export const viewCache = {
   isSeriesDetailFresh(libraryId: string, title: string, freshMs = DEFAULT_FRESH_MS): boolean {
     return isFresh(getEntry(seriesDetailCache, seriesCacheKey(libraryId, title)), freshMs);
   },
-  setSeriesDetail(libraryId: string, title: string, detail: SeriesDetail): void {
+  setSeriesDetail(libraryId: string, title: string, detail: SeriesDetail, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(seriesDetailCache, seriesCacheKey(libraryId, title), detail);
+    return true;
   },
 
   getSeriesTrackPref(libraryId: string, title: string): SeriesTrackPreference | undefined {
@@ -420,8 +506,18 @@ export const viewCache = {
   isSeriesTrackPrefFresh(libraryId: string, title: string, freshMs = 60_000): boolean {
     return isFresh(getEntry(seriesTrackPrefCache, seriesCacheKey(libraryId, title)), freshMs);
   },
-  setSeriesTrackPref(libraryId: string, title: string, pref: SeriesTrackPreference): void {
+  setSeriesTrackPref(
+    libraryId: string,
+    title: string,
+    pref: SeriesTrackPreference,
+    expectedEpoch?: number,
+  ): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     putBounded(seriesTrackPrefCache, seriesCacheKey(libraryId, title), pref);
+    return true;
+  },
+  deleteSeriesTrackPref(libraryId: string, title: string): void {
+    seriesTrackPrefCache.delete(seriesCacheKey(libraryId, title));
   },
 
   getAdminConsole(): AdminConsoleCacheData | undefined {
@@ -430,8 +526,10 @@ export const viewCache = {
   isAdminConsoleFresh(freshMs = 15_000): boolean {
     return isFresh(adminConsoleCache, freshMs);
   },
-  setAdminConsole(data: AdminConsoleCacheData): void {
+  setAdminConsole(data: AdminConsoleCacheData, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     adminConsoleCache = { value: data, fetchedAt: Date.now(), epoch: catalogEpoch };
+    return true;
   },
 
   getAdminWeekStats(): PlaybackStats | undefined {
@@ -440,8 +538,10 @@ export const viewCache = {
   isAdminWeekStatsFresh(freshMs = 60_000): boolean {
     return isFresh(adminWeekStatsCache, freshMs);
   },
-  setAdminWeekStats(stats: PlaybackStats): void {
+  setAdminWeekStats(stats: PlaybackStats, expectedEpoch?: number): boolean {
+    if (!acceptEpoch(expectedEpoch)) return false;
     adminWeekStatsCache = { value: stats, fetchedAt: Date.now(), epoch: catalogEpoch };
+    return true;
   },
 
   getRequestsState(): RequestsViewState | undefined {

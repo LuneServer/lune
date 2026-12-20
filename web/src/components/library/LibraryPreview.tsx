@@ -163,8 +163,8 @@ export function LibraryPreview({
         className="lune-preview-art relative block shrink-0 h-[44%] min-h-[200px] max-h-[420px] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/60"
       >
         <PreviewArt
-          backdrop={artworkThumbUrl(s.backdrop_url, 720)}
-          poster={artworkThumbUrl(s.poster_url, 360)}
+          backdrop={artworkThumbUrl(s.backdrop_url, 1280)}
+          poster={artworkThumbUrl(s.poster_url, 720)}
           onKind={setArtKind}
         />
         <h2

@@ -1,4 +1,4 @@
-import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FolderKanban,
   FolderOpen,
@@ -45,7 +45,14 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
-import { clearAllCaches, dedupeInFlight, invalidateCatalogCache, viewCache } from './lib/cache';
+import {
+  clearAllCaches,
+  dedupeInFlight,
+  getCacheEpoch,
+  getSessionEpoch,
+  invalidateCatalogCache,
+  viewCache,
+} from './lib/cache';
 import {
   chunkLoaders,
   fetchLibrariesDedupe,
@@ -58,6 +65,7 @@ import {
   prefetchMyListView,
   prefetchSeriesDetail,
   prefetchSeriesTrackPref,
+  warmChunk,
 } from './lib/prefetch';
 import { mergeByScore } from './lib/searchMerge';
 import { subscribeServerEvents } from './lib/events';
@@ -85,6 +93,7 @@ import {
   PosterGridSkeleton,
   RouteFallback,
 } from './components/LoadingSkeleton';
+import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
 
 const AuthScreen = lazy(() => chunkLoaders.authScreen().then((m) => ({ default: m.AuthScreen })));
 const TotpEnrollmentScreen = lazy(() =>
@@ -140,41 +149,41 @@ function countActiveFilters(filters: LibraryFilters): number {
 function preloadRouteChunk(v: View): void {
   switch (v.kind) {
     case 'library':
-      void chunkLoaders.libraryPage();
+      warmChunk(chunkLoaders.libraryPage);
       break;
     case 'mylist':
-      void chunkLoaders.myListPage();
+      warmChunk(chunkLoaders.myListPage);
       break;
     case 'item':
-      void chunkLoaders.itemDetail();
+      warmChunk(chunkLoaders.itemDetail);
       break;
     case 'series':
-      void chunkLoaders.seriesDetail();
+      warmChunk(chunkLoaders.seriesDetail);
       break;
     case 'watch':
-      void chunkLoaders.theaterPlayer();
+      warmChunk(chunkLoaders.theaterPlayer);
       break;
     case 'console':
       prefetchConsoleView(v.section);
       break;
     case 'collections':
-      void chunkLoaders.collectionsPage();
+      warmChunk(chunkLoaders.collectionsPage);
       break;
     case 'collection':
-      void chunkLoaders.collectionDetail();
+      warmChunk(chunkLoaders.collectionDetail);
       break;
     case 'requests':
-      void chunkLoaders.requestsPage();
+      warmChunk(chunkLoaders.requestsPage);
       break;
     case 'history':
-      void (v.insight ? chunkLoaders.insightsDetail() : chunkLoaders.watchInsights());
+      warmChunk(v.insight ? chunkLoaders.insightsDetail : chunkLoaders.watchInsights);
       break;
     case 'pair':
-      void chunkLoaders.devicePair();
+      warmChunk(chunkLoaders.devicePair);
       break;
     case 'together':
-      void chunkLoaders.watchTogetherPeople();
-      void chunkLoaders.watchTogetherJoin();
+      warmChunk(chunkLoaders.watchTogetherPeople);
+      warmChunk(chunkLoaders.watchTogetherJoin);
       break;
     default:
       break;
@@ -591,6 +600,13 @@ export function App() {
     if (libraryScrollElRef.current) libraryScrollElRef.current.scrollTop = y;
     else window.scrollTo(0, y);
   };
+  const pendingScrollTopRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingScrollTopRef.current === null) return;
+    const y = pendingScrollTopRef.current;
+    pendingScrollTopRef.current = null;
+    writeScrollTop(y);
+  }, [view]);
 
   useEffect(() => {
     if ('scrollRestoration' in window.history) {
@@ -625,18 +641,19 @@ export function App() {
       currentEntryIdRef.current = nextEntryId;
       setHistoryDepth((d) => d + 1);
     }
-    setSearch('');
     setPaletteOpen(false);
-    setAnimeFilter('all');
-    setFavoritesOnly(false);
-    setFilters({});
-    // Kick off route chunk download immediately and transition the view so React 19
-    // doesn't hold a Suspense fallback for 300ms on fast chunk loads.
+    // Kick off the route chunk download, then commit the filter resets, the view and (in a layout
+    // effect on `view`) the scroll reset together in one transition: the old view never renders
+    // or re-fetches with cleared filters, and nothing jumps while a lazy chunk is still loading.
     preloadRouteChunk(nextView);
+    pendingScrollTopRef.current = 0;
     startTransition(() => {
+      setSearch('');
+      setAnimeFilter('all');
+      setFavoritesOnly(false);
+      setFilters({});
       setView(nextView);
     });
-    window.scrollTo(0, 0);
   }, []);
 
   const startPlayback = useCallback(
@@ -720,15 +737,15 @@ export function App() {
         '',
         targetPath,
       );
-      setSearch('');
-      setAnimeFilter('all');
-      setFavoritesOnly(false);
-      setFilters({});
       preloadRouteChunk(target);
+      pendingScrollTopRef.current = 0;
       startTransition(() => {
+        setSearch('');
+        setAnimeFilter('all');
+        setFavoritesOnly(false);
+        setFilters({});
         setView(target);
       });
-      window.scrollTo(0, 0);
     },
     [historyDepth],
   );
@@ -746,19 +763,16 @@ export function App() {
       }
       currentEntryIdRef.current = targetEntryId;
 
-      setSearch('');
-      setFilters({});
-      setHistoryDepth((d) => Math.max(0, d - 1));
-      setInviteToken(extractInviteToken(window.location.pathname));
       const popView = pathToView(window.location.pathname);
       preloadRouteChunk(popView);
-      startTransition(() => {
-        setView(popView);
-      });
-
       const savedY = scrollPositionsRef.current.get(targetEntryId) ?? 0;
-      window.requestAnimationFrame(() => {
-        writeScrollTop(savedY);
+      pendingScrollTopRef.current = savedY;
+      startTransition(() => {
+        setSearch('');
+        setFilters({});
+        setHistoryDepth((d) => Math.max(0, d - 1));
+        setInviteToken(extractInviteToken(window.location.pathname));
+        setView(popView);
       });
     };
     window.addEventListener('popstate', onPopState);
@@ -930,11 +944,14 @@ export function App() {
       const mePromise = api.getMe().catch(() => null);
       const infoPromise = api.getSystemInfo();
 
-      // The instant /auth/me confirms a valid session, kick off libraries + route data immediately
-      // without waiting for /system/info or React re-render.
+      // The instant /auth/me confirms a valid session, bind the user's reload snapshot once and
+      // kick off libraries + route data immediately without waiting for /system/info or re-render.
       const earlyPrefetch = mePromise.then((me) => {
-        if (!me || (me.user.totp_required && !me.user.totp_enabled)) return;
+        if (!me) return undefined;
         const restored = viewCache.bindUser(me.user.id);
+        if (me.user.totp_required && !me.user.totp_enabled) return restored;
+        const epoch = getCacheEpoch();
+        const session = getSessionEpoch();
         const restoredLibs = restored?.libraries ?? viewCache.getLibraries() ?? [];
         const libsP = fetchLibrariesDedupe().catch(() => restoredLibs);
         if (initialView.kind === 'item') {
@@ -952,7 +969,7 @@ export function App() {
         } else if (initialView.kind === 'library') {
           void dedupeInFlight(`facets:${initialView.libraryId}`, () =>
             api.getLibraryFacets(initialView.libraryId).then((f) => {
-              viewCache.setLibraryFacets(initialView.libraryId, f);
+              viewCache.setLibraryFacets(initialView.libraryId, f, epoch);
               return f;
             }),
           ).catch(() => {});
@@ -965,6 +982,7 @@ export function App() {
             prefetchLibraryView(knownLib, 'title', rSource, GRID_PAGE_SIZE);
           } else {
             void libsP.then((fetchedLibs) => {
+              if (getSessionEpoch() !== session) return;
               const found = fetchedLibs.find((l) => l.id === initialView.libraryId);
               if (found) prefetchLibraryView(found, 'title', rSource, GRID_PAGE_SIZE);
             });
@@ -974,17 +992,16 @@ export function App() {
             api.listRecentlyAdded(initialView.libraryId, 30),
           ).catch(() => {});
         }
-      });
+        return restored;
+      }).catch(() => undefined);
 
       const info = await infoPromise;
       setSystemInfo(info);
       if (!info.setup_required) {
-        const me = await mePromise;
-        void earlyPrefetch;
+        const [me, restored] = await Promise.all([mePromise, earlyPrefetch]);
         if (me) {
           // The session is confirmed: paint this user's last Home from the reload snapshot
           // (stale, so loadData revalidates it straight away).
-          const restored = viewCache.bindUser(me.user.id);
           if (restored?.libraries) {
             librariesRef.current = restored.libraries;
             setLibraries(restored.libraries);
@@ -1035,6 +1052,12 @@ export function App() {
       if (!user || (user.totp_required && !user.totp_enabled)) return;
       const force = opts?.force ?? false;
       const signal = opts?.signal;
+      // Cache writes carry the catalog epoch (dropped after any invalidation); UI updates are only
+      // dropped when aborted or after a sign-out / profile switch. A catalog invalidation reruns
+      // loadData for the views that need it, which then replaces this response.
+      const epoch = getCacheEpoch();
+      const session = getSessionEpoch();
+      const isStale = () => Boolean(signal?.aborted) || getSessionEpoch() !== session;
 
       // Home's personal shelves don't depend on the library list: start them before it is fetched.
       const homeNeedsFetch =
@@ -1056,8 +1079,8 @@ export function App() {
             : dedupeInFlight(`facets:${view.libraryId}`, () => api.getLibraryFacets(view.libraryId));
           facetsReq
             .then((facets) => {
-              if (signal?.aborted) return;
-              viewCache.setLibraryFacets(view.libraryId, facets);
+              if (isStale()) return;
+              viewCache.setLibraryFacets(view.libraryId, facets, epoch);
               setFacetsState({ libraryId: view.libraryId, facets });
             })
             .catch(() => {});
@@ -1084,23 +1107,23 @@ export function App() {
           ? api.listLibraries(signal).then((r) => r.libraries)
           : fetchLibrariesDedupe()
         ).catch(() => null);
-        if (signal?.aborted) return;
+        if (isStale()) return;
         if (fetchedLibs) {
           libs = fetchedLibs;
-          viewCache.setLibraries(libs);
+          viewCache.setLibraries(libs, epoch);
           setLibraries(libs);
         }
         setLibrariesLoaded(true);
       } else if (force || !viewCache.isLibrariesFresh() || libs.length === 0) {
         (force ? api.listLibraries(signal).then((r) => r.libraries) : fetchLibrariesDedupe())
           .then((fetchedLibs) => {
-            if (signal?.aborted) return;
-            viewCache.setLibraries(fetchedLibs);
+            if (isStale()) return;
+            viewCache.setLibraries(fetchedLibs, epoch);
             setLibraries(fetchedLibs);
             setLibrariesLoaded(true);
           })
           .catch(() => {
-            if (!signal?.aborted) setLibrariesLoaded(true);
+            if (!isStale()) setLibrariesLoaded(true);
           });
       }
 
@@ -1144,9 +1167,9 @@ export function App() {
           api.listSeries({ library_id: libFilter, q, sort: 'relevance' }, signal).catch(() => null),
           api.listItems({ library_id: libFilter, q, sort: 'relevance', limit: 80 }, signal).catch(() => null),
         ]);
-        if (signal?.aborted || !sRes || !iRes) return;
+        if (isStale() || !sRes || !iRes) return;
         const items = iRes.items.filter((m) => m.kind !== 'episode');
-        viewCache.setGrid(gKey, { series: sRes.series, items });
+        viewCache.setGrid(gKey, { series: sRes.series, items }, epoch);
         setGridState({ key: gKey, series: sRes.series, items });
         return;
       }
@@ -1168,7 +1191,7 @@ export function App() {
         try {
           // Continue Watching / Next Up / Watchlist (and with them the hero) land together.
           const personal = personalPromise.then((res) => {
-            if (signal?.aborted) return res;
+            if (isStale()) return res;
             setContinueItems(res[0].items);
             setNextUpItems(res[1].items);
             setWatchlistItems(res[2].items);
@@ -1193,7 +1216,7 @@ export function App() {
                 personal,
               ]);
               const shelf = { library: lib, entries: res.items };
-              if (!signal?.aborted) {
+              if (!isStale()) {
                 slots[i] = shelf;
                 publish();
               }
@@ -1201,13 +1224,16 @@ export function App() {
             }),
           );
           const [cwRes, nuRes, wlRes] = await personal;
-          if (signal?.aborted) return;
-          viewCache.setHome({
-            continueItems: cwRes.items,
-            nextUpItems: nuRes.items,
-            watchlistItems: wlRes.items,
-            homeShelves: shelves,
-          });
+          if (isStale()) return;
+          viewCache.setHome(
+            {
+              continueItems: cwRes.items,
+              nextUpItems: nuRes.items,
+              watchlistItems: wlRes.items,
+              homeShelves: shelves,
+            },
+            epoch,
+          );
           setHomeShelves(shelves);
           setHomeLoaded(true);
         } finally {
@@ -1239,8 +1265,8 @@ export function App() {
               ]);
               return { watchlistItems: wlRes.items, favoriteItems: favRes.items };
             }));
-        if (signal?.aborted) return;
-        viewCache.setMyList(data);
+        if (isStale()) return;
+        viewCache.setMyList(data, epoch);
         setWatchlistItems(data.watchlistItems);
         setFavoriteItems(data.favoriteItems);
         setMyListLoaded(true);
@@ -1256,8 +1282,8 @@ export function App() {
         }
         const res = await (earlyRecentPromise ??
           api.listRecentlyAdded(view.libraryId, 30, signal).catch(() => ({ items: [] as RecentlyAddedEntry[] })));
-        if (signal?.aborted) return;
-        viewCache.setGrid(gKey, { series: [], items: [], recent: res.items });
+        if (isStale()) return;
+        viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
         setGridState({ key: gKey, series: [], items: [], recent: res.items });
         return;
       }
@@ -1275,14 +1301,14 @@ export function App() {
             .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
             .catch(() => ({ items: [], total: 0 })),
         ]);
-        if (signal?.aborted) return;
+        if (isStale()) return;
         const grid = {
           series: sRes.series,
           items: appendGridItems([], iRes.items),
           itemsTotal: iRes.total,
           itemsOffset: iRes.items.length,
         };
-        viewCache.setGrid(gKey, grid);
+        viewCache.setGrid(gKey, grid, epoch);
         setGridState({ key: gKey, ...grid });
         return;
       }
@@ -1371,8 +1397,8 @@ export function App() {
                 itemsOffset: iRes.items.length,
               };
             }));
-        if (signal?.aborted) return;
-        viewCache.setGrid(gKey, grid);
+        if (isStale()) return;
+        viewCache.setGrid(gKey, grid, epoch);
         setGridState({ key: gKey, ...grid });
       }
     },
@@ -1390,10 +1416,11 @@ export function App() {
       if (viewCache.isFavoritesFresh()) return;
     }
     let active = true;
+    const epoch = getCacheEpoch();
     dedupeInFlight('favorites', () => api.listFavorites(200))
       .then((res) => {
         if (!active) return;
-        viewCache.setFavorites(res.items);
+        viewCache.setFavorites(res.items, epoch);
         setFavoriteItems(res.items);
         setFavoritesLoaded(true);
       })
@@ -1427,8 +1454,11 @@ export function App() {
     loadMoreInFlightRef.current = key;
     setLoadingMore(true);
     setLoadMoreFailed(false);
+    const epoch = getCacheEpoch();
+    const session = getSessionEpoch();
     try {
       const res = await api.listItems({ ...query, limit: GRID_PAGE_SIZE, offset });
+      if (getSessionEpoch() !== session) return;
       setGridState((prev) => {
         if (prev.key !== key || (prev.itemsOffset ?? 0) !== offset) return prev;
         const next = {
@@ -1439,13 +1469,17 @@ export function App() {
           itemsOffset: res.items.length > 0 ? offset + res.items.length : res.total,
         };
         const cached = viewCache.getGrid(key);
-        viewCache.setGrid(key, {
-          series: next.series,
-          items: next.items,
-          favorites: cached?.favorites,
-          itemsTotal: next.itemsTotal,
-          itemsOffset: next.itemsOffset,
-        });
+        viewCache.setGrid(
+          key,
+          {
+            series: next.series,
+            items: next.items,
+            favorites: cached?.favorites,
+            itemsTotal: next.itemsTotal,
+            itemsOffset: next.itemsOffset,
+          },
+          epoch,
+        );
         return next;
       });
     } catch {
@@ -1949,7 +1983,7 @@ export function App() {
       case 'library': {
         const lib = libraries.find((l) => l.id === target.libraryId);
         if (lib) prefetchLibraryView(lib, sort, ratingSource, GRID_PAGE_SIZE);
-        else void chunkLoaders.libraryPage();
+        else warmChunk(chunkLoaders.libraryPage);
         break;
       }
       case 'mylist':
@@ -1959,20 +1993,20 @@ export function App() {
         prefetchCollectionsView();
         break;
       case 'history':
-        void chunkLoaders.watchInsights();
+        warmChunk(chunkLoaders.watchInsights);
         break;
       case 'requests':
-        void chunkLoaders.requestsPage();
+        warmChunk(chunkLoaders.requestsPage);
         break;
       case 'console':
         prefetchConsoleView(target.section);
         break;
       case 'pair':
-        void chunkLoaders.devicePair();
+        warmChunk(chunkLoaders.devicePair);
         break;
       case 'together':
-        void chunkLoaders.watchTogetherPeople();
-        void chunkLoaders.watchTogetherJoin();
+        warmChunk(chunkLoaders.watchTogetherPeople);
+        warmChunk(chunkLoaders.watchTogetherJoin);
         break;
       default:
         break;
@@ -2008,11 +2042,11 @@ export function App() {
     onPrefetch: prefetchShellTarget,
     onOpenSearch: () => setPaletteOpen(true),
     onOpenPreferences: () => {
-      void chunkLoaders.preferencesModal();
+      warmChunk(chunkLoaders.preferencesModal);
       setShowPrefs(true);
     },
     onOpenProfileSwitcher: () => {
-      void chunkLoaders.profileSwitcher();
+      warmChunk(chunkLoaders.profileSwitcher);
       setShowProfileSwitcher(true);
     },
     onSignOut: handleLogout,
@@ -2141,6 +2175,7 @@ export function App() {
       {/* Full-Bleed Detail Pages (Item / Series) */}
       {isFullBleedPage ? (
         <main className="flex-1 w-full">
+          <ChunkErrorBoundary resetKey={viewToPath(view)}>
           {view.kind === 'item' && (
             <Suspense
               fallback={
@@ -2237,6 +2272,7 @@ export function App() {
               />
             </Suspense>
           )}
+          </ChunkErrorBoundary>
         </main>
       ) : (
         <>
@@ -2267,6 +2303,7 @@ export function App() {
               : ''
           }`}
         >
+          <ChunkErrorBoundary resetKey={viewToPath(view)}>
           {view.kind === 'console' && user.role === 'admin' && (
             <Suspense fallback={<RouteFallback />}>
               <AdminConsole
@@ -2844,6 +2881,7 @@ export function App() {
               </Suspense>
             );
           })()}
+          </ChunkErrorBoundary>
         </main>
         </>
       )}
@@ -2880,13 +2918,14 @@ export function App() {
       )}
 
       {view.kind === 'watch' && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 bg-black flex items-center justify-center">
-              <LuneMark alt="Lune" className="w-8 h-8 animate-pulse" />
-            </div>
-          }
-        >
+        <ChunkErrorBoundary resetKey={`watch:${view.itemId}`}>
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 bg-black flex items-center justify-center">
+                <LuneMark alt="Lune" className="w-8 h-8 animate-pulse" />
+              </div>
+            }
+          >
           <TheaterPlayer
             key={view.itemId}
             itemId={view.itemId}
@@ -2919,11 +2958,13 @@ export function App() {
             publicUrl={systemInfo.public_url}
             onLeaveTogether={() => void leaveTogether()}
           />
-        </Suspense>
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
 
       {showPrefs && (
-        <Suspense fallback={null}>
+        <ChunkErrorBoundary resetKey="prefs" compact>
+          <Suspense fallback={null}>
           <PreferencesModal
             displayName={user.display_name}
             username={user.username}
@@ -2954,29 +2995,34 @@ export function App() {
               navigateTo({ kind: 'together' });
             }}
           />
-        </Suspense>
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
 
       {watchTogetherEnabled && view.kind !== 'together' && pendingTogetherInvites.length > 0 && (
-        <Suspense fallback={null}>
-          <WatchTogetherInviteToasts
-            // Already in the room you were invited to: nothing to answer.
-            invites={pendingTogetherInvites}
-            onAccept={acceptTogetherInvite}
-            onDecline={declineTogetherInvite}
-          />
-        </Suspense>
+        <ChunkErrorBoundary resetKey="toasts" compact>
+          <Suspense fallback={null}>
+            <WatchTogetherInviteToasts
+              // Already in the room you were invited to: nothing to answer.
+              invites={pendingTogetherInvites}
+              onAccept={acceptTogetherInvite}
+              onDecline={declineTogetherInvite}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
 
       {showProfileSwitcher && (
-        <Suspense fallback={null}>
-          <ProfileSwitcherModal
-            currentUser={user}
-            onClose={() => setShowProfileSwitcher(false)}
-            onSwitched={handleProfileSwitched}
-            onUserUpdated={setUser}
-          />
-        </Suspense>
+        <ChunkErrorBoundary resetKey="profiles" compact>
+          <Suspense fallback={null}>
+            <ProfileSwitcherModal
+              currentUser={user}
+              onClose={() => setShowProfileSwitcher(false)}
+              onSwitched={handleProfileSwitched}
+              onUserUpdated={setUser}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
     </div>
     </RatingSourcesContext.Provider>

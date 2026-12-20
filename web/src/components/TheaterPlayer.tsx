@@ -51,6 +51,7 @@ import {
 } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { viewCache } from '../lib/cache';
 import {
   NO_SKIP,
   SkipSegmentTracker,
@@ -857,6 +858,10 @@ export function TheaterPlayer({
 
         hlsInstance.loadSource(plan.stream_url);
         hlsInstance.attachMedia(video);
+      }).catch(() => {
+        if (isStaleSession()) return;
+        setBuffering(false);
+        setError("Couldn't load the player. Reload to try again.");
       });
     } else {
       setPlayerEngine('native');
@@ -2230,7 +2235,12 @@ export function TheaterPlayer({
         series_title: seriesTitle,
         ...update,
       })
-      .catch(() => {});
+      .then((pref) => {
+        viewCache.setSeriesTrackPref(libId, seriesTitle, pref);
+      })
+      .catch(() => {
+        viewCache.deleteSeriesTrackPref(libId, seriesTitle);
+      });
   }
 
   function handleAudioChange(idx: number | undefined, burnOverride?: number | undefined, clearBurn = false, skipRemember = false) {

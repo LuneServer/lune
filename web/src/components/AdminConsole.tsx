@@ -14,13 +14,14 @@ import {
   type InsightSubject,
   type PlaybackHistoryEntry,
 } from '../lib/api';
-import { viewCache } from '../lib/cache';
+import { getCacheEpoch, viewCache } from '../lib/cache';
 import { chunkLoaders } from '../lib/prefetch';
 import { ConsoleOverview } from './console/ConsoleOverview';
 import { buildConsoleAlerts } from './console/auditUtils';
 import { AppLink, consolePath } from './AppLink';
 import { CONSOLE_SECTIONS, type ConsoleBadges, type ConsoleSection } from './console/sections';
 import { CompactRowsSkeleton } from './LoadingSkeleton';
+import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 
 const ConsoleLibraries = lazy(() =>
   chunkLoaders.consoleLibraries().then((m) => ({ default: m.ConsoleLibraries })),
@@ -198,6 +199,7 @@ export function AdminConsole({
   }, [section]);
 
   const refreshTelemetry = useCallback(async () => {
+    const epoch = getCacheEpoch();
     setRefreshing(true);
     try {
       const [h, s, a, u, inv, dis, reqs, maint] = await Promise.all([
@@ -235,17 +237,20 @@ export function AdminConsole({
           return merged;
         });
       }
-      viewCache.setAdminConsole({
-        health: h,
-        streams: s.streams,
-        transcodingEnabled: nextTranscoding,
-        events: a.events,
-        users: u.users,
-        invites: inv.invites,
-        pendingRequestsCount: nextPendingReqs,
-        restorePending: nextRestorePending,
-        dismissedIds: Array.from(nextDismissed),
-      });
+      viewCache.setAdminConsole(
+        {
+          health: h,
+          streams: s.streams,
+          transcodingEnabled: nextTranscoding,
+          events: a.events,
+          users: u.users,
+          invites: inv.invites,
+          pendingRequestsCount: nextPendingReqs,
+          restorePending: nextRestorePending,
+          dismissedIds: Array.from(nextDismissed),
+        },
+        epoch,
+      );
       setTelemetryLoaded(true);
     } finally {
       setRefreshing(false);
@@ -425,13 +430,14 @@ export function AdminConsole({
             />
           )}
 
-          <Suspense
-            fallback={
-              <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6">
-                <CompactRowsSkeleton count={5} />
-              </div>
-            }
-          >
+          <ChunkErrorBoundary resetKey={`${section}:${insight ? JSON.stringify(insight) : ''}`} compact>
+            <Suspense
+              fallback={
+                <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6">
+                  <CompactRowsSkeleton count={5} />
+                </div>
+              }
+            >
             {section === 'libraries' && (
               <ConsoleLibraries
                 libraries={libraries}
@@ -520,7 +526,8 @@ export function AdminConsole({
             {section === 'activity' && (
               <ConsoleActivity events={events} loading={!telemetryLoaded && events.length === 0} />
             )}
-          </Suspense>
+            </Suspense>
+          </ChunkErrorBoundary>
         </div>
       </div>
     </div>

@@ -483,7 +483,7 @@ export function HomeStage({
               >
                 <div className="lune-stage-clip">
                   <StageArt
-                    sources={c.sources.map((u) => artworkThumbUrl(u, 720) ?? u)}
+                    sources={c.sources.map((u) => artworkThumbUrl(u, 1280) ?? u)}
                     priority={isFront}
                     lazy={Math.abs(offset) > 1}
                   />

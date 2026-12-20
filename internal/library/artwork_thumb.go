@@ -10,11 +10,13 @@ import (
 	_ "image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"time"
 )
 
 // NormalizeArtworkWidth maps an optional requested thumbnail width (?w=) onto a small
-// fixed set of safe buckets (160, 360, 720) so arbitrary query parameters cannot cause
+// fixed set of safe buckets (160, 360, 720, 1280) so arbitrary query parameters cannot cause
 // unbounded thumbnail cache growth. Zero means serve the original image untouched.
 func NormalizeArtworkWidth(requested int) int {
 	switch {
@@ -26,12 +28,35 @@ func NormalizeArtworkWidth(requested int) int {
 		return 360
 	case requested <= 800:
 		return 720
+	case requested <= 1440:
+		return 1280
 	default:
 		return 0
 	}
 }
 
-var thumbInFlight sync.Map // cacheKey string -> *thumbCall
+// ArtworkThumbsDirName is the subdirectory of the artwork dir holding generated thumbnails.
+// Maintenance prunes it by age instead of treating its files as orphaned artwork.
+const ArtworkThumbsDirName = "thumbs"
+
+// maxThumbSourcePixels caps the decoded size of a thumbnail source (~40 MP, ~160 MB as RGBA).
+// Larger images are served untouched rather than decoded into memory. A var so tests can lower it.
+var maxThumbSourcePixels int64 = 40_000_000
+
+// thumbTouchInterval is how stale a cached thumbnail's mtime may get before a cache hit
+// refreshes it, so maintenance can prune thumbnails nobody has requested in a while.
+const thumbTouchInterval = 24 * time.Hour
+
+// passthroughSuffix marks "serve the original for this source and bucket": the source is
+// already small enough, too large to decode, transparent, or in a format we can't decode.
+const passthroughSuffix = ".orig"
+
+var (
+	thumbInFlight  sync.Map // thumbPath -> *thumbCall
+	decodeInFlight sync.Map // source key -> *decodeCall
+	// thumbSem bounds concurrent thumbnail decodes/encodes across all requests.
+	thumbSem = make(chan struct{}, max(1, runtime.NumCPU()))
+)
 
 type thumbCall struct {
 	done chan struct{}
@@ -39,10 +64,16 @@ type thumbCall struct {
 	err  error
 }
 
+type decodeCall struct {
+	done chan struct{}
+	img  image.Image
+	err  error
+}
+
 // ResolveArtworkSized resolves artPath and, when requestedWidth maps to a supported
 // thumbnail bucket smaller than the source image, generates and caches a resized JPEG
-// under <artworkDir>/thumbs/. Unsupported formats or decode errors fall back to the
-// original file so artwork always renders.
+// under <artworkDir>/thumbs/. Unsupported formats, transparent images, oversized sources
+// and decode errors fall back to the original file so artwork always renders.
 func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, requestedWidth int) (string, error) {
 	resolved, err := s.ResolveArtwork(ctx, artPath)
 	if err != nil {
@@ -57,11 +88,17 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 		return resolved, nil
 	}
 
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", resolved, info.ModTime().UnixNano(), info.Size(), bucket)))
-	key := hex.EncodeToString(sum[:16])
-	thumbPath := filepath.Join(s.artworkDir, "thumbs", key[:2], fmt.Sprintf("%s_w%d.jpg", key, bucket))
+	srcSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", resolved, info.ModTime().UnixNano(), info.Size())))
+	srcKey := hex.EncodeToString(srcSum[:16])
+	thumbPath := filepath.Join(s.artworkDir, ArtworkThumbsDirName, srcKey[:2], fmt.Sprintf("%s_w%d.jpg", srcKey, bucket))
+	markerPath := thumbPath + passthroughSuffix
 	if ti, statErr := os.Stat(thumbPath); statErr == nil && !ti.IsDir() && ti.Size() > 0 {
+		touchThumb(thumbPath, ti)
 		return thumbPath, nil
+	}
+	if mi, statErr := os.Stat(markerPath); statErr == nil && !mi.IsDir() {
+		touchThumb(markerPath, mi)
+		return resolved, nil
 	}
 
 	call := &thumbCall{done: make(chan struct{})}
@@ -83,7 +120,19 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 		close(call.done)
 	}()
 
-	outPath, genErr := generateThumb(resolved, thumbPath, bucket)
+	select {
+	case thumbSem <- struct{}{}:
+	case <-ctx.Done():
+		call.err = ctx.Err()
+		return resolved, nil
+	}
+	outPath, passthrough, genErr := generateThumb(resolved, srcKey, thumbPath, bucket)
+	<-thumbSem
+	if passthrough {
+		writePassthroughMarker(markerPath)
+		call.path = resolved
+		return resolved, nil
+	}
 	if genErr != nil {
 		call.err = genErr
 		return resolved, nil
@@ -92,33 +141,70 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 	return outPath, nil
 }
 
-func generateThumb(srcPath, dstPath string, targetW int) (string, error) {
+// touchThumb refreshes a cached thumbnail's mtime at most once per thumbTouchInterval, so
+// maintenance can tell recently served thumbnails from ones whose source changed or vanished.
+func touchThumb(path string, info os.FileInfo) {
+	if time.Since(info.ModTime()) < thumbTouchInterval {
+		return
+	}
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
+}
+
+func writePassthroughMarker(markerPath string) {
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0o755); err != nil {
+		return
+	}
+	if f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+		_ = f.Close()
+	}
+}
+
+// generateThumb writes a targetW-wide JPEG of srcPath to dstPath. passthrough reports that the
+// original should be served for this bucket from now on (and is recorded by the caller), as
+// opposed to a transient error that is retried on the next request.
+func generateThumb(srcPath, srcKey, dstPath string, targetW int) (out string, passthrough bool, err error) {
 	f, err := os.Open(srcPath)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	defer f.Close()
+	cfg, _, cfgErr := image.DecodeConfig(f)
+	_ = f.Close()
+	if cfgErr != nil {
+		// Unsupported or unreadable format: serve the original without re-parsing it every time.
+		return "", true, cfgErr
+	}
+	if cfg.Width <= targetW || cfg.Width <= 0 || cfg.Height <= 0 {
+		// Source is already small enough; serve original without re-encoding.
+		return "", true, nil
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxThumbSourcePixels {
+		return "", true, nil
+	}
 
-	src, _, err := image.Decode(f)
+	src, err := decodeShared(srcKey, srcPath)
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if o, ok := src.(interface{ Opaque() bool }); ok && !o.Opaque() {
+		// The JPEG output has no alpha channel: keep transparent artwork (logos, PNG uploads) as is.
+		return "", true, nil
 	}
 	b := src.Bounds()
 	srcW, srcH := b.Dx(), b.Dy()
 	if srcW <= targetW || srcW <= 0 || srcH <= 0 {
-		// Source is already small enough; serve original without re-encoding.
-		return srcPath, nil
+		return "", true, nil
 	}
 
 	targetH := max(1, (srcH*targetW+srcW/2)/srcW)
 	dst := downscaleBox(src, targetW, targetH)
 
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-		return "", err
+		return "", false, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".thumb-*.tmp")
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	tmpName := tmp.Name()
 	cleanup := true
@@ -130,16 +216,40 @@ func generateThumb(srcPath, dstPath string, targetW int) (string, error) {
 
 	if err := jpeg.Encode(tmp, dst, &jpeg.Options{Quality: 82}); err != nil {
 		_ = tmp.Close()
-		return "", err
+		return "", false, err
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := os.Rename(tmpName, dstPath); err != nil {
-		return "", err
+		return "", false, err
 	}
 	cleanup = false
-	return dstPath, nil
+	return dstPath, false, nil
+}
+
+// decodeShared decodes srcPath once for all concurrent callers asking for the same source
+// (e.g. the 360 and 1280 buckets of one backdrop requested together). Nothing is retained
+// after the last concurrent caller is served.
+func decodeShared(srcKey, srcPath string) (image.Image, error) {
+	call := &decodeCall{done: make(chan struct{})}
+	if existing, loaded := decodeInFlight.LoadOrStore(srcKey, call); loaded {
+		c := existing.(*decodeCall)
+		<-c.done
+		return c.img, c.err
+	}
+	defer func() {
+		decodeInFlight.Delete(srcKey)
+		close(call.done)
+	}()
+	f, err := os.Open(srcPath)
+	if err != nil {
+		call.err = err
+		return nil, err
+	}
+	defer f.Close()
+	call.img, _, call.err = image.Decode(f)
+	return call.img, call.err
 }
 
 // downscaleBox performs area-averaging downscaling from src into an opaque RGBA image of size (dstW, dstH).

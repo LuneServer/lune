@@ -44,8 +44,9 @@ import {
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
-import { dedupeInFlight, viewCache } from '../lib/cache';
+import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
+import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
 import { RatingBadges, hasVisibleRating } from './RatingBadges';
 import { formatHDRLabel } from '../lib/hdr';
@@ -394,6 +395,7 @@ export function ItemDetailPage({
     const controller = new AbortController();
     let active = true;
     const force = refreshKey > 0;
+    const epoch = getCacheEpoch();
 
     if (!force && viewCache.isItemDetailFresh(itemId)) {
       setLoading(false);
@@ -404,7 +406,7 @@ export function ItemDetailPage({
       req
         .then((d) => {
           if (!active) return;
-          viewCache.setItemDetail(itemId, d);
+          viewCache.setItemDetail(itemId, d, epoch);
           setDetail(d);
           setSelectedAudioIdx(d.selected_audio_index ?? d.audio_tracks?.[0]?.index);
           setSelectedSubIdx(
@@ -428,7 +430,7 @@ export function ItemDetailPage({
       simReq
         .then((res) => {
           if (!active) return;
-          viewCache.setItemSimilar(itemId, res);
+          viewCache.setItemSimilar(itemId, res, epoch);
           setSimilar(res);
         })
         .catch(() => {});
@@ -457,11 +459,12 @@ export function ItemDetailPage({
     }
     const controller = new AbortController();
     let active = true;
+    const epoch = getCacheEpoch();
     api
       .getSeriesDetail(activeLibraryId, activeSeriesTitle, controller.signal)
       .then((sd) => {
         if (!active) return;
-        viewCache.setSeriesDetail(activeLibraryId, activeSeriesTitle, sd);
+        viewCache.setSeriesDetail(activeLibraryId, activeSeriesTitle, sd, epoch);
         setSeriesDetail(sd);
       })
       .catch(() => {});
@@ -984,14 +987,21 @@ export function ItemDetailPage({
                           if (detail?.kind === 'episode' && detail.series_title) {
                             const tr = audioTracks.find((t) => t.index === nextIdx);
                             if (tr) {
+                              const libId = detail.library_id;
+                              const sTitle = detail.series_title;
                               api
                                 .setSeriesTrackPreference({
-                                  library_id: detail.library_id,
-                                  series_title: detail.series_title,
+                                  library_id: libId,
+                                  series_title: sTitle,
                                   audio_language: tr.language ?? '',
                                   audio_title: tr.title ?? '',
                                 })
-                                .catch(() => {});
+                                .then((pref) => {
+                                  viewCache.setSeriesTrackPref(libId, sTitle, pref);
+                                })
+                                .catch(() => {
+                                  viewCache.deleteSeriesTrackPref(libId, sTitle);
+                                });
                             }
                           }
                         }}
@@ -1017,27 +1027,39 @@ export function ItemDetailPage({
                           const nextIdx = e.target.value === '' ? null : Number(e.target.value);
                           setSelectedSubIdx(nextIdx);
                           if (detail?.kind === 'episode' && detail.series_title) {
+                            const libId = detail.library_id;
+                            const sTitle = detail.series_title;
                             if (nextIdx === null) {
                               api
                                 .setSeriesTrackPreference({
-                                  library_id: detail.library_id,
-                                  series_title: detail.series_title,
+                                  library_id: libId,
+                                  series_title: sTitle,
                                   subtitle_mode: 'off',
                                 })
-                                .catch(() => {});
+                                .then((pref) => {
+                                  viewCache.setSeriesTrackPref(libId, sTitle, pref);
+                                })
+                                .catch(() => {
+                                  viewCache.deleteSeriesTrackPref(libId, sTitle);
+                                });
                             } else {
                               const sub = subtitleTracks.find((s) => s.index === nextIdx);
                               if (sub) {
                                 api
                                   .setSeriesTrackPreference({
-                                    library_id: detail.library_id,
-                                    series_title: detail.series_title,
+                                    library_id: libId,
+                                    series_title: sTitle,
                                     subtitle_mode: 'track',
                                     subtitle_language: sub.language ?? '',
                                     subtitle_title: sub.label ?? '',
                                     subtitle_forced: Boolean(sub.forced),
                                   })
-                                  .catch(() => {});
+                                  .then((pref) => {
+                                    viewCache.setSeriesTrackPref(libId, sTitle, pref);
+                                  })
+                                  .catch(() => {
+                                    viewCache.deleteSeriesTrackPref(libId, sTitle);
+                                  });
                               }
                             }
                           }
@@ -1324,7 +1346,8 @@ export function ItemDetailPage({
         </DetailTabs>
       </div>
 
-      <Suspense fallback={null}>
+      <ChunkErrorBoundary resetKey={`${itemId}:${showMediaInfo}:${showRematch}:${showImages}:${showSubtitles}`} compact>
+        <Suspense fallback={null}>
         {showMediaInfo && detail && (
           <MediaInfoModal detail={detail} onClose={() => setShowMediaInfo(false)} />
         )}
@@ -1382,7 +1405,8 @@ export function ItemDetailPage({
             onClose={() => setShowSubtitles(false)}
           />
         )}
-      </Suspense>
+        </Suspense>
+      </ChunkErrorBoundary>
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal

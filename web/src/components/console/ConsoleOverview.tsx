@@ -17,7 +17,7 @@ import {
 import type { ConsoleSection } from '../AdminConsole';
 import { formatEventTime, getEventMeta, type ConsoleAlert } from './auditUtils';
 import { PANEL, PanelHeader, StatusDot, TEXT_LINK } from './ui';
-import { viewCache } from '../../lib/cache';
+import { getCacheEpoch, viewCache } from '../../lib/cache';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -53,10 +53,11 @@ function WeekDigest({ onNavigate }: { onNavigate: (section: ConsoleSection) => v
   useEffect(() => {
     if (viewCache.isAdminWeekStatsFresh()) return;
     let cancelled = false;
+    const epoch = getCacheEpoch();
     api
       .adminGetPlaybackStats({ days: 7 })
       .then((res) => {
-        viewCache.setAdminWeekStats(res);
+        viewCache.setAdminWeekStats(res, epoch);
         if (!cancelled) setStats(res);
       })
       .catch(() => {});
