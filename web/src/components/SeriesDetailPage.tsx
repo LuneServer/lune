@@ -717,12 +717,12 @@ export function SeriesDetailPage({
                   </span>
                 )}
                 {detail.seasons.length > 1 ? (
-                  <label className={`${BAR_PILL} pr-9`}>
+                  <label className={`${BAR_PILL} pr-9 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ink/50`}>
                     <span className="sr-only">Season</span>
                     <select
                       value={activeSeason.season_number}
                       onChange={(e) => setSelectedSeason(Number(e.target.value))}
-                      className="absolute inset-0 opacity-0 cursor-pointer"
+                      className="absolute inset-0 z-10 opacity-0 cursor-pointer"
                     >
                       {detail.seasons.map((s) => (
                         <option key={s.season_number} value={s.season_number}>
