@@ -3,8 +3,9 @@ import { POSTER_PILL, PosterCaption, WatchedBadge } from './MediaCard';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
+import { newEpisodesCaption, seriesCaption } from '../lib/posterCaption';
 import { useActiveRatingSources } from '../lib/ratingSources';
-import { hasVisibleRating, PosterRatingBadge, usePrimaryScore } from './RatingBadges';
+import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 import { FadeInImg } from './FadeInImg';
@@ -20,11 +21,9 @@ interface Props {
   onPreview?: (series: SeriesSummary) => void;
   /** Library wall: this card is the one in the preview. */
   selected?: boolean;
-  /** What follows the year under the poster: the score (default) or seasons. */
-  caption?: 'seasons' | 'rating';
 }
 
-export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect, onPreview, selected, caption = 'rating' }: Props) {
+export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect, onPreview, selected }: Props) {
   const isAnime = series.library_kind === 'anime';
   const badges = usePosterBadges(posterBadges);
   const showSeasons = badges.has('seasons');
@@ -39,21 +38,8 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
     badges.has('rating') && hasVisibleRating(series.rating, series.external_ratings, activeSources, {
       votes: series.rating_votes,
     });
-  const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || (showRating && caption !== 'rating'));
-  const score = usePrimaryScore(series.rating, series.external_ratings, { votes: series.rating_votes });
-
-  const meta = [
-    series.year ? String(series.year) : null,
-    caption === 'rating' && !newEpisodeCount
-      ? null
-      : newEpisodeCount
-      ? `${newEpisodeCount} new`
-      : series.season_count > 1
-        ? `${series.season_count} seasons`
-        : `${series.episode_count} ${series.episode_count === 1 ? 'episode' : 'episodes'}`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const hasBadges = Boolean(showSeasons || resBadge || hdrBadge || showDual || showRating);
+  const meta = newEpisodeCount ? newEpisodesCaption(newEpisodeCount) : seriesCaption(series);
 
   return (
     <AppLink
@@ -91,7 +77,7 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
             {resBadge && <span className={POSTER_PILL}>{resBadge}</span>}
             {hdrBadge && <span className={POSTER_PILL}>{hdrBadge}</span>}
             {showDual && <span className={`${POSTER_PILL} !text-[#64D2FF]`}>DUAL</span>}
-            {showRating && caption !== 'rating' && (
+            {showRating && (
               <PosterRatingBadge
                 rating={series.rating}
                 externalRatings={series.external_ratings}
@@ -106,11 +92,7 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
 
       <div className="pt-2.5 px-0.5 min-w-0">
         <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">{series.title}</div>
-        <PosterCaption
-          meta={meta}
-          score={caption === 'rating' ? score : null}
-          tone={newEpisodeCount ? 'primary' : 'secondary'}
-        />
+        <PosterCaption meta={meta} tone={newEpisodeCount ? 'primary' : 'secondary'} />
       </div>
     </AppLink>
   );

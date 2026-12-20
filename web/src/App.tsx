@@ -1583,10 +1583,9 @@ export function App() {
         watched={entry.watched}
         onSelect={openSeries}
         onPreview={tintFrom}
-        caption="rating"
       />
     ) : (
-      <MediaCard item={entry.item} watched={entry.watched} onSelect={openItem} onPreview={tintFrom} caption="rating" />
+      <MediaCard item={entry.item} watched={entry.watched} onSelect={openItem} onPreview={tintFrom} recent />
     );
   const renderRecentRow = (entry: RecentlyAddedEntry) =>
     entry.type === 'series' ? (
@@ -2077,13 +2076,12 @@ export function App() {
                         <SeriesCard
                           key={`${entry.series.library_id}:${entry.series.title}`}
                           series={entry.series}
-                          caption="rating"
                           onPreview={tintFrom}
                           onSelect={(ser) =>
                     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })}
                         />
                       ) : (
-                        <MediaCard key={entry.item.id} item={entry.item} caption="rating" onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                        <MediaCard key={entry.item.id} item={entry.item} onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
                       ),
                     )}
                   </div>
@@ -2283,11 +2281,11 @@ export function App() {
                 ) : (
                   <div className="relative mt-7 lune-poster-grid">
                     {libSeries.map((x) => (
-                      <SeriesCard key={`${x.library_id}:${x.title}`} series={x} caption="rating" onPreview={tintFrom} onSelect={(ser) =>
+                      <SeriesCard key={`${x.library_id}:${x.title}`} series={x} onPreview={tintFrom} onSelect={(ser) =>
                     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser })} />
                     ))}
                     {libItems.map((item) => (
-                      <MediaCard key={item.id} item={item} caption="rating" onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
+                      <MediaCard key={item.id} item={item} onPreview={tintFrom} onSelect={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })} />
                     ))}
                   </div>
                 )}

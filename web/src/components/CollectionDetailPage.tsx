@@ -350,7 +350,6 @@ export function CollectionDetailPage({
                   onSelect={onSelectItem}
                   onRemove={isAdmin && !reordering ? handleRemoveItem : undefined}
                   removeLabel="Remove from collection"
-                  caption="rating"
                 />
                 {isAdmin && reordering && (
                   <div className="flex items-center justify-between gap-1 pt-0.5">

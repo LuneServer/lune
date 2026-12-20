@@ -437,7 +437,6 @@ export function LibraryPage({
                         onSelect={onOpenSeries}
                         onPreview={() => preview(key)}
                         selected={isSel}
-                        caption="rating"
                       />
                     ) : (
                       <MediaCard
@@ -445,7 +444,6 @@ export function LibraryPage({
                         onSelect={onOpenItem}
                         onPreview={() => preview(key)}
                         selected={isSel}
-                        caption="rating"
                       />
                     )}
                   </div>

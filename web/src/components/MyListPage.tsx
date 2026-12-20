@@ -248,7 +248,6 @@ export function MyListPage({
                 onPreview={setTintItem}
                 onRemove={removeHandler}
                 removeLabel={removeLabel}
-                caption="rating"
               />
             ))}
           </div>
