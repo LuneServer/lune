@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { useRef, type MouseEvent } from 'react';
 import { Check, X } from 'lucide-react';
 import {
   formatResolution,
@@ -9,6 +9,7 @@ import {
 import { itemCaption } from '../lib/posterCaption';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
+import { artworkThumbUrl, prefetchItemDetail, scheduleHoverPrefetch } from '../lib/prefetch';
 import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
 import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, itemPath } from './AppLink';
@@ -64,22 +65,44 @@ export function MediaCard({
       ? Math.min(100, Math.round((progress.position_ms / progress.duration_ms) * 100))
       : 0;
 
+  const cancelPrefetchRef = useRef<(() => void) | null>(null);
+  const startPrefetch = () => {
+    cancelPrefetchRef.current?.();
+    cancelPrefetchRef.current = scheduleHoverPrefetch(() => void prefetchItemDetail(item.id), 90);
+  };
+  const stopPrefetch = () => {
+    cancelPrefetchRef.current?.();
+    cancelPrefetchRef.current = null;
+  };
+
   return (
     <div
       className="relative group/card w-full min-w-0"
-      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(item) : undefined}
-      onFocus={onPreview ? () => onPreview(item) : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        onPreview?.(item);
+        startPrefetch();
+      }}
+      onPointerLeave={stopPrefetch}
+      onFocus={() => {
+        onPreview?.(item);
+        startPrefetch();
+      }}
+      onBlur={stopPrefetch}
     >
       <AppLink
         href={itemPath(item.id)}
-        onNavigate={() => onSelect(item)}
+        onNavigate={() => {
+          stopPrefetch();
+          onSelect(item);
+        }}
         data-selected={selected || undefined}
         className="group block w-full text-left rounded-2xl focus-visible:outline-none cursor-pointer"
       >
         <div className="lune-poster">
           {item.poster_url ? (
             <FadeInImg
-              src={item.poster_url}
+              src={artworkThumbUrl(item.poster_url, 360)}
               alt=""
               loading="lazy"
               decoding="async"
@@ -146,14 +169,14 @@ export function MediaCard({
 
 /** Small dark pill on a poster (resolution, HDR, dual audio). */
 export const POSTER_PILL =
-  'px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white';
+  'px-1.5 py-0.5 rounded-md bg-black/75 border border-white/15 tabular-nums text-[10px] font-semibold tracking-wide text-white';
 
 export function WatchedBadge() {
   return (
     <span
       title="Watched"
       aria-label="Watched"
-      className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center"
+      className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-black/75 border border-white/20 text-white flex items-center justify-center"
     >
       <Check className="w-3.5 h-3.5" strokeWidth={2.75} aria-hidden="true" />
     </span>

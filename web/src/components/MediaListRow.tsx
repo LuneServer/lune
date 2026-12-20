@@ -8,6 +8,7 @@ import {
   type SeriesSummary,
 } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
+import { artworkThumbUrl, prefetchItemDetail, prefetchSeriesDetail } from '../lib/prefetch';
 import { AppLink, itemPath, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 import { isEpisodeItem } from '../lib/ratingSources';
@@ -29,7 +30,7 @@ function Thumb({ src, pct }: { src?: string; pct?: number }) {
   return (
     <div className="relative w-12 h-[72px] shrink-0 rounded-[10px] overflow-hidden bg-tone/[0.07] shadow-[0_8px_16px_-10px_rgba(0,0,0,0.6)]">
       {src ? (
-        <img src={src} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+        <img src={artworkThumbUrl(src, 160)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
       ) : (
         <div className="w-full h-full flex items-center justify-center">
           <LuneMark alt="" className="w-5 h-5 opacity-30" />
@@ -134,8 +135,15 @@ export function MediaListRow({
   return (
     <div
       className={ROW}
-      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(item) : undefined}
-      onFocus={onPreview ? () => onPreview(item) : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        onPreview?.(item);
+        void prefetchItemDetail(item.id);
+      }}
+      onFocus={() => {
+        onPreview?.(item);
+        void prefetchItemDetail(item.id);
+      }}
     >
       <AppLink
         href={itemPath(item.id)}
@@ -203,8 +211,15 @@ export function SeriesListRow({ series, onSelect, onPreview }: SeriesListRowProp
   return (
     <div
       className={ROW}
-      onPointerEnter={onPreview ? (e) => e.pointerType === 'mouse' && onPreview(series) : undefined}
-      onFocus={onPreview ? () => onPreview(series) : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        onPreview?.(series);
+        void prefetchSeriesDetail(series.library_id, series.title);
+      }}
+      onFocus={() => {
+        onPreview?.(series);
+        void prefetchSeriesDetail(series.library_id, series.title);
+      }}
     >
       <AppLink
         href={seriesPath(series.library_id, series.title)}

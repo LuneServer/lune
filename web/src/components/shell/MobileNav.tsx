@@ -96,6 +96,7 @@ function tabClass(active: boolean): string {
 
 function LibrariesSheet({
   libraries,
+  librariesLoaded = true,
   activeKey,
   canAccessRequests,
   collectionsEnabled,
@@ -174,8 +175,14 @@ function LibrariesSheet({
               <CollectionsIcon className="w-5 h-5" />,
               'Collections',
             )}
-          {libraries.length === 0 && !collectionsEnabled && (
+          {librariesLoaded && libraries.length === 0 && !collectionsEnabled && (
             <p className="px-3 py-4 text-sm text-ink-secondary">No libraries you can open yet.</p>
+          )}
+          {!librariesLoaded && libraries.length === 0 && (
+            <div aria-busy="true" className="px-3 py-3 space-y-2.5 animate-pulse">
+              <div className="h-4 w-32 rounded-full bg-tone/[0.08]" />
+              <div className="h-4 w-28 rounded-full bg-tone/[0.06]" />
+            </div>
           )}
           {canAccessRequests && (
             <>

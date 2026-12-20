@@ -3,15 +3,17 @@ import { Check, Copy, Link2, Trash2 } from 'lucide-react';
 import { api, ApiError, type Invite, type Library } from '../../lib/api';
 import { copyText } from '../../lib/clipboard';
 import { SwitchRow } from './ui';
+import { CompactRowsSkeleton } from '../LoadingSkeleton';
 
 interface Props {
   invites: Invite[];
+  loading?: boolean;
   libraries: Library[];
   publicUrl?: string;
   onChanged: () => void;
 }
 
-export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Props) {
+export function ConsoleInvites({ invites, loading = false, libraries, publicUrl, onChanged }: Props) {
   const [label, setLabel] = useState('');
   const [role, setRole] = useState<'member' | 'admin'>('member');
   const [maxUses, setMaxUses] = useState(1);
@@ -233,7 +235,9 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
       {/* Invite History */}
       <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3 mb-3">
-          <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Invitations ({invites.length})</h3>
+          <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
+            {loading && invites.length === 0 ? 'Invitations' : `Invitations (${invites.length})`}
+          </h3>
           {inactiveCount > 0 && (
             <button
               type="button"
@@ -246,7 +250,9 @@ export function ConsoleInvites({ invites, libraries, publicUrl, onChanged }: Pro
             </button>
           )}
         </div>
-        {invites.length === 0 ? (
+        {loading && invites.length === 0 ? (
+          <CompactRowsSkeleton count={3} />
+        ) : invites.length === 0 ? (
           <p className="text-sm text-ink-secondary py-4">No invite links created yet.</p>
         ) : (
           <div className="divide-y divide-tone/[0.08]">

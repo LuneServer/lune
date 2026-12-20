@@ -534,7 +534,7 @@ func registerCollectionRoutes(r chi.Router, api huma.API, st *store.Store, libSv
 			http.NotFound(w, req)
 			return
 		}
-		resolvedPath, err := libSvc.ResolveArtwork(req.Context(), artPath)
+		resolvedPath, err := libSvc.ResolveArtworkSized(req.Context(), artPath, parseArtworkWidth(req))
 		if err != nil {
 			switch {
 			case errors.Is(err, library.ErrNotFound):

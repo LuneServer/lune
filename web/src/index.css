@@ -689,9 +689,9 @@ body {
    library preview, and keyboard focus, get a ring in the page's text colour. */
 .lune-poster {
   position: relative;
+  isolation: isolate;
   aspect-ratio: 2 / 3;
   width: 100%;
-  overflow: hidden;
   border-radius: 16px;
   background: color-mix(in srgb, var(--lune-tone) 7%, transparent);
   box-shadow: 0 14px 28px -16px rgba(0, 0, 0, 0.6);
@@ -699,8 +699,25 @@ body {
   outline-offset: 3px;
   transition:
     transform 320ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 320ms cubic-bezier(0.16, 1, 0.3, 1),
     outline-color 160ms ease-out;
+}
+/* No overflow clip on the card (it would clip the hover shadow layer below): the artwork, always
+   the first child, rounds itself; badges are inset from the corners. */
+.lune-poster > :first-child {
+  border-radius: inherit;
+  overflow: hidden;
+}
+/* Deeper hover shadow on its own layer so hovering only animates opacity, not box-shadow paint. */
+.lune-poster::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: 0 22px 36px -16px rgba(0, 0, 0, 0.7);
+  opacity: 0;
+  transition: opacity 320ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
 }
 .lune-poster::after {
   content: '';
@@ -712,7 +729,9 @@ body {
 }
 .group:hover .lune-poster {
   transform: translateY(-4px);
-  box-shadow: 0 22px 36px -16px rgba(0, 0, 0, 0.7);
+}
+.group:hover .lune-poster::before {
+  opacity: 1;
 }
 [data-selected] > .lune-poster,
 .group:focus-visible .lune-poster {

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { ambientFetchTarget } from '../../lib/ambientUrl';
+import { artworkThumbUrl } from '../../lib/artworkUrl';
 
 /** One artwork in the stack: `art` is its pre-blurred image once ready; `raw` means the CSS blur fallback. */
 type Layer = { id: number; src: string; art?: string; raw?: boolean; shown?: boolean };
@@ -47,12 +49,8 @@ async function renderArt(src: string): Promise<Art> {
     // the card for a moment on its first hover. This path never touches the card's image (and the
     // bytes come from the HTTP cache). Our own artwork is same-origin and sends the session cookie;
     // remote artwork must allow CORS, or it falls back to the CSS-blurred original.
-    //
-    // Remote art skips the HTTP cache: image.tmdb.org only sends Access-Control-Allow-Origin when
-    // the request carries an Origin (and doesn't `Vary` on it), so the copy the poster card's
-    // <img> already cached has no CORS header and a fetch reusing it fails. A fresh request does.
-    const remote = new URL(src, window.location.href).origin !== window.location.origin;
-    const res = await fetch(src, { credentials: 'same-origin', cache: remote ? 'no-store' : 'default' });
+    const { url, cache } = ambientFetchTarget(src, window.location.origin);
+    const res = await fetch(url, { credentials: 'same-origin', cache });
     if (!res.ok) throw new Error(`artwork ${res.status}`);
     const img = await createImageBitmap(await res.blob());
     const w = ART_WIDTH;
@@ -125,22 +123,25 @@ function saturate(px: Uint8ClampedArray, s: number) {
  */
 export function Ambient({ src }: { src?: string }) {
   const [layers, setLayers] = useState<Layer[]>([]);
+  // Match the poster card's thumbnail URL (?w=360) so Ambient hits the browser HTTP cache
+  // instead of downloading full-resolution artwork a second time just to blur to 64px.
+  const thumbSrc = artworkThumbUrl(src, 360);
 
   useEffect(() => {
-    if (!src) return;
+    if (!thumbSrc) return;
     const id = ++nextId;
     setLayers((prev) => {
-      if (prev[prev.length - 1]?.src === src) return prev;
+      if (prev[prev.length - 1]?.src === thumbSrc) return prev;
       // Layers that never appeared were never seen: drop them rather than stack behind them.
       const shown = prev.filter((l) => l.shown);
-      const next = [...shown, { id, src }];
+      const next = [...shown, { id, src: thumbSrc }];
       return next.length > MAX_LAYERS ? next.slice(next.length - MAX_LAYERS) : next;
     });
     // A layer superseded before its art is ready is dropped on the next change; this is then a no-op.
-    blurredArt(src).then(({ url, raw }) => {
+    blurredArt(thumbSrc).then(({ url, raw }) => {
       setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, art: url, raw } : l)));
     });
-  }, [src]);
+  }, [thumbSrc]);
 
   const settle = (id: number) =>
     setLayers((prev) => {

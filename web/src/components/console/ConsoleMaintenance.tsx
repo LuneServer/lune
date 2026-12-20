@@ -1520,7 +1520,11 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
           </div>
         )}
 
-        {!backups || backups.backups.length === 0 ? (
+        {loading && !backups ? (
+          <div aria-busy="true" className="rounded-2xl bg-canvas border border-tone/[0.06] px-4 py-6 animate-pulse">
+            <div className="h-3.5 w-48 mx-auto rounded-full bg-tone/[0.08]" />
+          </div>
+        ) : !backups || backups.backups.length === 0 ? (
           <div className="rounded-2xl bg-canvas border border-tone/[0.06] px-4 py-6 text-center text-sm text-ink-secondary">
             No database backups yet. Click <span className="text-ink font-medium">Back up now</span>{' '}
             or enable automatic Database Backups above.

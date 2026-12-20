@@ -18,6 +18,8 @@ import {
   type CollectionDetail,
   type MediaItemSummary,
 } from '../lib/api';
+import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
+import { artworkThumbUrl } from '../lib/prefetch';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { Ambient } from './detail/Ambient';
 import { DetailHero, DetailHeroSkeleton, GLASS_PILL_LABELLED, HeroSynopsis, heroTitleClass, PRIMARY_PILL } from './detail/DetailHero';
@@ -63,8 +65,9 @@ export function CollectionDetailPage({
   onPlay,
   onDeleted,
 }: Props) {
-  const [detail, setDetail] = useState<CollectionDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedDetail = viewCache.getCollectionDetail(collectionId) ?? null;
+  const [detail, setDetail] = useState<CollectionDetail | null>(cachedDetail);
+  const [loading, setLoading] = useState(!cachedDetail);
   const [error, setError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
@@ -77,18 +80,26 @@ export function CollectionDetailPage({
   const [heroArt, setHeroArt] = useState<string | undefined>();
 
   useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    setLoading(true);
+    const cached = viewCache.getCollectionDetail(collectionId) ?? null;
+    setDetail(cached);
     setError('');
-    api
-      .getCollection(collectionId, controller.signal)
+    if (cached && viewCache.isCollectionDetailFresh(collectionId)) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    const epoch = getCacheEpoch();
+    const version = getCollectionsVersion();
+    setLoading(!cached);
+    dedupeInFlight(`collection:${collectionId}`, () => api.getCollection(collectionId))
       .then((res) => {
-        if (!active) return;
+        // An edit made while this was in flight wins over the older response.
+        if (!active || getCollectionsVersion() !== version) return;
+        viewCache.setCollectionDetail(collectionId, res, epoch, version);
         setDetail(res);
       })
       .catch((err) => {
-        if (!active || controller.signal.aborted) return;
+        if (!active) return;
         setError(err instanceof Error ? err.message : 'Unable to load collection');
       })
       .finally(() => {
@@ -96,7 +107,6 @@ export function CollectionDetailPage({
       });
     return () => {
       active = false;
-      controller.abort();
     };
   }, [collectionId]);
 
@@ -104,15 +114,13 @@ export function CollectionDetailPage({
     if (!detail) return;
     try {
       await api.removeCollectionItem(detail.id, item.id);
-      setDetail((prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.filter((it) => it.id !== item.id),
-              item_count: Math.max(0, prev.item_count - 1),
-            }
-          : prev,
-      );
+      const next: CollectionDetail = {
+        ...detail,
+        items: detail.items.filter((it) => it.id !== item.id),
+        item_count: Math.max(0, detail.item_count - 1),
+      };
+      setDetail(next);
+      viewCache.upsertCollectionDetail(next);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to remove item');
     }
@@ -123,6 +131,7 @@ export function CollectionDetailPage({
     setDeleting(true);
     try {
       await api.deleteCollection(detail.id);
+      viewCache.deleteCollection(detail.id);
       onDeleted();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete collection');
@@ -151,6 +160,7 @@ export function CollectionDetailPage({
         detail.items.map((it) => it.id),
       );
       setDetail(updated);
+      viewCache.upsertCollectionDetail(updated);
       setReordering(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to save order');
@@ -387,6 +397,7 @@ export function CollectionDetailPage({
           collection={detail}
           onSaved={(updated) => {
             setDetail(updated);
+            viewCache.upsertCollectionDetail(updated);
             setShowEdit(false);
           }}
           onClose={() => setShowEdit(false)}
@@ -397,7 +408,10 @@ export function CollectionDetailPage({
         <AddCollectionItemsModal
           collectionId={detail.id}
           existingIds={new Set(detail.items.map((it) => it.id))}
-          onAdded={(updated) => setDetail(updated)}
+          onAdded={(updated) => {
+            setDetail(updated);
+            viewCache.upsertCollectionDetail(updated);
+          }}
           onClose={() => setShowAddItems(false)}
         />
       )}
@@ -554,7 +568,7 @@ function AddCollectionItemsModal({
   useBodyScrollLock(true);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MediaItemSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [addingId, setAddingId] = useState('');
   const [err, setErr] = useState('');
 
@@ -569,8 +583,8 @@ function AddCollectionItemsModal({
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    setLoading(true);
     const timer = window.setTimeout(() => {
-      setLoading(true);
       api
         .listItems(
           { q: query.trim() || undefined, kind: 'movie', limit: 30, sort: 'title' },
@@ -584,7 +598,7 @@ function AddCollectionItemsModal({
         .finally(() => {
           if (active) setLoading(false);
         });
-    }, 160);
+    }, query.trim() ? 160 : 0);
     return () => {
       active = false;
       window.clearTimeout(timer);
@@ -670,7 +684,7 @@ function AddCollectionItemsModal({
                   <div className="w-9 h-[54px] shrink-0 rounded-lg overflow-hidden bg-elevated flex items-center justify-center">
                     {item.poster_url ? (
                       <img
-                        src={item.poster_url}
+                        src={artworkThumbUrl(item.poster_url, 160)}
                         alt=""
                         loading="lazy"
                         className="w-full h-full object-cover"

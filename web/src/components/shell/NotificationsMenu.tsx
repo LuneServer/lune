@@ -65,6 +65,7 @@ export function NotificationsMenu({ variant, notifications }: Props) {
     items,
     unreadCount,
     togetherInvites,
+    loading = false,
     onMarkRead,
     onMarkAllRead,
     onDismiss,
@@ -258,7 +259,19 @@ export function NotificationsMenu({ variant, notifications }: Props) {
 
           {/* Body */}
           <div className="max-h-[min(440px,62dvh)] overflow-y-auto divide-y divide-tone/[0.06]">
-            {!hasAny ? (
+            {loading && !hasAny ? (
+              <div aria-busy="true" aria-label="Loading notifications" className="px-4 py-4 space-y-3 animate-pulse">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="flex items-start gap-3">
+                    <div className="w-4 h-4 mt-0.5 rounded-full bg-tone/[0.08] shrink-0" />
+                    <div className="flex-1 space-y-1.5">
+                      <div className="h-3.5 w-3/4 rounded-full bg-tone/[0.08]" />
+                      <div className="h-3 w-1/2 rounded-full bg-tone/[0.06]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : !hasAny ? (
               <div className="px-6 py-10 text-center space-y-2">
                 <div className="w-11 h-11 rounded-full bg-tone/[0.06] grid place-items-center mx-auto">
                   <Bell className="w-4 h-4 text-ink-secondary" aria-hidden="true" />

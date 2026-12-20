@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   Play,
   CheckCheck,
@@ -34,11 +34,11 @@ import {
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
-import { viewCache } from '../lib/cache';
+import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
+import { prefetchPlayer } from '../lib/prefetch';
+import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
 import { RatingBadges, hasVisibleRating } from './RatingBadges';
-import { IdentifyModal } from './IdentifyModal';
-import { ImageEditorModal } from './ImageEditorModal';
 import {
   MetadataEditorModal,
   castFieldValue,
@@ -46,6 +46,9 @@ import {
   parseListField,
   type MetadataFieldDef,
 } from './MetadataEditorModal';
+
+const IdentifyModal = lazy(() => import('./IdentifyModal').then((m) => ({ default: m.IdentifyModal })));
+const ImageEditorModal = lazy(() => import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal })));
 import { MetaLine } from './MetaLine';
 import { Ambient } from './detail/Ambient';
 import { seriesPlayTarget } from './detail/seriesPlay';
@@ -199,16 +202,28 @@ export function SeriesDetailPage({
   const [artBust, setArtBust] = useState(0);
   // The art the hero actually shows (after any load failures), so the ambient wash matches it.
   const [heroArt, setHeroArt] = useState<string | undefined>();
-  const [trackPref, setTrackPref] = useState<SeriesTrackPreference | null>(null);
+  const [trackPref, setTrackPref] = useState<SeriesTrackPreference | null>(() => {
+    const cached = viewCache.getSeriesTrackPref(libraryId, title);
+    return cached?.has_override ? cached : null;
+  });
   const [clearingTrackPref, setClearingTrackPref] = useState(false);
 
   useEffect(() => {
-    const controller = new AbortController();
-    api
-      .getSeriesTrackPreference(libraryId, title, controller.signal)
-      .then((pref) => setTrackPref(pref.has_override ? pref : null))
+    const cached = viewCache.getSeriesTrackPref(libraryId, title);
+    setTrackPref(cached?.has_override ? cached : null);
+    if (cached && viewCache.isSeriesTrackPrefFresh(libraryId, title)) return;
+    let active = true;
+    const epoch = getCacheEpoch();
+    const key = `series-track:${seriesCacheKey(libraryId, title)}`;
+    dedupeInFlight(key, () => api.getSeriesTrackPreference(libraryId, title))
+      .then((pref) => {
+        viewCache.setSeriesTrackPref(libraryId, title, pref, epoch);
+        if (active) setTrackPref(pref.has_override ? pref : null);
+      })
       .catch(() => {});
-    return () => controller.abort();
+    return () => {
+      active = false;
+    };
   }, [libraryId, title]);
 
   async function handleResetTrackPref() {
@@ -216,6 +231,7 @@ export function SeriesDetailPage({
     setClearingTrackPref(true);
     try {
       await api.clearSeriesTrackPreference(libraryId, title);
+      viewCache.deleteSeriesTrackPref(libraryId, title);
       setTrackPref(null);
     } catch {
       // ignore
@@ -225,9 +241,13 @@ export function SeriesDetailPage({
   }
 
   const loadSeries = useCallback(
-    async (signal?: AbortSignal) => {
-      const d = await api.getSeriesDetail(libraryId, title, signal);
-      viewCache.setSeriesDetail(libraryId, title, d);
+    async (signal?: AbortSignal, force = false) => {
+      const epoch = getCacheEpoch();
+      const key = `series:${seriesCacheKey(libraryId, title)}`;
+      const d = force
+        ? await api.getSeriesDetail(libraryId, title, signal)
+        : await dedupeInFlight(key, () => api.getSeriesDetail(libraryId, title));
+      viewCache.setSeriesDetail(libraryId, title, d, epoch);
       setDetail(d);
       setSelectedSeason((cur) => {
         if (cur !== null && d.seasons.some((s) => s.season_number === cur)) return cur;
@@ -266,11 +286,12 @@ export function SeriesDetailPage({
 
     const loadSimilar = (repId: string) => {
       if (viewCache.isItemSimilarFresh(repId)) return;
+      const simEpoch = getCacheEpoch();
       api
         .getSimilarItems(repId, 12, controller.signal)
         .then((res) => {
           if (!active) return;
-          viewCache.setItemSimilar(repId, res);
+          viewCache.setItemSimilar(repId, res, simEpoch);
           setSimilar(res);
         })
         .catch(() => {});
@@ -306,7 +327,7 @@ export function SeriesDetailPage({
     try {
       const nextCompleted = !progress?.completed;
       await api.updateProgress(ep.id, nextCompleted ? ep.duration_ms || 1 : 0, nextCompleted);
-      await loadSeries();
+      await loadSeries(undefined, true);
       onMetadataUpdated();
     } finally {
       setTogglingId('');
@@ -357,7 +378,7 @@ export function SeriesDetailPage({
         ...(seasonNumber !== undefined ? { season_number: seasonNumber } : {}),
         completed,
       });
-      await loadSeries();
+      await loadSeries(undefined, true);
       onMetadataUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update watched state');
@@ -385,7 +406,7 @@ export function SeriesDetailPage({
       if (nextTitle && nextTitle.toLowerCase() !== detail.title.toLowerCase()) {
         onSelectSeries(detail.library_id, nextTitle);
       } else {
-        await loadSeries();
+        await loadSeries(undefined, true);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh series metadata');
@@ -429,7 +450,7 @@ export function SeriesDetailPage({
     if (res.title !== detail.title) {
       onSelectSeries(detail.library_id, res.title);
     } else {
-      await loadSeries();
+      await loadSeries(undefined, true);
     }
   }
 
@@ -560,6 +581,8 @@ export function SeriesDetailPage({
           {playTarget && (
             <button
               type="button"
+              onPointerEnter={() => prefetchPlayer()}
+              onFocus={() => prefetchPlayer()}
               onClick={() => onPlayEpisode(playTarget)}
               title={`${playResuming ? 'Resume' : 'Play'} ${playCode} · ${playTarget.title}`}
               className={`${PRIMARY_PILL} max-sm:order-1 max-sm:flex-1 max-sm:justify-center`}
@@ -826,19 +849,38 @@ export function SeriesDetailPage({
         </DetailTabs>
       </div>
 
-      {showRematch && isAdmin && (
-        <IdentifyModal
-          kind="tv"
-          heading={displayTitle}
-          subtitle={`Choose the exact TV or Anime series from TMDB to apply across all ${episodeCount} episodes.`}
-          initialQuery={displayTitle}
-          initialYear={displayYear}
-          currentTMDBID={detail?.tmdb_id}
-          lockedFields={detail?.locked_fields}
-          onSelectCandidate={handleSelectIdentifyCandidate}
-          onClose={() => setShowRematch(false)}
-        />
-      )}
+      <ChunkErrorBoundary resetKey={`${libraryId}:${title}:${showRematch}:${showImages}`} compact>
+        <Suspense fallback={null}>
+        {showRematch && isAdmin && (
+          <IdentifyModal
+            kind="tv"
+            heading={displayTitle}
+            subtitle={`Choose the exact TV or Anime series from TMDB to apply across all ${episodeCount} episodes.`}
+            initialQuery={displayTitle}
+            initialYear={displayYear}
+            currentTMDBID={detail?.tmdb_id}
+            lockedFields={detail?.locked_fields}
+            onSelectCandidate={handleSelectIdentifyCandidate}
+            onClose={() => setShowRematch(false)}
+          />
+        )}
+
+        {showImages && isAdmin && detail && seriesImageHandlers && (
+          <ImageEditorModal
+            heading={detail.title}
+            subtitle="Series artwork shows on the series page, in library grids and on series cards."
+            posterURL={detail.poster_url ? withCacheBust(detail.poster_url, artBust) : undefined}
+            backdropURL={detail.backdrop_url ? withCacheBust(detail.backdrop_url, artBust) : undefined}
+            locked={{
+              poster: Boolean(detail.locked_fields?.includes('poster')),
+              backdrop: Boolean(detail.locked_fields?.includes('backdrop')),
+            }}
+            {...seriesImageHandlers}
+            onClose={() => setShowImages(false)}
+          />
+        )}
+        </Suspense>
+      </ChunkErrorBoundary>
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal
@@ -855,21 +897,6 @@ export function SeriesDetailPage({
             setShowEditor(false);
             setShowImages(true);
           }}
-        />
-      )}
-
-      {showImages && isAdmin && detail && seriesImageHandlers && (
-        <ImageEditorModal
-          heading={detail.title}
-          subtitle="Series artwork shows on the series page, in library grids and on series cards."
-          posterURL={detail.poster_url ? withCacheBust(detail.poster_url, artBust) : undefined}
-          backdropURL={detail.backdrop_url ? withCacheBust(detail.backdrop_url, artBust) : undefined}
-          locked={{
-            poster: Boolean(detail.locked_fields?.includes('poster')),
-            backdrop: Boolean(detail.locked_fields?.includes('backdrop')),
-          }}
-          {...seriesImageHandlers}
-          onClose={() => setShowImages(false)}
         />
       )}
     </div>

@@ -32,14 +32,21 @@ func TestService_RunNowGuardrailsAndCleanup(t *testing.T) {
 	refPerson := filepath.Join(artDir, "people", "actor1.jpg")
 	orphanOldPerson := filepath.Join(artDir, "people", "old-actor.jpg")
 
-	for _, p := range []string{refPoster, orphanOldPoster, orphanRecentPoster, refPerson, orphanOldPerson} {
+	// Resized-artwork thumbnails: never counted as orphans, pruned only once idle for 30+ days.
+	activeThumb := filepath.Join(artDir, "thumbs", "ab", "abcd_w360.jpg")
+	activeMarker := filepath.Join(artDir, "thumbs", "ab", "abcd_w1280.jpg.orig")
+	idleThumb := filepath.Join(artDir, "thumbs", "cd", "cdef_w360.jpg")
+
+	for _, p := range []string{refPoster, orphanOldPoster, orphanRecentPoster, refPerson, orphanOldPerson, activeThumb, activeMarker, idleThumb} {
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, []byte("jpeg-data"), 0o644)
 	}
 	oldTime := time.Now().Add(-72 * time.Hour)
-	for _, p := range []string{refPoster, orphanOldPoster, refPerson, orphanOldPerson} {
+	for _, p := range []string{refPoster, orphanOldPoster, refPerson, orphanOldPerson, activeThumb, activeMarker} {
 		_ = os.Chtimes(p, oldTime, oldTime)
 	}
+	idleTime := time.Now().Add(-31 * 24 * time.Hour)
+	_ = os.Chtimes(idleThumb, idleTime, idleTime)
 
 	if err := db.UpsertMediaItem(ctx, store.MediaItem{
 		ID:         "item-1",
@@ -145,6 +152,14 @@ func TestService_RunNowGuardrailsAndCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(orphanOldPerson); !os.IsNotExist(err) {
 		t.Fatalf("expected old orphan person photo removed")
+	}
+	for _, p := range []string{activeThumb, activeMarker} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected recently served thumbnail %s preserved: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(idleThumb); !os.IsNotExist(err) {
+		t.Fatalf("expected idle thumbnail pruned")
 	}
 
 	// 3. Config validation & persistence across restart.

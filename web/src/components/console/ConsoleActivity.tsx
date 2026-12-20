@@ -2,14 +2,16 @@ import { useState } from 'react';
 import { Search } from 'lucide-react';
 import type { AuditEvent } from '../../lib/api';
 import { getEventMeta, isAlertEvent } from './auditUtils';
+import { CompactRowsSkeleton } from '../LoadingSkeleton';
 
 interface Props {
   events: AuditEvent[];
+  loading?: boolean;
 }
 
 type FilterKind = 'all' | 'alerts' | 'auth' | 'admin' | 'user';
 
-export function ConsoleActivity({ events }: Props) {
+export function ConsoleActivity({ events, loading = false }: Props) {
   const [filter, setFilter] = useState<FilterKind>('all');
   const [query, setQuery] = useState('');
 
@@ -82,7 +84,9 @@ export function ConsoleActivity({ events }: Props) {
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {loading && events.length === 0 ? (
+        <CompactRowsSkeleton count={6} />
+      ) : filtered.length === 0 ? (
         <p className="text-sm text-ink-secondary py-6 text-center">No matching activity events.</p>
       ) : (
         <div className="overflow-x-auto">

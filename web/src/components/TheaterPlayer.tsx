@@ -6,7 +6,7 @@ import {
   isNativeVideoFullscreen,
   unlockOrientation,
 } from '../lib/fullscreen';
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import {
   ArrowLeft,
   Play,
@@ -51,6 +51,8 @@ import {
 } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { viewCache } from '../lib/cache';
+import { warmChunk } from '../lib/prefetch';
 import {
   NO_SKIP,
   SkipSegmentTracker,
@@ -591,6 +593,12 @@ export function TheaterPlayer({
     [qualityId, autoPreset, autoReason, selectedAudioIdx, burnSubStreamIdx, detail?.bitrate, detail?.video_height],
   );
 
+  // Fetch hls.js as soon as the player opens, even for Direct Play: a later switch to a
+  // transcode then never first loads it mid-session (after a deploy, an old chunk would 404).
+  useEffect(() => {
+    warmChunk(() => import('hls.js'));
+  }, []);
+
   // Initial load on item change
   useEffect(() => {
     directFallbackUsedRef.current = false;
@@ -756,104 +764,116 @@ export function TheaterPlayer({
       return true;
     };
 
-    if (plan.mode !== 'direct' && Hls.isSupported()) {
-      setPlayerEngine('hls.js');
-      hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 60,
-        backBufferLength: 120,
-        maxBufferSize: 180 * 1000 * 1000, // 180 MB headroom for 4K long-GOP remux segments (30–65 MB each)
-        maxBufferHole: 0.5,
-        nudgeOffset: 0.2,
-        nudgeMaxRetry: 5,
-        fragLoadingTimeOut: 60000,
-        manifestLoadingTimeOut: 45000,
-        levelLoadingTimeOut: 45000,
-        fragLoadingMaxRetry: 6,
-        manifestLoadingMaxRetry: 6,
-        levelLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 1000,
-        manifestLoadingRetryDelay: 1000,
-        levelLoadingRetryDelay: 1000,
-        fragLoadingMaxRetryTimeout: 10000,
-        manifestLoadingMaxRetryTimeout: 10000,
-        startFragPrefetch: true,
-      });
-      const hlsInstance = hls;
-      hlsRef.current = hlsInstance;
-
-      hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
-        if (isStaleSession() || hlsRef.current !== hlsInstance) return;
-        const httpCode = data.response?.code;
-        // A 401/403 means this session was stopped or replaced (e.g. by a second tab). Stop at the
-        // first one instead of letting hls.js retry against a dead token.
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && (httpCode === 401 || httpCode === 403)) {
-          setBuffering(false);
-          setError('Stream session expired or was stopped. Click Retry to resume.');
-          destroyHlsInstance(hlsInstance);
+    if (plan.mode !== 'direct') {
+      void import('hls.js').then(({ default: HlsCtor }) => {
+        if (isStaleSession()) return;
+        if (!HlsCtor.isSupported()) {
+          setPlayerEngine('safari-hls');
+          video.src = plan.stream_url;
           return;
         }
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          if (httpCode === 429) {
-            setBuffering(false);
-            setError('Too many concurrent transcode sessions. Please try again shortly.');
-            destroyHlsInstance(hlsInstance);
-            return;
-          }
-          if (httpCode === 501) {
-            setBuffering(false);
-            setError('Server transcoding is unavailable (FFmpeg not configured).');
-            destroyHlsInstance(hlsInstance);
-            return;
-          }
-          if (httpCode === 401 || httpCode === 403) {
+        setPlayerEngine('hls.js');
+        hls = new HlsCtor({
+          enableWorker: true,
+          lowLatencyMode: false,
+          maxBufferLength: 30,
+          maxMaxBufferLength: 60,
+          backBufferLength: 120,
+          maxBufferSize: 180 * 1000 * 1000, // 180 MB headroom for 4K long-GOP remux segments (30–65 MB each)
+          maxBufferHole: 0.5,
+          nudgeOffset: 0.2,
+          nudgeMaxRetry: 5,
+          fragLoadingTimeOut: 60000,
+          manifestLoadingTimeOut: 45000,
+          levelLoadingTimeOut: 45000,
+          fragLoadingMaxRetry: 6,
+          manifestLoadingMaxRetry: 6,
+          levelLoadingMaxRetry: 4,
+          fragLoadingRetryDelay: 1000,
+          manifestLoadingRetryDelay: 1000,
+          levelLoadingRetryDelay: 1000,
+          fragLoadingMaxRetryTimeout: 10000,
+          manifestLoadingMaxRetryTimeout: 10000,
+          startFragPrefetch: true,
+        });
+        const hlsInstance = hls;
+        hlsRef.current = hlsInstance;
+
+        hlsInstance.on(HlsCtor.Events.ERROR, (_event, data) => {
+          if (isStaleSession() || hlsRef.current !== hlsInstance) return;
+          const httpCode = data.response?.code;
+          // A 401/403 means this session was stopped or replaced (e.g. by a second tab). Stop at the
+          // first one instead of letting hls.js retry against a dead token.
+          if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR && (httpCode === 401 || httpCode === 403)) {
             setBuffering(false);
             setError('Stream session expired or was stopped. Click Retry to resume.');
             destroyHlsInstance(hlsInstance);
             return;
           }
-          if (httpCode === 404 || httpCode === 410) {
+          if (!data.fatal) return;
+          if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
+            if (httpCode === 429) {
+              setBuffering(false);
+              setError('Too many concurrent transcode sessions. Please try again shortly.');
+              destroyHlsInstance(hlsInstance);
+              return;
+            }
+            if (httpCode === 501) {
+              setBuffering(false);
+              setError('Server transcoding is unavailable (FFmpeg not configured).');
+              destroyHlsInstance(hlsInstance);
+              return;
+            }
+            if (httpCode === 401 || httpCode === 403) {
+              setBuffering(false);
+              setError('Stream session expired or was stopped. Click Retry to resume.');
+              destroyHlsInstance(hlsInstance);
+              return;
+            }
+            if (httpCode === 404 || httpCode === 410) {
+              setBuffering(false);
+              setError('Stream segment unavailable. Click Retry to restart playback.');
+              destroyHlsInstance(hlsInstance);
+              return;
+            }
+            if (networkRecoveryAttempts < 4) {
+              networkRecoveryAttempts += 1;
+              if (networkRetryTimer !== null) window.clearTimeout(networkRetryTimer);
+              networkRetryTimer = window.setTimeout(() => {
+                networkRetryTimer = null;
+                if (!isStaleSession() && hlsRef.current === hlsInstance) {
+                  hlsInstance.startLoad();
+                }
+              }, 1000);
+              return;
+            }
             setBuffering(false);
-            setError('Stream segment unavailable. Click Retry to restart playback.');
+            setError(`Network error loading stream (${data.details || httpCode || 'timeout'}). Click Retry to reconnect.`);
             destroyHlsInstance(hlsInstance);
-            return;
+          } else if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR && mediaRecoveryAttempts < 2) {
+            mediaRecoveryAttempts += 1;
+            if (mediaRecoveryAttempts === 2) {
+              hlsInstance.swapAudioCodec();
+            }
+            hlsInstance.recoverMediaError();
+          } else {
+            setBuffering(false);
+            setError(`Stream playback error (${data.details || data.type}). Try retrying or lowering quality.`);
+            destroyHlsInstance(hlsInstance);
           }
-          if (networkRecoveryAttempts < 4) {
-            networkRecoveryAttempts += 1;
-            if (networkRetryTimer !== null) window.clearTimeout(networkRetryTimer);
-            networkRetryTimer = window.setTimeout(() => {
-              networkRetryTimer = null;
-              if (!isStaleSession() && hlsRef.current === hlsInstance) {
-                hlsInstance.startLoad();
-              }
-            }, 1000);
-            return;
-          }
-          setBuffering(false);
-          setError(`Network error loading stream (${data.details || httpCode || 'timeout'}). Click Retry to reconnect.`);
-          destroyHlsInstance(hlsInstance);
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveryAttempts < 2) {
-          mediaRecoveryAttempts += 1;
-          if (mediaRecoveryAttempts === 2) {
-            hlsInstance.swapAudioCodec();
-          }
-          hlsInstance.recoverMediaError();
-        } else {
-          setBuffering(false);
-          setError(`Stream playback error (${data.details || data.type}). Try retrying or lowering quality.`);
-          destroyHlsInstance(hlsInstance);
-        }
-      });
+        });
 
-      hlsInstance.loadSource(plan.stream_url);
-      hlsInstance.attachMedia(video);
+        hlsInstance.loadSource(plan.stream_url);
+        hlsInstance.attachMedia(video);
+      }).catch(() => {
+        if (isStaleSession()) return;
+        setBuffering(false);
+        setError("Couldn't load the player. Reload to try again.");
+      });
     } else {
-      setPlayerEngine(plan.mode === 'direct' ? 'native' : 'safari-hls');
+      setPlayerEngine('native');
       video.src = plan.stream_url;
-      if (plan.mode === 'direct' && plan.transcode_enabled && !directFallbackUsedRef.current) {
+      if (plan.transcode_enabled && !directFallbackUsedRef.current) {
         directStartupTimer = window.setTimeout(() => {
           directStartupTimer = null;
           if (!isStaleSession() && video.readyState === 0) {
@@ -2222,7 +2242,12 @@ export function TheaterPlayer({
         series_title: seriesTitle,
         ...update,
       })
-      .catch(() => {});
+      .then((pref) => {
+        viewCache.setSeriesTrackPref(libId, seriesTitle, pref);
+      })
+      .catch(() => {
+        viewCache.deleteSeriesTrackPref(libId, seriesTitle);
+      });
   }
 
   function handleAudioChange(idx: number | undefined, burnOverride?: number | undefined, clearBurn = false, skipRemember = false) {

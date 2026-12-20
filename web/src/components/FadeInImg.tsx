@@ -1,4 +1,7 @@
-import { useState, type ImgHTMLAttributes } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ImgHTMLAttributes } from 'react';
+
+const HIDDEN_STYLE: CSSProperties = { opacity: 0, transition: 'opacity 300ms ease, transform 300ms ease' };
+const SHOWN_STYLE: CSSProperties = { opacity: 1, transition: 'opacity 300ms ease, transform 300ms ease' };
 
 /**
  * Card artwork that fades in once decoded instead of popping in over the placeholder.
@@ -8,22 +11,39 @@ import { useState, type ImgHTMLAttributes } from 'react';
  */
 export function FadeInImg({ className = '', style, onLoad, onError, ...rest }: ImgHTMLAttributes<HTMLImageElement>) {
   const [shown, setShown] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useLayoutEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) setShown(true);
+  }, [rest.src]);
+
+  const handleLoad = useCallback(
+    (e: React.SyntheticEvent<HTMLImageElement>) => {
+      setShown(true);
+      onLoad?.(e);
+    },
+    [onLoad],
+  );
+
+  const handleError = useCallback(
+    (e: React.SyntheticEvent<HTMLImageElement>) => {
+      setShown(true);
+      onError?.(e);
+    },
+    [onError],
+  );
+
+  const mergedStyle = style ? { ...style, ...(shown ? SHOWN_STYLE : HIDDEN_STYLE) } : shown ? SHOWN_STYLE : HIDDEN_STYLE;
+
   return (
     <img
       {...rest}
-      ref={(el) => {
-        if (el && !shown && el.complete && el.naturalWidth > 0) setShown(true);
-      }}
-      onLoad={(e) => {
-        setShown(true);
-        onLoad?.(e);
-      }}
-      onError={(e) => {
-        setShown(true);
-        onError?.(e);
-      }}
+      ref={imgRef}
+      onLoad={handleLoad}
+      onError={handleError}
       className={className}
-      style={{ ...style, opacity: shown ? 1 : 0, transition: 'opacity 300ms ease, transform 300ms ease' }}
+      style={mergedStyle}
     />
   );
 }

@@ -32,6 +32,7 @@ import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
 import { ImportServersCard } from './ImportServersCard';
 import { SwitchRow } from './ui';
+import { CompactRowsSkeleton } from '../LoadingSkeleton';
 
 const CONTENT_RATINGS: { value: string; label: string }[] = [
   { value: '', label: 'Unrestricted' },
@@ -45,6 +46,7 @@ const CONTENT_RATINGS: { value: string; label: string }[] = [
 interface Props {
   currentUserId: string;
   users: AdminUser[];
+  loading?: boolean;
   libraries: Library[];
   publicUrl?: string;
   onChanged: () => void;
@@ -56,7 +58,7 @@ const REMOTE_CAPS: { value: number; label: string }[] = [
   ...QUALITY_LADDER.map((r) => ({ value: r.maxBitrate ?? 0, label: r.label })),
 ];
 
-export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onChanged }: Props) {
+export function ConsoleUsers({ currentUserId, users, loading = false, libraries, publicUrl, onChanged }: Props) {
   // Create user form
   const [newUsername, setNewUsername] = useState('');
   const [newDisplay, setNewDisplay] = useState('');
@@ -446,9 +448,12 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
       {/* Existing Accounts */}
       <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6">
         <h3 className="text-base font-semibold text-ink mb-3">
-          Accounts ({users.length})
+          {loading && users.length === 0 ? 'Accounts' : `Accounts (${users.length})`}
         </h3>
 
+        {loading && users.length === 0 ? (
+          <CompactRowsSkeleton count={3} />
+        ) : (
         <div className="divide-y divide-tone/[0.08]">
           {users.map((u) => {
             const isSelf = u.id === currentUserId;
@@ -1035,6 +1040,7 @@ export function ConsoleUsers({ currentUserId, users, libraries, publicUrl, onCha
             );
           })}
         </div>
+        )}
       </div>
 
       <ImportServersCard />
