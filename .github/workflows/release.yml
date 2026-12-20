@@ -1,104 +1,204 @@
 name: Release
 
+# Builds, attests and publishes the container image for a release, and finishes
+# its GitHub Release notes (upgrade notes and image digest). See RELEASING.md.
+#
+# Three ways in:
+#   - stable:    called by release-please.yml after merging the release PR has
+#                created the tag and GitHub Release. Never run this by hand.
+#   - beta:      workflow_dispatch, mode=beta, from main or a release/* branch.
+#                Creates the vX.Y.Z-beta.N tag and a GitHub prerelease.
+#   - republish: workflow_dispatch, mode=republish, for an existing tag whose
+#                image or notes failed. Creates no tag or release.
+
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      version:
-        description: "SemVer tag to release (e.g. v0.10.0 or v0.10.0-beta.1)"
+      release_tag:
+        description: "Stable tag release-please just created (e.g. v0.11.0)"
         required: true
         type: string
-      prerelease:
-        description: "Prerelease build (must match -suffix on version; skips :latest tag)"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "beta: cut a new beta from the selected branch. republish: rebuild the image and notes of an existing tag."
+        required: true
+        default: beta
+        type: choice
+        options:
+          - beta
+          - republish
+      version:
+        description: "beta: leave empty for the next beta of the open release PR (or give e.g. v0.11.0-beta.1). republish: the existing tag."
         required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  attestations: write
-
-concurrency:
-  group: release
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  validate:
-    name: Validate Release
+  prepare:
+    name: Resolve & Check Version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      version: ${{ steps.check.outputs.version }}
-      clean_version: ${{ steps.check.outputs.clean_version }}
-      minor_version: ${{ steps.check.outputs.minor_version }}
-      prerelease: ${{ steps.check.outputs.prerelease }}
-      build_date: ${{ steps.check.outputs.build_date }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      minor_version: ${{ steps.resolve.outputs.minor_version }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      create_release: ${{ steps.resolve.outputs.create_release }}
+      is_latest: ${{ steps.resolve.outputs.is_latest }}
+      prev_stable: ${{ steps.resolve.outputs.prev_stable }}
+      build_date: ${{ steps.resolve.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.release_tag || (inputs.mode == 'republish' && inputs.version) || github.sha }}
 
-      - name: Validate branch, SemVer tag, and commit delta
-        id: check
+      - name: Resolve tag, channel and commit
+        id: resolve
         env:
-          VERSION: ${{ inputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          MODE: ${{ inputs.mode }}
+          VERSION_INPUT: ${{ inputs.version }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
-          # Only allow releases from main or release/* branches
-          if [[ "$REF_NAME" != "main" && "$REF_NAME" != release/* ]]; then
-            echo "::error::Releases must be triggered from 'main' or a 'release/*' branch (got '$REF_NAME')."
-            exit 1
-          fi
+          semver_re='^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$'
+          stable_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          beta_re='^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([0-9]+)$'
 
-          # Enforce strict SemVer with leading 'v'
-          if [[ ! "$VERSION" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid SemVer tag '$VERSION'. Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease (e.g. v0.10.0 or v0.10.0-rc.1)."
-            exit 1
-          fi
+          fail() { echo "::error::$*"; exit 1; }
+          tag_exists() { git rev-parse -q --verify "refs/tags/$1" >/dev/null; }
+          # Highest stable tag, e.g. v0.11.0 (empty if none).
+          latest_stable() { git tag -l 'v*' | { grep -E "$stable_re" || true; } | sort -V | tail -n1; }
+          # Highest beta tag, e.g. v0.11.0-beta.2 (empty if none).
+          latest_beta() { git tag -l 'v*-beta.*' | { grep -E "$beta_re" || true; } | sort -V | tail -n1; }
+          # True if SemVer core $1 is strictly greater than $2 (both without "v").
+          newer_than() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ]]; }
 
-          MAJOR="${BASH_REMATCH[1]}"
-          MINOR="${BASH_REMATCH[2]}"
-          SUFFIX="${BASH_REMATCH[4]:-}"
+          if [[ -n "${RELEASE_TAG}" ]]; then
+            # Stable: release-please has already created the tag and the GitHub Release.
+            tag="$RELEASE_TAG"
+            [[ "$tag" =~ $stable_re ]] || fail "release-please created '$tag', which isn't a stable vX.Y.Z tag."
+            tag_exists "$tag" || fail "Tag '$tag' doesn't exist."
+            create_release=false
 
-          # Ensure prerelease toggle matches presence of a prerelease suffix
-          if [[ -n "$SUFFIX" && "$PRERELEASE" != "true" ]]; then
-            echo "::error::Tag '$VERSION' has a prerelease suffix ('$SUFFIX') but prerelease=false."
-            exit 1
-          fi
-          if [[ -z "$SUFFIX" && "$PRERELEASE" == "true" ]]; then
-            echo "::error::prerelease=true requires a prerelease suffix on '$VERSION' (e.g. ${VERSION}-rc.1)."
-            exit 1
-          fi
+          elif [[ "${MODE}" == "republish" ]]; then
+            tag="$VERSION_INPUT"
+            [[ -n "$tag" ]] || fail "republish needs the existing tag in 'version' (e.g. v0.11.0)."
+            [[ "$tag" =~ $stable_re || "$tag" =~ $beta_re ]] || fail "'$tag' isn't a vX.Y.Z or vX.Y.Z-beta.N tag."
+            tag_exists "$tag" || fail "Tag '$tag' doesn't exist."
+            gh release view "$tag" --json tagName >/dev/null || fail "Tag '$tag' has no GitHub Release to update."
+            create_release=false
 
-          # Prevent reusing an existing tag
-          if git rev-parse -q --verify "refs/tags/${VERSION}" >/dev/null; then
-            echo "::error::Tag '$VERSION' already exists."
-            exit 1
-          fi
-
-          # Ensure there are new commits since the last tag on this branch (if any)
-          if PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null)"; then
-            COMMITS_SINCE="$(git rev-list "${PREV_TAG}..HEAD" --count)"
-            if [[ "$COMMITS_SINCE" -eq 0 ]]; then
-              echo "::error::No new commits since previous tag '${PREV_TAG}'."
-              exit 1
-            else
-              echo "Found ${COMMITS_SINCE} new commit(s) since ${PREV_TAG}."
-            fi
           else
-            echo "No previous tags found; creating initial release ${VERSION}."
+            # Beta: cut a new prerelease from the selected branch.
+            if [[ "$REF_NAME" != "main" && "$REF_NAME" != release/* ]]; then
+              fail "Betas are cut from 'main' or a 'release/*' branch (got '$REF_NAME')."
+            fi
+
+            tag="$VERSION_INPUT"
+            if [[ -z "$tag" ]]; then
+              title="$(gh pr list --base "$REF_NAME" --state open --label 'autorelease: pending' --json title --jq '.[0].title // ""')"
+              base="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+$' <<<"$title" || true)"
+              [[ -n "$base" ]] || fail "No open release PR on '$REF_NAME' to take the version from. Pass a version such as v0.11.0-beta.1."
+              last="$(git tag -l "v${base}-beta.*" | sed -nE 's/^v[0-9.]+-beta\.([0-9]+)$/\1/p' | sort -n | tail -n1)"
+              tag="v${base}-beta.$(( ${last:-0} + 1 ))"
+              echo "The open release PR proposes ${base}; cutting ${tag}."
+            fi
+
+            [[ "$tag" =~ $beta_re ]] || fail "Betas must look like vX.Y.Z-beta.N (got '$tag')."
+            tag_exists "$tag" && fail "Tag '$tag' already exists."
+
+            base="${BASH_REMATCH[1]}"
+            stable="$(latest_stable)"
+            if [[ -n "$stable" ]] && ! newer_than "$base" "${stable#v}"; then
+              fail "'$tag' must be a beta of a version newer than the latest stable release (${stable})."
+            fi
+
+            if prev="$(git describe --tags --abbrev=0 HEAD 2>/dev/null)"; then
+              count="$(git rev-list "${prev}..HEAD" --count)"
+              [[ "$count" -gt 0 ]] || fail "No new commits since '${prev}'."
+              echo "Found ${count} new commit(s) since ${prev}."
+            fi
+            create_release=true
           fi
+
+          [[ "$tag" =~ $semver_re ]]
+          minor_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+
+          if tag_exists "$tag"; then
+            sha="$(git rev-parse "${tag}^{commit}")"
+          else
+            sha="$(git rev-parse HEAD)"
+          fi
+
+          # is_latest decides whether :latest (stable) and :beta move to this image, so
+          # a hotfix for an older line, or an older beta, never moves them backwards.
+          if [[ "$tag" =~ $stable_re ]]; then
+            channel=stable
+            stable="$(latest_stable)"
+            is_latest=false
+            [[ -z "$stable" || "$tag" == "$stable" ]] && is_latest=true
+          else
+            channel=beta
+            [[ "$tag" =~ $beta_re ]]
+            stable="$(latest_stable)"
+            beta="$(latest_beta)"
+            is_latest=true
+            if [[ -n "$stable" ]] && ! newer_than "${BASH_REMATCH[1]}" "${stable#v}"; then
+              is_latest=false
+            fi
+            if [[ -n "$beta" ]] && newer_than "${beta#v}" "${tag#v}"; then
+              is_latest=false
+            fi
+          fi
+
+          # Previous stable release before this commit: the base for release notes.
+          prev_stable="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "${sha}^" 2>/dev/null || true)"
 
           {
-            echo "version=${VERSION}"
-            echo "clean_version=${VERSION#v}"
-            echo "minor_version=${MAJOR}.${MINOR}"
-            echo "prerelease=${PRERELEASE}"
+            echo "tag=${tag}"
+            echo "version=${tag#v}"
+            echo "minor_version=${minor_version}"
+            echo "channel=${channel}"
+            echo "sha=${sha}"
+            echo "create_release=${create_release}"
+            echo "is_latest=${is_latest}"
+            echo "prev_stable=${prev_stable}"
             echo "build_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
           } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Release ${tag}"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Channel | ${channel} |"
+            echo "| Commit | \`${sha}\` |"
+            echo "| Creates tag and release | ${create_release} |"
+            echo "| Moves :latest / :beta | ${is_latest} |"
+            echo "| Notes since | ${prev_stable:-the first commit} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    name: Vet, Test & Build
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
 
       - uses: actions/setup-go@v5
         with:
@@ -124,10 +224,22 @@ jobs:
 
   publish:
     name: Build Container & Publish Release
-    needs: validate
+    needs: [prepare, validate]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+      pull-requests: read
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -138,14 +250,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # stable: X.Y.Z, X.Y, latest (and beta, so the beta channel never lags behind stable)
+      # beta:   X.Y.Z-beta.N, beta
       - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/luneserver/lune
+          flavor: |
+            latest=false
           tags: |
-            type=raw,value=${{ needs.validate.outputs.clean_version }}
-            type=raw,value=${{ needs.validate.outputs.minor_version }},enable=${{ needs.validate.outputs.prerelease == 'false' }}
-            type=raw,value=latest,enable=${{ needs.validate.outputs.prerelease == 'false' }}
+            type=raw,value=${{ needs.prepare.outputs.version }}
+            type=raw,value=${{ needs.prepare.outputs.minor_version }},enable=${{ needs.prepare.outputs.channel == 'stable' }}
+            type=raw,value=latest,enable=${{ needs.prepare.outputs.channel == 'stable' && needs.prepare.outputs.is_latest == 'true' }}
+            type=raw,value=beta,enable=${{ needs.prepare.outputs.is_latest == 'true' }}
 
       - id: build
         uses: docker/build-push-action@v6
@@ -156,9 +273,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ needs.validate.outputs.clean_version }}
-            COMMIT=${{ github.sha }}
-            BUILD_DATE=${{ needs.validate.outputs.build_date }}
+            VERSION=${{ needs.prepare.outputs.version }}
+            COMMIT=${{ needs.prepare.outputs.sha }}
+            BUILD_DATE=${{ needs.prepare.outputs.build_date }}
           secrets: |
             tmdb_api_key=${{ secrets.LUNE_TMDB_API_KEY }}
           cache-from: type=gha
@@ -170,26 +287,70 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
 
-      - name: Create Git tag and GitHub Release
+      - name: Write release notes and publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.validate.outputs.version }}
-          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          CREATE_RELEASE: ${{ needs.prepare.outputs.create_release }}
+          IS_LATEST: ${{ needs.prepare.outputs.is_latest }}
+          PREV_STABLE: ${{ needs.prepare.outputs.prev_stable }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
 
-          NOTES="$(printf 'Container image: `ghcr.io/luneserver/lune:%s` (`%s`)' "${VERSION#v}" "${DIGEST}")"
+          # Everything below this marker is (re)written by this workflow, so a
+          # republish replaces it instead of appending a second copy.
+          marker='<!-- lune-release-extras -->'
+          base="${PREV_STABLE:-$(git rev-list --max-parents=0 HEAD | tail -n1)}"
 
-          ARGS=(
-            release create "$VERSION"
-            --target "$GITHUB_SHA"
-            --title "${VERSION#v}"
-            --generate-notes
-            --notes "$NOTES"
-          )
-          if [[ "$PRERELEASE" == "true" ]]; then
-            ARGS+=(--prerelease)
+          {
+            echo "$marker"
+            echo
+            scripts/release-notes.sh "$base" "$SHA"
+            echo
+            echo "## Container image"
+            echo
+            # shellcheck disable=SC2016 # literal backticks for Markdown code spans
+            printf '`ghcr.io/luneserver/lune:%s` (`%s`)\n' "$VERSION" "$DIGEST"
+          } > extras.md
+
+          if [[ "$CREATE_RELEASE" == "true" ]]; then
+            # Beta: notes are GitHub's generated list of pull requests since the last stable release.
+            args=(-f "tag_name=${TAG}" -f "target_commitish=${SHA}")
+            [[ -n "$PREV_STABLE" ]] && args+=(-f "previous_tag_name=${PREV_STABLE}")
+            generated="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${args[@]}" --jq .body)"
+            {
+              echo "> [!WARNING]"
+              echo "> This is a **beta**. It's for testing before the next stable release, so expect rough edges and back up \`/data\` first. Use the \`:beta\` image tag to follow betas."
+              echo
+              echo "$generated"
+              echo
+              cat extras.md
+            } > notes.md
+            gh release create "$TAG" --target "$SHA" --title "$VERSION" --prerelease --notes-file notes.md
+          else
+            existing="$(gh release view "$TAG" --json body --jq .body)"
+            existing="${existing%%"$marker"*}"
+            {
+              printf '%s\n\n' "$existing"
+              cat extras.md
+            } > notes.md
+            gh release edit "$TAG" --title "$VERSION" --notes-file notes.md
+            if [[ "$CHANNEL" == "stable" && "$IS_LATEST" != "true" ]]; then
+              # A hotfix for an older line must not become the "Latest" release.
+              gh release edit "$TAG" --latest=false
+            fi
           fi
 
-          gh "${ARGS[@]}"
+          {
+            echo "### Published ${TAG}"
+            echo
+            echo '```'
+            echo "$IMAGE_TAGS"
+            echo '```'
+            echo "Digest: \`${DIGEST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,82 @@
+# Releasing Lune
+
+Merging to `main` doesn't release anything to users. Releases are deliberate: you cut a beta when a batch of changes is ready, and you promote it to stable by merging the release PR.
+
+## Channels
+
+| Channel | Image tags | Git tag | Who it's for |
+|---|---|---|---|
+| **Stable** | `latest`, `X.Y`, `X.Y.Z` | `vX.Y.Z` | Everyone. This is what the README examples use. |
+| **Beta** | `beta`, `X.Y.Z-beta.N` | `vX.Y.Z-beta.N` | People who want new features a few days early and don't mind reporting problems. Marked as a prerelease on GitHub, and never tagged `latest`. |
+| **Edge** | `edge`, `sha-<commit>` | none | You, on your own server. Built from every push to `main`. |
+
+When a stable release ships, `beta` moves to it too, so people on the beta channel are never left on an older build than stable.
+
+## How it fits together
+
+- **[release-please](https://github.com/googleapis/release-please)** (`.github/workflows/release-please.yml`) runs on every push to `main`. It keeps one pull request open, titled like `chore(main): release 0.11.0`, with the next version and the new `CHANGELOG.md` entry, worked out from the conventional commit titles since the last release. `feat` bumps the minor version, `fix` and `perf` bump the patch version, and a breaking change (`feat!:` or a `BREAKING CHANGE:` footer) bumps the minor version while Lune is below 1.0.
+- **Merging the release PR is the stable release.** release-please then creates the `vX.Y.Z` tag and the GitHub Release, and calls `.github/workflows/release.yml`, which vets, tests and builds again, builds the multi-arch image with a provenance attestation, pushes the stable tags, and adds the upgrade notes and the image digest to the release notes.
+- **Betas** come from the same `release.yml`, started by hand. It creates the `vX.Y.Z-beta.N` tag and a GitHub prerelease itself. release-please ignores beta tags: it only tracks the version in `.release-please-manifest.json`.
+- **The version lives in the git tag.** The release build passes it to the binary with `-ldflags` (`internal/version.Version`, without the leading `v`). `.release-please-manifest.json` records the last stable version for release-please. There's no version file to edit by hand.
+
+Because squash merges use the pull request title as the commit message, **pull request titles must be conventional commits** (`feat(web): …`, `fix(stream): …`). That's what release-please reads.
+
+## Cadence
+
+1. **Merge freely to `main`.** Every push builds `edge`. Run `edge` on your own server.
+2. **Cut a beta when a batch is ready.** Go to **Actions → Release → Run workflow**, choose `main`, leave mode on `beta` and the version empty. It reads the version from the open release PR (say `0.11.0`) and cuts the next beta, `v0.11.0-beta.1`, then `beta.2` the next time. To pick the name yourself, type it in (it must be newer than the latest stable release).
+3. **Let it run for a few days.** If something's wrong, fix it on `main` and cut another beta.
+4. **Promote to stable by merging the release PR.** Read through its changelog first, and edit the PR description if you want to add anything. The image, tags and release notes follow on their own once the build finishes.
+
+Always merge the release PR from the same commit you beta-tested, or close to it. If a lot has landed on `main` since the last beta, cut another one first.
+
+## Release notes
+
+Each GitHub Release has:
+
+- **The changelog** from release-please (stable) or GitHub's generated list of pull requests since the last stable release (beta), with breaking changes called out.
+- **Upgrade notes**, put together by `scripts/release-notes.sh` from:
+  - breaking changes in the commit history,
+  - database migrations added in `internal/store/migrations/`,
+  - the "Breaking changes / migrations / upgrade notes" section of each merged pull request (see `.github/PULL_REQUEST_TEMPLATE.md`).
+
+  So write upgrade notes in the pull request, for the person running the server, when you merge it.
+- **The container image** reference with its digest.
+
+If the publish step fails after the tag exists, fix the cause and run **Actions → Release → Run workflow** with mode `republish` and the tag (e.g. `v0.11.0`). It rebuilds the image and rewrites the notes without creating anything new.
+
+## Hotfixes
+
+**When `main` is safe to ship**, fix it on `main` as usual with a `fix:` pull request. The release PR now proposes a patch version (say `0.11.1`). Merge it. A beta is optional for small fixes.
+
+**When `main` has unreleased risky work** you don't want to ship yet, fix it on a release branch:
+
+1. Create the branch from the tag you're fixing: `git switch -c release/0.11 v0.11.0 && git push -u origin release/0.11`.
+2. Land the fix on `main` first, then cherry-pick it onto `release/0.11` (through a pull request, so CI runs). Only cherry-pick `fix:` and `perf:` commits, so the release stays a patch.
+3. release-please opens a release PR against `release/0.11`, proposing `0.11.1`. Merge it. The tag, release and image follow as usual. `0.11` and `X.Y.Z` move; `latest` and `beta` only move if this is still the newest release.
+4. Keep the branch for later `0.11.x` fixes, or delete it once `0.12.0` is out.
+
+The `0.11.1` entry lands in the branch's `CHANGELOG.md` and on the GitHub Release, not in `main`'s `CHANGELOG.md`. That's expected.
+
+If release-please ever proposes the wrong version, add a `Release-As: 0.11.1` line to the body of a commit on that branch (an empty commit is fine).
+
+## Database migrations
+
+- **Forward-only.** Add a new numbered file in `internal/store/migrations/`, and never edit or delete one that's been released. There are no down migrations.
+- **Old servers can't read a migrated database.** Going back to an older version means restoring a backup from before the upgrade. Upgrade notes say so whenever a release adds a migration.
+- **Back up before migrating.** Tell users to back up `/data`, or check they have a recent backup from the Console, before upgrading to any release with a migration. Do the same on your own server before running a new `edge`.
+- Keep migrations quick and safe to run on a large library at start-up.
+
+## App compatibility
+
+The Apple and Android apps update on their own schedule, and not everyone updates straight away. A new server must keep working with the previous Apple and Android app releases.
+
+- Only add to the API: new endpoints, new optional fields, new enum values that older apps can safely ignore.
+- Don't rename or remove fields or endpoints, or change what they mean, until the apps that use them have been out for at least one release.
+- If a change really can't be compatible, call it out as a breaking change in the pull request title (`feat!:`) and in its upgrade notes, and ship the app updates first.
+- Land server API changes on `main` before building app changes against them.
+
+## One-time setup
+
+- **`RELEASE_PLEASE_TOKEN` secret.** Pull requests opened with the built-in `GITHUB_TOKEN` don't trigger other workflows, so without this the release PR never gets its required CI checks. Create a fine-grained personal access token (or a GitHub App token) for `LuneServer/lune` only, with **Contents: read and write** and **Pull requests: read and write**, and save it as the `RELEASE_PLEASE_TOKEN` Actions secret. Until it's set, release-please falls back to `GITHUB_TOKEN`; close and reopen the release PR to make CI run.
+- **Squash merging.** release-please reads every commit that lands on `main`, so merge commits bring in each work-in-progress commit of a pull request. Allow only squash merging, with the pull request title as the commit message.

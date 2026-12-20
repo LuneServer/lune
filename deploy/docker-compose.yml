@@ -1,5 +1,7 @@
 services:
   lune:
+    # Stable channel. Use :beta to help test upcoming releases, or pin a version
+    # such as :0.10 or :0.10.1. See "Which image tag?" in the README.
     image: ghcr.io/luneserver/lune:latest
     build:
       context: ..

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/LuneServer/lune/blob/main/SECURITY.md
+    about: Please report security problems privately, as described in SECURITY.md. Never in a public issue.
+  - name: Lune for Apple
+    url: https://github.com/LuneServer/lune-apple/issues
+    about: Problems that only happen in the Apple TV, iPhone or iPad app.
+  - name: Lune for Android TV
+    url: https://github.com/LuneServer/lune-android/issues
+    about: Problems that only happen in the Android TV app.

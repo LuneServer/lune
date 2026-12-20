@@ -54,7 +54,7 @@ lune/
 ├── web/                         # React 19 + TS + Vite 6 + Tailwind v4 web client (see web/AGENTS.md)
 ├── docs/architecture/           # Deep reference docs: server.md, web.md (read on demand)
 ├── deploy/                      # docker-compose.yml, PUID/PGID docker-entrypoint.sh, crowdsec/ parsers & scenarios
-├── .github/workflows/           # ci.yml (Go + Web), edge.yml (:edge on main), release.yml (SemVer release)
+├── .github/workflows/           # ci.yml (Go + Web), edge.yml (:edge on main), release-please.yml + release.yml (stable/beta releases)
 └── Dockerfile                   # Native cross-compile (Node 22 web-builder + Go builder) + Debian trixie-slim runtime
 ```
 
@@ -67,7 +67,7 @@ lune/
 3. **Signed Media Delivery:** Playback negotiates via `POST /api/v1/items/{id}/playback` and streams through short-lived HMAC-SHA256 URLs (`/stream/direct/*`, `/stream/hls/*`, `/stream/sub/*`)—never put cookies or Bearer tokens in media URLs.
 4. **Security & Trust Boundaries:** `X-Forwarded-For` is ignored unless peer matches `LUNE_TRUSTED_PROXIES`. Cookie-authenticated mutations enforce same-origin CSRF checks (`web/vite.config.ts` keeps `changeOrigin: false` for this reason). Library ACLs and `max_content_rating` apply on every catalog, search, artwork, and playback query.
 5. **SQLite Split Pools & Migrations:** One `IMMEDIATE` writer connection + `query_only` readers; add schema changes as sequential embedded SQL files in `internal/store/migrations/`.
-6. **Release Channels:** Every push to `main` (non-doc changes) automatically publishes `ghcr.io/luneserver/lune:edge` via `.github/workflows/edge.yml` for continuous testing. Cut SemVer releases (`vX.Y.Z`) manually via `.github/workflows/release.yml` for user-facing milestones.
+6. **Release Channels:** Every push to `main` (non-doc changes) publishes `:edge` via `.github/workflows/edge.yml`. Stable releases (`vX.Y.Z` → `:latest`) come only from merging the release-please PR (`release-please.yml` calls `release.yml`); betas (`vX.Y.Z-beta.N` → `:beta`) are cut by hand from `release.yml`. PR titles must be conventional commits, and upgrade notes go in the PR description. See [`RELEASING.md`](RELEASING.md).
 
 ---
 

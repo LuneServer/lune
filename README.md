@@ -136,7 +136,7 @@
 ```yaml
 services:
   lune:
-    image: ghcr.io/luneserver/lune:latest
+    image: ghcr.io/luneserver/lune:latest   # stable; see "Which image tag?"
     container_name: lune
     restart: unless-stopped
     ports:
@@ -171,13 +171,15 @@ A fuller example with HTTPS, CrowdSec and every optional setting is in [`deploy/
 
 Install **Lune** from **Community Applications** ([template](https://github.com/LuneServer/unraid-templates)). Pass `/dev/dri` through as a device for Intel or AMD transcoding; Lune sorts out the GPU permissions itself.
 
-### Release channels
+### Which image tag?
 
-| Tag | What you get |
-|---|---|
-| `latest` | The most recent tagged release. Recommended. |
-| `vX.Y.Z` | A specific release, if you'd rather upgrade by hand. |
-| `edge` | Built from every push to `main`. Newest features, roughest edges. |
+| Tag | Channel | What you get |
+|---|---|---|
+| `latest` | Stable | The latest stable release. **Use this one** unless you have a reason not to. Pin `0.10` or `0.10.1` instead if you'd rather upgrade by hand. |
+| `beta` | Beta | The next release a few days early, to help test it. It follows stable too, so you're never behind `latest`. |
+| `edge` | Edge | Built from every push to `main`. For development; it can break or migrate your database at any time. |
+
+Before upgrading to a release with database migrations, back up your `/data` folder: migrations can't be undone. Each [release](https://github.com/LuneServer/lune/releases) has upgrade notes. [RELEASING.md](RELEASING.md) explains how releases are made.
 
 <br />
 
@@ -345,13 +347,15 @@ gofmt -l $(git ls-files '*.go') && go vet ./... && go test -race -count=1 ./...
 npm --prefix web run build
 ```
 
-Start with [`AGENTS.md`](AGENTS.md) for the repository layout and core rules. Deeper references are in [`docs/architecture/server.md`](docs/architecture/server.md) and [`docs/architecture/web.md`](docs/architecture/web.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and start with [`AGENTS.md`](AGENTS.md) for the repository layout and core rules. Deeper references are in [`docs/architecture/server.md`](docs/architecture/server.md) and [`docs/architecture/web.md`](docs/architecture/web.md).
 
 <br />
 
 ## License
 
 Lune is licensed under the [GNU Affero General Public License v3.0](LICENSE). Third-party notices are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md).
 
 <br />
 
