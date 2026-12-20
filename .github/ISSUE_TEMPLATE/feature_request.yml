@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest an idea or an improvement for Lune.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Please search the existing issues first, in case someone's already asked for it.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the situation, rather than the solution. "My kids keep starting films they've already seen" is more useful than "add a button".
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you picture it working.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it belong?
+      multiple: true
+      options:
+        - Server
+        - Airlock and remote access
+        - Web client
+        - Admin console
+        - Lune for Apple
+        - Lune for Android TV
+        - Not sure
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything else
+      description: Workarounds you use today, or how other apps do it.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to build this myself, once we've agreed on the approach.
+          required: false

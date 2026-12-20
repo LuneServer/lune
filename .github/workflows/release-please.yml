@@ -1,0 +1,56 @@
+name: Release Please
+
+# Keeps a release PR open on main (and on any release/X.Y hotfix branch) with the
+# next version and the generated CHANGELOG.md. Merging that PR creates the tag
+# and a draft GitHub Release, then calls release.yml, which builds and attests
+# the image and only then publishes the release. See RELEASING.md.
+
+on:
+  push:
+    branches:
+      - main
+      - "release/**"
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    name: Release PR & Tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    concurrency:
+      group: release-please-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
+        with:
+          # A PAT or GitHub App token lets CI run on the release PR (pull requests
+          # opened with GITHUB_TOKEN don't trigger workflows). See RELEASING.md.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          target-branch: ${{ github.ref_name }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    name: Publish
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+      pull-requests: read
+    uses: ./.github/workflows/release.yml
+    with:
+      release_tag: ${{ needs.release-please.outputs.tag_name }}
+    secrets:
+      LUNE_TMDB_API_KEY: ${{ secrets.LUNE_TMDB_API_KEY }}

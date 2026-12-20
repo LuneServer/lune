@@ -1,0 +1,107 @@
+name: Bug report
+description: Something in Lune isn't working as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Security problems don't belong here: please follow [SECURITY.md](https://github.com/LuneServer/lune/blob/main/SECURITY.md) instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: Lune version or image tag
+      description: Shown on the sign-in screen and in your settings, or run `docker exec lune lune --version`. Include the image tag you pull (`latest`, `beta`, `edge`, `0.11.0`).
+      placeholder: "0.11.0 (latest)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install method
+      options:
+        - Docker Compose
+        - Docker run
+        - Unraid
+        - Built from source
+        - Other (say below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: access
+    attributes:
+      label: How you reach Lune
+      description: The edge mode in Console → Network.
+      options:
+        - Local network (local)
+        - Built-in HTTPS (acme)
+        - Reverse proxy (proxy)
+        - Tailscale
+        - Not sure
+    validations:
+      required: false
+
+  - type: input
+    id: platform
+    attributes:
+      label: Server platform
+      description: OS or NAS, CPU, and GPU if it's about transcoding.
+      placeholder: "Unraid 7.1, Intel i5-12400 with QuickSync"
+    validations:
+      required: true
+
+  - type: input
+    id: app
+    attributes:
+      label: App and version
+      description: Where you saw the problem, with the app version and device.
+      placeholder: "Web on Safari 26 · Lune for Apple 0.4.0 on Apple TV 4K · Lune for Android TV 0.3.1 on a Chromecast with Google TV"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a 4K HDR film from outside the home network
+        2. Choose 1080p · 10 Mbps
+        3. Playback stops after a few seconds
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > **Remove private details before you paste logs.** Logs can contain secrets. Delete or replace:
+        > - **tokens**, API keys, passwords and setup codes,
+        > - **URLs with `token=`** (or `sig=`, `key=`) in them, such as signed stream links,
+        > - **IP addresses** and your domain, if you'd rather keep them private.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run `docker compose logs lune --since 30m` around the time of the problem. Remove tokens, URLs with `token=` and IP addresses first.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, the file's codec details from the detail page, or anything you've already tried.
+    validations:
+      required: false
