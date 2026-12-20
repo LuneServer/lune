@@ -9,7 +9,7 @@
   <h3>Your universe. Your media.</h3>
 
   <p>A fast, beautiful, self-hosted media server for your movies, TV shows and anime.<br />
-  One container. Safe remote access. Hardware transcoding. Nothing else to set up.</p>
+  One container. Safe remote access. Hardware transcoding when it's needed. Nothing else to set up.</p>
 
   <p>
     <a href="https://github.com/LuneServer/lune/releases"><img src="https://img.shields.io/github/v/release/LuneServer/lune?include_prereleases&style=flat-square&color=141417&labelColor=09090B" alt="Release" height="20" /></a>
@@ -20,7 +20,7 @@
   </p>
 
   <p>
-    <a href="#quick-start"><strong>Quick Start</strong></a> ·
+    <a href="#quick-start"><strong>Quick start</strong></a> ·
     <a href="#remote-access-with-airlock"><strong>Airlock</strong></a> ·
     <a href="#features"><strong>Features</strong></a> ·
     <a href="#apps"><strong>Apps</strong></a> ·
@@ -32,25 +32,32 @@
 </div>
 
 <p align="center">
-  <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" alt="Lune web client: Home with the featured hero and Continue Watching" width="100%" /></a>
+  <a href="docs/screenshots/home.webp"><img src="docs/screenshots/home.webp" alt="Lune web client: Home with a Continue Watching stage card for Orbital Drift and a Recently Added shelf" width="100%" /></a>
 </p>
 
 <table>
   <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/screenshots/detail.png"><img src="docs/screenshots/detail.png" alt="Lune web client: movie detail page" width="100%" /></a>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/library.webp"><img src="docs/screenshots/library.webp" alt="Lune web client: the Movies library, a poster grid with a preview panel showing the synopsis, rating and Resume button for the highlighted film" width="100%" /></a>
       <br />
-      <sub><strong>Detail pages</strong><br />Ratings, Resume or Start Over, and Watch Together</sub>
+      <sub><strong>Libraries</strong><br />A poster grid with a live preview, genre filters and Shuffle</sub>
     </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/screenshots/player.png"><img src="docs/screenshots/player.png" alt="Lune web client: theater player with subtitles and the Settings menu" width="100%" /></a>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/detail.webp"><img src="docs/screenshots/detail.webp" alt="Lune web client: movie detail page with Resume, Watch Together and Watchlist buttons, and cast and crew below" width="100%" /></a>
       <br />
-      <sub><strong>Theater player</strong><br />Subtitles, tracks, quality and speed</sub>
+      <sub><strong>Detail pages</strong><br />Resume where you stopped, or watch together</sub>
     </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/screenshots/together.png"><img src="docs/screenshots/together.png" alt="Lune web client: Watch Together lobby with four people" width="100%" /></a>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/player.webp"><img src="docs/screenshots/player.webp" alt="Lune web client: the player with the Settings menu open, showing Auto quality, Original and the quality ladder from 4K down to 360p" width="100%" /></a>
       <br />
-      <sub><strong>Watch Together</strong><br />Everyone readies up, then playback starts in sync</sub>
+      <sub><strong>Player</strong><br />Auto quality, a clear quality ladder, speed, subtitles and audio tracks</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/requests.webp"><img src="docs/screenshots/requests.webp" alt="Lune web client: Requests, a Discover grid of films, series and anime that aren't in the library yet, each with a Request button" width="100%" /></a>
+      <br />
+      <sub><strong>Requests</strong><br />Ask for what's next; approved requests go to Radarr and Sonarr</sub>
     </td>
   </tr>
 </table>
@@ -58,17 +65,31 @@
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <a href="docs/screenshots/console.png"><img src="docs/screenshots/console.png" alt="Lune web client: admin console overview with live streams" width="100%" /></a>
+      <a href="docs/screenshots/console.webp"><img src="docs/screenshots/console.webp" alt="Lune admin console: Overview with four live streams, three Direct Play and one Transcode, each with its client, resolution and a stop button" width="100%" /></a>
       <br />
-      <sub><strong>Admin Console</strong><br />Server health, live streams and alerts</sub>
+      <sub><strong>Console</strong><br />Health, live streams and what each one is doing</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <a href="docs/screenshots/insights.png"><img src="docs/screenshots/insights.png" alt="Lune web client: Insights with watch history and statistics" width="100%" /></a>
+      <a href="docs/screenshots/insights.webp"><img src="docs/screenshots/insights.webp" alt="Lune admin console: Insights with plays, watch time, a watch-time-per-day chart, a weekly heatmap, most-watched titles and most active users" width="100%" /></a>
       <br />
-      <sub><strong>Insights</strong><br />Watch time, viewing habits and the most-watched titles</sub>
+      <sub><strong>Insights</strong><br />Watch history, habits and the most-watched titles</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/console-playback.webp"><img src="docs/screenshots/console-playback.webp" alt="Lune admin console: Playback settings with the transcoding engine details, the server-wide Transcoding switch and the remote upload budget" width="100%" /></a>
+      <br />
+      <sub><strong>Playback settings</strong><br />The Transcoding switch, hardware status and remote limits</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/library-light.webp"><img src="docs/screenshots/library-light.webp" alt="Lune web client in the light theme: the Movies library with the preview panel" width="100%" /></a>
+      <br />
+      <sub><strong>Light theme</strong><br />Dark, Light or Auto. The player is always dark.</sub>
     </td>
   </tr>
 </table>
+
+<sub>The artwork, titles and people in these screenshots are made up for the demo.</sub>
 
 > [!WARNING]
 > **Lune is in early development.** It moves quickly and may be unstable between releases. If you're a developer who wants to help shape it, contributions and feedback are very welcome.
@@ -84,8 +105,8 @@
       No separate database, cache or reverse proxy. Point Lune at your media folders and start watching.
     </td>
     <td width="33%" valign="top">
-      <h4>Plays everything, beautifully</h4>
-      Direct Play whenever it can. When it can't, GPU transcoding to H.264, HEVC or AV1, with HDR and Dolby Vision tone-mapping.
+      <h4>It just plays</h4>
+      Direct Play whenever it can. When it can't, Lune repackages the file or transcodes it, on your GPU if you have one. Away from home, Auto quality picks a stream your connection can hold.
     </td>
     <td width="33%" valign="top">
       <h4>Anime, done properly</h4>
@@ -110,7 +131,7 @@
 
 <br />
 
-## Quick Start
+## Quick start
 
 ### Docker Compose
 
@@ -142,7 +163,11 @@ Then open **http://localhost:5863**, create your admin account and add your libr
 > [!TIP]
 > If you set Lune up from outside your network, or in `acme`, `proxy` or `tailscale` mode, it asks for a one-time **setup code** so nobody else can claim a fresh server. Find it with `docker compose logs lune | grep setup_code`, or choose your own with `LUNE_SETUP_TOKEN`.
 
+**Hardware transcoding.** Pass `/dev/dri` through (as above) for Intel and AMD GPUs. Lune test-encodes with each backend at startup and uses only what your hardware can really do. **Console → Playback** shows what it found. Prefer to never transcode? Turn the **Transcoding** switch off there and the whole server sticks to Direct Play and Direct Stream.
+
 A fuller example with HTTPS, CrowdSec and every optional setting is in [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
+
+**Ports.** `5863` is the local-network port. `80` and `443` are for built-in HTTPS, and `5865` is [Airlock](#remote-access-with-airlock), for a reverse proxy.
 
 ### Unraid
 
@@ -176,6 +201,8 @@ Putting a media server on the internet usually means anyone can reach its login 
 
 Either way, never forward `5863`: that's the local-network port, and it bypasses Airlock by design.
 
+**Streaming from outside the house.** Away from your network, the player picks a quality your connection can hold, and you can set limits so a few remote viewers can't use up your upload. See [Playback](#playback).
+
 > [!NOTE]
 > Read the [threat model](docs/security/AIRLOCK_THREAT_MODEL.md) for exactly what it does and doesn't protect against; for example, an approved device that gets compromised can still reach Lune's login. App developers can find the integration details in the [client contract](docs/security/AIRLOCK_CLIENT_CONTRACT.md).
 
@@ -185,7 +212,7 @@ Either way, never forward `5863`: that's the local-network port, and it bypasses
 
 ### Playback
 
-Lune Direct Plays whenever it can, repackages the file on the fly when only the container is the problem, and transcodes on your GPU as a last resort, tone-mapping HDR and Dolby Vision as needed.
+Lune Direct Plays whenever it can, repackages the file on the fly when only the container is the problem (Direct Stream), and transcodes as a last resort, tone-mapping HDR and Dolby Vision as needed. The Console shows which of the three each stream is using, and Insights keeps the Direct Play, Direct Stream and Transcode split over time.
 
 | Hardware | Backend | H.264 | HEVC 10-bit HDR | AV1 |
 |---|---|:-:|:-:|:-:|
@@ -197,12 +224,16 @@ Lune Direct Plays whenever it can, repackages the file on the fly when only the 
 
 <sub>Lune test-encodes with each backend at startup and only uses what your GPU can actually do. AV1 needs a recent GPU.</sub>
 
-- **Skip Intro, Recap and Credits** from MKV chapters, [TheIntroDB](https://theintrodb.org) and [IntroDB](https://introdb.app), with optional auto-skip.
+- **Auto quality away from home.** On your own network you get the original. From outside it, the player measures your connection, starts at a quality it can hold, and steps down if playback keeps stalling. It doesn't step back up on its own, and you can always choose a quality yourself.
+- **One quality ladder.** Original, then 4K · 40 Mbps, 1080p · 20 Mbps, 1080p · 10 Mbps, 720p · 4 Mbps, 480p · 1.5 Mbps and 360p · 0.7 Mbps. The web player and the Android TV app use the same ladder, and the server maps its own limits onto the same steps.
+- **Remote limits for the owner.** Cap a user's remote bitrate in **Console → Users**, and set a total remote upload budget in **Console → Playback**. A full budget lowers quality; it never stops playback. Home-network playback is never limited.
+- **A server-wide Transcoding switch.** Off, and Lune only uses Direct Play and Direct Stream (audio can still be converted). Quality choices, picture-subtitle burn-in and remote limits are unavailable, and files a device can't decode won't play there.
+- **Skip intro, recap and credits** from MKV chapters, [TheIntroDB](https://theintrodb.org) and [IntroDB](https://introdb.app), with optional auto-skip.
 - **Trickplay scrubbing previews** and chapter thumbnails, with black bars cropped out.
 - **Continue Watching and Next Up**, with new episodes brought to the front and an Up Next card over the closing credits.
 - **Multiple versions and editions** of a film (4K and HD, Director's Cut, IMAX) grouped under a single title.
 
-### Subtitles & audio
+### Subtitles and audio
 
 - **Fast subtitles.** Embedded and external subtitles load in seconds, without scanning the whole 4K file first.
 - **Every common format.** SRT, ASS/SSA (with positioned signs), WebVTT, plus PGS, VobSub and DVB burned in on the server.
@@ -216,7 +247,7 @@ Lune Direct Plays whenever it can, repackages the file on the fly when only the 
 - Maps absolute episode numbers to the right season, and understands ordinal seasons (`2nd Season`), OVAs and specials.
 - **Subbed or Dubbed** is a per-user choice, separate from your normal subtitle settings.
 
-### Libraries & metadata
+### Libraries and metadata
 
 - **Library watching.** Changes show up on their own, with a periodic scan as a fallback.
 - **Multiple folders per library**, so one library can span several disks.
@@ -224,20 +255,22 @@ Lune Direct Plays whenever it can, repackages the file on the fly when only the 
 - **Rich metadata** from TMDB, local `.nfo` files and sidecar artwork.
 - **Identify** any title by name, TMDB ID or IMDb ID.
 - **Metadata and image editors** with per-field locks, so your fixes survive rescans.
+- **Collections**, from TMDB or made by hand. They're off by default; turn them on in the Console.
 - **Ratings** from IMDb with no setup, plus Rotten Tomatoes and Metacritic through an optional [MDBList](https://mdblist.com) key.
 - **Search everything** with the <kbd>⌘</kbd> <kbd>K</kbd> command palette.
+- **Quick pages.** Artwork is resized on the server to fit the card, and loading placeholders keep the layout steady, so pages don't jump around.
 
-### People & sharing
+### People and sharing
 
 - **Accounts and invites.** Expiring invite links, plus per-user access to each library.
 - **Household profiles.** Up to 10 per account, with optional PINs, Kids profiles and age-rating limits (G to NC-17).
-- **Watch Together.** Synced playback rooms with a lobby, drift correction, and invites by username, link or QR code.
+- **Watch Together.** Synced playback rooms with a lobby where everyone readies up, host controls and drift correction. Invite people by username, from the people you've watched with, from your favourites or as a saved group. Everyone needs an account on the same server.
 - **Requests.** Browse what's popular on TMDB, request a film or show, and send approved requests to Radarr and Sonarr (including separate anime instances).
-- **Insights.** Live Now Playing, full watch history, Direct Play vs transcode breakdowns, and pages per user and per title. Everyone also gets their own history page.
+- **Insights.** Live Now playing, full watch history, a Direct Play, Direct Stream and Transcode breakdown, and pages per user and per title. Everyone also gets their own history page.
 - **Notifications.** An in-app inbox, plus Discord, ntfy, Pushover, email and signed webhooks for requests, new media, scan errors and bans.
 - **Bring your history.** Import or export watch state from Plex, Jellyfin, Emby or JSON.
 
-### Security & operations
+### Security and operations
 
 - **Four ways in:** LAN, built-in Let's Encrypt HTTPS (including Cloudflare DNS-01 and optional wildcard certificates), behind your own reverse proxy, or over Tailscale. Switching between LAN, proxy and Tailscale takes effect without a restart.
 - **[Airlock](#remote-access-with-airlock)** in front of every internet-facing mode: unapproved visitors get a `404` everywhere, and approved devices can be revoked instantly.
@@ -255,7 +288,10 @@ Lune Direct Plays whenever it can, repackages the file on the fly when only the 
 | | Platform | Status |
 |---|---|---|
 | **Web** | Any modern browser, desktop or phone | Included with the server |
-| **[Lune for Apple](https://github.com/LuneServer/lune-apple)** | Apple TV, iPhone and iPad (tvOS / iOS 26+) | In development |
+| **[Lune for Apple](https://github.com/LuneServer/lune-apple)** | Apple TV, iPhone and iPad (tvOS and iOS 26+) | In development |
+| **[Lune for Android TV](https://github.com/LuneServer/lune-android)** | Android TV and Google TV (Android 8.0+) | In development |
+
+All three talk to the same server and use the same terms, so what you learn in one carries over to the others. The Android TV app follows the same design as the web client and Apple TV, with the same quality ladder, Auto quality and Transcoding switch.
 
 TVs and phones sign in by **pairing**. On your local network the device shows a code that you approve from a signed-in browser. Through [Airlock](#remote-access-with-airlock), you open a code on your phone instead, and typing it on the TV both lets the TV in and signs it in.
 
@@ -263,7 +299,7 @@ TVs and phones sign in by **pairing**. On your local network the device shows a 
 
 ## Configuration
 
-Almost everything (networking, transcoding, Radarr and Sonarr, notifications, backups, maintenance) is set up in the **Admin Console** and takes effect immediately. A few environment variables are useful when the container starts:
+Almost everything (networking, transcoding, Radarr and Sonarr, notifications, backups, maintenance) is set up in the **Console** and takes effect immediately. A few environment variables are useful when the container starts:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -273,12 +309,14 @@ Almost everything (networking, transcoding, Radarr and Sonarr, notifications, ba
 | `LUNE_ACME_EMAIL` | | Contact email for Let's Encrypt |
 | `LUNE_HW_ACCEL` | `auto` | Force a transcoding backend: `vaapi`, `qsv`, `nvenc`, `videotoolbox` or `software` |
 | `LUNE_VAAPI_DEVICE` | auto | Choose a GPU render node (e.g. `/dev/dri/renderD129`) on multi-GPU systems |
-| `LUNE_TRUSTED_PROXIES` | | IPs or CIDRs allowed to set `X-Forwarded-For` in `proxy` mode |
+| `LUNE_TRUSTED_PROXIES` | | IPs or CIDRs allowed to set `X-Forwarded-For` in `proxy` mode. Lune can only treat a viewer as remote, for quality limits, when it can see their real address. |
 | `LUNE_ADMIN_LAN_ONLY` | `false` | Only allow admin actions from your local network or Tailscale |
 | `LUNE_AIRLOCK_ENABLED` | `false` | Put [Airlock](#remote-access-with-airlock) in front of `acme` or `proxy` mode (the Console turns this on for you) |
 | `LUNE_AIRLOCK_REQUIRE_APPROVAL` | `false` | Require an admin to approve every new device |
 | `LUNE_ACME_WILDCARD` | `false` | Request a wildcard certificate for the parent domain (needs Cloudflare DNS-01) |
 | `PUID` · `PGID` · `UMASK` | `1000` · `1000` · `002` | File ownership inside `/data` (use `99` · `100` on Unraid) |
+
+The server-wide **Transcoding** switch, the remote upload budget and per-user remote caps are Console settings (**Playback** and **Users**), not environment variables.
 
 <details>
 <summary><strong>Every environment variable</strong></summary>
