@@ -66,41 +66,9 @@ function TmdbMark() {
   );
 }
 
-/** Tint for a source's inline glyph (poster caption star); empty for sources without a brand colour. */
-export function sourceStarClass(source: RatingSource): string {
-  return source === 'imdb' ? 'text-(--rating-imdb-star)' : source === 'tmdb' ? 'text-(--rating-tmdb-star)' : '';
-}
-
 /** Colour only where it carries meaning: Metacritic's green / yellow / red bands. */
 function metacriticDot(score: number) {
   return score >= 61 ? 'bg-[#66CC33]' : score >= 40 ? 'bg-[#FFCC33]' : 'bg-[#FF453A]';
-}
-
-/**
- * The first active source's score as short text ("7.9", "92%"), or its TMDB fallback; null when the
- * title has neither. Used in poster captions on the library wall.
- */
-export function usePrimaryScore(
-  rating: number | undefined,
-  externalRatings: ExternalRatings | undefined,
-  opts: { votes?: number; episode?: boolean } = {},
-): { source: RatingSource; label: string; value: string } | null {
-  const active = useActiveRatingSources();
-  const source = effectiveRatingSources(rating, externalRatings, active, opts)[0];
-  if (!source) return null;
-  const ext = externalRatings;
-  switch (source) {
-    case 'imdb':
-      return ext?.imdb ? { source, label: 'IMDb', value: ext.imdb.toFixed(1) } : null;
-    case 'rt_critic':
-      return ext?.rt_critic ? { source, label: 'Rotten Tomatoes', value: `${ext.rt_critic}%` } : null;
-    case 'rt_audience':
-      return ext?.rt_audience ? { source, label: 'Audience', value: `${ext.rt_audience}%` } : null;
-    case 'metacritic':
-      return ext?.metacritic ? { source, label: 'Metacritic', value: String(ext.metacritic) } : null;
-    default:
-      return rating ? { source, label: 'TMDB', value: rating.toFixed(1) } : null;
-  }
 }
 
 /**

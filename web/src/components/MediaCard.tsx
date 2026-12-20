@@ -1,23 +1,16 @@
 import type { MouseEvent } from 'react';
-import { Check, Star, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import {
-  formatDuration,
   formatResolution,
-  formatTimeLeft,
   type MediaItemSummary,
   type PlaybackProgress,
   type PosterBadge,
-  type RatingSource,
 } from '../lib/api';
+import { itemCaption } from '../lib/posterCaption';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
 import { isEpisodeItem, useActiveRatingSources } from '../lib/ratingSources';
-import {
-  hasVisibleRating,
-  PosterRatingBadge,
-  sourceStarClass,
-  usePrimaryScore,
-} from './RatingBadges';
+import { hasVisibleRating, PosterRatingBadge } from './RatingBadges';
 import { AppLink, itemPath } from './AppLink';
 import { LuneMark } from './LuneMark';
 import { FadeInImg } from './FadeInImg';
@@ -34,8 +27,8 @@ interface Props {
   onPreview?: (item: MediaItemSummary) => void;
   /** Library wall: this card is the one in the preview. */
   selected?: boolean;
-  /** What follows the year under the poster: the score (default) or the runtime. */
-  caption?: 'runtime' | 'rating';
+  /** Recently Added: an episode reads "S01E05 · Title" under its poster. */
+  recent?: boolean;
 }
 
 export function MediaCard({
@@ -48,21 +41,9 @@ export function MediaCard({
   removeLabel = 'Remove',
   onPreview,
   selected,
-  caption = 'rating',
+  recent,
 }: Props) {
   const badges = usePosterBadges(posterBadges);
-  // Continue Watching shows the time left rather than the full runtime.
-  const totalMS = progress && progress.duration_ms > 0 ? progress.duration_ms : item.duration_ms;
-  const remainingMS =
-    progress && progress.position_ms > 0 && !progress.completed
-      ? Math.max(0, totalMS - progress.position_ms)
-      : 0;
-  const timeLabel =
-    remainingMS > 0
-      ? formatTimeLeft(remainingMS)
-      : item.duration_ms > 0
-        ? formatDuration(item.duration_ms)
-        : '';
   const resBadge = badges.has('resolution')
     ? formatResolution(item.video_width, item.video_height)
     : '';
@@ -75,35 +56,8 @@ export function MediaCard({
       votes: item.rating_votes,
       episode: isEpisodeItem(item),
     });
-  const hasBadges = Boolean(resBadge || hdrBadge || showDual || (showRating && caption !== 'rating'));
-  const score = usePrimaryScore(item.rating, item.external_ratings, {
-    votes: item.rating_votes,
-    episode: isEpisodeItem(item),
-  });
-
-  // "S01E05 · Title"; just the code when the title is only a placeholder copy of it.
-  const code =
-    item.series_title && item.season_number != null && item.episode_number != null
-      ? `S${String(item.season_number).padStart(2, '0')}E${String(item.episode_number).padStart(2, '0')}`
-      : '';
-  const episodeLine = code
-    ? item.title && item.title.toUpperCase() !== code
-      ? `${code} · ${item.title}`
-      : code
-    : '';
-
-  const meta = [
-    episodeLine ||
-      [
-        item.year ?? item.container?.toUpperCase() ?? 'Media',
-        item.version_count && item.version_count > 1 ? `${item.version_count} versions` : null,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    caption === 'runtime' ? timeLabel || null : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const hasBadges = Boolean(resBadge || hdrBadge || showDual || showRating);
+  const meta = itemCaption(item, recent);
 
   const pct =
     progress && progress.duration_ms > 0
@@ -144,7 +98,7 @@ export function MediaCard({
               {resBadge && <span className={POSTER_PILL}>{resBadge}</span>}
               {hdrBadge && <span className={POSTER_PILL}>{hdrBadge}</span>}
               {showDual && <span className={`${POSTER_PILL} !text-[#64D2FF]`}>DUAL</span>}
-              {showRating && caption !== 'rating' && (
+              {showRating && (
                 <PosterRatingBadge
                   rating={item.rating}
                   externalRatings={item.external_ratings}
@@ -168,7 +122,7 @@ export function MediaCard({
           <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
             {item.series_title ? item.series_title : item.title}
           </div>
-          <PosterCaption meta={meta} score={caption === 'rating' ? score : null} />
+          <PosterCaption meta={meta} />
         </div>
       </AppLink>
 
@@ -206,14 +160,12 @@ export function WatchedBadge() {
   );
 }
 
-/** Single-line poster card caption with an optional rating pinned to the right edge. */
+/** Single-line poster card caption; the full text shows as a tooltip when it is cut off. */
 export function PosterCaption({
   meta,
-  score,
   tone = 'secondary',
 }: {
   meta: string;
-  score?: { label: string; value: string } | null;
   tone?: 'primary' | 'secondary';
 }) {
   const syncTooltip = (e: MouseEvent<HTMLSpanElement>) => {
@@ -230,44 +182,13 @@ export function PosterCaption({
 
   return (
     <div
-      className={`mt-0.5 flex items-baseline justify-between gap-2 min-w-0 min-h-4 text-xs tabular-nums ${
+      className={`mt-0.5 min-w-0 min-h-4 text-xs tabular-nums ${
         tone === 'primary' ? 'text-ink' : 'text-ink-secondary'
       }`}
     >
-      <span
-        className="min-w-0 truncate"
-        onMouseEnter={syncTooltip}
-        onMouseLeave={clearTooltip}
-      >
+      <span className="block truncate" onMouseEnter={syncTooltip} onMouseLeave={clearTooltip}>
         {meta}
       </span>
-      {score && <CaptionScore {...score} />}
     </div>
-  );
-}
-
-/** "★ 7.9" pinned to the right edge of a poster card caption; the source is exposed to screen readers. */
-export function CaptionScore({
-  source,
-  label,
-  value,
-}: {
-  source?: RatingSource;
-  label: string;
-  value: string;
-}) {
-  return (
-    <span className="relative shrink-0 whitespace-nowrap">
-      <span className="sr-only">
-        {', rated '}
-        {label} {value}
-      </span>
-      <span aria-hidden="true">
-        <Star
-          className={`inline w-3 h-3 -mt-0.5 mr-0.5 fill-current ${source ? sourceStarClass(source) : ''}`}
-        />
-        {value}
-      </span>
-    </span>
   );
 }
