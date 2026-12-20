@@ -48,6 +48,9 @@ if [[ -n "$RELEASE_TAG" ]]; then
   create_release=false
 
 elif [[ "$MODE" == "republish" ]]; then
+  if [[ "$REF_NAME" != "main" && "$REF_NAME" != release/* ]]; then
+    fail "Republish runs from 'main' or a 'release/*' branch (got '$REF_NAME')."
+  fi
   tag="$VERSION_INPUT"
   [[ -n "$tag" ]] || fail "republish needs the existing tag in 'version' (e.g. v0.11.0)."
   [[ "$tag" =~ $stable_re || "$tag" =~ $beta_re ]] || fail "'$tag' isn't a vX.Y.Z or vX.Y.Z-beta.N tag."

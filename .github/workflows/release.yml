@@ -109,11 +109,15 @@ jobs:
           VERSION: ${{ steps.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          if digest="$(skopeo inspect --creds "${GITHUB_ACTOR}:${GH_TOKEN}" --format '{{.Digest}}' "docker://${IMAGE}:${VERSION}" 2>/dev/null)"; then
+          if out="$(skopeo inspect --creds "${GITHUB_ACTOR}:${GH_TOKEN}" --format '{{.Digest}}' "docker://${IMAGE}:${VERSION}" 2>&1)"; then
+            digest="$out"
             echo "Found ${IMAGE}:${VERSION} at ${digest}; republish reuses it without rebuilding."
             echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          else
+          elif grep -qiE 'manifest unknown|name unknown|not found|404' <<<"$out"; then
             echo "No ${IMAGE}:${VERSION} yet; republish rebuilds the tag."
+          else
+            echo "::error::Couldn't tell whether ${IMAGE}:${VERSION} exists: ${out}"
+            exit 1
           fi
 
       - name: Write release notes
@@ -128,7 +132,8 @@ jobs:
           {
             # Stable tags since the last published release whose own release
             # was abandoned: ship their changelog with this one.
-            for skipped in $SKIPPED_RELEASES; do
+            read -ra skipped_list <<<"$SKIPPED_RELEASES"
+            for skipped in "${skipped_list[@]+"${skipped_list[@]}"}"; do
               echo "## Also includes ${skipped#v}"
               echo
               echo "${skipped#v} was tagged but never published, so its changes ship in this release:"
@@ -148,7 +153,7 @@ jobs:
         with:
           name: release-notes
           path: ${{ runner.temp }}/notes/upgrade-notes.md
-          retention-days: 1
+          retention-days: 7
 
   build:
     name: Vet, Test & Build Image
@@ -245,7 +250,7 @@ jobs:
         with:
           name: image
           path: ${{ runner.temp }}/image/image.tar
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
           if-no-files-found: error
 
@@ -307,11 +312,23 @@ jobs:
             digest="$EXISTING_DIGEST"
             echo "Reusing ${IMAGE}:${VERSION} at ${digest}."
           else
-            skopeo copy --authfile "${HOME}/.docker/config.json" --all --preserve-digests \
+            digest_re='^sha256:[0-9a-f]{64}$'
+            # Check the archive's digest before anything is pushed, so a
+            # mismatch can't leave a bad image behind for republish to reuse.
+            archive_digest="sha256:$(skopeo inspect --raw "oci-archive:${RUNNER_TEMP}/image/image.tar" | sha256sum | cut -d' ' -f1)"
+            if [[ ! "$BUILT_DIGEST" =~ $digest_re || ! "$archive_digest" =~ $digest_re ]]; then
+              echo "::error::Missing or malformed digest (build: '${BUILT_DIGEST}', archive: '${archive_digest}')."
+              exit 1
+            fi
+            if [[ "$archive_digest" != "$BUILT_DIGEST" ]]; then
+              echo "::error::The archive is ${archive_digest}, but the build produced ${BUILT_DIGEST}."
+              exit 1
+            fi
+            skopeo copy --authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" --all --preserve-digests \
               --digestfile "${RUNNER_TEMP}/digest" \
               "oci-archive:${RUNNER_TEMP}/image/image.tar" "docker://${IMAGE}:${VERSION}"
             digest="$(cat "${RUNNER_TEMP}/digest")"
-            if [[ -n "$BUILT_DIGEST" && "$digest" != "$BUILT_DIGEST" ]]; then
+            if [[ "$digest" != "$BUILT_DIGEST" ]]; then
               echo "::error::Pushed ${digest}, but the build produced ${BUILT_DIGEST}."
               exit 1
             fi
@@ -344,7 +361,7 @@ jobs:
           fi
           [[ "$MOVE_BETA" == "true" ]] && tags+=(beta)
           for t in "${tags[@]+"${tags[@]}"}"; do
-            skopeo copy --authfile "${HOME}/.docker/config.json" --all --preserve-digests \
+            skopeo copy --authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" --all --preserve-digests \
               "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${t}"
             echo "- \`${IMAGE}:${t}\` → \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
           done

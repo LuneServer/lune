@@ -114,6 +114,7 @@ Write access lets someone merge pull requests (which publishes `edge`) and push 
 - **Protect `release/*` branches** like `main` (pull requests and required checks), since merging a hotfix release PR there publishes a stable release.
 - **Keep `v*` tags admin-only**, and don't give maintainers the admin role. If someone else needs to cut releases, give them a reviewer seat on the environment, not admin.
 - **Restrict who can push images.** A write user could still edit a workflow on their own branch to push to the package with `GITHUB_TOKEN`. To close that, in the package settings (**Packages → lune → Package settings → Manage Actions access**) give this repository **Read** only, store a token with `write:packages` as an environment secret on `release`, and log in with it in publish and in `edge.yml`.
+- **Move `RELEASE_PLEASE_TOKEN` into an environment before adding untrusted maintainers.** It is a repo-level secret holding an admin token that bypasses the `v*` tag ruleset, so any write user can read it by running a workflow on their own branch. Create an environment restricted to `main` and `release/*`, move the secret there, and set `environment:` on the jobs that use it (the release-please job in `release-please.yml` and the `publish` job's beta tag creation in `release.yml`).
 - **Review changes to `.github/` closely.** `CODEOWNERS` already asks for your review on every file; turn on **Require review from Code Owners** in the `main` ruleset so that review is enforced, including for workflow changes.
 
 ## One-time setup
