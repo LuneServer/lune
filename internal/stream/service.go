@@ -1212,7 +1212,7 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 
 	filePath, err := s.transcoder.EnsureSession(r.Context(), claims.SessionID, claims.UserID, item.FilePath, opts, fileName)
 	if err != nil {
-		if errors.Is(err, ErrInvalidSegment) {
+		if errors.Is(err, ErrInvalidSegment) || errors.Is(err, ErrInvalidSession) {
 			http.Error(w, "invalid segment", http.StatusBadRequest)
 			return
 		}

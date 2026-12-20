@@ -30,10 +30,15 @@ const mediaInputProtocols = "file"
 var (
 	ErrFFmpegUnavailable = errors.New("ffmpeg binary not available for remux/transcoding")
 	ErrInvalidSegment    = errors.New("invalid HLS segment name")
+	ErrInvalidSession    = errors.New("invalid stream session id")
 	ErrTooManyTranscodes = errors.New("too many concurrent transcode sessions")
 
 	reAllowedHLSFile = regexp.MustCompile(`^(master\.m3u8|index\.m3u8|init\.mp4|seg_\d{5}\.(m4s|ts))$`)
 	reHLSSegmentFile = regexp.MustCompile(`^seg_(\d{5})\.(m4s|ts)$`)
+	// reSessionDirName limits session IDs used as directory names under baseDir to a
+	// single path segment (server-issued UUIDs in practice), so no "..", separators or
+	// absolute paths can ever reach the file system.
+	reSessionDirName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 )
 
 const (
@@ -576,6 +581,15 @@ func usesVODPlaylist(opts TranscodeOptions) bool {
 	return opts.Mode == "transcode" && opts.DurationMS > 0 && opts.DurationMS > opts.StartPositionMS
 }
 
+// sessionDir returns the working directory for sessionID, confined to a single child
+// of baseDir.
+func (t *Transcoder) sessionDir(sessionID string) (string, error) {
+	if !reSessionDirName.MatchString(sessionID) {
+		return "", ErrInvalidSession
+	}
+	return filepath.Join(t.baseDir, sessionID), nil
+}
+
 func parseHLSSegmentIndex(fileName string) (int, bool) {
 	m := reHLSSegmentFile.FindStringSubmatch(fileName)
 	if len(m) != 3 {
@@ -782,6 +796,9 @@ func (t *Transcoder) EnsureSession(ctx context.Context, sessionID, userID, input
 	if !reAllowedHLSFile.MatchString(fileName) {
 		return "", ErrInvalidSegment
 	}
+	if !reSessionDirName.MatchString(sessionID) {
+		return "", ErrInvalidSession
+	}
 	if !filepath.IsAbs(inputPath) {
 		return "", fmt.Errorf("ffmpeg requires an absolute input path")
 	}
@@ -966,7 +983,11 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 			t.mu.Unlock()
 			return "", false, err
 		}
-		dir := filepath.Join(t.baseDir, sessionID)
+		dir, err := t.sessionDir(sessionID)
+		if err != nil {
+			t.mu.Unlock()
+			return "", false, err
+		}
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.mu.Unlock()
 			return "", false, fmt.Errorf("create transcode dir: %w", err)

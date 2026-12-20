@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +57,52 @@ func TestSPAHandler(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("dotfile %q: status=%d, want 404", p, rec.Code)
 		}
+	}
+}
+
+func TestSPAHandlerStaysInsideBundle(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "dist")
+	_ = os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>lune-web</html>"), 0o644)
+	_ = os.WriteFile(filepath.Join(parent, "secret.txt"), []byte("SECRET"), 0o644)
+	// A symlink inside the bundle that points outside it must not be followed.
+	_ = os.Symlink(filepath.Join(parent, "secret.txt"), filepath.Join(dir, "assets", "leak.txt"))
+
+	h := NewSPAHandler(dir)
+	for _, p := range []string{
+		"/../secret.txt",
+		"/assets/../../secret.txt",
+		"/%2e%2e/secret.txt",
+		"/assets/..%2f..%2fsecret.txt",
+		`/assets/..\..\secret.txt`,
+		"/assets/leak.txt",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL.Path = p
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if strings.Contains(rec.Body.String(), "SECRET") {
+			t.Fatalf("%q leaked a file outside the bundle: status=%d", p, rec.Code)
+		}
+	}
+}
+
+func TestSPAHandlerBundleCreatedAfterStart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dist")
+	h := NewSPAHandler(dir)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing bundle: status=%d, want 404", rec.Code)
+	}
+
+	_ = os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("ok"), 0o644)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
+		t.Fatalf("bundle after start: status=%d body=%q", rec.Code, rec.Body.String())
 	}
 }
