@@ -28,3 +28,15 @@ test('leaves plain text, lone angle brackets and newlines alone', () => {
   assert.equal(cleanCueText('a < b'), 'a < b');
   assert.equal(cleanCueText('R&B'), 'R&B');
 });
+
+test('does not resolve entity names from Object.prototype', () => {
+  for (const name of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf']) {
+    assert.equal(cleanCueText(`a &${name}; b`), `a &${name}; b`);
+  }
+  assert.equal(cleanCueText('&__proto__;'), '&__proto__;');
+});
+
+test('decodes direction marks to the invisible control characters', () => {
+  assert.equal(cleanCueText('&lrm;abc&rlm;'), '‎abc‏');
+  assert.equal(cleanCueText('&LRM;'), '‎');
+});
