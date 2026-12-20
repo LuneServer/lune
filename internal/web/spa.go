@@ -6,18 +6,16 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 // NewSPAHandler serves a built static web bundle (e.g. lune-web/dist) with
 // clean SPA history fallback to index.html and aggressive caching for hashed assets.
 //
-// Every file lookup goes through an os.Root opened on distDir, so a request path can
-// never resolve outside the bundle (no "..", absolute paths or escaping symlinks).
+// Every file, index.html included, is read through an os.Root opened on distDir for
+// that request, so a request path can never resolve outside the bundle (no "..",
+// absolute paths or escaping symlinks), and a bundle replaced at runtime (a new dist/
+// swapped in by rename) is picked up immediately.
 func NewSPAHandler(distDir string) http.Handler {
-	indexPath := filepath.Join(distDir, "index.html")
-	bundle := &distRoot{dir: distDir}
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
@@ -33,10 +31,6 @@ func NewSPAHandler(distDir string) http.Handler {
 		}
 
 		cleaned := path.Clean("/" + p)
-		if cleaned == "/" {
-			serveIndex(w, r, indexPath)
-			return
-		}
 		rel := strings.TrimPrefix(cleaned, "/")
 		if strings.ContainsRune(rel, '\\') {
 			http.NotFound(w, r)
@@ -49,14 +43,19 @@ func NewSPAHandler(distDir string) http.Handler {
 			}
 		}
 
-		if root := bundle.get(); root != nil {
-			if info, err := root.Stat(filepath.FromSlash(rel)); err == nil && !info.IsDir() {
-				if strings.HasPrefix(cleaned, "/assets/") {
-					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-				} else {
-					w.Header().Set("Cache-Control", "public, max-age=300")
-				}
-				http.FileServerFS(root.FS()).ServeHTTP(w, r)
+		root, err := os.OpenRoot(distDir)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer root.Close()
+
+		if rel != "" && rel != "index.html" {
+			cacheControl := "public, max-age=300"
+			if strings.HasPrefix(cleaned, "/assets/") {
+				cacheControl = "public, max-age=31536000, immutable"
+			}
+			if serveFromRoot(w, r, root, rel, cacheControl) {
 				return
 			}
 		}
@@ -67,30 +66,25 @@ func NewSPAHandler(distDir string) http.Handler {
 			return
 		}
 
-		serveIndex(w, r, indexPath)
+		if !serveFromRoot(w, r, root, "index.html", "no-cache") {
+			http.NotFound(w, r)
+		}
 	})
 }
 
-// distRoot opens the bundle directory on first use and retries until it exists, so the
-// server can start before the web bundle is in place.
-type distRoot struct {
-	dir  string
-	mu   sync.Mutex
-	root *os.Root
-}
-
-func (d *distRoot) get() *os.Root {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.root == nil {
-		if root, err := os.OpenRoot(d.dir); err == nil {
-			d.root = root
-		}
+// serveFromRoot serves the regular file rel (slash-separated) from root and reports
+// whether it did. Directories and missing files are left to the caller.
+func serveFromRoot(w http.ResponseWriter, r *http.Request, root *os.Root, rel, cacheControl string) bool {
+	f, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return false
 	}
-	return d.root
-}
-
-func serveIndex(w http.ResponseWriter, r *http.Request, indexPath string) {
-	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeFile(w, r, indexPath)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	w.Header().Set("Cache-Control", cacheControl)
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	return true
 }
