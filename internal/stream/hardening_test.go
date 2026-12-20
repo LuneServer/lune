@@ -390,3 +390,29 @@ func TestStopSessionForUserDoesNotKillUnknownSessionForNonAdmin(t *testing.T) {
 		t.Fatalf("expected admin StopSessionForUser to stop transcoder session")
 	}
 }
+
+func TestEnsureSessionRejectsUnsafeSessionIDs(t *testing.T) {
+	dataDir := t.TempDir()
+	tr := NewTranscoder(dataDir, nil)
+	defer tr.Close()
+	tr.ffmpegBin = "/usr/bin/true"
+
+	input := filepath.Join(dataDir, "video.mp4")
+	for _, id := range []string{"", ".", "..", "../escape", "a/b", `a\b`, "/abs", "-flag", strings.Repeat("a", 200)} {
+		if _, err := tr.EnsureSession(context.Background(), id, "u1", input, TranscodeOptions{Mode: "transcode"}, "index.m3u8"); !errors.Is(err, ErrInvalidSession) {
+			t.Errorf("EnsureSession(%q) err = %v; want ErrInvalidSession", id, err)
+		}
+		if _, err := tr.sessionDir(id); !errors.Is(err, ErrInvalidSession) {
+			t.Errorf("sessionDir(%q) err = %v; want ErrInvalidSession", id, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dataDir), "escape")); !os.IsNotExist(err) {
+		t.Fatalf("a session directory was created outside the transcode root")
+	}
+	for _, id := range []string{"0b7c3f9e-2a41-4d4f-9a55-1c2d3e4f5a6b", "short-clip", "t4"} {
+		dir, err := tr.sessionDir(id)
+		if err != nil || filepath.Dir(dir) != tr.baseDir {
+			t.Errorf("sessionDir(%q) = %q, %v; want a direct child of %q", id, dir, err, tr.baseDir)
+		}
+	}
+}

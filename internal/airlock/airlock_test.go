@@ -759,7 +759,7 @@ func TestPairContractForNativeApps(t *testing.T) {
 	}
 	devs := eng.ListDevices("u1")
 	for _, d := range devs {
-		if d.ID == tv1.DeviceID && d.PairCodeHash != HashPairCode(w1.Code) {
+		if d.ID == tv1.DeviceID && d.PairCodeHash != HashPairCode(testSecret(), w1.Code) {
 			t.Fatalf("device not bound to its pairing code hash")
 		}
 	}
@@ -839,5 +839,24 @@ func TestPairContractForNativeApps(t *testing.T) {
 	}
 	if rec := do(http.MethodDelete, "/_airlock/device", "", tv1.DeviceToken); rec.Code != http.StatusNoContent {
 		t.Fatalf("rate-limited valid self-forget expected 204, got %d", rec.Code)
+	}
+}
+
+func TestSafeRedirectPathRejectsOffOriginTargets(t *testing.T) {
+	for _, bad := range []string{
+		"", "evil.com", "https://evil.com", "//evil.com", "/\\evil.com", "\\\\evil.com",
+		"/a\\b", "/\t/evil.com", "/\r\nLocation: https://evil.com", "/\x00", "/x\x7f",
+		" //evil.com", "javascript:alert(1)", "/%zz",
+		"/%2F/evil.com", "/%2f%2fevil.com", "/%5Cevil.com", "/%5c%5cevil.com", "/a%5Cb",
+		"/%09/evil.com", "/%0d%0aLocation:%20https://evil.com", "/%00", "/x%7F",
+	} {
+		if got := SafeRedirectPath(bad); got != "/" {
+			t.Errorf("SafeRedirectPath(%q) = %q; want \"/\"", bad, got)
+		}
+	}
+	for _, ok := range []string{"/", "/ok?a=1", "/movies/abc#top", "/a/b/c?next=%2Fx", " /library ", "/a%2Fb", "/search?q=%5C", "/caf%C3%A9"} {
+		if got := SafeRedirectPath(ok); got != strings.TrimSpace(ok) {
+			t.Errorf("SafeRedirectPath(%q) = %q; want it kept", ok, got)
+		}
 	}
 }

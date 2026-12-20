@@ -66,6 +66,7 @@ import {
   type SkipState,
 } from '../lib/skipSegments';
 import { resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
+import { cleanCueText } from '../lib/vttCueText';
 import {
   LONG_STALL_MS,
   QUALITY_PRESETS,
@@ -4308,12 +4309,7 @@ function parseWebVTT(vtt: string): Cue[] {
     const end = parseVTTTime(endRaw);
     const line = parseCueSettingPct(settings, 'line');
     const position = parseCueSettingPct(settings, 'position');
-    const text = decodeVTTEscaped(
-      lines
-        .slice(timeIdx + 1)
-        .join('\n')
-        .replace(/<(?!\/?(?:i|b|u)\b)[^>]+>/gi, ''),
-    );
+    const text = cleanCueText(lines.slice(timeIdx + 1).join('\n'));
     if (text && Number.isFinite(start) && Number.isFinite(end)) {
       cues.push(
         line === undefined && position === undefined
@@ -4332,16 +4328,6 @@ function parseWebVTT(vtt: string): Cue[] {
     }
   }
   return cues;
-}
-
-function decodeVTTEscaped(s: string): string {
-  return s
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'");
 }
 
 function renderFormattedSubtitle(text: string): ReactNode {

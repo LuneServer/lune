@@ -1212,7 +1212,7 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 
 	filePath, err := s.transcoder.EnsureSession(r.Context(), claims.SessionID, claims.UserID, item.FilePath, opts, fileName)
 	if err != nil {
-		if errors.Is(err, ErrInvalidSegment) {
+		if errors.Is(err, ErrInvalidSegment) || errors.Is(err, ErrInvalidSession) {
 			http.Error(w, "invalid segment", http.StatusBadRequest)
 			return
 		}
@@ -2021,7 +2021,7 @@ func formatEmbeddedSubtitleLabel(st metadata.StreamInfo, lang string, forced boo
 }
 
 func buildSubtitleCatalog(sidecars []library.SubtitleTrack, streams []metadata.StreamInfo, ffmpegAvailable bool, token string) []SubtitleStreamDTO {
-	out := make([]SubtitleStreamDTO, 0, len(sidecars)+4)
+	out := make([]SubtitleStreamDTO, 0, len(sidecars))
 	nextIdx := 0
 	for _, tr := range sidecars {
 		idx := tr.Index

@@ -75,9 +75,10 @@ func requestMetaMiddleware(resolver *security.ClientIPResolver, airlockSecret []
 func optionalAuthMiddleware(authSvc *auth.Service, runtimeNet *runtimeNetwork, resolver *security.ClientIPResolver, guard *security.EdgeGuard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if apiKeyRaw, explicit := extractAPIKey(r); explicit {
-				if apiKeyRaw != "" {
-					user, key, err := authSvc.AuthenticateAPIKey(r.Context(), apiKeyRaw, clientIPFromContext(r.Context()))
+			// presented is an opaque 256-bit scoped token (lune_k_...), not a password.
+			if presented, explicit := extractScopedToken(r); explicit {
+				if presented != "" {
+					user, key, err := authSvc.AuthenticateAPIKey(r.Context(), presented, clientIPFromContext(r.Context()))
 					if err == nil {
 						if user.Role == "admin" && !adminAllowedFrom(runtimeNet, resolver, guard, r) {
 							user.Role = "member"
@@ -489,7 +490,7 @@ func csrfMiddleware(runtimeNet *runtimeNetwork) func(http.Handler) http.Handler 
 	}
 }
 
-func extractAPIKey(r *http.Request) (string, bool) {
+func extractScopedToken(r *http.Request) (string, bool) {
 	if raw := strings.TrimSpace(r.Header.Get("X-Api-Key")); raw != "" {
 		return raw, true
 	}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -252,11 +253,7 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 		` + havingSQL + `
 		` + orderSQL
 
-	queryArgs := make([]any, 0, len(fromArgs)+len(joinArgs)+len(args)+len(havingArgs))
-	queryArgs = append(queryArgs, fromArgs...)
-	queryArgs = append(queryArgs, joinArgs...)
-	queryArgs = append(queryArgs, args...)
-	queryArgs = append(queryArgs, havingArgs...)
+	queryArgs := slices.Concat(fromArgs, joinArgs, args, havingArgs)
 
 	rows, err := s.reader.QueryContext(ctx, sqlStr, queryArgs...)
 	if err != nil {

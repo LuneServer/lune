@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/mail"
@@ -19,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LuneServer/lune/internal/version"
 )
@@ -432,37 +435,109 @@ func deliverSMTP(ctx context.Context, dialFn smtpDialFunc, cfg ChannelConfig, ev
 	return nil
 }
 
+// buildEmailMessage renders a plain-text RFC 5322 message. Event text can carry
+// user-controlled values (request titles, device labels, usernames), so every header
+// value is collapsed to one line and the Subject is RFC 2047 encoded, single-line body
+// values cannot start new lines, and the free-text message has its line endings
+// normalised to CRLF with other control characters removed. net/smtp dot-stuffs the
+// DATA stream, so no body line can end the transaction early.
 func buildEmailMessage(from string, recipients []string, ev Event) string {
+	title := truncateRunes(singleLine(ev.Title), maxEmailSubjectRunes)
 	var b strings.Builder
 	b.WriteString("From: " + sanitizeHeaderValue(from) + "\r\n")
 	b.WriteString("To: " + sanitizeHeaderValue(strings.Join(recipients, ", ")) + "\r\n")
-	b.WriteString("Subject: " + sanitizeHeaderValue("[Lune] "+ev.Title) + "\r\n")
+	b.WriteString(foldHeader("Subject", mime.QEncoding.Encode("utf-8", "[Lune] "+title)) + "\r\n")
 	b.WriteString("Date: " + ev.Timestamp.UTC().Format(time.RFC1123Z) + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
 	b.WriteString("\r\n")
-	b.WriteString(ev.Title + "\r\n")
-	b.WriteString(strings.Repeat("-", min(len(ev.Title), 60)) + "\r\n\r\n")
-	b.WriteString(ev.Message + "\r\n")
+	b.WriteString(title + "\r\n")
+	b.WriteString(strings.Repeat("-", min(len(title), 60)) + "\r\n\r\n")
+	b.WriteString(emailBodyText(ev.Message) + "\r\n")
 	if len(ev.Fields) > 0 {
 		b.WriteString("\r\n")
 		for _, f := range ev.Fields {
-			if strings.TrimSpace(f.Name) == "" || strings.TrimSpace(f.Value) == "" {
+			name, value := singleLine(f.Name), singleLine(f.Value)
+			if name == "" || value == "" {
 				continue
 			}
-			b.WriteString(f.Name + ": " + f.Value + "\r\n")
+			b.WriteString(name + ": " + value + "\r\n")
 		}
 	}
-	if ev.URL != "" {
-		b.WriteString("\r\nOpen in Lune: " + ev.URL + "\r\n")
+	if u := singleLine(ev.URL); u != "" {
+		b.WriteString("\r\nOpen in Lune: " + u + "\r\n")
 	}
 	b.WriteString("\r\n-- Lune Media Server\r\n")
 	return b.String()
 }
 
+// maxEmailSubjectRunes caps the event title used in the Subject (and body heading).
+const maxEmailSubjectRunes = 200
+
+// maxHeaderLineLen is RFC 5322's recommended line length, excluding CRLF.
+const maxHeaderLineLen = 78
+
+// foldHeader renders "Name: value", folding with CRLF+space at spaces so lines stay within
+// maxHeaderLineLen where possible. value must already be a single line. RFC 2047 output
+// separates its encoded words (each at most 75 characters) with spaces, so long encoded
+// subjects fold cleanly; unfolding only removes the CRLF, so the value is unchanged.
+func foldHeader(name, value string) string {
+	var b strings.Builder
+	line := name + ":"
+	for _, word := range strings.Fields(value) {
+		if len(line) > len(name)+1 && len(line)+1+len(word) > maxHeaderLineLen {
+			b.WriteString(line + "\r\n")
+			line = ""
+		}
+		line += " " + word
+	}
+	b.WriteString(line)
+	return b.String()
+}
+
 func sanitizeHeaderValue(s string) string {
-	r := strings.NewReplacer("\r", " ", "\n", " ")
-	return strings.TrimSpace(r.Replace(s))
+	return singleLine(s)
+}
+
+// singleLine replaces every control character (including CR, LF and the Unicode line
+// and paragraph separators) with a space and trims the result.
+func singleLine(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s))
+}
+
+// emailBodyText keeps line breaks in multi-line text but emits them as CRLF, and drops
+// every other control character except tab.
+func emailBodyText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.ReplaceAll(strings.TrimSpace(s), "\n", "\r\n")
+}
+
+// truncateRunes shortens s to at most maxRunes runes, ending in "…" when cut, without
+// splitting a multi-byte character.
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	r := []rune(s)
+	return strings.TrimSpace(string(r[:maxRunes-1])) + "…"
 }
 
 func truncate(s string, maxLen int) string {

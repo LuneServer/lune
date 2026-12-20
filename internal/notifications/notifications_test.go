@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LuneServer/lune/internal/store"
 )
@@ -417,5 +419,110 @@ func TestBatchedMediaAddedSummary(t *testing.T) {
 	}
 	if !strings.Contains(ev.Message, "Frieren (2 episodes)") || !strings.Contains(ev.Message, "Suzume (2023)") {
 		t.Fatalf("unexpected batched message: %q", ev.Message)
+	}
+}
+
+func TestBuildEmailMessageResistsHeaderInjection(t *testing.T) {
+	ev := Event{
+		Title:     "Heat\r\nBcc: victim@example.com",
+		Message:   "line one\nline two\r\n\r\nX-Injected: yes\x00\x1b",
+		Timestamp: time.Unix(0, 0),
+		URL:       "https://lune.example.com/\r\nBcc: x@example.com",
+		Fields: []EventField{
+			{Name: "Device\r\nBcc", Value: "Living room\nTo: other@example.com"},
+		},
+	}
+	msg := buildEmailMessage("Lune <lune@example.com>", []string{"admin@example.com"}, ev)
+
+	headers, body, ok := strings.Cut(msg, "\r\n\r\n")
+	if !ok {
+		t.Fatalf("message has no header/body separator:\n%s", msg)
+	}
+	for _, line := range strings.Split(headers, "\r\n") {
+		name, _, _ := strings.Cut(line, ":")
+		switch name {
+		case "From", "To", "Subject", "Date", "MIME-Version", "Content-Type":
+		default:
+			t.Fatalf("unexpected header line %q in:\n%s", line, headers)
+		}
+	}
+	if !strings.Contains(headers, "Subject: [Lune] Heat Bcc: victim@example.com\r\n") {
+		t.Fatalf("subject not collapsed to one line:\n%s", headers)
+	}
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case c == '\n' && (i == 0 || body[i-1] != '\r'):
+			t.Fatalf("bare LF at byte %d in body:\n%q", i, body)
+		case c == '\r' && (i+1 >= len(body) || body[i+1] != '\n'):
+			t.Fatalf("bare CR at byte %d in body:\n%q", i, body)
+		case c < 0x20 && c != '\r' && c != '\n' && c != '\t':
+			t.Fatalf("control byte %#x in body:\n%q", c, body)
+		}
+	}
+	for _, want := range []string{
+		"line one\r\nline two\r\n\r\nX-Injected: yes\r\n",
+		"Device  Bcc: Living room To: other@example.com\r\n",
+		"Open in Lune: https://lune.example.com/  Bcc: x@example.com\r\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %q:\n%q", want, body)
+		}
+	}
+}
+
+func TestBuildEmailMessageEncodesNonASCIISubject(t *testing.T) {
+	msg := buildEmailMessage("lune@example.com", []string{"a@example.com"}, Event{Title: "Amélie", Timestamp: time.Unix(0, 0)})
+	if !strings.Contains(msg, "Subject: =?utf-8?q?[Lune]_Am=C3=A9lie?=\r\n") {
+		t.Fatalf("subject not RFC 2047 encoded:\n%s", msg)
+	}
+}
+
+func TestBuildEmailMessageTruncatesAndFoldsSubject(t *testing.T) {
+	long := strings.Repeat("Amélie ", 60) // 420 runes, multi-byte
+	for _, title := range []string{long, strings.Repeat("word ", 80), strings.Repeat("x", 250)} {
+		msg := buildEmailMessage("lune@example.com", []string{"a@example.com"}, Event{Title: title, Timestamp: time.Unix(0, 0)})
+		headers, _, _ := strings.Cut(msg, "\r\n\r\n")
+		lines := strings.Split(headers, "\r\n")
+		var subject []string
+		for i, line := range lines {
+			if strings.HasPrefix(line, "Subject:") {
+				subject = append(subject, line)
+				for _, cont := range lines[i+1:] {
+					if !strings.HasPrefix(cont, " ") {
+						break
+					}
+					subject = append(subject, cont)
+				}
+			}
+			if len(line) > 998 {
+				t.Fatalf("header line exceeds 998 bytes: %d", len(line))
+			}
+		}
+		if len(subject) == 0 {
+			t.Fatalf("no Subject header:\n%s", headers)
+		}
+		for _, line := range subject {
+			// Only a single unbreakable token may run past 78 characters.
+			if len(line) > 78 && strings.Count(strings.TrimSpace(strings.TrimPrefix(line, "Subject:")), " ") > 0 {
+				t.Fatalf("subject line not folded (%d chars): %q", len(line), line)
+			}
+		}
+		// Unfolding restores a subject that decodes to the truncated title.
+		unfolded := strings.TrimPrefix(strings.Join(subject, "\r\n"), "Subject: ")
+		unfolded = strings.ReplaceAll(unfolded, "\r\n", "")
+		decoded, err := new(mime.WordDecoder).DecodeHeader(unfolded)
+		if err != nil {
+			t.Fatalf("decode subject: %v", err)
+		}
+		want := "[Lune] " + truncateRunes(singleLine(title), maxEmailSubjectRunes)
+		if strings.Join(strings.Fields(decoded), " ") != strings.Join(strings.Fields(want), " ") {
+			t.Fatalf("subject round-trip:\n got %q\nwant %q", decoded, want)
+		}
+		if n := utf8.RuneCountInString(strings.TrimPrefix(decoded, "[Lune] ")); n > maxEmailSubjectRunes {
+			t.Fatalf("subject title has %d runes, want <= %d", n, maxEmailSubjectRunes)
+		}
+		if !utf8.ValidString(decoded) {
+			t.Fatalf("subject split a multi-byte character: %q", decoded)
+		}
 	}
 }

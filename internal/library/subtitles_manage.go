@@ -49,10 +49,17 @@ func (s *Service) discoverSubtitlesForItem(itemID, mediaPath string) []SubtitleT
 
 // NormalizeSubtitleFormat validates and normalizes a subtitle extension/format ("srt", "vtt", "ass", "ssa").
 func NormalizeSubtitleFormat(raw string) (string, error) {
-	ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "."))
-	switch ext {
-	case "srt", "vtt", "ass", "ssa":
-		return ext, nil
+	// Return constants rather than the caller's string: the result becomes part of a
+	// file name on disk, so it must never carry request data through.
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), ".")) {
+	case "srt":
+		return "srt", nil
+	case "vtt":
+		return "vtt", nil
+	case "ass":
+		return "ass", nil
+	case "ssa":
+		return "ssa", nil
 	default:
 		return "", fmt.Errorf("%w: unsupported format %q (allowed: srt, vtt, ass, ssa)", ErrInvalidSubtitle, raw)
 	}
@@ -103,13 +110,27 @@ func buildSidecarSubtitleName(mediaPath, lang string, forced, sdh bool, format s
 	return strings.Join(parts, ".") + "." + format
 }
 
-func writeFileAtomic(dir, name string, data []byte) (string, error) {
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", err
+// safeSubtitleFileName returns name if it is a single plain file name (no directory
+// separators, no "." or ".." and no leading dot), and false otherwise.
+func safeSubtitleFileName(name string) (string, bool) {
+	base := filepath.Base(name)
+	if base != name || base == "." || base == ".." || strings.HasPrefix(base, ".") || strings.ContainsAny(base, `/\`) {
+		return "", false
 	}
-	target := filepath.Join(dir, name)
+	return base, true
+}
+
+func writeFileAtomic(dir, name string, data []byte) (string, error) {
+	safeName, ok := safeSubtitleFileName(name)
+	if !ok {
+		return "", fmt.Errorf("%w: unsafe subtitle path", ErrInvalidSubtitle)
+	}
+	target := filepath.Join(dir, safeName)
 	if !isSubpath(dir, target) {
 		return "", fmt.Errorf("%w: unsafe subtitle path", ErrInvalidSubtitle)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
 	}
 	tmp, err := os.CreateTemp(dir, ".lune-sub-*.tmp")
 	if err != nil {

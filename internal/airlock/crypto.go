@@ -12,12 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -110,9 +112,19 @@ func HashToken(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func HashPairCode(code string) string {
-	sum := sha256.Sum256([]byte("pair-ticket:" + NormalizePairingCode(code)))
-	return hex.EncodeToString(sum[:])
+// PairCodeHashDomain separates pairing-code hashes from every other use of the shared
+// secret. Lune's auth service uses the same domain and construction for pair tickets.
+const PairCodeHashDomain = "lune-airlock:pair-code:v1:"
+
+// HashPairCode hashes a one-time pairing code with HMAC-SHA256 under the shared Airlock
+// secret. A pairing code carries only about 40 bits, so an unkeyed hash stored on a device
+// record could be brute-forced offline; with the key, a leaked state file or database alone
+// is not enough. Lune matches pair tickets to devices by this value.
+func HashPairCode(secret []byte, code string) string {
+	m := hmac.New(sha256.New, secret)
+	m.Write([]byte(PairCodeHashDomain))
+	m.Write([]byte(NormalizePairingCode(code)))
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 func GeneratePairingCode() (string, error) {
@@ -138,10 +150,36 @@ func NormalizePairingCode(code string) string {
 	return b.String()
 }
 
+// SafeRedirectPath returns raw if it is a same-origin absolute path ("/x?y"), and "/"
+// otherwise. It rejects scheme-relative and backslash forms ("//host", "/\\host") that
+// browsers resolve to another origin, any backslash or control character (raw or
+// percent-encoded in the path), and anything that parses with a scheme, host or user info.
 func SafeRedirectPath(raw string) string {
 	p := strings.TrimSpace(raw)
-	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, "\\\r\n\t") {
+	if len(p) == 0 || p[0] != '/' {
 		return "/"
+	}
+	if len(p) > 1 && (p[1] == '/' || p[1] == '\\') {
+		return "/"
+	}
+	for _, r := range p {
+		if r == '\\' || unicode.IsControl(r) {
+			return "/"
+		}
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return "/"
+	}
+	// Apply the same rules to the percent-decoded path ("/%2F/evil.com", "/%5Cevil.com",
+	// "/%09/evil.com"), in case anything downstream decodes before resolving it.
+	if strings.HasPrefix(u.Path, "//") {
+		return "/"
+	}
+	for _, r := range u.Path {
+		if r == '\\' || unicode.IsControl(r) {
+			return "/"
+		}
 	}
 	return p
 }
