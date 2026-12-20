@@ -26,7 +26,8 @@ npm --prefix web ci && npm --prefix web run dev  # web client on http://localhos
 
 ## Pull requests
 
-- **Use a conventional commit title**, like `feat(web): add a sort menu to libraries` or `fix(stream): keep subtitles after a seek`. Pull requests are squash-merged with the title as the commit message, and [release-please](RELEASING.md) builds the changelog and picks the next version from it. Common types: `feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`. Add `!` (`feat!:`) for a breaking change.
+- **Give the pull request a conventional commit title**, like `feat(web): add a sort menu to libraries` or `fix(stream): keep subtitles after a seek`. Pull requests are squash-merged: the title becomes the commit on `main` and the body is dropped. [release-please](RELEASING.md) builds the changelog and picks the next version from those titles. Common types: `feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`.
+- **Mark a breaking change with `!` in the title**, like `feat(api)!: drop the v0 playback endpoint`. A `BREAKING CHANGE:` footer in a commit or the pull request body doesn't reach `main`, so only the `!` counts. Explain what breaks in the upgrade notes section of the template.
 - **Add or update tests** for what you change.
 - **Keep CI green.** Before you push:
 

@@ -14,12 +14,12 @@ When a stable release ships, `beta` moves to it too, so people on the beta chann
 
 ## How it fits together
 
-- **[release-please](https://github.com/googleapis/release-please)** (`.github/workflows/release-please.yml`) runs on every push to `main`. It keeps one pull request open, titled like `chore(main): release 0.11.0`, with the next version and the new `CHANGELOG.md` entry, worked out from the conventional commit titles since the last release. `feat` bumps the minor version, `fix` and `perf` bump the patch version, and a breaking change (`feat!:` or a `BREAKING CHANGE:` footer) bumps the minor version while Lune is below 1.0.
+- **[release-please](https://github.com/googleapis/release-please)** (`.github/workflows/release-please.yml`) runs on every push to `main`. It keeps one pull request open, titled like `chore(main): release 0.11.0`, with the next version and the new `CHANGELOG.md` entry, worked out from the conventional commit titles since the last release. `feat` bumps the minor version, `fix` and `perf` bump the patch version, and a breaking change (`!` in the title, like `feat(api)!:`) bumps the minor version while Lune is below 1.0.
 - **Merging the release PR is the stable release.** release-please then creates the `vX.Y.Z` tag and the GitHub Release, and calls `.github/workflows/release.yml`, which vets, tests and builds again, builds the multi-arch image with a provenance attestation, pushes the stable tags, and adds the upgrade notes and the image digest to the release notes.
 - **Betas** come from the same `release.yml`, started by hand. It creates the `vX.Y.Z-beta.N` tag and a GitHub prerelease itself. release-please ignores beta tags: it only tracks the version in `.release-please-manifest.json`.
 - **The version lives in the git tag.** The release build passes it to the binary with `-ldflags` (`internal/version.Version`, without the leading `v`). `.release-please-manifest.json` records the last stable version for release-please. There's no version file to edit by hand.
 
-Because squash merges use the pull request title as the commit message, **pull request titles must be conventional commits** (`feat(web): …`, `fix(stream): …`). That's what release-please reads.
+Pull requests are squash-merged: the title becomes the commit on `main` and the body is dropped. So **pull request titles must be conventional commits** (`feat(web): …`, `fix(stream): …`), because that's all release-please reads, and **a breaking change must have `!` in the title** (`feat(api)!: …`). A `BREAKING CHANGE:` footer in the pull request body never reaches `main`. Upgrade notes still come from the pull request body (see below), because `scripts/release-notes.sh` reads it from GitHub rather than from the commit.
 
 ## Cadence
 
@@ -36,7 +36,7 @@ Each GitHub Release has:
 
 - **The changelog** from release-please (stable) or GitHub's generated list of pull requests since the last stable release (beta), with breaking changes called out.
 - **Upgrade notes**, put together by `scripts/release-notes.sh` from:
-  - breaking changes in the commit history,
+  - breaking changes, from commit titles with `!`,
   - database migrations added in `internal/store/migrations/`,
   - the "Breaking changes / migrations / upgrade notes" section of each merged pull request (see `.github/PULL_REQUEST_TEMPLATE.md`).
 
@@ -58,7 +58,7 @@ If the publish step fails after the tag exists, fix the cause and run **Actions 
 
 The `0.11.1` entry lands in the branch's `CHANGELOG.md` and on the GitHub Release, not in `main`'s `CHANGELOG.md`. That's expected.
 
-If release-please ever proposes the wrong version, add a `Release-As: 0.11.1` line to the body of a commit on that branch (an empty commit is fine).
+If release-please ever proposes the wrong version, push a commit straight to that branch with a `Release-As: 0.11.1` line in its body (`git commit --allow-empty -m "chore: release 0.11.1" -m "Release-As: 0.11.1"`). It has to be a direct push: a squash merge drops the body.
 
 ## Database migrations
 
@@ -79,4 +79,4 @@ The Apple and Android apps update on their own schedule, and not everyone update
 ## One-time setup
 
 - **`RELEASE_PLEASE_TOKEN` secret.** Pull requests opened with the built-in `GITHUB_TOKEN` don't trigger other workflows, so without this the release PR never gets its required CI checks. Create a fine-grained personal access token (or a GitHub App token) for `LuneServer/lune` only, with **Contents: read and write** and **Pull requests: read and write**, and save it as the `RELEASE_PLEASE_TOKEN` Actions secret. Until it's set, release-please falls back to `GITHUB_TOKEN`; close and reopen the release PR to make CI run.
-- **Squash merging.** release-please reads every commit that lands on `main`, so merge commits bring in each work-in-progress commit of a pull request. Allow only squash merging, with the pull request title as the commit message.
+- **Squash merging only** (done). The repository allows only squash merges, with the pull request title as the commit title and an empty body, so each pull request is one conventional commit on `main`. Keep it that way: merge commits would bring every work-in-progress commit into the changelog.

@@ -4,10 +4,12 @@
 #   scripts/release-notes.sh <previous-tag> <target-ref>
 #
 # It collects, for every commit in <previous-tag>..<target-ref>:
-#   - breaking changes (a "type!:" subject or a "BREAKING CHANGE:" footer),
+#   - breaking changes, from "type!:" / "type(scope)!:" commit subjects (pull
+#     requests are squash-merged with an empty body, so only the title counts),
 #   - database migrations added under internal/store/migrations/,
 #   - the "upgrade notes" section of each merged pull request's description
-#     (see .github/PULL_REQUEST_TEMPLATE.md), looked up with the gh CLI.
+#     (see .github/PULL_REQUEST_TEMPLATE.md), read from GitHub with the gh CLI,
+#     not from commit bodies.
 #
 # Needs git history back to <previous-tag> and, for pull request notes, gh with
 # GH_TOKEN set. If gh is missing or a lookup fails, that pull request is skipped
@@ -27,8 +29,7 @@ breaking_re='^[a-z]+(\([^)]*\))?!:'
 breaking=()
 while IFS= read -r sha; do
   subject="$(git log -1 --format=%s "$sha")"
-  if [[ "$subject" =~ $breaking_re ]] ||
-    git log -1 --format=%b "$sha" | grep -qE '^BREAKING[ -]CHANGE:'; then
+  if [[ "$subject" =~ $breaking_re ]]; then
     breaking+=("$subject")
   fi
 done < <(git rev-list --no-merges "$range")
