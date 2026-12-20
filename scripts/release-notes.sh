@@ -87,7 +87,9 @@ extract_notes() {
     }
     $line =~ s/<!--.*?-->//g;
     if ($line =~ s/<!--.*//) { $comment = 1; }
-    if ($line =~ /^ {0,3}(`{3,}|~{3,})/) {
+    # A backtick fence has no backticks after it (so a line starting with an
+    # inline ```code``` span is not a fence); a tilde fence can have anything.
+    if ($line =~ /^ {0,3}(`{3,})[^`]*$/ || $line =~ /^ {0,3}(~{3,})/) {
       $fence = $1;
       push @out, $line if $in;
       next;

@@ -66,6 +66,7 @@ jobs:
       is_latest_minor: ${{ steps.resolve.outputs.is_latest_minor }}
       move_beta: ${{ steps.resolve.outputs.move_beta }}
       prev_stable: ${{ steps.resolve.outputs.prev_stable }}
+      skipped_releases: ${{ steps.resolve.outputs.skipped_releases }}
       build_date: ${{ steps.resolve.outputs.build_date }}
     steps:
       # The workflow's own commit, with every tag; the script resolves the
@@ -133,6 +134,18 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
 
+      # Fail fast, before the build, if there's no release to publish into.
+      # Draft releases are only visible to a token with contents: write, which
+      # this job has and prepare doesn't.
+      - name: Check the GitHub Release exists
+        if: needs.prepare.outputs.create_release != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json tagName,isDraft --jq '"Found release \(.tagName) (draft: \(.isDraft))"' ||
+            { echo "::error::Tag '$TAG' has no GitHub Release (draft or published) to update."; exit 1; }
+
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
@@ -191,6 +204,7 @@ jobs:
           CREATE_RELEASE: ${{ needs.prepare.outputs.create_release }}
           IS_LATEST: ${{ needs.prepare.outputs.is_latest }}
           PREV_STABLE: ${{ needs.prepare.outputs.prev_stable }}
+          SKIPPED_RELEASES: ${{ needs.prepare.outputs.skipped_releases }}
           DIGEST: ${{ steps.build.outputs.digest }}
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
@@ -207,6 +221,20 @@ jobs:
           {
             echo "$marker"
             echo
+            # Stable tags since the last published release whose own release
+            # was abandoned: ship their changelog with this one.
+            for skipped in $SKIPPED_RELEASES; do
+              echo "## Also includes ${skipped#v}"
+              echo
+              echo "${skipped#v} was tagged but never published, so its changes ship in this release:"
+              echo
+              # Its CHANGELOG.md section, without the version heading.
+              awk -v v="${skipped#v}" '
+                /^##+ \[?[0-9]+\.[0-9]+\.[0-9]+/ { if (on) exit; if (index($0, "[" v "]")) { on = 1; next } }
+                on { print }
+              ' CHANGELOG.md 2>/dev/null || true
+              echo
+            done
             bash "${RUNNER_TEMP}/release-notes.sh" "$PREV_STABLE" "$SHA"
             echo
             echo "## Container image"

@@ -15,7 +15,7 @@ When a stable release ships, `beta` moves to it too, so people on the beta chann
 ## How it fits together
 
 - **[release-please](https://github.com/googleapis/release-please)** (`.github/workflows/release-please.yml`) runs on every push to `main`. It keeps one pull request open, titled like `chore(main): release 0.11.0`, with the next version and the new `CHANGELOG.md` entry, worked out from the conventional commit titles since the last release. `feat` bumps the minor version, `fix` and `perf` bump the patch version, and a breaking change (`!` in the title, like `feat(api)!:`) bumps the minor version while Lune is below 1.0.
-- **Merging the release PR is the stable release.** release-please creates the `vX.Y.Z` tag and a **draft** GitHub Release (nobody is notified yet), then calls `.github/workflows/release.yml`. That vets, tests and builds again, builds the multi-arch image with a provenance attestation, pushes the stable image tags, and only then publishes the release, with the upgrade notes and the image digest added. If anything fails, the release stays a draft and no image tag moves.
+- **Merging the release PR is the stable release.** release-please creates the `vX.Y.Z` tag and a **draft** GitHub Release (nobody is notified yet), then calls `.github/workflows/release.yml`. That vets, tests and builds again, builds the multi-arch image with a provenance attestation, pushes the stable image tags, and only then publishes the release, with the upgrade notes and the image digest added. If validation or the image build fails, the release stays a draft and no image tag moves. If attestation or publishing the release fails after the image was pushed, the image tags have already moved but the release is still a draft: run `republish` (below) to finish it.
 - **Betas** come from the same `release.yml`, started by hand. After the image is built, it creates the `vX.Y.Z-beta.N` tag and a GitHub prerelease itself. release-please ignores beta tags: it only tracks the version in `.release-please-manifest.json`.
 - **One release at a time.** `release.yml` runs are queued, never in parallel, so two betas can't take the same number and the moving tags are always decided against the latest state. GitHub keeps only one run waiting in the queue, so if you start a third while two are queued, the waiting one is cancelled: start it again afterwards, or use `republish` if it was a stable release.
 - **The version lives in the git tag.** The release build passes it to the binary with `-ldflags` (`internal/version.Version`, without the leading `v`). `.release-please-manifest.json` records the last stable version for release-please. There's no version file to edit by hand.
@@ -45,6 +45,16 @@ Each GitHub Release has:
 - **The container image** reference with its digest.
 
 If a run fails after the tag exists (a stable release left as a draft, or a flaky build), run **Actions → Release → Run workflow** from `main` with mode `republish` and the tag (e.g. `v0.11.0`). It rebuilds **that tag's commit**, so it's for failures outside the code: a flaky runner, a registry outage, a fix to the workflow or to `scripts/release-notes.sh` (it always uses those from `main`). It rewrites the generated part of the notes and publishes the release if it was still a draft, without creating a new tag or release. A bug in Lune itself needs a new patch release instead.
+
+### Abandoning a failed release
+
+If a stable release can't be published because of a bug in Lune (it stays a draft and never gets an image), replace it with a patch release:
+
+1. **Delete the draft release** (on the Releases page, open the draft and choose **Delete**), so nobody publishes it by mistake.
+2. **Keep its tag.** release-please uses the `v0.11.0` tag to know where the next release starts. Deleting it would make release-please lose track of what's been released.
+3. **Fix it on `main`** with a `fix:` pull request, and merge the release PR it produces (`0.11.1`).
+
+Nothing is lost: the release workflow skips stable tags without a published release when it works out the notes, so `0.11.1`'s upgrade notes cover everything since the last *published* release, including `0.11.0`'s migrations and pull request notes. Its release notes also include `0.11.0`'s changelog under "Also includes 0.11.0". `0.11.0` never gets an image, so nobody can install it.
 
 ## Hotfixes
 

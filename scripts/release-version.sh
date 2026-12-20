@@ -8,7 +8,7 @@
 #   MODE           beta | republish (workflow_dispatch)
 #   VERSION_INPUT  beta: optional vX.Y.Z-beta.N; republish: the existing tag
 #   REF_NAME       branch the workflow runs on
-#   GH_TOKEN       for gh (open release PR lookup, release existence check)
+#   GH_TOKEN       for gh (open release PR lookup, published release lookup)
 #
 # Writes key=value lines to $GITHUB_OUTPUT (stdout when unset) and a table to
 # $GITHUB_STEP_SUMMARY when set.
@@ -52,7 +52,8 @@ elif [[ "$MODE" == "republish" ]]; then
   [[ -n "$tag" ]] || fail "republish needs the existing tag in 'version' (e.g. v0.11.0)."
   [[ "$tag" =~ $stable_re || "$tag" =~ $beta_re ]] || fail "'$tag' isn't a vX.Y.Z or vX.Y.Z-beta.N tag."
   tag_exists "$tag" || fail "Tag '$tag' doesn't exist."
-  gh release view "$tag" --json tagName >/dev/null || fail "Tag '$tag' has no GitHub Release (draft or published) to update."
+  # Whether it has a GitHub Release is checked in the publish job: drafts are
+  # only visible to a token with contents: write.
   create_release=false
 
 elif [[ "$MODE" == "beta" ]]; then
@@ -134,8 +135,22 @@ else
   fi
 fi
 
-# Previous stable release before this commit: the base for release notes.
-prev_stable="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "${sha}^" 2>/dev/null || true)"
+# Previous *published* stable release before this commit: the base for release
+# notes. A stable tag whose release was never published (an abandoned draft, see
+# RELEASING.md) is skipped, so its migrations and upgrade notes carry forward;
+# it's listed in skipped_releases so its changelog can be included too. This
+# job's token can't see drafts, so "no release visible" means "not published".
+prev_stable=""
+skipped_releases=""
+while IFS= read -r t; do
+  [[ "$t" =~ $stable_re ]] || continue
+  if [[ "$(gh release view "$t" --json isDraft --jq .isDraft 2>/dev/null || true)" == "false" ]]; then
+    prev_stable="$t"
+    break
+  fi
+  echo "Skipping ${t} as the notes base: it has no published GitHub Release."
+  skipped_releases="${skipped_releases:+${skipped_releases} }${t}"
+done < <(git tag -l 'v*' --merged "${sha}^" --sort=-v:refname 2>/dev/null || true)
 
 {
   echo "tag=${tag}"
@@ -148,6 +163,7 @@ prev_stable="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' 
   echo "is_latest_minor=${is_latest_minor}"
   echo "move_beta=${move_beta}"
   echo "prev_stable=${prev_stable}"
+  echo "skipped_releases=${skipped_releases}"
   echo "build_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 } >>"${GITHUB_OUTPUT:-/dev/stdout}"
 
@@ -164,5 +180,6 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "| Moves :${minor_version} | ${is_latest_minor} |"
     echo "| Moves :beta | ${move_beta} |"
     echo "| Notes since | ${prev_stable:-the first commit} |"
+    echo "| Unpublished releases included | ${skipped_releases:-none} |"
   } >>"$GITHUB_STEP_SUMMARY"
 fi
