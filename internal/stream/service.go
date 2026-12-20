@@ -2021,7 +2021,7 @@ func formatEmbeddedSubtitleLabel(st metadata.StreamInfo, lang string, forced boo
 }
 
 func buildSubtitleCatalog(sidecars []library.SubtitleTrack, streams []metadata.StreamInfo, ffmpegAvailable bool, token string) []SubtitleStreamDTO {
-	out := make([]SubtitleStreamDTO, 0, len(sidecars)+4)
+	out := make([]SubtitleStreamDTO, 0, len(sidecars))
 	nextIdx := 0
 	for _, tr := range sidecars {
 		idx := tr.Index
