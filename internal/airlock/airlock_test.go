@@ -847,12 +847,14 @@ func TestSafeRedirectPathRejectsOffOriginTargets(t *testing.T) {
 		"", "evil.com", "https://evil.com", "//evil.com", "/\\evil.com", "\\\\evil.com",
 		"/a\\b", "/\t/evil.com", "/\r\nLocation: https://evil.com", "/\x00", "/x\x7f",
 		" //evil.com", "javascript:alert(1)", "/%zz",
+		"/%2F/evil.com", "/%2f%2fevil.com", "/%5Cevil.com", "/%5c%5cevil.com", "/a%5Cb",
+		"/%09/evil.com", "/%0d%0aLocation:%20https://evil.com", "/%00", "/x%7F",
 	} {
 		if got := SafeRedirectPath(bad); got != "/" {
 			t.Errorf("SafeRedirectPath(%q) = %q; want \"/\"", bad, got)
 		}
 	}
-	for _, ok := range []string{"/", "/ok?a=1", "/movies/abc#top", "/a/b/c?next=%2Fx", " /library "} {
+	for _, ok := range []string{"/", "/ok?a=1", "/movies/abc#top", "/a/b/c?next=%2Fx", " /library ", "/a%2Fb", "/search?q=%5C", "/caf%C3%A9"} {
 		if got := SafeRedirectPath(ok); got != strings.TrimSpace(ok) {
 			t.Errorf("SafeRedirectPath(%q) = %q; want it kept", ok, got)
 		}

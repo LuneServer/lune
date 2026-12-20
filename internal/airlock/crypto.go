@@ -142,8 +142,8 @@ func NormalizePairingCode(code string) string {
 
 // SafeRedirectPath returns raw if it is a same-origin absolute path ("/x?y"), and "/"
 // otherwise. It rejects scheme-relative and backslash forms ("//host", "/\\host") that
-// browsers resolve to another origin, any backslash or control character, and anything
-// that parses with a scheme, host or user info.
+// browsers resolve to another origin, any backslash or control character (raw or
+// percent-encoded in the path), and anything that parses with a scheme, host or user info.
 func SafeRedirectPath(raw string) string {
 	p := strings.TrimSpace(raw)
 	if len(p) == 0 || p[0] != '/' {
@@ -158,8 +158,18 @@ func SafeRedirectPath(raw string) string {
 		}
 	}
 	u, err := url.Parse(p)
-	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
 		return "/"
+	}
+	// Apply the same rules to the percent-decoded path ("/%2F/evil.com", "/%5Cevil.com",
+	// "/%09/evil.com"), in case anything downstream decodes before resolving it.
+	if strings.HasPrefix(u.Path, "//") {
+		return "/"
+	}
+	for _, r := range u.Path {
+		if r == '\\' || unicode.IsControl(r) {
+			return "/"
+		}
 	}
 	return p
 }
