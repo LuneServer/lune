@@ -38,9 +38,35 @@ type IPBan struct {
 	Permanent bool       `json:"permanent"`
 }
 
+// tokenBucket is one rate-limit allowance. The zero value is a full bucket.
+type tokenBucket struct {
+	tokens     float64
+	lastRefill time.Time
+}
+
+// take refills the bucket for the time passed and spends one token. When none is left it reports
+// how long until there is.
+func (b *tokenBucket) take(now time.Time, rate, burst float64) (bool, time.Duration) {
+	if b.lastRefill.IsZero() {
+		b.tokens = burst
+		b.lastRefill = now
+	} else if elapsed := now.Sub(b.lastRefill).Seconds(); elapsed > 0 {
+		b.tokens = min(b.tokens+elapsed*rate, burst)
+		b.lastRefill = now
+	}
+	if b.tokens < 1.0 {
+		return false, time.Duration((1.0 - b.tokens) / rate * float64(time.Second))
+	}
+	b.tokens -= 1.0
+	return true, 0
+}
+
 type ipEntry struct {
-	tokens      float64
-	lastRefill  time.Time
+	// Anonymous and signed-in requests from one address have separate allowances. Sharing one
+	// meant a page load before sign-in left the new session with at most the anonymous burst, so
+	// the first screen of posters was refused, and any anonymous request cut it back again.
+	public      tokenBucket
+	authed      tokenBucket
 	strikes     int
 	firstStrike time.Time
 	banCount    int
@@ -123,12 +149,10 @@ func (g *EdgeGuard) LoadBans(bans []IPBan) {
 		sh := g.shardFor(ipStr)
 		sh.mu.Lock()
 		e := &ipEntry{
-			tokens:     publicBurst,
-			lastRefill: now,
-			lastSeen:   now,
-			bannedAt:   b.BannedAt,
-			banReason:  b.Reason,
-			permanent:  b.Permanent,
+			lastSeen:  now,
+			bannedAt:  b.BannedAt,
+			banReason: b.Reason,
+			permanent: b.Permanent,
 		}
 		if !b.Permanent && b.ExpiresAt != nil {
 			e.bannedTill = *b.ExpiresAt
@@ -258,46 +282,22 @@ func (g *EdgeGuard) CheckRequest(addr netip.Addr, authenticated, bypassRateLimit
 		return true, 0, 0
 	}
 
-	rate := publicRatePerSec
-	burst := publicBurst
-	if authenticated {
-		rate = authedRatePerSec
-		burst = authedBurst
-	}
-
 	if !ok {
 		if len(sh.entries) >= guardMaxPerShard {
 			evictOldestEntryLocked(sh.entries, now)
 		}
-		e = &ipEntry{
-			tokens:     burst - 1,
-			lastRefill: now,
-			lastSeen:   now,
-		}
+		e = &ipEntry{}
 		sh.entries[ip] = e
-		return true, 0, 0
-	}
-
-	elapsed := now.Sub(e.lastRefill).Seconds()
-	if elapsed > 0 {
-		e.tokens += elapsed * rate
-		if e.tokens > burst {
-			e.tokens = burst
-		}
-		e.lastRefill = now
 	}
 	e.lastSeen = now
 
-	if e.tokens < 1.0 {
-		waitSec := (1.0 - e.tokens) / rate
-		retryAfter := time.Duration(waitSec * float64(time.Second))
-		if retryAfter < time.Second {
-			retryAfter = time.Second
-		}
-		return false, http.StatusTooManyRequests, retryAfter
+	bucket, rate, burst := &e.public, publicRatePerSec, publicBurst
+	if authenticated {
+		bucket, rate, burst = &e.authed, authedRatePerSec, authedBurst
 	}
-
-	e.tokens -= 1.0
+	if allowed, wait := bucket.take(now, rate, burst); !allowed {
+		return false, http.StatusTooManyRequests, max(wait, time.Second)
+	}
 	return true, 0, 0
 }
 
@@ -329,8 +329,6 @@ func (g *EdgeGuard) RecordAbuse(ip, reason string, weight int) bool {
 			evictOldestEntryLocked(sh.entries, now)
 		}
 		e = &ipEntry{
-			tokens:      publicBurst,
-			lastRefill:  now,
 			firstStrike: now,
 			lastSeen:    now,
 		}
@@ -393,10 +391,7 @@ func (g *EdgeGuard) BanIP(ip, reason string, dur time.Duration) error {
 		if len(sh.entries) >= guardMaxPerShard {
 			evictOldestEntryLocked(sh.entries, now)
 		}
-		e = &ipEntry{
-			tokens:     publicBurst,
-			lastRefill: now,
-		}
+		e = &ipEntry{}
 		sh.entries[ipStr] = e
 	}
 	e.lastSeen = now

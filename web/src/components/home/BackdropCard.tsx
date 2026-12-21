@@ -9,9 +9,6 @@ import { FadeInImg } from '../FadeInImg';
 /** Width of a 16:9 card in a horizontal shelf. */
 export const BACKDROP_CARD_CLASS = 'w-[248px] sm:w-[288px] lg:w-[320px] shrink-0 snap-start';
 
-/** "S1 E5", "E5" or "EP 5", using the shared web episode formatter. */
-export const episodeCode = formatEpisodeCode;
-
 /** "42m left" while in progress, else the runtime; empty when neither is known. */
 export function timeLabelFor(item: MediaItemSummary, progress?: PlaybackProgress): string {
   if (progress && progress.position_ms > 0 && !progress.completed) {
@@ -37,7 +34,7 @@ interface Props {
 /**
  * 16:9 still card for Continue Watching and Next Up, the web twin of Apple TV's `LuneBackdropCard`:
  * episode still (or backdrop), inset white progress bar, a top-right time-left / "Next up" /
- * "Watched" badge, and the title with "S01E05 · Episode title" underneath.
+ * "Watched" badge, and the title with "S1 E5 · Episode title" underneath.
  */
 export function BackdropCard({
   item,
@@ -52,7 +49,7 @@ export function BackdropCard({
   const isEpisode = item.kind === 'episode';
   const title = isEpisode ? item.series_title || item.title : item.title;
   const timeLabel = timeLabelFor(item, progress);
-  const code = isEpisode ? episodeCode(item) : '';
+  const code = isEpisode ? formatEpisodeCode(item) : '';
   // An episode whose title is only a placeholder copy of its code shows the code once.
   const sub = isEpisode
     ? item.title && !isDuplicateEpisodeTitle(item.title, code)

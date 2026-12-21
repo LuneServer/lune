@@ -23,6 +23,7 @@ import { artworkThumbUrl } from '../lib/prefetch';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { formatServerError } from '../lib/errorMessage';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LoadError } from './library/GridPage';
 import { Ambient } from './detail/Ambient';
 import { DetailHero, DetailHeroSkeleton, GLASS_PILL_LABELLED, HeroSynopsis, heroTitleClass, PRIMARY_PILL } from './detail/DetailHero';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
@@ -73,6 +74,8 @@ export function CollectionDetailPage({
   const [detail, setDetail] = useState<CollectionDetail | null>(cachedDetail);
   const [loading, setLoading] = useState(!cachedDetail);
   const [error, setError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showAddItems, setShowAddItems] = useState(false);
@@ -87,6 +90,7 @@ export function CollectionDetailPage({
     const cached = viewCache.getCollectionDetail(collectionId) ?? null;
     setDetail(cached);
     setError('');
+    setLoadFailed(false);
     if (cached && viewCache.isCollectionDetailFresh(collectionId)) {
       setLoading(false);
       return;
@@ -104,6 +108,8 @@ export function CollectionDetailPage({
       })
       .catch((err) => {
         if (!active) return;
+        // Only the server saying so means it is gone; anything else is worth another try.
+        setLoadFailed(!(err instanceof ApiError && (err.status === 404 || err.status === 403)));
         setError(formatServerError(err, 'This collection couldn’t be found.'));
       })
       .finally(() => {
@@ -112,7 +118,7 @@ export function CollectionDetailPage({
     return () => {
       active = false;
     };
-  }, [collectionId]);
+  }, [collectionId, attempt]);
 
   async function handleRemoveItem(item: MediaItemSummary) {
     if (!detail) return;
@@ -184,6 +190,9 @@ export function CollectionDetailPage({
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {backLabel}
         </button>
+        {loadFailed ? (
+          <LoadError title="Couldn’t load this collection" onRetry={() => setAttempt((n) => n + 1)} />
+        ) : (
         <div className="py-16 flex flex-col items-center text-center">
           <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
             <CollectionsIcon className="w-5 h-5" />
@@ -202,6 +211,7 @@ export function CollectionDetailPage({
             </button>
           )}
         </div>
+        )}
       </div>
     );
   }

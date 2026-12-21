@@ -39,6 +39,15 @@ export function artworkSrcSet(
 }
 
 /**
+ * The next size up (`w=1920`) for a picture already showing at `w=1280`, or undefined when that copy is
+ * sharp enough. `cssWidth` is the picture's width on the page. A stretch of up to 10% doesn't show.
+ */
+export function sharperArtworkUrl(url: string | undefined, cssWidth: number, pixelRatio: number): string | undefined {
+  if (!url || !isResizableArtworkUrl(url) || cssWidth * pixelRatio <= 1280 * 1.1) return undefined;
+  return artworkThumbUrl(url, 1920);
+}
+
+/**
  * Builds a responsive `srcSet` string for remote TMDB image URLs (`https://image.tmdb.org/t/p/...`)
  * using TMDB's native width buckets (e.g. `w342`, `w500`, `w780`, `w1280`).
  */

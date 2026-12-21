@@ -148,6 +148,12 @@ export function useDialogFocus(panelRef: RefObject<HTMLElement | null>, options:
   const returnFocusRefHolder = useRef(returnFocusRef);
   returnFocusRefHolder.current = returnFocusRef;
 
+  // Read while rendering, so before an `autoFocus` field in the dialog takes focus on mount.
+  const openedFromRef = useRef<Element | null>(null);
+  const wasOpenRef = useRef(false);
+  if (open && !wasOpenRef.current) openedFromRef.current = document.activeElement;
+  wasOpenRef.current = open;
+
   useEffect(() => {
     if (!open) return;
 
@@ -155,11 +161,12 @@ export function useDialogFocus(panelRef: RefObject<HTMLElement | null>, options:
     activeDialogStack.push(token);
     const isTopmost = () => activeDialogStack[activeDialogStack.length - 1] === token;
 
+    const panel = panelRef.current;
+    const focused = panel?.contains(document.activeElement) ? openedFromRef.current : document.activeElement;
     const previous =
       returnFocusRefHolder.current?.current ??
-      resolveReturnFocus(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      resolveReturnFocus(focused instanceof HTMLElement ? focused : null);
 
-    const panel = panelRef.current;
     if (panel) {
       if (!panel.hasAttribute('tabindex')) {
         panel.setAttribute('tabindex', '-1');

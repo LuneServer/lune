@@ -81,7 +81,7 @@ export function clearTint() {
  * off, like the library wall's preview), else `fallback`. Changing `resetKey`
  * (a new query, another genre) drops the hovered art back to the fallback, as does leaving the page.
  */
-export function HoverAmbient({ fallback, resetKey }: { fallback?: string; resetKey?: string }) {
+export function HoverAmbient({ fallback, resetKey }: { fallback?: string | string[]; resetKey?: string }) {
   const src = useSyncExternalStore(subscribe, () => hovered);
   useLayoutEffect(() => {
     clearTint();
