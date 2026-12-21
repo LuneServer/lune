@@ -357,11 +357,34 @@ export interface CreateBackupResponse extends BackupList {
   backup: BackupEntry;
 }
 
+export interface MaintenanceTaskResult {
+  finished_at: string;
+  outcome: 'completed' | 'skipped' | 'canceled' | 'failed' | string;
+  reason?: string;
+  error?: string;
+  items_removed?: number;
+  bytes_freed?: number;
+  events_pruned?: number;
+  generated?: number;
+  existing?: number;
+  total?: number;
+  missing_files?: number;
+  failed?: number;
+  total_bytes?: number;
+  backup_bytes?: number;
+  imdb_matched?: number;
+  mdblist_fetched?: number;
+  backup_file?: string;
+  backups_pruned?: number;
+}
+
 export interface MaintenanceStatus {
   config: MaintenanceConfig;
   running: boolean;
   progress?: MaintenanceProgress;
   last_run?: MaintenanceRunReport;
+  /** Most recent outcome per task, preserved across single-task runs. */
+  task_results?: Partial<Record<MaintenanceTask, MaintenanceTaskResult>>;
   next_run_at?: string;
   server_timezone?: string;
   /** True while chapter still generation is paused and will resume once playback/scans end. */
