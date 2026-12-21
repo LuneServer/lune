@@ -2314,6 +2314,7 @@ export function App() {
                 isAdmin={user.role === 'admin'}
                 backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
                 onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                onGoHome={() => navigateTo({ kind: 'home' })}
                 onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
                 onPlayEpisode={(ep) => startPlayback(ep)}
                 onWatchTogether={watchTogetherEnabled ? startTogether : undefined}

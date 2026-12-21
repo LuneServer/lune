@@ -268,6 +268,35 @@ function ExpandableSynopsis({ text }: { text: string }) {
   );
 }
 
+/** The page for a title the server says is gone, or that this person can't open. */
+export function TitleUnavailable({
+  backLabel,
+  onBack,
+  message,
+  onGoHome,
+}: {
+  backLabel: string;
+  onBack: () => void;
+  message?: string;
+  onGoHome?: () => void;
+}) {
+  return (
+    <DetailHero backLabel={backLabel} onBack={onBack}>
+      <h1 className="text-3xl sm:text-5xl font-bold tracking-[-0.035em]">This title isn’t available</h1>
+      <p role="alert" className="text-[15px] text-white/80 max-w-[560px]">
+        {message || 'It may have been removed from the library, or you no longer have access to it.'}
+      </p>
+      {onGoHome && (
+        <div className="pt-2">
+          <button type="button" onClick={onGoHome} className={PRIMARY_PILL}>
+            Go home
+          </button>
+        </div>
+      )}
+    </DetailHero>
+  );
+}
+
 /** Wraps a `MetaLine` item that phones leave out, separator and all, to keep the line to one row. */
 export const PHONE_HIDDEN_META = 'lune-phone-hidden';
 

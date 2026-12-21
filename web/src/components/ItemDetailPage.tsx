@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Play,
   RotateCcw,
   Check,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  ApiError,
   formatDuration,
   formatTimeLeft,
   formatResolution,
@@ -81,6 +83,7 @@ import {
   PHONE_HIDDEN_META,
   PRIMARY_PILL,
   PillProgress,
+  TitleUnavailable,
   heroTitleClass,
 } from './detail/DetailHero';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
@@ -95,6 +98,7 @@ import {
   SOFT_CHIP,
   SimilarPanel,
 } from './detail/DetailPanels';
+import { LoadError } from './library/GridPage';
 
 const ITEM_EDITOR_FIELDS: MetadataFieldDef<ItemEditableField>[] = [
   { key: 'title', label: 'Title', kind: 'text' },
@@ -379,6 +383,10 @@ export function ItemDetailPage({
   );
   const [loading, setLoading] = useState(!cachedDetail && !initialItem);
   const [error, setError] = useState('');
+  // Why the title couldn't be fetched: the server says it is gone (or off limits), or anything else, worth a retry.
+  const [loadFailure, setLoadFailure] = useState<'missing' | 'failed' | null>(null);
+  const [missingMessage, setMissingMessage] = useState('');
+  const [attempt, setAttempt] = useState(0);
   // Settled either way, so an episode's hero knows whether its series has wide artwork to offer.
   const [seriesSettled, setSeriesSettled] = useState(false);
 
@@ -447,6 +455,7 @@ export function ItemDetailPage({
     let active = true;
     const force = refreshKey > 0;
     const epoch = getCacheEpoch();
+    setLoadFailure(null);
 
     if (!force && viewCache.isItemDetailFresh(itemId)) {
       setLoading(false);
@@ -465,14 +474,10 @@ export function ItemDetailPage({
           );
         })
         .catch((err) => {
-          if (active && !controller.signal.aborted) {
-            setError(
-              formatServerError(
-                err,
-                'It may have been removed from the library, or you no longer have access to it.',
-              ),
-            );
-          }
+          if (!active || controller.signal.aborted) return;
+          const missing = err instanceof ApiError && (err.status === 404 || err.status === 403);
+          setLoadFailure(missing ? 'missing' : 'failed');
+          if (missing) setMissingMessage(formatServerError(err, ''));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -496,7 +501,7 @@ export function ItemDetailPage({
       active = false;
       controller.abort();
     };
-  }, [itemId, refreshKey]);
+  }, [itemId, refreshKey, attempt]);
 
   // For episode pages, fetch sibling episodes in the same season for Prev/Next & "More from Season X"
   const activeSeriesTitle = detail?.series_title || initialItem?.series_title || '';
@@ -531,7 +536,7 @@ export function ItemDetailPage({
       active = false;
       controller.abort();
     };
-  }, [activeLibraryId, activeSeriesTitle, refreshKey]);
+  }, [activeLibraryId, activeSeriesTitle, refreshKey, attempt]);
 
   const { currentSeason, prevEpisode, nextEpisode } = useMemo(() => {
     if (!seriesDetail) {
@@ -762,21 +767,25 @@ export function ItemDetailPage({
     return <DetailHeroSkeleton backLabel={backLabel} onBack={onBack} />;
   }
 
+  if (loadFailure === 'missing' || (!activeItem && loadFailure !== 'failed')) {
+    return <TitleUnavailable backLabel={backLabel} onBack={onBack} message={missingMessage} onGoHome={onGoHome} />;
+  }
+
   if (!activeItem) {
     return (
-      <DetailHero backLabel={backLabel} onBack={onBack}>
-        <h1 className="text-3xl sm:text-5xl font-bold tracking-[-0.035em]">This title isn’t available</h1>
-        <p role="alert" className="text-[15px] text-white/80 max-w-[560px]">
-          {error || 'It may have been removed from the library, or you no longer have access to it.'}
-        </p>
-        {onGoHome && (
-          <div className="pt-2">
-            <button type="button" onClick={onGoHome} className={PRIMARY_PILL}>
-              Go home
-            </button>
-          </div>
-        )}
-      </DetailHero>
+      <div className="px-4 sm:px-6 lg:px-12 py-6">
+        <button type="button" onClick={onBack} className={`${BAR_PILL} max-md:hidden`}>
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          {backLabel}
+        </button>
+        <LoadError
+          title="Couldn’t load this title"
+          onRetry={() => {
+            setLoading(true);
+            setAttempt((n) => n + 1);
+          }}
+        />
+      </div>
     );
   }
 
@@ -891,7 +900,7 @@ export function ItemDetailPage({
           isEpisode ? seriesDetail?.backdrop_url : undefined,
         ]}
         posters={
-          (detail || error) && (!isEpisode || !activeSeriesTitle || seriesDetail || seriesSettled)
+          (detail || loadFailure) && (!isEpisode || !activeSeriesTitle || seriesDetail || seriesSettled)
             ? [posterSrc, isEpisode ? seriesDetail?.poster_url : undefined]
             : undefined
         }
@@ -1243,6 +1252,9 @@ export function ItemDetailPage({
       </DetailHero>
 
       <div className="relative px-4 sm:px-6 lg:px-12 sm:pt-2 [:root[data-theme='light']_&]:pt-5 sm:[:root[data-theme='light']_&]:pt-7 pb-16">
+        {!detail && loadFailure === 'failed' ? (
+          <LoadError title="Couldn’t load this title" onRetry={() => setAttempt((n) => n + 1)} />
+        ) : (
         <DetailTabs
           tabs={tabs}
           active={activeTab}
@@ -1410,6 +1422,7 @@ export function ItemDetailPage({
             </div>
           )}
         </DetailTabs>
+        )}
       </div>
 
       <ChunkErrorBoundary resetKey={`${itemId}:${showMediaInfo}:${showRematch}:${showImages}:${showSubtitles}`} compact>

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  ApiError,
   formatTimeLeft,
   type DiscoverFilter,
   type MediaItemSummary,
@@ -36,6 +37,7 @@ import {
 } from '../lib/api';
 import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
 import { formatEpisodeCode } from '../lib/episodeFormat';
+import { formatServerError } from '../lib/errorMessage';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
@@ -59,6 +61,7 @@ import {
   ACTION_ROW,
   DetailHero,
   HeroSynopsis,
+  TitleUnavailable,
   MetaBox,
   PHONE_HIDDEN_META,
   PRIMARY_PILL,
@@ -69,6 +72,7 @@ import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
 import { BAR_PILL, DetailTabs, type DetailTab } from './detail/DetailTabs';
 import { EPISODE_GRID, EpisodeCard, EpisodeCardSkeleton } from './detail/EpisodeCard';
 import { CastPanel, DetailBlock, ExternalChip, FactList, DiscoverLinks, SOFT_CHIP, SimilarPanel } from './detail/DetailPanels';
+import { LoadError } from './library/GridPage';
 
 const SERIES_EDITOR_FIELDS: MetadataFieldDef<SeriesEditableField>[] = [
   {
@@ -141,6 +145,7 @@ interface Props {
   isAdmin?: boolean;
   backLabel: string;
   onBack: () => void;
+  onGoHome?: () => void;
   onSelectEpisode: (ep: MediaItemSummary) => void;
   onPlayEpisode: (ep: MediaItemSummary) => void;
   /** Opens a Watch Together room for the series' next-up episode (absent when off). */
@@ -157,6 +162,7 @@ export function SeriesDetailPage({
   isAdmin = false,
   backLabel,
   onBack,
+  onGoHome,
   onSelectEpisode,
   onPlayEpisode,
   onWatchTogether,
@@ -179,6 +185,10 @@ export function SeriesDetailPage({
   const [togetherBusy, setTogetherBusy] = useState(false);
   const [togetherErr, setTogetherErr] = useState('');
   const [error, setError] = useState('');
+  // Why the series couldn't be fetched: the server says it is gone (or off limits), or anything else, worth a retry.
+  const [loadFailure, setLoadFailure] = useState<'missing' | 'failed' | null>(null);
+  const [missingMessage, setMissingMessage] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   // Admin menu & re-match
   const [showMenu, setShowMenu] = useState(false);
@@ -269,6 +279,7 @@ export function SeriesDetailPage({
     setSelectedSeason(initialSeriesSeason(cached));
     setLoading(!cached);
     setError('');
+    setLoadFailure(null);
     setShowMenu(false);
     setShowRematch(false);
     setShowEditor(false);
@@ -305,7 +316,12 @@ export function SeriesDetailPage({
         if (!active || !d?.representative_item_id) return;
         loadSimilar(d.representative_item_id);
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!active) return;
+        const missing = err instanceof ApiError && (err.status === 404 || err.status === 403);
+        setLoadFailure(missing ? 'missing' : 'failed');
+        if (missing) setMissingMessage(formatServerError(err, ''));
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -313,7 +329,7 @@ export function SeriesDetailPage({
       active = false;
       controller.abort();
     };
-  }, [libraryId, title, loadSeries]);
+  }, [libraryId, title, loadSeries, attempt]);
 
   async function handleToggleWatched(ep: MediaItemSummary, progress?: PlaybackProgress) {
     setTogglingId(ep.id);
@@ -507,6 +523,10 @@ export function SeriesDetailPage({
     fn();
   };
 
+  if (loadFailure === 'missing') {
+    return <TitleUnavailable backLabel={backLabel} onBack={onBack} message={missingMessage} onGoHome={onGoHome} />;
+  }
+
   const rememberedTracks = trackPref
     ? [
         trackPref.audio_language || trackPref.audio_title
@@ -528,7 +548,7 @@ export function SeriesDetailPage({
 
       <DetailHero
         art={[backdropURL, playTarget?.backdrop_url]}
-        posters={detail || !loading ? [posterURL] : undefined}
+        posters={detail || loadFailure ? [posterURL] : undefined}
         backLabel={backLabel}
         onBack={onBack}
         onArtChange={setHeroArt}
@@ -752,7 +772,9 @@ export function SeriesDetailPage({
           }
         >
           {activeTab === 'episodes' &&
-            (loading || !detail ? (
+            (!detail && loadFailure === 'failed' ? (
+              <LoadError title="Couldn’t load this series" onRetry={() => setAttempt((n) => n + 1)} />
+            ) : loading || !detail ? (
               <div aria-busy="true" aria-label="Loading episodes" className={EPISODE_GRID}>
                 {Array.from({ length: 4 }, (_, i) => (
                   <EpisodeCardSkeleton key={i} />
