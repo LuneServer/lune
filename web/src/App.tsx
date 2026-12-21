@@ -544,6 +544,7 @@ export function App() {
     /** Recently Added cards in server order (the "Recently Added in <Library>" page). */
     recent?: RecentlyAddedEntry[];
   }>({ key: '', series: [], items: [] });
+  const [gridError, setGridError] = useState<{ key: string; message: string } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const loadMoreInFlightRef = useRef<string | null>(null);
@@ -1094,7 +1095,7 @@ export function App() {
           ? (force
               ? api.listRecentlyAdded(view.libraryId, 30, signal)
               : dedupeInFlight(`recent:${view.libraryId}`, () => api.listRecentlyAdded(view.libraryId, 30))
-            ).catch(() => ({ items: [] as RecentlyAddedEntry[] }))
+            )
           : null;
 
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
@@ -1278,13 +1279,19 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, series: [], items: [], recent: cached.recent ?? [] });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
-        const res = await (earlyRecentPromise ??
-          api.listRecentlyAdded(view.libraryId, 30, signal).catch(() => ({ items: [] as RecentlyAddedEntry[] })));
-        if (isStale()) return;
-        viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
-        setGridState({ key: gKey, series: [], items: [], recent: res.items });
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
+        try {
+          const res = await (earlyRecentPromise ?? api.listRecentlyAdded(view.libraryId, 30, signal));
+          if (isStale()) return;
+          viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
+          setGridState({ key: gKey, series: [], items: [], recent: res.items });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+        }
         return;
       }
 
@@ -1292,24 +1299,29 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, ...cached });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
         const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-        const [sRes, iRes] = await Promise.all([
-          api.listSeries(itemsQuery, signal).catch(() => ({ series: [] })),
-          api
-            .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-            .catch(() => ({ items: [], total: 0 })),
-        ]);
-        if (isStale()) return;
-        const grid = {
-          series: sRes.series,
-          items: appendGridItems([], iRes.items),
-          itemsTotal: iRes.total,
-          itemsOffset: iRes.items.length,
-        };
-        viewCache.setGrid(gKey, grid, epoch);
-        setGridState({ key: gKey, ...grid });
+        try {
+          const [sRes, iRes] = await Promise.all([
+            api.listSeries(itemsQuery, signal),
+            api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal),
+          ]);
+          if (isStale()) return;
+          const grid = {
+            series: sRes.series,
+            items: appendGridItems([], iRes.items),
+            itemsTotal: iRes.total,
+            itemsOffset: iRes.items.length,
+          };
+          viewCache.setGrid(gKey, grid, epoch);
+          setGridState({ key: gKey, ...grid });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+        }
         return;
       }
 
@@ -1325,81 +1337,72 @@ export function App() {
               itemsOffset: cached.itemsOffset,
             });
           }
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
         const activeLibObj = libs.find((l) => l.id === view.libraryId);
-        const grid = await (force
-          ? (async () => {
-              if (activeLibObj?.kind === 'shows') {
-                const sRes = await api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-                  .catch(() => ({ series: [] }));
-                return { series: sRes.series, items: [] as MediaItemSummary[] };
-              }
-              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-              if (activeLibObj?.kind === 'movies') {
-                const iRes = await api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-                  .catch(() => ({ items: [], total: 0 }));
+        try {
+          const grid = await (force
+            ? (async () => {
+                if (activeLibObj?.kind === 'shows') {
+                  const sRes = await api.listSeries({ library_id: view.libraryId, ...filters, sort }, signal);
+                  return { series: sRes.series, items: [] as MediaItemSummary[] };
+                }
+                const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
+                if (activeLibObj?.kind === 'movies') {
+                  const iRes = await api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal);
+                  return {
+                    series: [] as SeriesSummary[],
+                    items: appendGridItems([], iRes.items),
+                    itemsTotal: iRes.total,
+                    itemsOffset: iRes.items.length,
+                  };
+                }
+                const [sRes, iRes] = await Promise.all([
+                  api.listSeries({ library_id: view.libraryId, ...filters, sort }, signal),
+                  api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal),
+                ]);
                 return {
-                  series: [] as SeriesSummary[],
+                  series: sRes.series,
                   items: appendGridItems([], iRes.items),
                   itemsTotal: iRes.total,
                   itemsOffset: iRes.items.length,
                 };
-              }
-              const [sRes, iRes] = await Promise.all([
-                api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-                  .catch(() => ({ series: [] })),
-                api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-                  .catch(() => ({ items: [], total: 0 })),
-              ]);
-              return {
-                series: sRes.series,
-                items: appendGridItems([], iRes.items),
-                itemsTotal: iRes.total,
-                itemsOffset: iRes.items.length,
-              };
-            })()
-          : dedupeInFlight(`grid:${gKey}`, async () => {
-              if (activeLibObj?.kind === 'shows') {
-                const sRes = await api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort })
-                  .catch(() => ({ series: [] }));
-                return { series: sRes.series, items: [] as MediaItemSummary[] };
-              }
-              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-              if (activeLibObj?.kind === 'movies') {
-                const iRes = await api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
-                  .catch(() => ({ items: [], total: 0 }));
+              })()
+            : dedupeInFlight(`grid:${gKey}`, async () => {
+                if (activeLibObj?.kind === 'shows') {
+                  const sRes = await api.listSeries({ library_id: view.libraryId, ...filters, sort });
+                  return { series: sRes.series, items: [] as MediaItemSummary[] };
+                }
+                const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
+                if (activeLibObj?.kind === 'movies') {
+                  const iRes = await api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE });
+                  return {
+                    series: [] as SeriesSummary[],
+                    items: appendGridItems([], iRes.items),
+                    itemsTotal: iRes.total,
+                    itemsOffset: iRes.items.length,
+                  };
+                }
+                const [sRes, iRes] = await Promise.all([
+                  api.listSeries({ library_id: view.libraryId, ...filters, sort }),
+                  api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }),
+                ]);
                 return {
-                  series: [] as SeriesSummary[],
+                  series: sRes.series,
                   items: appendGridItems([], iRes.items),
                   itemsTotal: iRes.total,
                   itemsOffset: iRes.items.length,
                 };
-              }
-              const [sRes, iRes] = await Promise.all([
-                api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort })
-                  .catch(() => ({ series: [] })),
-                api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
-                  .catch(() => ({ items: [], total: 0 })),
-              ]);
-              return {
-                series: sRes.series,
-                items: appendGridItems([], iRes.items),
-                itemsTotal: iRes.total,
-                itemsOffset: iRes.items.length,
-              };
-            }));
-        if (isStale()) return;
-        viewCache.setGrid(gKey, grid, epoch);
-        setGridState({ key: gKey, ...grid });
+              }));
+          if (isStale()) return;
+          viewCache.setGrid(gKey, grid, epoch);
+          setGridState({ key: gKey, ...grid });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+        }
       }
     },
     [user, view, search, sort, filters, ratingSource, navigateTo],
@@ -2805,10 +2808,12 @@ export function App() {
             const filmTotal =
               (gridState.key === activeGridKey ? gridState.itemsTotal : cachedGrid?.itemsTotal) ?? libItems.length;
             const filtered = countActiveFilters(filters) > 0 || favoritesOnly;
-            const libraryLoading = (!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded);
+            const libraryLoadFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
+            const libraryLoading =
+              !libraryLoadFailed && ((!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded));
             // Filtered: how many match, out of the whole library where the total is known.
             const shownFilms = favoritesOnly ? visibleItems.length : filmTotal;
-            const librarySubtitle = libraryLoading
+            const librarySubtitle = libraryLoading || libraryLoadFailed
               ? activeLibrary.kind === 'movies'
                 ? plural(activeLibrary.item_count, 'film', 'films')
                 : activeLibrary.kind === 'shows'
@@ -2851,7 +2856,9 @@ export function App() {
                   series={visibleSeries}
                   items={visibleItems}
                   loading={libraryLoading}
-                  refreshing={sameLibraryPrev}
+                  refreshing={sameLibraryPrev && !libraryLoadFailed}
+                  loadError={libraryLoadFailed ? `Couldn’t load ${activeLibrary.name}` : undefined}
+                  onRetry={libraryLoadFailed ? () => void loadData({ force: true }) : undefined}
                   facets={activeFacets}
                   filters={filters}
                   onFiltersChange={setFilters}

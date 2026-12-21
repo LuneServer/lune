@@ -101,6 +101,8 @@ export function LibraryPage({
   footer,
   loading = false,
   refreshing = false,
+  loadError,
+  onRetry,
 }: {
   library: Library;
   subtitle: string;
@@ -131,6 +133,10 @@ export function LibraryPage({
   loading?: boolean;
   /** True while a new filter/sort is fetching and the previous wall stays on screen dimmed. */
   refreshing?: boolean;
+  /** Shown instead of the empty state when fetching the library failed. */
+  loadError?: string;
+  /** Re-attempts loading the library after a fetch error. */
+  onRetry?: () => void;
 }) {
   const entries = useMemo<LibraryEntry[]>(
     () => [
@@ -384,6 +390,18 @@ export function LibraryPage({
 
       {loading && entries.length === 0 ? (
         <LibraryWallSkeleton viewMode={viewMode} />
+      ) : loadError && entries.length === 0 ? (
+        <div role="alert" className="relative mt-10 py-16 flex flex-col items-center gap-3 text-center">
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{loadError}</h2>
+          <p className="text-[15px] text-ink-secondary max-w-md">
+            Something went wrong while fetching this library.
+          </p>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className={`${BAR_PILL} mt-2`}>
+              Try again
+            </button>
+          )}
+        </div>
       ) : entries.length === 0 ? (
         <div className="relative mt-10 py-16 flex flex-col items-center gap-4 text-center">
           <p className="text-[15px] text-ink-secondary max-w-md">{emptyMessage}</p>
