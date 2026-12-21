@@ -2183,6 +2183,11 @@ export function App() {
       {!isWatchView && (
         <a
           href="#main-content"
+          onClick={(e) => {
+            // Following the hash would fire `popstate`, which the router treats as Back.
+            e.preventDefault();
+            document.getElementById('main-content')?.focus();
+          }}
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:inline-flex focus:items-center focus:h-11 focus:px-5 focus:rounded-full focus:bg-accent focus:text-on-accent focus:text-sm font-semibold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-tone/55"
         >
           Skip to content
