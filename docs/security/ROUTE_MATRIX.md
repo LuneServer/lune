@@ -18,8 +18,8 @@ LUNE_UPDATE_ROUTE_MATRIX=1 go test ./internal/api -run TestRouteSecurityMatrixDo
 | Internal Signed IPC Endpoints | 1 |
 | Authenticated Endpoints (All Profiles) | 90 |
 | Authenticated Top-Level Accounts Only | 13 |
-| Administrator-Only Endpoints | 100 |
-| **Total registered routes** | **217** |
+| Administrator-Only Endpoints | 96 |
+| **Total registered routes** | **213** |
 
 ## Public Endpoints (Explicit Allowlist)
 
@@ -200,7 +200,6 @@ Require `role == "admin"` (also blocked externally when `LUNE_ADMIN_LAN_ONLY=tru
 | `GET` | `/api/v1/admin/airlock/devices` | List all admitted and pending Airlock devices |
 | `GET` | `/api/v1/admin/alerts/dismissed` | List dismissed admin alerts |
 | `GET` | `/api/v1/admin/api-keys` | List scoped API keys |
-| `GET` | `/api/v1/admin/artwork` | Artwork settings, storage estimate & backdrop backfill status |
 | `GET` | `/api/v1/admin/audit` | Security & admin audit log |
 | `GET` | `/api/v1/admin/collections/config` | Collections feature config |
 | `GET` | `/api/v1/admin/import/servers` | List approved import servers |
@@ -239,8 +238,6 @@ Require `role == "admin"` (also blocked externally when `LUNE_ADMIN_LAN_ONLY=tru
 | `POST` | `/api/v1/admin/alerts/dismiss` | Dismiss an admin alert |
 | `POST` | `/api/v1/admin/api-keys` | Create scoped API key |
 | `POST` | `/api/v1/admin/api-keys/clear-inactive` | Purge revoked/expired API keys |
-| `POST` | `/api/v1/admin/artwork/backfill` | Start full-resolution backdrop backfill |
-| `POST` | `/api/v1/admin/artwork/backfill/cancel` | Cancel running backdrop backfill |
 | `POST` | `/api/v1/admin/invites` | Create user invitation |
 | `POST` | `/api/v1/admin/maintenance/backups` | Create hot SQLite backup |
 | `POST` | `/api/v1/admin/maintenance/backups/{name}/restore` | Stage backup restore |
@@ -265,7 +262,6 @@ Require `role == "admin"` (also blocked externally when `LUNE_ADMIN_LAN_ONLY=tru
 | `POST` | `/api/v1/libraries` | Create media library |
 | `POST` | `/api/v1/libraries/{id}/scan` | Trigger library scan |
 | `POST` | `/api/v1/series/refresh` | Refresh series metadata |
-| `PUT` | `/api/v1/admin/artwork/config` | Update artwork download settings |
 | `PUT` | `/api/v1/admin/collections/config` | Update Collections config |
 | `PUT` | `/api/v1/admin/import/servers` | Update approved import servers |
 | `PUT` | `/api/v1/admin/maintenance/config` | Update maintenance schedule |

@@ -116,7 +116,7 @@ func (c *TMDBClient) DownloadImage(ctx context.Context, kind, filePath string) (
 	if err != nil {
 		return "", err
 	}
-	if kind == "backdrop" && c.fullResBackdrops.Load() {
+	if kind == "backdrop" {
 		_, _ = c.downloadTMDBArtwork(ctx, "original", filePath, false)
 	}
 	return p, nil

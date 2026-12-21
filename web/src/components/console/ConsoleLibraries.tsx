@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Download, FolderPlus, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Square, Trash2, X } from 'lucide-react';
+import { FolderPlus, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   api,
   ApiError,
   scanPercent,
-  type ArtworkStatus,
   type CollectionsConfig,
   type Library,
   type MediaFolder,
   type RatingSource,
   type RatingsStatus,
 } from '../../lib/api';
-import { formatBackdropEstimate } from '../../lib/artworkEstimate';
 import { MediaFolderInput } from './MediaFolderInput';
 import { Switch } from '../Switch';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
@@ -93,13 +91,6 @@ export function ConsoleLibraries({
   const [savingCollections, setSavingCollections] = useState(false);
   const [collectionsErr, setCollectionsErr] = useState('');
 
-  // Artwork / full-resolution backdrop downloads (off by default)
-  const [artworkStatus, setArtworkStatus] = useState<ArtworkStatus | null>(null);
-  const [savingArtwork, setSavingArtwork] = useState(false);
-  const [startingBackfill, setStartingBackfill] = useState(false);
-  const [cancelingBackfill, setCancelingBackfill] = useState(false);
-  const [artworkErr, setArtworkErr] = useState('');
-
   // External ratings configuration (IMDb zero-config + optional MDBList API key)
   const [ratingsStatus, setRatingsStatus] = useState<RatingsStatus | null>(null);
   const [mdblistKeyInput, setMdblistKeyInput] = useState('');
@@ -126,51 +117,6 @@ export function ConsoleLibraries({
       active = false;
     };
   }, []);
-
-  // Load and refresh the backdrop storage estimate on mount and whenever library item counts change.
-  const totalLibraryItems = libraries.reduce((sum, l) => sum + l.item_count, 0);
-  useEffect(() => {
-    let active = true;
-    api
-      .adminGetArtwork()
-      .then((st) => {
-        if (active) setArtworkStatus(st);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [totalLibraryItems]);
-
-  // Poll backfill progress while a background backdrop download is active using chained
-  // setTimeout so slow responses never overlap.
-  const backfillRunning = Boolean(artworkStatus?.backfill.running);
-  useEffect(() => {
-    if (!backfillRunning) return;
-    let active = true;
-    let timer: number | undefined;
-    const schedule = () => {
-      timer = window.setTimeout(() => {
-        api
-          .adminGetArtwork()
-          .then((st) => {
-            if (!active) return;
-            setArtworkStatus(st);
-            if (st.backfill.running) {
-              schedule();
-            }
-          })
-          .catch(() => {
-            if (active) schedule();
-          });
-      }, 1500);
-    };
-    schedule();
-    return () => {
-      active = false;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [backfillRunning]);
 
   async function saveRatingsConfig(opts: {
     imdb_enabled: boolean;
@@ -231,48 +177,6 @@ export function ConsoleLibraries({
       setCollectionsErr(err instanceof ApiError ? err.message : 'Failed to save collections settings');
     } finally {
       setSavingCollections(false);
-    }
-  }
-
-  async function updateFullResBackdrops(full_res_backdrops: boolean) {
-    if (savingArtwork) return;
-    setSavingArtwork(true);
-    setArtworkErr('');
-    try {
-      const updated = await api.adminUpdateArtworkConfig({ full_res_backdrops });
-      setArtworkStatus(updated);
-    } catch (err) {
-      setArtworkErr(err instanceof ApiError ? err.message : 'Failed to save artwork settings');
-    } finally {
-      setSavingArtwork(false);
-    }
-  }
-
-  async function handleStartBackdropBackfill() {
-    if (startingBackfill || artworkStatus?.backfill.running) return;
-    setStartingBackfill(true);
-    setArtworkErr('');
-    try {
-      const updated = await api.adminStartBackdropBackfill();
-      setArtworkStatus(updated);
-    } catch (err) {
-      setArtworkErr(err instanceof ApiError ? err.message : 'Failed to start backdrop backfill');
-    } finally {
-      setStartingBackfill(false);
-    }
-  }
-
-  async function handleCancelBackdropBackfill() {
-    if (cancelingBackfill || !artworkStatus?.backfill.running) return;
-    setCancelingBackfill(true);
-    setArtworkErr('');
-    try {
-      const updated = await api.adminCancelBackdropBackfill();
-      setArtworkStatus(updated);
-    } catch (err) {
-      setArtworkErr(err instanceof ApiError ? err.message : 'Failed to cancel backdrop backfill');
-    } finally {
-      setCancelingBackfill(false);
     }
   }
 
@@ -1006,177 +910,6 @@ export function ConsoleLibraries({
           )}
         </div>
       )}
-    </div>
-
-    {/* Artwork / Full-Resolution Backdrops Card (off by default) */}
-    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
-      <div className="space-y-1">
-        <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Artwork</h2>
-        <p className="text-sm text-ink-secondary">
-          Control how TMDB backdrops are stored for high-resolution displays.
-        </p>
-      </div>
-
-      <div className="pt-3 border-t border-tone/[0.08] space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1 max-w-2xl">
-            <div className="text-sm font-medium text-ink">Download full-resolution backdrops</div>
-            <p className="text-[13px] text-ink-secondary">
-              Store backdrops at original TMDB resolution during library scans instead of downloading on first
-              high-resolution view.
-            </p>
-            {artworkStatus && (
-              <p className="text-[13px] text-ink-secondary tabular-nums pt-0.5">
-                {formatBackdropEstimate(artworkStatus.estimate)}
-              </p>
-            )}
-          </div>
-          <Switch
-            checked={Boolean(artworkStatus?.config.full_res_backdrops)}
-            loading={!artworkStatus}
-            disabled={savingArtwork}
-            onChange={(enabled) => void updateFullResBackdrops(enabled)}
-            label="Download full-resolution backdrops"
-          />
-        </div>
-
-        {artworkStatus &&
-          (artworkStatus.config.full_res_backdrops ||
-            artworkStatus.backfill.running ||
-            Boolean(artworkStatus.backfill.finished_at)) && (
-            <div className="pt-3 border-t border-tone/[0.08] space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-0.5 max-w-xl">
-                  <div className="text-sm font-medium text-ink">Existing titles</div>
-                  <p className="text-[13px] text-ink-secondary">
-                    {artworkStatus.estimate.remaining_titles > 0
-                      ? 'Download full-resolution backdrops in the background for titles already in your libraries.'
-                      : 'All existing library titles already have full-resolution backdrops on disk.'}
-                  </p>
-                </div>
-                {artworkStatus.backfill.running ? (
-                  <button
-                    type="button"
-                    disabled={cancelingBackfill || artworkStatus.backfill.canceled}
-                    onClick={() => void handleCancelBackdropBackfill()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] disabled:opacity-45 text-sm font-medium text-ink h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                  >
-                    <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                    {artworkStatus.backfill.canceled ? 'Canceling…' : 'Cancel'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={
-                      startingBackfill ||
-                      !artworkStatus.tmdb_configured ||
-                      artworkStatus.estimate.remaining_titles <= 0
-                    }
-                    onClick={() => void handleStartBackdropBackfill()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] disabled:opacity-45 disabled:cursor-not-allowed text-sm font-medium text-ink h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                  >
-                    <Download className="w-4 h-4" aria-hidden="true" />
-                    {startingBackfill
-                      ? 'Starting…'
-                      : artworkStatus.estimate.remaining_titles > 0
-                        ? `Download existing (${artworkStatus.estimate.remaining_titles.toLocaleString()})`
-                        : 'All downloaded'}
-                  </button>
-                )}
-              </div>
-
-              {!artworkStatus.tmdb_configured && (
-                <div className="rounded-2xl bg-canvas border border-tone/12 px-3 py-2 text-[13px] text-ink-secondary">
-                  TMDB is not configured — set <code className="font-mono text-ink">LUNE_TMDB_API_KEY</code> to download
-                  full-resolution backdrops.
-                </div>
-              )}
-
-              {artworkStatus.backfill.running && (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-secondary tabular-nums">
-                    <span>
-                      {artworkStatus.backfill.canceled
-                        ? 'Canceling full-resolution backdrop download…'
-                        : 'Downloading full-resolution backdrops…'}
-                    </span>
-                    <span>
-                      {artworkStatus.backfill.total > 0
-                        ? `${artworkStatus.backfill.processed.toLocaleString()} / ${artworkStatus.backfill.total.toLocaleString()}`
-                        : 'Preparing…'}
-                      {artworkStatus.backfill.downloaded > 0 &&
-                        ` · ${artworkStatus.backfill.downloaded.toLocaleString()} downloaded`}
-                      {artworkStatus.backfill.failed > 0 &&
-                        ` · ${artworkStatus.backfill.failed.toLocaleString()} failed`}
-                    </span>
-                  </div>
-                  <div
-                    className="h-1 rounded-full bg-elevated overflow-hidden"
-                    role="progressbar"
-                    aria-label="Downloading full-resolution backdrops"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={
-                      artworkStatus.backfill.total > 0
-                        ? Math.min(100, Math.round((artworkStatus.backfill.processed / artworkStatus.backfill.total) * 100))
-                        : undefined
-                    }
-                  >
-                    <div
-                      className={`h-full rounded-full bg-telemetry ${
-                        artworkStatus.backfill.total <= 0
-                          ? 'w-1/3 animate-pulse'
-                          : 'transition-[width] duration-500'
-                      }`}
-                      style={
-                        artworkStatus.backfill.total <= 0
-                          ? undefined
-                          : {
-                              width: `${Math.min(100, Math.round((artworkStatus.backfill.processed / artworkStatus.backfill.total) * 100))}%`,
-                            }
-                      }
-                    />
-                  </div>
-                </div>
-              )}
-
-              {!artworkStatus.backfill.running && artworkStatus.backfill.finished_at && (
-                <div
-                  className={`rounded-2xl px-3 py-2 text-[13px] tabular-nums ${
-                    artworkStatus.backfill.failed > 0 || artworkStatus.backfill.last_error
-                      ? 'bg-warning/10 border border-warning/25 text-warning'
-                      : 'bg-canvas border border-tone/12 text-ink-secondary'
-                  }`}
-                >
-                  {artworkStatus.backfill.canceled
-                    ? `Backfill canceled after ${artworkStatus.backfill.processed.toLocaleString()} of ${artworkStatus.backfill.total.toLocaleString()} titles (${artworkStatus.backfill.downloaded.toLocaleString()} downloaded).`
-                    : artworkStatus.backfill.total === 0
-                      ? 'All library titles already have full-resolution backdrops.'
-                      : [
-                          `Backfill finished: ${artworkStatus.backfill.downloaded.toLocaleString()} downloaded`,
-                          artworkStatus.backfill.skipped > 0
-                            ? `${artworkStatus.backfill.skipped.toLocaleString()} skipped`
-                            : '',
-                          artworkStatus.backfill.failed > 0
-                            ? `${artworkStatus.backfill.failed.toLocaleString()} failed`
-                            : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ') + '.'}
-                  {artworkStatus.backfill.last_error && (
-                    <span className="block mt-1 text-danger break-words">{artworkStatus.backfill.last_error}</span>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-        {artworkErr && (
-          <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
-            {artworkErr}
-          </div>
-        )}
-      </div>
     </div>
 
     {/* External Ratings Card (IMDb dataset + optional MDBList API key) */}

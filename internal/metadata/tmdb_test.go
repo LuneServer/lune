@@ -495,10 +495,12 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 	}
 
 	// Original-resolution paths remain allowed for lazy HiDPI upgrades and must not block on personArtSem.
+	origBackdrop := filepath.Join(dataDir, "artwork", "tmdb", "original", "in", "InterstellarBG.jpg")
+	// Remove eagerly cached original so EnsureArtwork exercises the upstream fetch path.
+	_ = os.Remove(origBackdrop)
 	for i := 0; i < cap(client.personArtSem); i++ {
 		client.personArtSem <- struct{}{}
 	}
-	origBackdrop := filepath.Join(dataDir, "artwork", "tmdb", "original", "in", "InterstellarBG.jpg")
 	if p, err := client.EnsureArtwork(ctx, origBackdrop); err != nil || p != origBackdrop {
 		t.Fatalf("expected original EnsureArtwork to bypass personArtSem and succeed, got (%q, %v)", p, err)
 	}
@@ -544,7 +546,7 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 	}
 }
 
-func TestTMDBFullResBackdropsToggleAndFallback(t *testing.T) {
+func TestTMDBFullResBackdropsAlwaysOnAndFallback(t *testing.T) {
 	var movieOrigHits atomic.Int32
 	var colOrigHits atomic.Int32
 	var stillOrigHits atomic.Int32
@@ -600,32 +602,16 @@ func TestTMDBFullResBackdropsToggleAndFallback(t *testing.T) {
 	y2014 := 2014
 	y2015 := 2015
 
-	// Default (false): no original backdrops downloaded during enrichment.
-	if client.FullResBackdrops() {
-		t.Fatalf("expected FullResBackdrops()=false by default")
-	}
-	infoOff, err := client.EnrichMovie(ctx, "m1", "Interstellar", &y2014)
-	if err != nil {
-		t.Fatalf("EnrichMovie (off): %v", err)
-	}
+	// Movie & collection originals are always downloaded eagerly during enrichment,
+	// while canonical w1280 path is still stored.
 	wantW1280 := filepath.Join(dataDir, "artwork", "tmdb", "w1280", "in", "InterBG.jpg")
 	wantOrig := filepath.Join(dataDir, "artwork", "tmdb", "original", "in", "InterBG.jpg")
-	if infoOff.BackdropPath != wantW1280 {
-		t.Fatalf("off BackdropPath = %q, want %q", infoOff.BackdropPath, wantW1280)
-	}
-	if movieOrigHits.Load() != 0 || colOrigHits.Load() != 0 {
-		t.Fatalf("expected 0 original downloads when off, got movie=%d col=%d", movieOrigHits.Load(), colOrigHits.Load())
-	}
-
-	// Enabled (true): movie & collection originals are downloaded eagerly during enrichment,
-	// while canonical w1280 path is still stored.
-	client.SetFullResBackdrops(true)
-	infoOn, err := client.EnrichMovie(ctx, "m1", "Interstellar", &y2014)
+	info, err := client.EnrichMovie(ctx, "m1", "Interstellar", &y2014)
 	if err != nil {
-		t.Fatalf("EnrichMovie (on): %v", err)
+		t.Fatalf("EnrichMovie: %v", err)
 	}
-	if infoOn.BackdropPath != wantW1280 {
-		t.Fatalf("on BackdropPath = %q, want canonical %q", infoOn.BackdropPath, wantW1280)
+	if info.BackdropPath != wantW1280 {
+		t.Fatalf("BackdropPath = %q, want canonical %q", info.BackdropPath, wantW1280)
 	}
 	if b, err := os.ReadFile(wantOrig); err != nil || string(b) != "movie-orig-bytes" {
 		t.Fatalf("expected movie original on disk, got (%q, %v)", string(b), err)
@@ -633,6 +619,9 @@ func TestTMDBFullResBackdropsToggleAndFallback(t *testing.T) {
 	wantColOrig := filepath.Join(dataDir, "artwork", "tmdb", "original", "co", "ColBG.jpg")
 	if b, err := os.ReadFile(wantColOrig); err != nil || string(b) != "col-orig-bytes" {
 		t.Fatalf("expected collection original on disk, got (%q, %v)", string(b), err)
+	}
+	if movieOrigHits.Load() != 1 || colOrigHits.Load() != 1 {
+		t.Fatalf("expected 1 movie and 1 collection original download, got movie=%d col=%d", movieOrigHits.Load(), colOrigHits.Load())
 	}
 
 	// Episode with still_path: episode stills must NOT be downloaded at original resolution.

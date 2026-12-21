@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -107,12 +106,6 @@ type LazyArtFetcher interface {
 	EnsureArtwork(ctx context.Context, localPath string) (string, error)
 }
 
-// BackdropQualityConfigurable is an optional Enricher extension that toggles eager
-// full-resolution (original) TMDB backdrop downloads during scans and refreshes.
-type BackdropQualityConfigurable interface {
-	SetFullResBackdrops(enabled bool)
-}
-
 // MetadataSearchResult represents a single selectable TMDB candidate for visual admin re-matching.
 type MetadataSearchResult struct {
 	TMDBID        string  `json:"tmdb_id"`
@@ -173,8 +166,7 @@ type TMDBClient struct {
 	imageBase  string
 	httpClient *http.Client
 
-	personArtSem     chan struct{}
-	fullResBackdrops atomic.Bool
+	personArtSem chan struct{}
 
 	mu          sync.Mutex
 	tvCache     map[string]*cachedTVShow
@@ -204,23 +196,6 @@ func NewTMDBClient(apiKey, baseURL, dataDir string) *TMDBClient {
 		tvCache:      make(map[string]*cachedTVShow),
 		artInflight:  make(map[string]*artFlight),
 	}
-}
-
-// SetFullResBackdrops configures whether TMDB enrichment eagerly downloads original-resolution
-// backdrops alongside recording canonical w1280 paths. Safe for concurrent use.
-func (c *TMDBClient) SetFullResBackdrops(enabled bool) {
-	if c == nil {
-		return
-	}
-	c.fullResBackdrops.Store(enabled)
-}
-
-// FullResBackdrops reports whether eager full-resolution backdrop downloads are enabled.
-func (c *TMDBClient) FullResBackdrops() bool {
-	if c == nil {
-		return false
-	}
-	return c.fullResBackdrops.Load()
 }
 
 func (c *TMDBClient) EnrichMovie(ctx context.Context, itemID, title string, year *int) (EnrichedInfo, error) {
@@ -415,11 +390,9 @@ func (c *TMDBClient) enrichMovieByID(ctx context.Context, itemID string, movieID
 	if detail.BackdropPath != "" {
 		if _, _, p, ok := c.tmdbArtworkPath("w1280", detail.BackdropPath); ok {
 			info.BackdropPath = p
-			if c.fullResBackdrops.Load() {
-				// Best-effort eager full-resolution download; on failure, info.BackdropPath
-				// still points to the canonical w1280 path so lazy fetch & HiDPI upgrade work.
-				_, _ = c.downloadTMDBArtwork(ctx, "original", detail.BackdropPath, forceArtwork)
-			}
+			// Best-effort eager full-resolution download; on failure, info.BackdropPath
+			// still points to the canonical w1280 path so lazy fetch & HiDPI upgrade work.
+			_, _ = c.downloadTMDBArtwork(ctx, "original", detail.BackdropPath, forceArtwork)
 		}
 	}
 	info.Collection = c.collectionFromTMDB(ctx, detail.BelongsToCollection, forceArtwork)
@@ -452,9 +425,7 @@ func (c *TMDBClient) collectionFromTMDB(ctx context.Context, btc *tmdbBelongsToC
 	if btc.BackdropPath != "" {
 		if _, _, p, ok := c.tmdbArtworkPath("w1280", btc.BackdropPath); ok {
 			col.BackdropPath = p
-			if c.fullResBackdrops.Load() {
-				_, _ = c.downloadTMDBArtwork(ctx, "original", btc.BackdropPath, forceArtwork)
-			}
+			_, _ = c.downloadTMDBArtwork(ctx, "original", btc.BackdropPath, forceArtwork)
 		}
 	}
 	return col
@@ -687,9 +658,7 @@ func (c *TMDBClient) enrichEpisodeWithShow(ctx context.Context, itemID string, s
 	if info.BackdropPath == "" && show.backdropPath != "" {
 		if _, _, p, ok := c.tmdbArtworkPath("w1280", show.backdropPath); ok {
 			info.BackdropPath = p
-			if c.fullResBackdrops.Load() {
-				_, _ = c.downloadTMDBArtwork(ctx, "original", show.backdropPath, false)
-			}
+			_, _ = c.downloadTMDBArtwork(ctx, "original", show.backdropPath, false)
 		}
 	}
 	return info, nil

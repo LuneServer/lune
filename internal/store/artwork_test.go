@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestArtworkConfigDefaultsAndPersistence(t *testing.T) {
+func TestSeriesHeroBackdropPaths(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
 	if err != nil {
@@ -15,76 +15,12 @@ func TestArtworkConfigDefaultsAndPersistence(t *testing.T) {
 	}
 	defer db.Close()
 
-	// Default must be off (false).
-	cfg, err := db.GetArtworkConfig(ctx)
-	if err != nil {
-		t.Fatalf("GetArtworkConfig default: %v", err)
-	}
-	if cfg.FullResBackdrops {
-		t.Fatalf("expected FullResBackdrops=false by default, got true")
-	}
-
-	// Enable and verify persistence.
-	if err := db.SaveArtworkConfig(ctx, ArtworkConfig{FullResBackdrops: true}); err != nil {
-		t.Fatalf("SaveArtworkConfig(true): %v", err)
-	}
-	got, err := db.GetArtworkConfig(ctx)
-	if err != nil || !got.FullResBackdrops {
-		t.Fatalf("GetArtworkConfig after true = (%+v, %v), want true", got, err)
-	}
-
-	// Disable and verify persistence.
-	if err := db.SaveArtworkConfig(ctx, ArtworkConfig{FullResBackdrops: false}); err != nil {
-		t.Fatalf("SaveArtworkConfig(false): %v", err)
-	}
-	got, err = db.GetArtworkConfig(ctx)
-	if err != nil || got.FullResBackdrops {
-		t.Fatalf("GetArtworkConfig after false = (%+v, %v), want false", got, err)
-	}
-
-	// Malformed stored JSON falls back safely to default (false).
-	if err := db.SetSetting(ctx, ArtworkConfigSettingKey, "{bad-json"); err != nil {
-		t.Fatalf("SetSetting malformed: %v", err)
-	}
-	got, err = db.GetArtworkConfig(ctx)
-	if err != nil || got.FullResBackdrops {
-		t.Fatalf("GetArtworkConfig malformed = (%+v, %v), want default false", got, err)
-	}
-}
-
-func TestListTitleBackdropPaths(t *testing.T) {
-	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer db.Close()
-
-	moviesLib := Library{ID: "lib-movies", Name: "Movies", Kind: "movies", RootPath: "/movies"}
-	if err := db.CreateLibrary(ctx, moviesLib); err != nil {
-		t.Fatalf("CreateLibrary movies: %v", err)
-	}
 	showsLib := Library{ID: "lib-shows", Name: "Shows", Kind: "shows", RootPath: "/shows"}
 	if err := db.CreateLibrary(ctx, showsLib); err != nil {
 		t.Fatalf("CreateLibrary shows: %v", err)
 	}
 
 	intPtr := func(v int) *int { return &v }
-
-	// Two editions of the same movie sharing one TMDB backdrop -> deduplicated to 1.
-	for i, path := range []string{"/movies/Dune.mkv", "/movies/Dune.IMAX.mkv"} {
-		if err := db.UpsertMediaItem(ctx, MediaItem{
-			ID:           "movie-" + string(rune('a'+i)),
-			LibraryID:    moviesLib.ID,
-			Kind:         "movie",
-			Title:        "Dune",
-			SortTitle:    "Dune",
-			FilePath:     path,
-			BackdropPath: "data/artwork/tmdb/w1280/du/DuneBG.jpg",
-		}); err != nil {
-			t.Fatalf("UpsertMediaItem movie: %v", err)
-		}
-	}
 
 	// Series A (unlocked): 2 episodes with distinct stills -> only S01E01 hero included.
 	if err := db.UpsertMediaItem(ctx, MediaItem{
@@ -142,7 +78,7 @@ func TestListTitleBackdropPaths(t *testing.T) {
 	}
 
 	// Detached/orphaned series_overrides (no active episodes, empty series_title, or NULL series_title)
-	// must all be excluded from title and series hero backdrop queries.
+	// must all be excluded from series hero backdrop queries.
 	if _, err := db.SaveSeriesOverride(ctx, SeriesOverride{
 		LibraryID:    showsLib.ID,
 		SeriesTitle:  "GhostShow",
@@ -160,25 +96,6 @@ func TestListTitleBackdropPaths(t *testing.T) {
 		showsLib.ID, showsLib.ID,
 	); err != nil {
 		t.Fatalf("insert empty/null series_overrides: %v", err)
-	}
-
-	// Collection with TMDB backdrop.
-	if _, err := db.UpsertTMDBCollection(ctx, 100, "Dune Collection", "", "data/artwork/tmdb/w1280/dc/DuneColBG.jpg"); err != nil {
-		t.Fatalf("UpsertTMDBCollection: %v", err)
-	}
-
-	got, err := db.ListTitleBackdropPaths(ctx)
-	if err != nil {
-		t.Fatalf("ListTitleBackdropPaths: %v", err)
-	}
-	want := []string{
-		"data/artwork/tmdb/w1280/a1/AndorEp1.jpg",
-		"data/artwork/tmdb/w1280/dc/DuneColBG.jpg",
-		"data/artwork/tmdb/w1280/du/DuneBG.jpg",
-		"data/artwork/tmdb/w1280/sv/SevLockedBG.jpg",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("ListTitleBackdropPaths = %v, want %v", got, want)
 	}
 
 	// GetSeriesHeroBackdropPath returns locked override for active series, first episode for unlocked,

@@ -808,41 +808,6 @@ export interface CollectionsConfig {
   auto_tmdb_collections: boolean;
 }
 
-export interface ArtworkConfig {
-  full_res_backdrops: boolean;
-}
-
-export interface BackdropStorageEstimate {
-  total_titles: number;
-  downloaded_titles: number;
-  remaining_titles: number;
-  current_bytes: number;
-  estimated_min_bytes: number;
-  estimated_max_bytes: number;
-  observed_sample_count: number;
-  estimated_from_observed: boolean;
-}
-
-export interface BackdropBackfillStatus {
-  running: boolean;
-  total: number;
-  processed: number;
-  downloaded: number;
-  skipped: number;
-  failed: number;
-  last_error?: string;
-  canceled?: boolean;
-  started_at?: string;
-  finished_at?: string;
-}
-
-export interface ArtworkStatus {
-  config: ArtworkConfig;
-  tmdb_configured: boolean;
-  estimate: BackdropStorageEstimate;
-  backfill: BackdropBackfillStatus;
-}
-
 export type ImportSource = 'plex' | 'jellyfin' | 'emby' | 'json';
 
 export interface TestImportConnectionRequest {
@@ -2894,22 +2859,6 @@ export const api = {
     request<CollectionsConfig>('/api/v1/admin/collections/config', {
       method: 'PUT',
       body: JSON.stringify(cfg),
-    }),
-
-  // Admin Artwork / Full-Resolution Backdrops
-  adminGetArtwork: () => request<ArtworkStatus>('/api/v1/admin/artwork'),
-  adminUpdateArtworkConfig: (cfg: Partial<ArtworkConfig>) =>
-    request<ArtworkStatus>('/api/v1/admin/artwork/config', {
-      method: 'PUT',
-      body: JSON.stringify(cfg),
-    }),
-  adminStartBackdropBackfill: () =>
-    request<ArtworkStatus>('/api/v1/admin/artwork/backfill', {
-      method: 'POST',
-    }),
-  adminCancelBackdropBackfill: () =>
-    request<ArtworkStatus>('/api/v1/admin/artwork/backfill/cancel', {
-      method: 'POST',
     }),
 
   // Admin External Ratings
