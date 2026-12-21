@@ -9,9 +9,9 @@ require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/google/uuid v1.6.0
 	github.com/libdns/cloudflare v0.2.2
-	golang.org/x/crypto v0.59.0
-	golang.org/x/text v0.44.0
-	modernc.org/sqlite v1.63.0
+	golang.org/x/crypto v0.62.0
+	golang.org/x/text v0.45.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -28,8 +28,8 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
