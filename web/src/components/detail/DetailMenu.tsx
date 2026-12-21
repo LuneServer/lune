@@ -1,8 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { MoreHorizontal } from 'lucide-react';
+import { Check, MoreHorizontal } from 'lucide-react';
 import { computePopoverPosition } from '../../lib/popoverPosition';
-import { registerMenuTrigger, useDialogFocus } from '../../lib/useDialogFocus';
+import { nextMenuIndex, typeaheadIndex } from '../../lib/menuKeys';
+import { getFocusableElements, registerMenuTrigger, useDialogFocus } from '../../lib/useDialogFocus';
 import { GLASS_ROUND } from './DetailHero';
 
 const PHONE_QUERY = '(max-width: 639.98px)';
@@ -26,6 +36,11 @@ function useIsPhone(): boolean {
  * `document.body` above the shell navigation so phone sheets are never covered by the tab bar,
  * and measured against the viewport on wider screens so menus never clip off the left, right,
  * top, or bottom edge. Closes on outside click and Escape (returning focus to the trigger).
+ *
+ * Because the panel sits at the end of `document.body`, focus is moved by hand: opening focuses the
+ * first item (or the checked one), arrows / Home / End / letters move through a `menu`, and Tabbing
+ * past either end closes the panel and carries on from the button. On phones the sheet is a modal
+ * dialog, with the menu inside it.
  */
 export function DetailMenu({
   open,
@@ -45,7 +60,7 @@ export function DetailMenu({
   onOpenChange: (open: boolean) => void;
   /** Marks the button busy while an admin action runs. */
   busy?: boolean;
-  /** Accessible name and tooltip of the round button. */
+  /** Accessible name of the panel, and the name and tooltip of the round button. */
   label?: string;
   icon?: ReactNode;
   /** `menu` for a list of actions, `dialog` for a small form (audio & subtitles, filters). */
@@ -69,6 +84,8 @@ export function DetailMenu({
   onOpenChangeRef.current = onOpenChange;
   const isPhone = useIsPhone();
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties | null>(null);
+  const focusInsideRef = useRef(false);
+  const openAtEndRef = useRef(false);
 
   // On phones, the bottom sheet behaves as a modal dialog over a backdrop (traps Tab & locks scroll).
   useDialogFocus(menuRef, {
@@ -120,6 +137,41 @@ export function DetailMenu({
     };
   }, [open, isPhone, align]);
 
+  // The popover is hidden, and so can't take focus, until it has been measured.
+  const placed = isPhone || popoverStyle !== null;
+  useLayoutEffect(() => {
+    const panel = menuRef.current;
+    if (!open || !placed || !panel || focusInsideRef.current) return;
+    const items = getFocusableElements(panel);
+    const target =
+      panel.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ??
+      (openAtEndRef.current ? items[items.length - 1] : items[0]) ??
+      panel;
+    openAtEndRef.current = false;
+    target.focus({ preventScroll: true });
+  }, [open, placed]);
+
+  // An item that removes itself ("Clear all filters") would drop focus to the page: keep it here.
+  useLayoutEffect(() => {
+    if (open && focusInsideRef.current && document.activeElement === document.body) {
+      menuRef.current?.focus({ preventScroll: true });
+    }
+  });
+
+  // Closing with focus still inside hands it back to the button, before any dialog the item opened
+  // records where to return to.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const button = buttonRef.current;
+    return () => {
+      const hadFocus = focusInsideRef.current;
+      focusInsideRef.current = false;
+      if (hadFocus && (!document.activeElement || document.activeElement === document.body)) {
+        button?.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -137,13 +189,68 @@ export function DetailMenu({
         buttonRef.current?.focus();
       }
     };
+    // Focus moving elsewhere (a dialog, a screen reader's own navigation) dismisses the popover.
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (isPhone || buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      onOpenChangeRef.current(false);
+    };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('focusin', onFocusIn);
     return () => {
+      document.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open, isPhone]);
+
+  const onButtonKeyDown = (e: ReactKeyboardEvent) => {
+    if (open) {
+      const panel = menuRef.current;
+      const enters = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey);
+      if (!panel || !enters) return;
+      e.preventDefault();
+      (getFocusableElements(panel)[0] ?? panel).focus();
+    } else if (popup === 'menu' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      openAtEndRef.current = e.key === 'ArrowUp';
+      onOpenChange(true);
+    }
+  };
+
+  const onPanelKeyDown = (e: ReactKeyboardEvent) => {
+    const panel = menuRef.current;
+    if (!panel) return;
+    if (e.key === 'Tab') {
+      if (isPhone) return; // the sheet traps Tab itself
+      const items = getFocusableElements(panel);
+      const active = document.activeElement;
+      const leaving =
+        popup === 'menu' ||
+        items.length === 0 ||
+        (e.shiftKey ? active === items[0] || active === panel : active === items[items.length - 1]);
+      if (!leaving) return;
+      // Forwards, the browser's own Tab then continues from the button to whatever follows it.
+      if (e.shiftKey) e.preventDefault();
+      buttonRef.current?.focus();
+      onOpenChange(false);
+      return;
+    }
+    if (popup !== 'menu' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const items = Array.from(panel.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next =
+      nextMenuIndex(e.key, current, items.length) ??
+      (e.key.length === 1 ? typeaheadIndex(e.key, current, items.map((el) => el.textContent ?? '')) : null);
+    if (next === null) return;
+    e.preventDefault();
+    items[next].focus();
+  };
+
+  const onPanelBlur = (e: ReactFocusEvent) => {
+    if (e.relatedTarget && !menuRef.current?.contains(e.relatedTarget as Node)) focusInsideRef.current = false;
+  };
 
   return (
     <div className={`relative ${className}`}>
@@ -156,6 +263,7 @@ export function DetailMenu({
         aria-expanded={open}
         aria-busy={busy || undefined}
         onClick={() => onOpenChange(!open)}
+        onKeyDown={onButtonKeyDown}
         className={trigger ? triggerClassName : `${GLASS_ROUND} ${open ? 'bg-white/20' : ''}`}
       >
         {trigger ?? icon}
@@ -178,7 +286,13 @@ export function DetailMenu({
               ref={menuRef}
               role={isPhone ? 'dialog' : popup}
               aria-modal={isPhone ? 'true' : undefined}
-              aria-label={isPhone || popup === 'dialog' ? label : undefined}
+              aria-label={label}
+              tabIndex={-1}
+              onKeyDown={onPanelKeyDown}
+              onFocus={() => {
+                focusInsideRef.current = true;
+              }}
+              onBlur={onPanelBlur}
               style={isPhone ? undefined : (popoverStyle ?? { position: 'fixed', visibility: 'hidden' })}
               className={`lune-glass lune-popover z-[60] rounded-[22px] p-1.5 overflow-y-auto overscroll-contain focus:outline-none ${
                 isPhone
@@ -186,7 +300,13 @@ export function DetailMenu({
                   : panelClassName
               }`}
             >
-              {children}
+              {isPhone && popup === 'menu' ? (
+                <div role="menu" aria-label={label}>
+                  {children}
+                </div>
+              ) : (
+                children
+              )}
             </div>
           </>,
           document.body,
@@ -201,6 +321,7 @@ export function MenuItem({
   onSelect,
   disabled,
   trailing,
+  checked,
   tone = 'default',
 }: {
   icon: ReactNode;
@@ -208,15 +329,19 @@ export function MenuItem({
   onSelect: () => void;
   disabled?: boolean;
   trailing?: ReactNode;
+  /** Set on every item of a pick-one list (Sort); the current choice shows a tick. */
+  checked?: boolean;
   tone?: 'default' | 'quiet';
 }) {
   return (
     <button
       type="button"
-      role="menuitem"
-      disabled={disabled}
-      onClick={onSelect}
-      className={`w-full flex items-center gap-3 h-11 sm:h-9 px-3 rounded-[14px] text-[15px] sm:text-sm font-medium text-left hover:bg-tone/10 focus-visible:bg-tone/10 focus-visible:outline-none disabled:opacity-50 transition-colors cursor-pointer ${
+      role={checked === undefined ? 'menuitem' : 'menuitemradio'}
+      aria-checked={checked}
+      // Not `disabled`: an item that goes busy when chosen must not lose keyboard focus.
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? undefined : onSelect}
+      className={`w-full flex items-center gap-3 h-11 sm:h-9 px-3 rounded-[14px] text-[15px] sm:text-sm font-medium text-left hover:bg-tone/10 focus-visible:bg-tone/10 focus-visible:outline-none aria-disabled:opacity-50 transition-colors cursor-pointer ${
         tone === 'quiet' ? 'text-ink-secondary hover:text-ink' : 'text-ink'
       }`}
     >
@@ -226,6 +351,7 @@ export function MenuItem({
         </span>
       )}
       <span className="flex-1 min-w-0 truncate">{children}</span>
+      {checked && <Check className="w-4 h-4 shrink-0 text-ink" aria-hidden="true" />}
       {trailing && <span className="text-xs tabular-nums text-ink-muted">{trailing}</span>}
     </button>
   );

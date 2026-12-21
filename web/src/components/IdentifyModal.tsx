@@ -29,6 +29,7 @@ export function IdentifyModal({
   onClose,
 }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const queryInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(initialQuery);
   const [year, setYear] = useState('');
   const [results, setResults] = useState<MetadataSearchResult[]>([]);
@@ -41,6 +42,7 @@ export function IdentifyModal({
   useDialogFocus(panelRef, {
     onClose,
     closeOnEscape: !applyingID,
+    initialFocusRef: queryInputRef,
   });
 
   const runSearch = useCallback(
@@ -143,8 +145,8 @@ export function IdentifyModal({
               aria-hidden="true"
             />
             <input
+              ref={queryInputRef}
               type="text"
-              autoFocus
               aria-label={kind === 'tv' ? 'TV or anime title' : 'Movie title'}
               value={query}
               onChange={(e) => setQuery(e.target.value)}

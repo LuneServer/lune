@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpDown, Check, ChevronDown, LayoutGrid, List } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, ChevronDown, LayoutGrid, List } from 'lucide-react';
 import type { SortOption } from '../../lib/api';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { BAR_PILL } from '../detail/DetailTabs';
@@ -57,6 +57,7 @@ export function SortMenu({ sort, onChange }: { sort: SortOption; onChange: (next
     <DetailMenu
       open={open}
       onOpenChange={setOpen}
+      label="Sort"
       align="end"
       trigger={
         <>
@@ -75,7 +76,7 @@ export function SortMenu({ sort, onChange }: { sort: SortOption; onChange: (next
           <MenuItem
             key={s.value}
             icon={null}
-            trailing={sort === s.value ? <Check className="w-4 h-4 text-ink" /> : undefined}
+            checked={sort === s.value}
             onSelect={() => {
               onChange(s.value);
               setOpen(false);
@@ -119,6 +120,19 @@ export function GridHeader({
         {tools && <div className="flex flex-wrap items-center gap-2">{tools}</div>}
       </div>
     </header>
+  );
+}
+
+/** A list that couldn't be fetched, never to be confused with an empty one. */
+export function LoadError({ title, onRetry }: { title: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="relative mt-10 py-16 flex flex-col items-center gap-3 text-center">
+      <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{title}</h2>
+      <p className="text-[15px] text-ink-secondary max-w-md">Something went wrong. Check your connection and try again.</p>
+      <button type="button" onClick={onRetry} className={`${BAR_PILL} mt-2`}>
+        Try again
+      </button>
+    </div>
   );
 }
 
