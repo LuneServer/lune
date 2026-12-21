@@ -45,7 +45,7 @@ import {
   useAvailableRatingSources,
 } from '../lib/ratingSources';
 import { resolveSubtitleStyle } from '../lib/subtitleStyle';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { AUTO_SKIP_DEFAULTS, SKIP_COUNTDOWN_SECONDS, normalizeAutoSkip } from '../lib/skipSegments';
 import { copyText } from '../lib/clipboard';
 import { LuneMark } from './LuneMark';
@@ -97,7 +97,7 @@ const SECTIONS: { id: SectionId; label: string; description: string; icon: Lucid
   },
   {
     id: 'languages',
-    label: 'Audio & Subtitles',
+    label: 'Audio & subtitles',
     description: 'Default tracks, anime Sub/Dub behaviour, and how subtitles look.',
     icon: Languages,
   },
@@ -109,7 +109,7 @@ const SECTIONS: { id: SectionId; label: string; description: string; icon: Lucid
   },
   {
     id: 'account',
-    label: 'Account & Security',
+    label: 'Account & security',
     description: 'Display name, profile icon & photo, PIN, two-factor authentication, and watch history.',
     icon: UserRound,
   },
@@ -260,7 +260,7 @@ export function PreferencesModal({
   watchTogetherEnabled = false,
   onOpenWatchTogether,
 }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLFormElement>(null);
   const [section, setSection] = useState<SectionId>('playback');
   const [name, setName] = useState(displayName);
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>(initialAvatarUrl);
@@ -376,12 +376,10 @@ export function PreferencesModal({
 
   const activeSection = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !showImporter,
+  });
 
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 });
@@ -402,14 +400,6 @@ export function PreferencesModal({
       });
     }
   }, [totpSetup, totpDisabling, recoveryCodes, showManualKey]);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !showImporter) onClose();
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, showImporter]);
 
   useEffect(() => {
     api
@@ -709,12 +699,13 @@ export function PreferencesModal({
       onClick={onClose}
     >
       <form
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="prefs-title"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-dvh sm:h-[min(900px,88dvh)] sm:max-w-4xl flex flex-col sm:flex-row overflow-hidden sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)]"
+        className="w-full h-dvh sm:h-[min(900px,88dvh)] sm:max-w-4xl flex flex-col sm:flex-row overflow-hidden sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] focus:outline-none"
       >
         {/* Section rail (sm+) / tab strip (mobile) */}
         <aside className="shrink-0 sm:w-60 border-b sm:border-b-0 sm:border-r border-tone/[0.08] bg-canvas/40 flex flex-col">
@@ -1120,7 +1111,7 @@ export function PreferencesModal({
                   />
                   <SettingRow
                     stacked
-                    title="Profile Icon & Photo"
+                    title="Profile icon & photo"
                     description="Pick a preset icon or upload a custom photo. Changes apply right away."
                   >
                     <ProfileIconPicker
@@ -1536,7 +1527,7 @@ export function PreferencesModal({
                   )}
                 </SettingsGroup>
 
-                <SettingsGroup title="Watch History">
+                <SettingsGroup title="Watch history">
                   <SettingRow
                     title={
                       <span className="flex items-center gap-2">
@@ -1544,7 +1535,7 @@ export function PreferencesModal({
                         Import and export watch state
                       </span>
                     }
-                    description="Bring watched progress, favorites, and watchlist from Plex, Jellyfin, Emby, or a JSON backup."
+                    description="Bring watched progress, favourites, and watchlist from Plex, Jellyfin, Emby, or a JSON backup."
                     control={
                       <button
                         type="button"
@@ -1575,12 +1566,12 @@ export function PreferencesModal({
                   </div>
                   {serverVersion && (
                     <SettingRow
-                      title="Server Version"
+                      title="Server version"
                       control={<span className="text-sm text-ink-secondary tabular-nums">{serverVersion}</span>}
                     />
                   )}
                   <SettingRow
-                    title="Source & Licence"
+                    title="Source & licence"
                     description="Free and open-source software under AGPL-3.0."
                     control={
                       <a
@@ -1595,7 +1586,7 @@ export function PreferencesModal({
                   />
                 </SettingsGroup>
 
-                <SettingsGroup title="Data & Credits">
+                <SettingsGroup title="Data & credits">
                   <div className="px-4 py-4 space-y-3">
                     <a
                       href="https://www.themoviedb.org/"

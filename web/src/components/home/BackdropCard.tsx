@@ -1,23 +1,13 @@
 import { Check, Play, X } from 'lucide-react';
 import { formatDuration, formatTimeLeft, type MediaItemSummary, type PlaybackProgress } from '../../lib/api';
 import { artworkSrcSet, artworkThumbUrl } from '../../lib/artworkUrl';
+import { formatEpisodeCode, isDuplicateEpisodeTitle } from '../../lib/episodeFormat';
 import { AppLink, itemPath } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { FadeInImg } from '../FadeInImg';
 
 /** Width of a 16:9 card in a horizontal shelf. */
 export const BACKDROP_CARD_CLASS = 'w-[248px] sm:w-[288px] lg:w-[320px] shrink-0 snap-start';
-
-/** "S01E05", "E05" or "EP 05", the same codes as the Apple TV client (`LuneShellFormat.episodeCode`). */
-export function episodeCode(item: Pick<MediaItemSummary, 'season_number' | 'episode_number' | 'absolute_episode_number'>): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  if (item.season_number != null && item.episode_number != null) {
-    return `S${pad(item.season_number)}E${pad(item.episode_number)}`;
-  }
-  if (item.episode_number != null) return `E${pad(item.episode_number)}`;
-  if (item.absolute_episode_number != null) return `EP ${pad(item.absolute_episode_number)}`;
-  return '';
-}
 
 /** "42m left" while in progress, else the runtime; empty when neither is known. */
 export function timeLabelFor(item: MediaItemSummary, progress?: PlaybackProgress): string {
@@ -44,7 +34,7 @@ interface Props {
 /**
  * 16:9 still card for Continue Watching and Next Up, the web twin of Apple TV's `LuneBackdropCard`:
  * episode still (or backdrop), inset white progress bar, a top-right time-left / "Next up" /
- * "Watched" badge, and the title with "S01E05 · Episode title" underneath.
+ * "Watched" badge, and the title with "S1 E5 · Episode title" underneath.
  */
 export function BackdropCard({
   item,
@@ -59,10 +49,10 @@ export function BackdropCard({
   const isEpisode = item.kind === 'episode';
   const title = isEpisode ? item.series_title || item.title : item.title;
   const timeLabel = timeLabelFor(item, progress);
-  const code = isEpisode ? episodeCode(item) : '';
+  const code = isEpisode ? formatEpisodeCode(item) : '';
   // An episode whose title is only a placeholder copy of its code shows the code once.
   const sub = isEpisode
-    ? item.title && item.title.toUpperCase() !== code
+    ? item.title && !isDuplicateEpisodeTitle(item.title, code)
       ? item.title
       : ''
     : item.year

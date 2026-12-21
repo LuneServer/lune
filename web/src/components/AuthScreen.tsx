@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type InviteInspect, type SystemInfo, type User } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { LuneMark } from './LuneMark';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
@@ -47,7 +48,11 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
       })
       .catch((err) => {
         if (!cancelled) {
-          setInviteErr(err instanceof ApiError ? err.message : 'This invitation link is invalid or expired.');
+          setInviteErr(
+            err instanceof ApiError
+              ? formatServerError(err, 'This invitation link is invalid or has expired.')
+              : 'This invitation link is invalid or has expired.',
+          );
         }
       })
       .finally(() => {
@@ -91,7 +96,11 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
         setSetupCodeRequired(true);
         setError('');
       } else {
-        setError(err instanceof ApiError ? err.message : 'Unable to reach Lune Server');
+        setError(
+          err instanceof ApiError
+            ? formatServerError(err, 'Unable to sign in. Please try again.')
+            : 'Unable to reach Lune Server.',
+        );
       }
     } finally {
       setSubmitting(false);
@@ -261,9 +270,9 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
                   {submitting
                     ? 'Authenticating…'
                     : isSetup
-                      ? 'Create Administrator'
+                      ? 'Create administrator'
                       : isInvite
-                        ? 'Create Account'
+                        ? 'Create account'
                         : 'Sign in'}
                 </button>
 

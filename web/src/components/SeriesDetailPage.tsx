@@ -35,6 +35,7 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
@@ -51,7 +52,7 @@ const IdentifyModal = lazy(() => import('./IdentifyModal').then((m) => ({ defaul
 const ImageEditorModal = lazy(() => import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal })));
 import { MetaLine } from './MetaLine';
 import { Ambient } from './detail/Ambient';
-import { seriesPlayTarget } from './detail/seriesPlay';
+import { initialSeriesSeason, seriesPlayTarget } from './detail/seriesPlay';
 import {
   DetailHero,
   GLASS_PILL_LABELLED,
@@ -168,11 +169,7 @@ export function SeriesDetailPage({
       ? viewCache.getItemSimilar(cachedSeries.representative_item_id) ?? null
       : null,
   );
-  const [selectedSeason, setSelectedSeason] = useState<number | null>(() => {
-    if (!cachedSeries) return null;
-    if (cachedSeries.next_up?.season_number != null) return cachedSeries.next_up.season_number;
-    return cachedSeries.seasons.length > 0 ? cachedSeries.seasons[0].season_number : null;
-  });
+  const [selectedSeason, setSelectedSeason] = useState<number | null>(() => initialSeriesSeason(cachedSeries));
   const [loading, setLoading] = useState(!cachedSeries);
   const [togglingId, setTogglingId] = useState('');
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'series-watched' | 'season-watched' | null>(null);
@@ -251,8 +248,7 @@ export function SeriesDetailPage({
       setDetail(d);
       setSelectedSeason((cur) => {
         if (cur !== null && d.seasons.some((s) => s.season_number === cur)) return cur;
-        if (d.next_up?.season_number != null) return d.next_up.season_number;
-        return d.seasons.length > 0 ? d.seasons[0].season_number : null;
+        return initialSeriesSeason(d);
       });
       return d;
     },
@@ -267,13 +263,7 @@ export function SeriesDetailPage({
         ? viewCache.getItemSimilar(cached.representative_item_id) ?? null
         : null,
     );
-    if (cached) {
-      setSelectedSeason((cur) => {
-        if (cur !== null && cached.seasons.some((s) => s.season_number === cur)) return cur;
-        if (cached.next_up?.season_number != null) return cached.next_up.season_number;
-        return cached.seasons.length > 0 ? cached.seasons[0].season_number : null;
-      });
-    }
+    setSelectedSeason(initialSeriesSeason(cached));
     setLoading(!cached);
     setError('');
     setShowMenu(false);
@@ -462,10 +452,7 @@ export function SeriesDetailPage({
     detail?.seasons.find((s) => s.season_number === selectedSeason) ?? detail?.seasons[0];
 
   const { target: playTarget, progress: playProgress, resuming: playResuming } = seriesPlayTarget(detail);
-  const playCode =
-    playTarget && playTarget.season_number != null && playTarget.episode_number != null
-      ? `S${playTarget.season_number} E${playTarget.episode_number}`
-      : '';
+  const playCode = formatEpisodeCode(playTarget);
   const playPct =
     playResuming && playProgress && playProgress.duration_ms > 0
       ? Math.min(100, Math.round((playProgress.position_ms / playProgress.duration_ms) * 100))
@@ -535,10 +522,10 @@ export function SeriesDetailPage({
 
   return (
     <div className="relative">
-      <Ambient src={heroArt || backdropURL || playTarget?.backdrop_url || posterURL || undefined} />
+      <Ambient src={[heroArt, backdropURL, playTarget?.backdrop_url, posterURL]} />
 
       <DetailHero
-        art={[backdropURL, playTarget?.backdrop_url]}
+        art={[backdropURL, playTarget?.backdrop_url, posterURL]}
         backLabel={backLabel}
         onBack={onBack}
         onArtChange={setHeroArt}
@@ -636,7 +623,7 @@ export function SeriesDetailPage({
               ) : (
                 <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              {detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}
+              {detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
             </button>
           )}
 
@@ -649,7 +636,7 @@ export function SeriesDetailPage({
                     disabled={togglingMark === 'favorite'}
                     onSelect={closeMenuThen(() => void handleToggleSeriesMark('favorite'))}
                   >
-                    {detail.is_favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                    {detail.is_favorite ? 'Remove from favourites' : 'Add to favourites'}
                   </MenuItem>
                   <MenuItem
                     icon={<CheckCheck />}

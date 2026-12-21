@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Loader2, Plus, X } from 'lucide-react';
 import type { DiscoverItem } from '../lib/api';
 import { tmdbSrcSet } from '../lib/artworkUrl';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { LuneMark } from './LuneMark';
 import { MetaLine } from './MetaLine';
 import { RatingBadges } from './RatingBadges';
@@ -17,9 +17,6 @@ interface Props {
   onSubmit: () => void;
 }
 
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 /**
  * Request confirmation sheet for a Discover title. Sized to its content: the header (poster, title,
  * meta, ratings) and the action footer never scroll; only once the sheet reaches its maximum height
@@ -33,42 +30,11 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
   const submitRef = useRef<HTMLButtonElement>(null);
   const [backdropFailed, setBackdropFailed] = useState(false);
 
-  useBodyScrollLock(true);
-
-  // Close via a ref so the key handler always sees the latest `submitting`.
-  const closeRef = useRef(onClose);
-  closeRef.current = submitting ? () => {} : onClose;
-
-  // Initial focus, focus trap, Escape, and focus restore on close.
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    submitRef.current?.focus({ preventScroll: true });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeRef.current();
-        return;
-      }
-      if (e.key !== 'Tab' || !panelRef.current) return;
-      const nodes = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE));
-      if (nodes.length === 0) return;
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || !panelRef.current.contains(active))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (active === last || !panelRef.current.contains(active))) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      previous?.focus?.({ preventScroll: true });
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !submitting,
+    initialFocusRef: submitRef,
+  });
 
   useEffect(() => {
     setBackdropFailed(false);
@@ -80,7 +46,9 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
   return (
     <div
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-6"
-      onClick={() => closeRef.current()}
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
     >
       <div
         ref={panelRef}

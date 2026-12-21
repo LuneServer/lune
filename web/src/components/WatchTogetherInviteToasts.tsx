@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Users, X } from 'lucide-react';
 import { api, ApiError, type MediaItemSummary, type TogetherInvite } from '../lib/api';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { ProfileAvatar } from './ProfileAvatar';
 
-/** "Series S01:E04" for episodes, "Title (Year)" for films. */
+/** "Series S1 E4" for episodes, "Title (Year)" for films. */
 export function togetherItemLabel(item: MediaItemSummary | undefined): string {
   if (!item) return 'something';
-  if (item.series_title && item.season_number != null && item.episode_number != null) {
-    const s = String(item.season_number).padStart(2, '0');
-    const e = String(item.episode_number).padStart(2, '0');
-    return `${item.series_title} S${s}:E${e}`;
+  const code = item.series_title ? formatEpisodeCode(item) : '';
+  if (item.series_title && code) {
+    return `${item.series_title} ${code}`;
   }
   return item.year ? `${item.title} (${item.year})` : item.title;
 }

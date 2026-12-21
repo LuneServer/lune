@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Bookmark, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
-import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
+import { useDialogFocus } from '../../lib/useDialogFocus';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
@@ -104,15 +104,8 @@ function LibrariesSheet({
   onNavigate,
   onClose,
 }: ShellNavProps & { onClose: () => void }) {
-  useBodyScrollLock(true);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(panelRef, { onClose });
 
   const row = (key: string, href: string, go: () => void, icon: ReactNode, label: string, trailing?: ReactNode) => (
     <AppLink
@@ -137,10 +130,11 @@ function LibrariesSheet({
     <div className="md:hidden fixed inset-0 z-[60]">
       <div className="absolute inset-0 bg-black/50" aria-hidden="true" onClick={onClose} />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Libraries"
-        className="absolute inset-x-0 bottom-0 max-h-[80dvh] overflow-y-auto rounded-t-3xl bg-surface border-t border-tone/12 shadow-2xl px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+        className="absolute inset-x-0 bottom-0 max-h-[80dvh] overflow-y-auto rounded-t-3xl bg-surface border-t border-tone/12 shadow-2xl px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] focus:outline-none"
       >
         <div className="flex items-center justify-between px-3 pb-2">
           <h2 className="text-[17px] font-semibold text-ink">Libraries</h2>

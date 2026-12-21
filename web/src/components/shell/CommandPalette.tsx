@@ -8,9 +8,11 @@ import {
   type MediaItemSummary,
   type SeriesSummary,
 } from '../../lib/api';
-import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
+import { useDialogFocus } from '../../lib/useDialogFocus';
 import { mergeByScore } from '../../lib/searchMerge';
 import { artworkThumbUrl } from '../../lib/prefetch';
+import { formatEpisodeCode } from '../../lib/episodeFormat';
+import { FadeInImg } from '../FadeInImg';
 
 export interface PaletteCommand {
   id: string;
@@ -46,7 +48,7 @@ interface Row {
   title: string;
   detail?: string;
   tag?: string;
-  thumb?: { url?: string; shape: 'poster' | 'still' };
+  thumb?: { urls: string[]; shape: 'poster' | 'still' };
   icon?: ReactNode;
   run: () => void;
 }
@@ -68,6 +70,15 @@ function withKind(kind: string | undefined, library: string | undefined, rest: (
   return [sameWord ? undefined : kind, library, ...rest].filter(Boolean).join(' · ');
 }
 
+function thumbUrls(...raw: (string | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const u of raw) {
+    const t = artworkThumbUrl(u, 160);
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
 export function CommandPalette(props: Props) {
   if (!props.open) return null;
   return <PaletteDialog {...props} />;
@@ -84,7 +95,6 @@ function PaletteDialog({
   onSelectCollection,
   onShowAllResults,
 }: Props) {
-  useBodyScrollLock(true);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<{
     q: string;
@@ -99,18 +109,14 @@ function PaletteDialog({
   });
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const returnFocusRef = useRef<Element | null>(null);
 
-  useEffect(() => {
-    returnFocusRef.current = document.activeElement;
-    inputRef.current?.focus();
-    return () => {
-      const el = returnFocusRef.current;
-      if (el instanceof HTMLElement && document.contains(el)) el.focus();
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    initialFocusRef: inputRef,
+  });
 
   const q = query.trim();
 
@@ -174,7 +180,7 @@ function PaletteDialog({
             group: 'Titles',
             title: s.title,
             detail: withKind('Series', libraryName(s.library_id), [seasons]),
-            thumb: { url: artworkThumbUrl(s.poster_url, 160), shape: 'poster' },
+            thumb: { urls: thumbUrls(s.poster_url), shape: 'poster' },
             run: close(() => onSelectSeries(s)),
           });
           continue;
@@ -188,7 +194,7 @@ function PaletteDialog({
             it.year ? String(it.year) : undefined,
             it.duration_ms > 0 ? formatDuration(it.duration_ms) : undefined,
           ]),
-          thumb: { url: artworkThumbUrl(it.poster_url, 160), shape: 'poster' },
+          thumb: { urls: thumbUrls(it.poster_url), shape: 'poster' },
           run: close(() => onSelectItem(it)),
         });
       }
@@ -196,16 +202,13 @@ function PaletteDialog({
 
       const episodes = results.items.filter((it) => it.kind === 'episode').slice(0, MAX_EPISODES);
       for (const ep of episodes) {
-        const code =
-          ep.season_number !== undefined && ep.episode_number !== undefined
-            ? `S${ep.season_number} · E${ep.episode_number}`
-            : undefined;
+        const code = formatEpisodeCode(ep) || undefined;
         out.push({
           key: `item:${ep.id}`,
           group: 'Episodes',
           title: ep.title,
           detail: [ep.series_title, code].filter(Boolean).join(' · '),
-          thumb: { url: artworkThumbUrl(ep.backdrop_url ?? ep.poster_url, 160), shape: 'still' },
+          thumb: { urls: thumbUrls(ep.backdrop_url, ep.poster_url), shape: 'still' },
           run: close(() => onSelectItem(ep)),
         });
       }
@@ -217,7 +220,7 @@ function PaletteDialog({
             group: 'Collections',
             title: col.name,
             detail: `${col.item_count} ${col.item_count === 1 ? 'title' : 'titles'}`,
-            thumb: { url: artworkThumbUrl(col.poster_url, 160), shape: 'poster' },
+            thumb: { urls: thumbUrls(col.poster_url), shape: 'poster' },
             run: close(() => onSelectCollection(col.id)),
           });
         }
@@ -287,6 +290,7 @@ function PaletteDialog({
   };
 
   const isSearching = loading || (q !== '' && results.q !== q);
+  const hasDirectMatches = rows.some((r) => r.group !== 'Search');
   const activeRowId = rows[active] ? `palette-row-${active}` : undefined;
   let lastGroup = '';
 
@@ -294,10 +298,11 @@ function PaletteDialog({
     <div className="fixed inset-0 z-[70]" onKeyDown={onKeyDown}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" aria-hidden="true" onClick={onClose} />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Search and go to"
-        className="absolute inset-0 sm:inset-auto sm:left-1/2 sm:top-[12vh] sm:-translate-x-1/2 sm:w-[min(680px,calc(100vw-2rem))] flex flex-col sm:max-h-[72vh] bg-surface sm:rounded-[24px] sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="absolute inset-0 sm:inset-auto sm:left-1/2 sm:top-[12vh] sm:-translate-x-1/2 sm:w-[min(680px,calc(100vw-2rem))] flex flex-col sm:max-h-[72vh] bg-surface sm:rounded-[24px] sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <div className="shrink-0 flex items-center gap-3 h-15 px-4 sm:px-5 border-b border-tone/[0.08] pt-[env(safe-area-inset-top)] sm:pt-0 box-content sm:box-border">
           <Search className="w-[18px] h-[18px] text-ink-secondary shrink-0" aria-hidden="true" />
@@ -334,6 +339,11 @@ function PaletteDialog({
         </div>
 
         <div ref={listRef} id="palette-list" role="listbox" aria-label="Results" className="flex-1 min-h-0 overflow-y-auto p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-2">
+          {q !== '' && !isSearching && !hasDirectMatches && (
+            <div role="status" className="px-3 py-6 text-center text-sm text-ink-secondary">
+              Nothing found for “{q}”.
+            </div>
+          )}
           {rows.length === 0 && (
             <div className="px-3 py-10 text-center text-sm text-ink-secondary">
               {isSearching ? 'Searching…' : 'Nothing matches.'}
@@ -390,18 +400,31 @@ function PaletteDialog({
 }
 
 function RowLead({ row }: { row: Row }) {
+  const urls = row.thumb?.urls ?? [];
+  const urlsKey = urls.join('|');
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [urlsKey]);
+
   if (row.thumb) {
     const size = row.thumb.shape === 'poster' ? 'w-[27px] h-10' : 'w-[71px] h-10';
-    return row.thumb.url ? (
-      <img
-        src={row.thumb.url}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        className={`${size} shrink-0 rounded-md object-cover bg-elevated`}
-      />
-    ) : (
-      <span className={`${size} shrink-0 rounded-md bg-elevated`} aria-hidden="true" />
+    const src = urls[idx];
+    return (
+      <span className={`${size} shrink-0 rounded-md bg-elevated overflow-hidden block`} aria-hidden="true">
+        {src && (
+          <FadeInImg
+            key={src}
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setIdx((i) => i + 1)}
+            className="w-full h-full object-cover"
+          />
+        )}
+      </span>
     );
   }
   return (

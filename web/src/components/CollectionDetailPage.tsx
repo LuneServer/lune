@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,7 +20,9 @@ import {
 } from '../lib/api';
 import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
 import { artworkThumbUrl } from '../lib/prefetch';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
+import { formatServerError } from '../lib/errorMessage';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Ambient } from './detail/Ambient';
 import { DetailHero, DetailHeroSkeleton, GLASS_PILL_LABELLED, HeroSynopsis, heroTitleClass, PRIMARY_PILL } from './detail/DetailHero';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
@@ -35,6 +37,7 @@ interface Props {
   isAdmin?: boolean;
   backLabel?: string;
   onBack: () => void;
+  onGoHome?: () => void;
   onSelectItem: (item: MediaItemSummary) => void;
   onPlay?: (item: MediaItemSummary) => void;
   onDeleted: () => void;
@@ -61,6 +64,7 @@ export function CollectionDetailPage({
   isAdmin = false,
   backLabel = 'Collections',
   onBack,
+  onGoHome,
   onSelectItem,
   onPlay,
   onDeleted,
@@ -100,7 +104,7 @@ export function CollectionDetailPage({
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load collection');
+        setError(formatServerError(err, 'This collection couldn’t be found.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -184,7 +188,19 @@ export function CollectionDetailPage({
           <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
             <CollectionsIcon className="w-5 h-5" />
           </div>
-          <h1 className="text-lg font-semibold text-ink">{error || 'Collection not found'}</h1>
+          <h1 className="text-lg font-semibold text-ink">Collection not found</h1>
+          <p role="alert" className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
+            {error || 'This collection may have been deleted or you may no longer have access to it.'}
+          </p>
+          {onGoHome && (
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="mt-6 inline-flex items-center justify-center h-11 px-6 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            >
+              Go home
+            </button>
+          )}
         </div>
       </div>
     );
@@ -196,7 +212,6 @@ export function CollectionDetailPage({
     detail.poster_url,
     ...detail.items.map((it) => it.poster_url),
   ];
-  const ambientSrc = heroArt || detail.poster_url || detail.items[0]?.poster_url;
   const firstItem = detail.items[0] ?? null;
   const span = yearSpan(detail.items);
   const runtime = totalRuntime(detail.items);
@@ -204,7 +219,7 @@ export function CollectionDetailPage({
 
   return (
     <div className="relative w-full">
-      <Ambient src={ambientSrc} />
+      <Ambient src={[heroArt, ...artCandidates]} />
 
       <DetailHero art={artCandidates} backLabel={backLabel} onBack={onBack} onArtChange={setHeroArt}>
         <h1 className={heroTitleClass(detail.name)}>{detail.name}</h1>
@@ -302,36 +317,17 @@ export function CollectionDetailPage({
       </DetailHero>
 
       <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-4 sm:pt-6 pb-16 space-y-6">
-        {confirmDelete && (
-          <div
-            role="alertdialog"
-            aria-label="Delete collection"
-            className="max-w-xl rounded-[20px] bg-surface border border-danger/30 p-5 space-y-3.5 shadow-[0_20px_48px_-16px_rgba(0,0,0,0.45)]"
-          >
-            <p className="text-sm text-ink-secondary leading-relaxed">
-              <span className="font-semibold text-ink">Delete “{detail.name}”?</span> This removes
-              the collection only—your media files and titles are not affected.
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={handleDeleteCollection}
-                className="h-9 rounded-full bg-danger hover:bg-danger/90 text-white text-sm font-semibold px-4 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {deleting ? 'Deleting…' : 'Delete collection'}
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setConfirmDelete(false)}
-                className="h-9 rounded-full px-4 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
+        <ConfirmDialog
+          open={confirmDelete}
+          title={`Delete “${detail.name}”?`}
+          description="This removes the collection only—your media files and titles are not affected."
+          tone="danger"
+          confirmLabel="Delete collection"
+          busyLabel="Deleting…"
+          busy={deleting}
+          onConfirm={() => void handleDeleteCollection()}
+          onClose={() => setConfirmDelete(false)}
+        />
 
         {error && (
           <div role="alert" className="max-w-xl rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger">
@@ -428,20 +424,19 @@ function EditCollectionModal({
   onSaved: (updated: CollectionDetail) => void;
   onClose: () => void;
 }) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(collection.name);
   const [sortName, setSortName] = useState(collection.sort_name ?? '');
   const [overview, setOverview] = useState(collection.overview ?? '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, saving]);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !saving,
+    initialFocusRef: nameInputRef,
+  });
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -470,13 +465,14 @@ function EditCollectionModal({
         onClick={() => !saving && onClose()}
       />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Edit Collection"
-        className="relative w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        aria-label="Edit collection"
+        className="relative w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-tone/[0.08]">
-          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Edit Collection</h2>
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Edit collection</h2>
           <button
             type="button"
             onClick={onClose}
@@ -492,9 +488,9 @@ function EditCollectionModal({
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-ink-secondary">Name</span>
             <input
+              ref={nameInputRef}
               type="text"
               required
-              autoFocus
               maxLength={200}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -565,20 +561,18 @@ function AddCollectionItemsModal({
   onAdded: (updated: CollectionDetail) => void;
   onClose: () => void;
 }) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MediaItemSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [addingId, setAddingId] = useState('');
   const [err, setErr] = useState('');
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  useDialogFocus(panelRef, {
+    onClose,
+    initialFocusRef: searchInputRef,
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -628,10 +622,11 @@ function AddCollectionItemsModal({
         onClick={onClose}
       />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Add Titles to Collection"
-        className="relative w-full max-w-xl max-h-[80vh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        aria-label="Add titles to collection"
+        className="relative w-full max-w-xl max-h-[80vh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-tone/[0.08] shrink-0">
           <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Add titles</h2>
@@ -652,8 +647,8 @@ function AddCollectionItemsModal({
               aria-hidden="true"
             />
             <input
+              ref={searchInputRef}
               type="text"
-              autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search movies in your libraries…"

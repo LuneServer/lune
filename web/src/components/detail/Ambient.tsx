@@ -29,7 +29,7 @@ const ART_WIDTH = 64;
 const BLUR_RADIUS = 3;
 const SATURATE = 1.6;
 
-type Art = { url: string; raw: boolean; shade?: PictureShade };
+type Art = { url: string; raw: boolean; shade?: PictureShade; failed?: boolean };
 const artCache = new Map<string, Promise<Art>>();
 
 function blurredArt(src: string): Promise<Art> {
@@ -70,7 +70,7 @@ async function renderArt(src: string): Promise<Art> {
     // remote artwork must allow CORS, or it falls back to the CSS-blurred original.
     const { url, cache } = ambientFetchTarget(src, window.location.origin);
     const res = await fetch(url, { credentials: 'same-origin', cache });
-    if (!res.ok) throw new Error(`artwork ${res.status}`);
+    if (!res.ok) return { url: src, raw: true, failed: true };
     const img = await createImageBitmap(await res.blob());
     const w = ART_WIDTH;
     const h = Math.max(1, Math.round((w * img.height) / Math.max(1, img.width)));
@@ -140,11 +140,18 @@ function saturate(px: Uint8ClampedArray, s: number) {
  * clearing the layers beneath) even when the artwork comes straight from cache. The wash's overall
  * strength is set on the container, not per layer.
  */
-export function Ambient({ src }: { src?: string }) {
+export function Ambient({ src }: { src?: string | (string | undefined)[] }) {
   const [layers, setLayers] = useState<Layer[]>([]);
-  // Match the poster card's thumbnail URL (?w=360) so Ambient hits the browser HTTP cache
-  // instead of downloading full-resolution artwork a second time just to blur to 64px.
-  const thumbSrc = artworkThumbUrl(src, 360);
+  const [failed, setFailed] = useState<string[]>([]);
+
+  const candidates: string[] = [];
+  const rawList = Array.isArray(src) ? src : [src];
+  for (const item of rawList) {
+    if (!item) continue;
+    const thumb = artworkThumbUrl(item, 360);
+    if (thumb && !candidates.includes(thumb)) candidates.push(thumb);
+  }
+  const thumbSrc = candidates.find((u) => !failed.includes(u));
 
   useEffect(() => {
     if (!thumbSrc) return;
@@ -157,7 +164,12 @@ export function Ambient({ src }: { src?: string }) {
       return next.length > MAX_LAYERS ? next.slice(next.length - MAX_LAYERS) : next;
     });
     // A layer superseded before its art is ready is dropped on the next change; this is then a no-op.
-    blurredArt(thumbSrc).then(({ url, raw }) => {
+    blurredArt(thumbSrc).then(({ url, raw, failed: isFailed }) => {
+      if (isFailed) {
+        setLayers((prev) => prev.filter((x) => x.id !== id));
+        setFailed((prev) => (prev.includes(thumbSrc) ? prev : [...prev, thumbSrc]));
+        return;
+      }
       setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, art: url, raw } : l)));
     });
   }, [thumbSrc]);
@@ -188,7 +200,10 @@ export function Ambient({ src }: { src?: string }) {
                 });
                 fade.onfinish = () => settle(l.id);
               }}
-              onError={() => setLayers((prev) => prev.filter((x) => x.id !== l.id))}
+              onError={() => {
+                setLayers((prev) => prev.filter((x) => x.id !== l.id));
+                setFailed((prev) => (prev.includes(l.src) ? prev : [...prev, l.src]));
+              }}
             />
           ) : null,
         )}

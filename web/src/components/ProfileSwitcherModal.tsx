@@ -15,7 +15,7 @@ import {
 import { api, ApiError, withCacheBust, type ProfileSummary, type User } from '../lib/api';
 import { clearAllCaches } from '../lib/cache';
 import { DEFAULT_PROFILE_ICON, resolveProfileIcon } from '../lib/profileIcons';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { ProfileAvatar, ProfileIconPicker } from './ProfileAvatar';
 import { Switch } from './Switch';
 
@@ -64,14 +64,7 @@ interface Props {
 }
 
 export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserUpdated }: Props) {
-  useBodyScrollLock(true);
-
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
+  const panelRef = useRef<HTMLDivElement>(null);
   const canManage = !currentUser.is_managed && !currentUser.is_kids;
 
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
@@ -129,19 +122,13 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
     };
   }, []);
 
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy) {
-        if (view.kind !== 'grid') {
-          returnToGrid();
-        } else {
-          onClose();
-        }
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, view.kind, busy]);
+  useDialogFocus(panelRef, {
+    onClose: () => {
+      if (view.kind !== 'grid') returnToGrid();
+      else onClose();
+    },
+    closeOnEscape: !busy,
+  });
 
   useEffect(() => {
     if (view.kind === 'pin') {
@@ -445,12 +432,12 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         ? `Enter PIN for ${view.profile.display_name}`
         : `Switch to ${view.profile.display_name}`
       : view.kind === 'create'
-        ? 'Add Profile'
+        ? 'Add profile'
         : view.kind === 'edit'
           ? `Edit ${view.profile.display_name}`
           : manageMode
-            ? 'Manage Profiles'
-            : 'Switch Profile';
+            ? 'Manage profiles'
+            : 'Switch profile';
 
   const headerSubtitle =
     view.kind === 'grid'
@@ -471,11 +458,12 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-switcher-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <header className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-tone/[0.08]">
           <div className="flex items-center gap-2.5 min-w-0">

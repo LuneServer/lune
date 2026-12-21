@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus, Search, X } from 'lucide-react';
 import { api, ApiError, type CollectionDetail, type CollectionSummary } from '../lib/api';
 import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
 import { artworkThumbUrl, prefetchCollectionDetail } from '../lib/prefetch';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { PosterGridSkeleton } from './LoadingSkeleton';
 import { AppLink, collectionPath } from './AppLink';
 import { Ambient } from './detail/Ambient';
@@ -244,20 +244,19 @@ function CreateCollectionModal({
   onCreated: (col: CollectionDetail) => void;
   onClose: () => void;
 }) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
   const [sortName, setSortName] = useState('');
   const [overview, setOverview] = useState('');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, saving]);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !saving,
+    initialFocusRef: nameInputRef,
+  });
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -286,13 +285,14 @@ function CreateCollectionModal({
         onClick={() => !saving && onClose()}
       />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label="New Collection"
-        className="relative w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        aria-label="New collection"
+        className="relative w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-tone/[0.08]">
-          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">New Collection</h2>
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">New collection</h2>
           <button
             type="button"
             onClick={onClose}
@@ -308,9 +308,9 @@ function CreateCollectionModal({
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-ink-secondary">Name</span>
             <input
+              ref={nameInputRef}
               type="text"
               required
-              autoFocus
               maxLength={200}
               value={name}
               onChange={(e) => setName(e.target.value)}

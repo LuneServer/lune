@@ -22,7 +22,8 @@ import {
   type WatchStateImportRequest,
   type WatchStateImportResult,
 } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { Switch } from './Switch';
 
 interface TargetUser {
@@ -51,7 +52,7 @@ const selectClass =
   'appearance-none w-full h-11 rounded-xl bg-surface border border-tone/12 pl-3.5 pr-10 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 cursor-pointer';
 
 export function WatchStateImportModal({ targetUser, onClose, onImported }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const [importServers, setImportServers] = useState<MyImportServers | null>(
     targetUser ? { any_server: true, servers: [] } : null,
@@ -96,22 +97,10 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !importing) {
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, importing]);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !importing,
+  });
 
   useEffect(() => {
     if (targetUser) return;
@@ -307,8 +296,8 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
   });
 
   function formatItemLabel(d: WatchStateImportResult['details'][number]): string {
-    if (d.series_title && d.season_number !== undefined && d.episode_number !== undefined) {
-      const code = `S${String(d.season_number).padStart(2, '0')}E${String(d.episode_number).padStart(2, '0')}`;
+    const code = d.series_title ? formatEpisodeCode(d) : '';
+    if (d.series_title && code) {
       return `${d.series_title} · ${code}${d.title ? ` · ${d.title}` : ''}`;
     }
     return d.year ? `${d.title} (${d.year})` : d.title;
@@ -322,11 +311,12 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="watch-import-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-dvh sm:h-auto sm:max-h-[88dvh] sm:max-w-2xl flex flex-col overflow-hidden sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)]"
+        className="w-full h-dvh sm:h-auto sm:max-h-[88dvh] sm:max-w-2xl flex flex-col overflow-hidden sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] focus:outline-none"
       >
         <header className="shrink-0 flex items-start justify-between gap-4 px-5 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-5 pb-4 border-b border-tone/[0.08]">
           <div className="min-w-0">
@@ -337,7 +327,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
             </h2>
             <p className="text-sm text-ink-secondary mt-0.5">
               {targetUser
-                ? `Migrate watched progress, favorites, and watchlist into @${targetUser.username}.`
+                ? `Migrate watched progress, favourites, and watchlist into @${targetUser.username}.`
                 : 'Import watch progress from Plex, Jellyfin, Emby, or a Lune JSON backup.'}
             </p>
           </div>
@@ -638,7 +628,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                     <div>
                       <div className="text-sm font-medium text-ink">Export watch state</div>
                       <p className="text-xs text-ink-secondary mt-0.5">
-                        Download your current watch progress, favorites, and watchlist as portable JSON.
+                        Download your current watch progress, favourites, and watchlist as portable JSON.
                       </p>
                     </div>
                     <button
@@ -747,7 +737,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                 {(result.progress_updated > 0 || result.favorites_added > 0 || result.watchlist_added > 0) && (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary tabular-nums">
                     <span>Progress: {result.progress_updated}</span>
-                    <span>Favorites: {result.favorites_added}</span>
+                    <span>Favourites: {result.favorites_added}</span>
                     <span>Watchlist: {result.watchlist_added}</span>
                   </div>
                 )}

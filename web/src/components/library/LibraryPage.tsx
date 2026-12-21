@@ -101,6 +101,8 @@ export function LibraryPage({
   footer,
   loading = false,
   refreshing = false,
+  loadError,
+  onRetry,
 }: {
   library: Library;
   subtitle: string;
@@ -131,6 +133,10 @@ export function LibraryPage({
   loading?: boolean;
   /** True while a new filter/sort is fetching and the previous wall stays on screen dimmed. */
   refreshing?: boolean;
+  /** Shown instead of the empty state when fetching the library failed. */
+  loadError?: string;
+  /** Re-attempts loading the library after a fetch error. */
+  onRetry?: () => void;
 }) {
   const entries = useMemo<LibraryEntry[]>(
     () => [
@@ -282,7 +288,7 @@ export function LibraryPage({
                   type="button"
                   aria-pressed={animeFilter === tab}
                   onClick={() => onAnimeFilterChange(tab)}
-                  className={`h-8 px-3.5 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+                  className={`lune-hit h-8 px-3.5 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                     animeFilter === tab ? 'bg-ink text-canvas font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
                   }`}
                 >
@@ -384,6 +390,18 @@ export function LibraryPage({
 
       {loading && entries.length === 0 ? (
         <LibraryWallSkeleton viewMode={viewMode} />
+      ) : loadError && entries.length === 0 ? (
+        <div role="alert" className="relative mt-10 py-16 flex flex-col items-center gap-3 text-center">
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{loadError}</h2>
+          <p className="text-[15px] text-ink-secondary max-w-md">
+            Something went wrong while fetching this library.
+          </p>
+          {onRetry && (
+            <button type="button" onClick={onRetry} className={`${BAR_PILL} mt-2`}>
+              Try again
+            </button>
+          )}
+        </div>
       ) : entries.length === 0 ? (
         <div className="relative mt-10 py-16 flex flex-col items-center gap-4 text-center">
           <p className="text-[15px] text-ink-secondary max-w-md">{emptyMessage}</p>
@@ -526,7 +544,7 @@ function ChipRow({
           className={chip(favoritesOnly)}
         >
           <Heart className={`w-3.5 h-3.5 ${favoritesOnly ? 'fill-current' : ''}`} aria-hidden="true" />
-          Favorites
+          Favourites
         </button>
         {active.map((a) => (
           <button
@@ -685,7 +703,7 @@ function FilterSheet({
         <button
           type="button"
           onClick={() => onChange({})}
-          className="self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+          className="lune-hit self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
         >
           <X className="w-4 h-4" aria-hidden="true" />
           Clear all filters

@@ -44,6 +44,8 @@ import {
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
+import { formatEpisodeCode } from '../lib/episodeFormat';
+import { formatServerError } from '../lib/errorMessage';
 import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
@@ -165,6 +167,7 @@ interface Props {
   refreshKey?: number;
   backLabel: string;
   onBack: () => void;
+  onGoHome?: () => void;
   onPlay: (item: MediaItemSummary, opts?: PlaybackLaunchOptions) => void;
   /** Opens a Watch Together room for this item and takes you to its lobby (absent when off). */
   onWatchTogether?: (item: MediaItemSummary, opts: PlaybackLaunchOptions) => Promise<void>;
@@ -309,6 +312,7 @@ export function ItemDetailPage({
   refreshKey = 0,
   backLabel,
   onBack,
+  onGoHome,
   onPlay,
   onWatchTogether,
   onSelectItem,
@@ -415,7 +419,12 @@ export function ItemDetailPage({
         })
         .catch((err) => {
           if (active && !controller.signal.aborted) {
-            setError(err instanceof Error ? err.message : 'Unable to load item');
+            setError(
+              formatServerError(
+                err,
+                'It may have been removed from the library, or you no longer have access to it.',
+              ),
+            );
           }
         })
         .finally(() => {
@@ -579,7 +588,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update favorite');
+      setError(err instanceof Error ? err.message : 'Failed to update favourite');
     } finally {
       setTogglingMark(null);
     }
@@ -710,6 +719,13 @@ export function ItemDetailPage({
         <p role="alert" className="text-[15px] text-white/80 max-w-[560px]">
           {error || 'It may have been removed from the library, or you no longer have access to it.'}
         </p>
+        {onGoHome && (
+          <div className="pt-2">
+            <button type="button" onClick={onGoHome} className={PRIMARY_PILL}>
+              Go home
+            </button>
+          </div>
+        )}
       </DetailHero>
     );
   }
@@ -767,10 +783,7 @@ export function ItemDetailPage({
       ? 'Specials'
       : `Season ${currentSeason.season_number}`
     : '';
-  const episodeCode =
-    activeItem.season_number != null && activeItem.episode_number != null
-      ? `S${activeItem.season_number} E${activeItem.episode_number}`
-      : '';
+  const episodeCode = formatEpisodeCode(activeItem);
 
   // The hero shows three lines of synopsis; Details repeats it only when that cut it short.
   const longOverview = (activeItem.overview?.length ?? 0) > 240;
@@ -792,14 +805,27 @@ export function ItemDetailPage({
 
   const hasTrackChoice = Boolean(detail && ((detail.versions?.length ?? 0) > 1 || audioTracks.length > 1 || subtitleTracks.length > 0));
   const trackSelectClass =
-    'appearance-none w-full h-10 rounded-[12px] bg-white/10 hover:bg-white/15 pl-3 pr-9 text-base sm:text-sm text-ink tabular-nums truncate transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 [&>option]:bg-[#1c1d22] [&>option]:text-white';
+    'appearance-none w-full h-10 rounded-[12px] bg-tone/[0.08] hover:bg-tone/[0.13] pl-3 pr-9 text-base sm:text-sm text-ink tabular-nums truncate transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 [&>option]:bg-surface [&>option]:text-ink';
 
   return (
     <div className="relative">
-      <Ambient src={heroArt || backdropSrc || (isEpisode ? seriesDetail?.backdrop_url : posterSrc) || undefined} />
+      <Ambient
+        src={[
+          heroArt,
+          backdropSrc,
+          isEpisode ? seriesDetail?.backdrop_url : undefined,
+          posterSrc,
+          isEpisode ? seriesDetail?.poster_url : undefined,
+        ]}
+      />
 
       <DetailHero
-        art={[backdropSrc, isEpisode ? seriesDetail?.backdrop_url : undefined]}
+        art={[
+          backdropSrc,
+          isEpisode ? seriesDetail?.backdrop_url : undefined,
+          posterSrc,
+          isEpisode ? seriesDetail?.poster_url : undefined,
+        ]}
         backLabel={backLabel}
         onBack={onBack}
         onArtChange={setHeroArt}
@@ -925,7 +951,7 @@ export function ItemDetailPage({
               ) : (
                 <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              {detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}
+              {detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
             </button>
           )}
 
@@ -1098,7 +1124,7 @@ export function ItemDetailPage({
                   disabled={togglingMark === 'favorite'}
                   onSelect={closeMenuThen(() => void toggleFavorite())}
                 >
-                  {detail.is_favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                  {detail.is_favorite ? 'Remove from favourites' : 'Add to favourites'}
                 </MenuItem>
                 <MenuItem icon={<Check />} disabled={togglingMark === 'watched'} onSelect={() => void toggleWatched()}>
                   {isWatched ? 'Mark as unwatched' : 'Mark as watched'}

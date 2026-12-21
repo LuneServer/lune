@@ -16,14 +16,19 @@ export function PanelHeader({
   detail,
   actions,
   id,
+  stackOnMobile = false,
 }: {
   title: ReactNode;
   detail?: ReactNode;
   actions?: ReactNode;
   id?: string;
+  /** Stack actions below title/detail on phones when the action is a wider status label. */
+  stackOnMobile?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 mb-4">
+    <div
+      className={`flex ${stackOnMobile ? 'flex-col sm:flex-row' : ''} items-start justify-between gap-2 sm:gap-4 mb-4`}
+    >
       <div className="min-w-0">
         <h2 id={id} className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
           {title}

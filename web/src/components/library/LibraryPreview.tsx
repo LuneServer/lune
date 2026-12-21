@@ -10,6 +10,7 @@ import {
   type SeriesSummary,
 } from '../../lib/api';
 import { viewCache } from '../../lib/cache';
+import { formatEpisodeCode } from '../../lib/episodeFormat';
 import {
   artworkSrcSet,
   artworkThumbUrl,
@@ -114,8 +115,9 @@ export function LibraryPreview({
       pct = Math.min(100, Math.round((prog.position_ms / prog.duration_ms) * 100));
       left = formatTimeLeft(Math.max(0, prog.duration_ms - prog.position_ms));
     }
-    if (next?.season_number != null && next.episode_number != null) {
-      playLabel = `${resuming ? 'Resume' : 'Play'} S${next.season_number} E${next.episode_number}`;
+    const nextCode = formatEpisodeCode(next);
+    if (nextCode) {
+      playLabel = `${resuming ? 'Resume' : 'Play'} ${nextCode}`;
     }
   }
 
@@ -225,8 +227,8 @@ export function LibraryPreview({
             onClick={toggleWatchlist}
             disabled={!watchlistId || toggling}
             aria-pressed={Boolean(inWatchlist)}
-            aria-label={inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}
-            title={inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}
+            aria-label={inWatchlist ? 'In watchlist' : 'Add to watchlist'}
+            title={inWatchlist ? 'In watchlist' : 'Add to watchlist'}
             className="lune-glass grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink hover:bg-tone/10 disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
           >
             {inWatchlist ? <Check className="w-[18px] h-[18px]" aria-hidden="true" /> : <Plus className="w-[18px] h-[18px]" aria-hidden="true" />}

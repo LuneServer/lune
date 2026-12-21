@@ -9,10 +9,27 @@ export interface EventMeta {
 export interface ConsoleAlert {
   id: string;
   severity: 'error' | 'warn';
+  kind?: 'degraded' | 'scan' | 'rate_limited' | 'disabled_account' | 'failed_login';
   title: string;
   detail: string;
   actionLabel?: string;
   actionSection?: 'libraries' | 'activity';
+}
+
+/**
+ * True when active alerts are serious enough to turn the Server status card from "Healthy" to
+ * "Needs a look". An isolated mistyped password stays visible in the alerts list without marking
+ * the whole server unhealthy; repeated failed logins (3+), rate-limits, disabled account blocks,
+ * scan errors, or errors do escalate the server status.
+ */
+export function serverNeedsAttention(alerts: readonly ConsoleAlert[]): boolean {
+  let failedLogins = 0;
+  for (const al of alerts) {
+    if (al.severity === 'error' || al.kind !== 'failed_login') return true;
+    failedLogins += 1;
+    if (failedLogins >= 3) return true;
+  }
+  return false;
 }
 
 export function isAlertEvent(ev: AuditEvent): boolean {
@@ -38,6 +55,7 @@ export function buildConsoleAlerts(params: {
       alerts.push({
         id,
         severity: 'error',
+        kind: 'degraded',
         title: 'Server health degraded',
         detail: health.database_ok
           ? `Edge status reported "${health.status}".`
@@ -54,6 +72,7 @@ export function buildConsoleAlerts(params: {
         alerts.push({
           id,
           severity: 'warn',
+          kind: 'scan',
           title: `Scan errors in ${lib.name}`,
           detail:
             lib.scan.last_error ||
@@ -72,6 +91,12 @@ export function buildConsoleAlerts(params: {
     alerts.push({
       id,
       severity: ev.event_type === 'auth.rate_limited' ? 'error' : 'warn',
+      kind:
+        ev.event_type === 'auth.rate_limited'
+          ? 'rate_limited'
+          : ev.event_type === 'auth.disabled'
+            ? 'disabled_account'
+            : 'failed_login',
       title: getEventMeta(ev.event_type).label,
       detail: `${ev.detail || ev.event_type}${ev.client_ip ? ` · ${ev.client_ip}` : ''}`,
       actionLabel: 'View activity',

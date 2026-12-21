@@ -205,7 +205,8 @@ type View =
   | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
-  | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions };
+  | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions }
+  | { kind: 'not_found'; path: string };
 
 const VALID_DISCOVER_KINDS = new Set<DiscoverFilterKind>(['genre', 'person', 'studio']);
 
@@ -291,6 +292,8 @@ function viewToPath(v: View): string {
     case 'console':
       if (v.section === 'insights' && v.insight) return `/console/insights/${insightPath(v.insight)}`;
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
+    case 'not_found':
+      return v.path;
   }
 }
 
@@ -312,26 +315,31 @@ function pathToView(pathname: string): View {
   if (parts[0] === 'console') {
     const sec = (parts[1] ?? 'overview') as ConsoleSection;
     if (sec === 'insights') {
-      return { kind: 'console', section: 'insights', insight: parseInsightPath(parts.slice(2)) };
+      const insight = parts.length > 2 ? parseInsightPath(parts.slice(2)) : undefined;
+      if (parts.length > 2 && !insight) return { kind: 'not_found', path: clean };
+      return { kind: 'console', section: 'insights', insight };
     }
-    return {
-      kind: 'console',
-      section: VALID_CONSOLE_SECTIONS.has(sec) ? sec : 'overview',
-    };
+    if (parts.length > 2 || !VALID_CONSOLE_SECTIONS.has(sec)) {
+      return { kind: 'not_found', path: clean };
+    }
+    return { kind: 'console', section: sec };
   }
   if (parts[0] === 'history') {
     const insight = parseInsightPath(parts.slice(1));
+    if (!insight) return { kind: 'not_found', path: clean };
     // Members drill into titles only.
-    return { kind: 'history', insight: insight?.kind === 'user' ? undefined : insight };
+    return { kind: 'history', insight: insight.kind === 'user' ? undefined : insight };
   }
-  if (parts[0] === 'collections' && parts[1]) {
+  if (parts[0] === 'collections' && parts[1] && parts.length === 2) {
     return { kind: 'collection', collectionId: decodeURIComponent(parts[1]) };
   }
   if (parts[0] === 'libraries' && parts[1]) {
-    if (parts[2] === 'recent') {
+    if (parts[2] === 'recent' && parts.length === 3) {
       return { kind: 'recent', libraryId: decodeURIComponent(parts[1]) };
     }
-    return { kind: 'library', libraryId: decodeURIComponent(parts[1]) };
+    if (parts.length === 2) {
+      return { kind: 'library', libraryId: decodeURIComponent(parts[1]) };
+    }
   }
   if (parts[0] === 'discover' && parts[1] && parts[2]) {
     const fk = decodeURIComponent(parts[1]) as DiscoverFilterKind;
@@ -350,16 +358,16 @@ function pathToView(pathname: string): View {
       title: decodeURIComponent(parts.slice(2).join('/')),
     };
   }
-  if (parts[0] === 'items' && parts[1]) {
+  if (parts[0] === 'items' && parts[1] && parts.length === 2) {
     return { kind: 'item', itemId: decodeURIComponent(parts[1]) };
   }
-  if (parts[0] === 'watch' && parts[1]) {
+  if (parts[0] === 'watch' && parts[1] && parts.length === 2) {
     return { kind: 'watch', itemId: decodeURIComponent(parts[1]) };
   }
-  if (parts[0] === 'together' && parts[1]) {
+  if (parts[0] === 'together' && parts[1] && parts.length === 2) {
     return { kind: 'together', code: decodeURIComponent(parts[1]) };
   }
-  return { kind: 'home' };
+  return { kind: 'not_found', path: clean };
 }
 
 type ViewMode = 'poster' | 'list';
@@ -544,6 +552,7 @@ export function App() {
     /** Recently Added cards in server order (the "Recently Added in <Library>" page). */
     recent?: RecentlyAddedEntry[];
   }>({ key: '', series: [], items: [] });
+  const [gridError, setGridError] = useState<{ key: string; message: string } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const loadMoreInFlightRef = useRef<string | null>(null);
@@ -684,7 +693,7 @@ export function App() {
       case 'home':
         return 'Home';
       case 'mylist':
-        return target.tab === 'favorites' ? 'Favorites' : 'My List';
+        return target.tab === 'favorites' ? 'Favourites' : 'My List';
       case 'history':
         return 'History';
       case 'collections':
@@ -1094,7 +1103,7 @@ export function App() {
           ? (force
               ? api.listRecentlyAdded(view.libraryId, 30, signal)
               : dedupeInFlight(`recent:${view.libraryId}`, () => api.listRecentlyAdded(view.libraryId, 30))
-            ).catch(() => ({ items: [] as RecentlyAddedEntry[] }))
+            )
           : null;
 
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
@@ -1147,7 +1156,8 @@ export function App() {
         view.kind === 'requests' ||
         view.kind === 'collections' ||
         view.kind === 'collection' ||
-        view.kind === 'history'
+        view.kind === 'history' ||
+        view.kind === 'not_found'
       ) {
         return;
       }
@@ -1278,13 +1288,19 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, series: [], items: [], recent: cached.recent ?? [] });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
-        const res = await (earlyRecentPromise ??
-          api.listRecentlyAdded(view.libraryId, 30, signal).catch(() => ({ items: [] as RecentlyAddedEntry[] })));
-        if (isStale()) return;
-        viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
-        setGridState({ key: gKey, series: [], items: [], recent: res.items });
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
+        try {
+          const res = await (earlyRecentPromise ?? api.listRecentlyAdded(view.libraryId, 30, signal));
+          if (isStale()) return;
+          viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
+          setGridState({ key: gKey, series: [], items: [], recent: res.items });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+        }
         return;
       }
 
@@ -1292,24 +1308,29 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, ...cached });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
         const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-        const [sRes, iRes] = await Promise.all([
-          api.listSeries(itemsQuery, signal).catch(() => ({ series: [] })),
-          api
-            .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-            .catch(() => ({ items: [], total: 0 })),
-        ]);
-        if (isStale()) return;
-        const grid = {
-          series: sRes.series,
-          items: appendGridItems([], iRes.items),
-          itemsTotal: iRes.total,
-          itemsOffset: iRes.items.length,
-        };
-        viewCache.setGrid(gKey, grid, epoch);
-        setGridState({ key: gKey, ...grid });
+        try {
+          const [sRes, iRes] = await Promise.all([
+            api.listSeries(itemsQuery, signal),
+            api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal),
+          ]);
+          if (isStale()) return;
+          const grid = {
+            series: sRes.series,
+            items: appendGridItems([], iRes.items),
+            itemsTotal: iRes.total,
+            itemsOffset: iRes.items.length,
+          };
+          viewCache.setGrid(gKey, grid, epoch);
+          setGridState({ key: gKey, ...grid });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+        }
         return;
       }
 
@@ -1325,81 +1346,72 @@ export function App() {
               itemsOffset: cached.itemsOffset,
             });
           }
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
         const activeLibObj = libs.find((l) => l.id === view.libraryId);
-        const grid = await (force
-          ? (async () => {
-              if (activeLibObj?.kind === 'shows') {
-                const sRes = await api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-                  .catch(() => ({ series: [] }));
-                return { series: sRes.series, items: [] as MediaItemSummary[] };
-              }
-              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-              if (activeLibObj?.kind === 'movies') {
-                const iRes = await api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-                  .catch(() => ({ items: [], total: 0 }));
+        try {
+          const grid = await (force
+            ? (async () => {
+                if (activeLibObj?.kind === 'shows') {
+                  const sRes = await api.listSeries({ library_id: view.libraryId, ...filters, sort }, signal);
+                  return { series: sRes.series, items: [] as MediaItemSummary[] };
+                }
+                const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
+                if (activeLibObj?.kind === 'movies') {
+                  const iRes = await api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal);
+                  return {
+                    series: [] as SeriesSummary[],
+                    items: appendGridItems([], iRes.items),
+                    itemsTotal: iRes.total,
+                    itemsOffset: iRes.items.length,
+                  };
+                }
+                const [sRes, iRes] = await Promise.all([
+                  api.listSeries({ library_id: view.libraryId, ...filters, sort }, signal),
+                  api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal),
+                ]);
                 return {
-                  series: [] as SeriesSummary[],
+                  series: sRes.series,
                   items: appendGridItems([], iRes.items),
                   itemsTotal: iRes.total,
                   itemsOffset: iRes.items.length,
                 };
-              }
-              const [sRes, iRes] = await Promise.all([
-                api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-                  .catch(() => ({ series: [] })),
-                api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-                  .catch(() => ({ items: [], total: 0 })),
-              ]);
-              return {
-                series: sRes.series,
-                items: appendGridItems([], iRes.items),
-                itemsTotal: iRes.total,
-                itemsOffset: iRes.items.length,
-              };
-            })()
-          : dedupeInFlight(`grid:${gKey}`, async () => {
-              if (activeLibObj?.kind === 'shows') {
-                const sRes = await api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort })
-                  .catch(() => ({ series: [] }));
-                return { series: sRes.series, items: [] as MediaItemSummary[] };
-              }
-              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-              if (activeLibObj?.kind === 'movies') {
-                const iRes = await api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
-                  .catch(() => ({ items: [], total: 0 }));
+              })()
+            : dedupeInFlight(`grid:${gKey}`, async () => {
+                if (activeLibObj?.kind === 'shows') {
+                  const sRes = await api.listSeries({ library_id: view.libraryId, ...filters, sort });
+                  return { series: sRes.series, items: [] as MediaItemSummary[] };
+                }
+                const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
+                if (activeLibObj?.kind === 'movies') {
+                  const iRes = await api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE });
+                  return {
+                    series: [] as SeriesSummary[],
+                    items: appendGridItems([], iRes.items),
+                    itemsTotal: iRes.total,
+                    itemsOffset: iRes.items.length,
+                  };
+                }
+                const [sRes, iRes] = await Promise.all([
+                  api.listSeries({ library_id: view.libraryId, ...filters, sort }),
+                  api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }),
+                ]);
                 return {
-                  series: [] as SeriesSummary[],
+                  series: sRes.series,
                   items: appendGridItems([], iRes.items),
                   itemsTotal: iRes.total,
                   itemsOffset: iRes.items.length,
                 };
-              }
-              const [sRes, iRes] = await Promise.all([
-                api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort })
-                  .catch(() => ({ series: [] })),
-                api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
-                  .catch(() => ({ items: [], total: 0 })),
-              ]);
-              return {
-                series: sRes.series,
-                items: appendGridItems([], iRes.items),
-                itemsTotal: iRes.total,
-                itemsOffset: iRes.items.length,
-              };
-            }));
-        if (isStale()) return;
-        viewCache.setGrid(gKey, grid, epoch);
-        setGridState({ key: gKey, ...grid });
+              }));
+          if (isStale()) return;
+          viewCache.setGrid(gKey, grid, epoch);
+          setGridState({ key: gKey, ...grid });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+        }
       }
     },
     [user, view, search, sort, filters, ratingSource, navigateTo],
@@ -2068,8 +2080,9 @@ export function App() {
     },
     {
       id: 'favorites',
-      label: 'Favorites',
+      label: 'Favourites',
       detail: 'My List',
+      keywords: 'favorites favourites liked hearts saved',
       icon: <Heart className={iconClass} />,
       run: () => navigateTo({ kind: 'mylist', tab: 'favorites' }),
     },
@@ -2167,6 +2180,14 @@ export function App() {
       }}
     >
     <div className="lune-backdrop isolate min-h-dvh flex">
+      {!isWatchView && (
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:inline-flex focus:items-center focus:h-11 focus:px-5 focus:rounded-full focus:bg-accent focus:text-on-accent focus:text-sm font-semibold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-tone/55"
+        >
+          Skip to content
+        </a>
+      )}
       {!isWatchView && <AppSidebar {...shellNav} />}
 
       <div className={`flex-1 min-w-0 flex flex-col ${isWatchView ? '' : MOBILE_TAB_BAR_PADDING}`}>
@@ -2174,7 +2195,7 @@ export function App() {
 
       {/* Full-Bleed Detail Pages (Item / Series) */}
       {isFullBleedPage ? (
-        <main className="flex-1 w-full">
+        <main id="main-content" tabIndex={-1} className="flex-1 w-full focus:outline-none">
           <ChunkErrorBoundary resetKey={viewToPath(view)}>
           {view.kind === 'item' && (
             <Suspense
@@ -2194,6 +2215,7 @@ export function App() {
                 refreshKey={detailRefreshKey}
                 backLabel={backLabelFor({ kind: 'home' })}
                 onBack={() => goBack({ kind: 'home' })}
+                onGoHome={() => navigateTo({ kind: 'home' })}
                 onPlay={(it, opts) => startPlayback(it, opts)}
                 onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
                 onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
@@ -2226,6 +2248,7 @@ export function App() {
                   isAdmin={user.role === 'admin'}
                   backLabel={backLabelFor({ kind: 'collections' })}
                   onBack={() => goBack({ kind: 'collections' })}
+                  onGoHome={() => navigateTo({ kind: 'home' })}
                   onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
                   onPlay={(it) => startPlayback(it)}
                   onDeleted={() => navigateTo({ kind: 'collections' })}
@@ -2275,7 +2298,11 @@ export function App() {
           </ChunkErrorBoundary>
         </main>
       ) : (
-        <>
+        <div
+          id={showHomeStage ? 'main-content' : undefined}
+          tabIndex={showHomeStage ? -1 : undefined}
+          className="flex-1 min-w-0 flex flex-col focus:outline-none"
+        >
         {showHomeStage && (
           <HomeStage
             upNext={upNextEntries}
@@ -2292,7 +2319,9 @@ export function App() {
         )}
         {/* Standard Padded Container Views */}
         <main
-          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-12 ${
+          id={showHomeStage ? undefined : 'main-content'}
+          tabIndex={showHomeStage ? undefined : -1}
+          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-12 focus:outline-none ${
             // The console is a working surface: let it use the whole window.
             view.kind === 'console' ? '' : 'max-w-[1600px] '
           }${
@@ -2304,6 +2333,24 @@ export function App() {
           }`}
         >
           <ChunkErrorBoundary resetKey={viewToPath(view)}>
+          {view.kind === 'not_found' && (
+            <div className="py-24 flex flex-col items-center text-center">
+              <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+                Page not found
+              </h1>
+              <p className="mt-3 text-[15px] text-ink-secondary max-w-md leading-relaxed">
+                We couldn’t find a page at this address.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateTo({ kind: 'home' })}
+                className="mt-6 inline-flex items-center justify-center h-11 px-6 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              >
+                Go home
+              </button>
+            </div>
+          )}
+
           {view.kind === 'console' && user.role === 'admin' && (
             <Suspense fallback={<RouteFallback />}>
               <AdminConsole
@@ -2560,7 +2607,7 @@ export function App() {
                       onClick={() => navigateTo({ kind: 'mylist', tab: 'watchlist' })}
                       className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
                     >
-                      <span>My Watchlist</span>
+                      <span>My watchlist</span>
                       <ChevronRight className="w-4 h-4 text-ink-secondary group-hover:text-ink group-hover:translate-x-0.5 transition-all" />
                     </button>
                   }
@@ -2574,7 +2621,7 @@ export function App() {
                         }
                         onPreview={tintFrom}
                         onRemove={handleRemoveWatchlist}
-                        removeLabel="Remove from Watchlist"
+                        removeLabel="Remove from watchlist"
                       />
                     </div>
                   ))}
@@ -2599,7 +2646,7 @@ export function App() {
                         onClick={() => navigateTo({ kind: 'console', section: 'libraries' })}
                         className="mt-5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
                       >
-                        Configure Libraries
+                        Configure libraries
                       </button>
                     )}
                   </div>
@@ -2620,7 +2667,7 @@ export function App() {
                           onClick={() => navigateTo({ kind: 'recent', libraryId: library.id })}
                           className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
                         >
-                          <span>Recently Added in {library.name}</span>
+                          <span>Recently added in {library.name}</span>
                           <ChevronRight className="w-4 h-4 text-ink-secondary group-hover:text-ink group-hover:translate-x-0.5 transition-all" />
                         </button>
                       }
@@ -2805,10 +2852,12 @@ export function App() {
             const filmTotal =
               (gridState.key === activeGridKey ? gridState.itemsTotal : cachedGrid?.itemsTotal) ?? libItems.length;
             const filtered = countActiveFilters(filters) > 0 || favoritesOnly;
-            const libraryLoading = (!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded);
+            const libraryLoadFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
+            const libraryLoading =
+              !libraryLoadFailed && ((!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded));
             // Filtered: how many match, out of the whole library where the total is known.
             const shownFilms = favoritesOnly ? visibleItems.length : filmTotal;
-            const librarySubtitle = libraryLoading
+            const librarySubtitle = libraryLoading || libraryLoadFailed
               ? activeLibrary.kind === 'movies'
                 ? plural(activeLibrary.item_count, 'film', 'films')
                 : activeLibrary.kind === 'shows'
@@ -2851,7 +2900,9 @@ export function App() {
                   series={visibleSeries}
                   items={visibleItems}
                   loading={libraryLoading}
-                  refreshing={sameLibraryPrev}
+                  refreshing={sameLibraryPrev && !libraryLoadFailed}
+                  loadError={libraryLoadFailed ? `Couldn’t load ${activeLibrary.name}` : undefined}
+                  onRetry={libraryLoadFailed ? () => void loadData({ force: true }) : undefined}
                   facets={activeFacets}
                   filters={filters}
                   onFiltersChange={setFilters}
@@ -2865,7 +2916,7 @@ export function App() {
                   onAnimeFilterChange={showAnimeSwitch ? setAnimeFilter : undefined}
                   emptyMessage={
                     favoritesOnly
-                      ? `No favorites in ${activeLibrary.name} yet.`
+                      ? `No favourites in ${activeLibrary.name} yet.`
                       : activeFilterCount > 0
                         ? `Nothing in ${activeLibrary.name} matches these filters.`
                         : `${activeLibrary.name} is empty. Run a scan in Console to fill it.`
@@ -2883,7 +2934,7 @@ export function App() {
           })()}
           </ChunkErrorBoundary>
         </main>
-        </>
+        </div>
       )}
       </div>
 

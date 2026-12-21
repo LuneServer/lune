@@ -822,8 +822,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
           <div className="divide-y divide-tone/[0.08]">
             {/* Master Automatic Schedule */}
-            <div className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
+            <div className="py-4 first:pt-1 flex items-start justify-between gap-4">
+              <div className="min-w-0 flex-1 space-y-1 max-w-lg">
                 <div className="text-sm font-medium text-ink">Automatic housekeeping</div>
                 <p className="text-[13px] leading-relaxed text-ink-secondary">
                   Run enabled tasks automatically in the background. You can always trigger a pass
@@ -831,7 +831,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <TogglePill
                   loading={!status}
                   checked={cfg.enabled}
@@ -969,18 +969,31 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* Orphaned Artwork Cleanup */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <label
-                  htmlFor="lune-maint-artwork-grace"
-                  className="block text-sm font-medium text-ink"
-                >
-                  Orphaned artwork cleanup
-                </label>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Removes cached posters, backdrops, and cast portraits no longer referenced by any
-                  library item. Skips automatically if a library scan is running or if a file is
-                  newer than the grace window.
-                </p>
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <label
+                    htmlFor="lune-maint-artwork-grace"
+                    className="block text-sm font-medium text-ink"
+                  >
+                    Orphaned artwork cleanup
+                  </label>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Removes cached posters, backdrops, and cast portraits no longer referenced by any
+                    library item. Skips automatically if a library scan is running or if a file is
+                    newer than the grace window.
+                  </p>
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.cleanup_orphaned_artwork}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, cleanup_orphaned_artwork: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle orphaned artwork cleanup"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
@@ -1004,15 +1017,17 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     <span className="text-sm text-ink-secondary">hrs</span>
                   </div>
                 )}
-                <TogglePill
-                  loading={!status}
-                  checked={cfg.cleanup_orphaned_artwork}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, cleanup_orphaned_artwork: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle orphaned artwork cleanup"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.cleanup_orphaned_artwork}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, cleanup_orphaned_artwork: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle orphaned artwork cleanup"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}
@@ -1031,17 +1046,30 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* Transcode & Subtitle Cache Cleanup */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <label
-                  htmlFor="lune-maint-sub-days"
-                  className="block text-sm font-medium text-ink"
-                >
-                  Transcode &amp; subtitle cache cleanup
-                </label>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Removes abandoned transcode folders (never touching active streams) and extracted
-                  embedded `.vtt` subtitle caches older than the retention window.
-                </p>
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <label
+                    htmlFor="lune-maint-sub-days"
+                    className="block text-sm font-medium text-ink"
+                  >
+                    Transcode &amp; subtitle cache cleanup
+                  </label>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Removes abandoned transcode folders (never touching active streams) and extracted
+                    embedded `.vtt` subtitle caches older than the retention window.
+                  </p>
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.cleanup_transcode_cache}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, cleanup_transcode_cache: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle transcode and subtitle cache cleanup"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
@@ -1065,15 +1093,17 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     <span className="text-sm text-ink-secondary">days</span>
                   </div>
                 )}
-                <TogglePill
-                  loading={!status}
-                  checked={cfg.cleanup_transcode_cache}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, cleanup_transcode_cache: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle transcode and subtitle cache cleanup"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.cleanup_transcode_cache}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, cleanup_transcode_cache: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle transcode and subtitle cache cleanup"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}
@@ -1092,17 +1122,30 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* Audit Log Retention */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <label
-                  htmlFor="lune-maint-audit-days"
-                  className="block text-sm font-medium text-ink"
-                >
-                  Audit log retention
-                </label>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Prunes security and activity audit events older than the retention window (7–3650
-                  days) to keep the database compact.
-                </p>
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <label
+                    htmlFor="lune-maint-audit-days"
+                    className="block text-sm font-medium text-ink"
+                  >
+                    Audit log retention
+                  </label>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Prunes security and activity audit events older than the retention window (7–3650
+                    days) to keep the database compact.
+                  </p>
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.prune_audit_logs}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, prune_audit_logs: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle audit log retention"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
@@ -1126,15 +1169,17 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     <span className="text-sm text-ink-secondary">days</span>
                   </div>
                 )}
-                <TogglePill
-                  loading={!status}
-                  checked={cfg.prune_audit_logs}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, prune_audit_logs: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle audit log retention"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.prune_audit_logs}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, prune_audit_logs: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle audit log retention"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}
@@ -1153,24 +1198,39 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* Generate Chapter Stills */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">Generate chapter stills</div>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Extracts 480p JPEG stills at chapter keyframes during off-peak maintenance.
-                  Automatically pauses during active streams or library scans.
-                </p>
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <div className="text-sm font-medium text-ink">Generate chapter stills</div>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Extracts 480p JPEG stills at chapter keyframes during off-peak maintenance.
+                    Automatically pauses during active streams or library scans.
+                  </p>
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.generate_chapter_thumbnails}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, generate_chapter_thumbnails: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle chapter stills generation"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                <TogglePill
-                  loading={!status}
-                  checked={cfg.generate_chapter_thumbnails}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, generate_chapter_thumbnails: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle chapter stills generation"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.generate_chapter_thumbnails}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, generate_chapter_thumbnails: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle chapter stills generation"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}
@@ -1189,67 +1249,82 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* Scrubbing Previews (Trickplay) */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">Generate scrubbing previews</div>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Builds timeline preview thumbnails shown while scrubbing. Built to stay small
-                  and cheap: decodes keyframes only, single-threaded at background priority, and
-                  paused whenever someone is streaming or a library scan runs. Thumbnails are packed
-                  into AVIF sprite sheets (WebP or JPEG if this server's FFmpeg can't encode AVIF),
-                  and repeated frames such as static shots, black screens and credits are stored
-                  once. Titles are only rebuilt when the file or these settings change.
-                </p>
-                {cfg.generate_trickplay && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                    <label className="flex items-center gap-1.5 text-[13px] text-ink-secondary">
-                      Every
-                      <select
-                        value={cfg.trickplay_interval_seconds ?? 10}
-                        onChange={(e) => {
-                          setCfg((prev) => ({ ...prev, trickplay_interval_seconds: Number(e.target.value) }));
-                          clearFeedback();
-                        }}
-                        className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                      >
-                        {TRICKPLAY_INTERVALS.map((sec) => (
-                          <option key={sec} value={sec}>
-                            {sec}s
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-[13px] text-ink-secondary">
-                      Size
-                      <select
-                        value={cfg.trickplay_width ?? 320}
-                        onChange={(e) => {
-                          setCfg((prev) => ({ ...prev, trickplay_width: Number(e.target.value) }));
-                          clearFeedback();
-                        }}
-                        className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                      >
-                        {TRICKPLAY_WIDTHS.map((w) => (
-                          <option key={w.px} value={w.px}>
-                            {w.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <span className="text-xs text-ink-secondary">Changing these rebuilds every title.</span>
-                  </div>
-                )}
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <div className="text-sm font-medium text-ink">Generate scrubbing previews</div>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Builds timeline preview thumbnails shown while scrubbing. Built to stay small
+                    and cheap: decodes keyframes only, single-threaded at background priority, and
+                    paused whenever someone is streaming or a library scan runs. Thumbnails are packed
+                    into AVIF sprite sheets (WebP or JPEG if this server's FFmpeg can't encode AVIF),
+                    and repeated frames such as static shots, black screens and credits are stored
+                    once. Titles are only rebuilt when the file or these settings change.
+                  </p>
+                  {cfg.generate_trickplay && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                      <label className="flex items-center gap-1.5 text-[13px] text-ink-secondary">
+                        Every
+                        <select
+                          value={cfg.trickplay_interval_seconds ?? 10}
+                          onChange={(e) => {
+                            setCfg((prev) => ({ ...prev, trickplay_interval_seconds: Number(e.target.value) }));
+                            clearFeedback();
+                          }}
+                          className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm tabular-nums text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        >
+                          {TRICKPLAY_INTERVALS.map((sec) => (
+                            <option key={sec} value={sec}>
+                              {sec}s
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[13px] text-ink-secondary">
+                        Size
+                        <select
+                          value={cfg.trickplay_width ?? 320}
+                          onChange={(e) => {
+                            setCfg((prev) => ({ ...prev, trickplay_width: Number(e.target.value) }));
+                            clearFeedback();
+                          }}
+                          className="rounded-xl bg-canvas border border-tone/12 h-11 px-3 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        >
+                          {TRICKPLAY_WIDTHS.map((w) => (
+                            <option key={w.px} value={w.px}>
+                              {w.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <span className="text-xs text-ink-secondary">Changing these rebuilds every title.</span>
+                    </div>
+                  )}
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={Boolean(cfg.generate_trickplay)}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, generate_trickplay: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle scrubbing preview generation"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                <TogglePill
-                  loading={!status}
-                  checked={Boolean(cfg.generate_trickplay)}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, generate_trickplay: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle scrubbing preview generation"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={Boolean(cfg.generate_trickplay)}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, generate_trickplay: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle scrubbing preview generation"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}
@@ -1268,24 +1343,39 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* External Ratings */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">External ratings</div>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Refreshes IMDb ratings, plus Rotten Tomatoes and Metacritic when an MDBList key is set. Sources are
-                  configured under Libraries.
-                </p>
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <div className="text-sm font-medium text-ink">External ratings</div>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Refreshes IMDb ratings, plus Rotten Tomatoes and Metacritic when an MDBList key is set. Sources are
+                    configured under Libraries.
+                  </p>
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.sync_external_ratings ?? true}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, sync_external_ratings: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle external ratings sync"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                <TogglePill
-                  loading={!status}
-                  checked={cfg.sync_external_ratings ?? true}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, sync_external_ratings: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle external ratings sync"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.sync_external_ratings ?? true}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, sync_external_ratings: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle external ratings sync"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}
@@ -1304,24 +1394,39 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* SQLite Optimization */}
             <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <div className="text-sm font-medium text-ink">SQLite optimization</div>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Runs non-blocking query planner statistics updates (<code>PRAGMA optimize</code>)
-                  and a passive WAL checkpoint without locking active readers or writers.
-                </p>
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <div className="text-sm font-medium text-ink">SQLite optimization</div>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Runs non-blocking query planner statistics updates (<code>PRAGMA optimize</code>)
+                    and a passive WAL checkpoint without locking active readers or writers.
+                  </p>
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.optimize_database}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, optimize_database: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle SQLite optimization"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                <TogglePill
-                  loading={!status}
-                  checked={cfg.optimize_database}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, optimize_database: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle SQLite optimization"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.optimize_database}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, optimize_database: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle SQLite optimization"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}
@@ -1340,18 +1445,31 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
             {/* Automated SQLite Backups */}
             <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 max-w-lg">
-                <label
-                  htmlFor="lune-maint-backup-retention"
-                  className="block text-sm font-medium text-ink"
-                >
-                  Database backups
-                </label>
-                <p className="text-[13px] leading-relaxed text-ink-secondary">
-                  Creates a consistent online SQLite snapshot (<code>VACUUM INTO</code>) during each
-                  maintenance pass and prunes the oldest scheduled backups beyond the retention
-                  count (1–90).
-                </p>
+              <div className="flex items-start justify-between gap-4 min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-1 max-w-lg">
+                  <label
+                    htmlFor="lune-maint-backup-retention"
+                    className="block text-sm font-medium text-ink"
+                  >
+                    Database backups
+                  </label>
+                  <p className="text-[13px] leading-relaxed text-ink-secondary">
+                    Creates a consistent online SQLite snapshot (<code>VACUUM INTO</code>) during each
+                    maintenance pass and prunes the oldest scheduled backups beyond the retention
+                    count (1–90).
+                  </p>
+                </div>
+                <div className="sm:hidden shrink-0">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.backup_database ?? true}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, backup_database: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle automated database backups"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
@@ -1375,15 +1493,17 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     <span className="text-sm text-ink-secondary">backups</span>
                   </div>
                 )}
-                <TogglePill
-                  loading={!status}
-                  checked={cfg.backup_database ?? true}
-                  onChange={(v) => {
-                    setCfg((prev) => ({ ...prev, backup_database: v }));
-                    clearFeedback();
-                  }}
-                  label="Toggle automated database backups"
-                />
+                <div className="hidden sm:block">
+                  <TogglePill
+                    loading={!status}
+                    checked={cfg.backup_database ?? true}
+                    onChange={(v) => {
+                      setCfg((prev) => ({ ...prev, backup_database: v }));
+                      clearFeedback();
+                    }}
+                    label="Toggle automated database backups"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={runningNow || status?.running}

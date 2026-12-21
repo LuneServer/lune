@@ -25,7 +25,8 @@ import { LuneMark } from '../LuneMark';
 import { MetaLine } from '../MetaLine';
 import { RatingBadges, hasVisibleRating } from '../RatingBadges';
 import { useActiveRatingSources } from '../../lib/ratingSources';
-import { episodeCode, timeLabelFor } from './BackdropCard';
+import { formatEpisodeCode, isDuplicateEpisodeTitle } from '../../lib/episodeFormat';
+import { timeLabelFor } from './BackdropCard';
 import { itemTitleKeys, seriesTitleKeys } from './titleKeys';
 import { HoverAmbient, clearTint } from '../HoverAmbient';
 import { useArtShade } from '../detail/Ambient';
@@ -146,7 +147,6 @@ interface CardContent {
   tmdbVotes?: number;
   episode?: boolean;
   externalRatings?: ExternalRatings;
-  art?: string;
   /** Backdrop, then poster: the card falls back down this list when an image fails to load. */
   sources: string[];
   progress: number;
@@ -264,7 +264,6 @@ function contentFor(e: StageEntry): CardContent {
       tmdbRating: s.rating,
       tmdbVotes: s.rating_votes,
       externalRatings: s.external_ratings,
-      art: s.backdrop_url || s.poster_url,
       sources: [s.backdrop_url, s.poster_url].filter((u): u is string => Boolean(u)),
       progress: 0,
     };
@@ -272,12 +271,12 @@ function contentFor(e: StageEntry): CardContent {
   const { item, progress } = e;
   const isEpisode = item.kind === 'episode';
   const title = isEpisode ? item.series_title || item.title : item.title;
-  const code = isEpisode ? episodeCode(item) : '';
+  const code = isEpisode ? formatEpisodeCode(item) : '';
   const total = progress && progress.duration_ms > 0 ? progress.duration_ms : item.duration_ms;
   return {
     title,
     episodeCode: code,
-    episodeTitle: isEpisode && item.title && item.title !== title && item.title.toUpperCase() !== code ? item.title : undefined,
+    episodeTitle: isEpisode && item.title && item.title !== title && !isDuplicateEpisodeTitle(item.title, code) ? item.title : undefined,
     meta: [
       !isEpisode && item.year ? String(item.year) : '',
       e.resumable ? timeLabelFor(item, progress) : item.duration_ms > 0 ? formatDuration(item.duration_ms) : '',
@@ -286,7 +285,6 @@ function contentFor(e: StageEntry): CardContent {
     tmdbVotes: item.rating_votes,
     episode: isEpisode,
     externalRatings: item.external_ratings,
-    art: item.backdrop_url || item.poster_url,
     sources: [item.backdrop_url, item.poster_url].filter((u): u is string => Boolean(u)),
     progress: e.resumable && total > 0 ? Math.min(1, (progress?.position_ms ?? 0) / total) : 0,
   };
@@ -711,7 +709,7 @@ export function HomeStage({
       </section>
     );
   }
-  const focusedArt = contentFor(focused).art;
+  const focusedArt = contentFor(focused).sources;
   const peekedAt = peeked ? entries.findIndex((e) => e.key === peeked.key) : -1;
   const peek = (entry: StageEntry, dot: HTMLElement) => {
     // Likely the next stop: have its picture ready.
@@ -723,7 +721,7 @@ export function HomeStage({
     <section aria-label="Home" className="relative" onPointerEnter={(e) => e.pointerType === 'mouse' && clearTint()}>
       {/* The focused stage card tints the page until a shelf poster below is hovered; moving the
           stage, or pointing back at it, hands the tint back. */}
-      <HoverAmbient fallback={focusedArt} resetKey={focusedArt} />
+      <HoverAmbient fallback={focusedArt} resetKey={focusedArt[0]} />
       {header}
       {undoToast}
 

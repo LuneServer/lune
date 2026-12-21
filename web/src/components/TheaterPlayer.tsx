@@ -85,7 +85,7 @@ import {
   type QualityPreset,
 } from '../lib/autoQuality';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
-import { episodeCode } from './home/BackdropCard';
+import { formatEpisodeCode as episodeCode } from '../lib/episodeFormat';
 import { WatchTogetherLobby } from './WatchTogetherLobby';
 import { WatchTogetherPanel } from './WatchTogetherPanel';
 import {
@@ -2524,9 +2524,10 @@ export function TheaterPlayer({
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
   const bufferAheadSec = Math.max(0, bufferedEnd - currentTime);
 
+  const activeEpisodeCode = activeItem?.series_title ? episodeCode(activeItem) : '';
   const epPrefix =
-    activeItem?.series_title && activeItem.season_number != null && activeItem.episode_number != null
-      ? `${activeItem.series_title} - S${activeItem.season_number}:E${activeItem.episode_number} - `
+    activeItem?.series_title && activeEpisodeCode
+      ? `${activeItem.series_title} · ${activeEpisodeCode} · `
       : '';
   const titleText = activeItem
     ? `${epPrefix}${activeItem.title}${activeItem.year && !activeItem.series_title ? ` (${activeItem.year})` : ''}`
@@ -3085,10 +3086,10 @@ export function TheaterPlayer({
           >
             <p className="text-sm text-white/80 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="font-semibold text-white">Up next</span>
-              {nextItem.season_number != null && nextItem.episode_number != null && (
+              {episodeCode(nextItem) && (
                 <>
                   <span className="text-white/45">·</span>
-                  <span>{`S${String(nextItem.season_number).padStart(2, '0')}E${String(nextItem.episode_number).padStart(2, '0')}`}</span>
+                  <span>{episodeCode(nextItem)}</span>
                 </>
               )}
               {nextItem.duration_ms > 0 && (

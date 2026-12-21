@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronDown, ImageOff, Loader2, Lock, RotateCcw, Star, Upload, X } from 'lucide-react';
 import type { ImageCandidate, ImageLockField, ImageOptions } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 interface Props {
   heading: string;
@@ -50,7 +50,7 @@ export function ImageEditorModal({
   onReset,
   onClose,
 }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
   const [kind, setKind] = useState<ImageLockField>('poster');
   const [options, setOptions] = useState<ImageOptions | null>(null);
   const [loading, setLoading] = useState(true);
@@ -61,12 +61,10 @@ export function ImageEditorModal({
   const loadRef = useRef(loadOptions);
   const tablistRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !busy,
+  });
 
   useEffect(() => {
     let active = true;
@@ -79,14 +77,6 @@ export function ImageEditorModal({
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
 
   const candidates = useMemo(
     () => (options?.candidates ?? []).filter((c) => c.kind === kind),
@@ -151,11 +141,12 @@ export function ImageEditorModal({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="image-editor-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <header className="px-5 sm:px-6 pt-5 pb-4 border-b border-tone/[0.08] flex items-start justify-between gap-4 shrink-0">
           <div className="min-w-0">
