@@ -100,14 +100,6 @@ type Service struct {
 	now func() time.Time
 	// collectionBackfillRunning keeps BackfillTMDBCollections to one run at a time.
 	collectionBackfillRunning atomic.Bool
-	// fullResBackdrops mirrors the persisted ArtworkConfig.FullResBackdrops setting.
-	fullResBackdrops atomic.Bool
-	backfillMu       sync.Mutex
-	backfillRunID    uint64
-	backfillStatus   BackdropBackfillStatus
-	backfillEstValid bool
-	backfillEst      BackdropStorageEstimate
-	backfillCancel   context.CancelFunc
 }
 
 // NewService creates a library & scanning service.
@@ -118,18 +110,12 @@ func NewService(s *store.Store, prober metadata.Prober, logger *slog.Logger) *Se
 	if logger == nil {
 		logger = slog.Default()
 	}
-	svc := &Service{
+	return &Service{
 		store:  s,
 		prober: prober,
 		logger: logger,
 		scans:  make(map[string]*ScanStatus),
 	}
-	if s != nil {
-		if cfg, err := s.GetArtworkConfig(context.Background()); err == nil {
-			svc.fullResBackdrops.Store(cfg.FullResBackdrops)
-		}
-	}
-	return svc
 }
 
 // SetEnricher attaches an optional remote metadata enricher (e.g. TMDB).
@@ -137,9 +123,6 @@ func (s *Service) SetEnricher(e metadata.Enricher) {
 	s.mu.Lock()
 	s.enricher = e
 	s.mu.Unlock()
-	if configurable, ok := e.(metadata.BackdropQualityConfigurable); ok && configurable != nil {
-		configurable.SetFullResBackdrops(s.fullResBackdrops.Load())
-	}
 }
 
 // HasEnricher reports whether a remote metadata enricher is configured.
@@ -1342,7 +1325,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 	}
 
 	st := s.GetScanStatus(lib.ID)
-	if s.FullResBackdrops() && len(touchedEpisodeIDs) > 0 {
+	if len(touchedEpisodeIDs) > 0 {
 		s.ensureSeriesHeroBackdropsForItems(ctx, lib.ID, touchedEpisodeIDs)
 	}
 	if st.Added+st.Updated+st.Removed >= 50 {
@@ -1942,7 +1925,7 @@ func (s *Service) refreshItem(ctx context.Context, itemID, overrideTitle string,
 	if remoteCol != nil {
 		s.syncTMDBCollections(ctx, []itemCollectionLink{{itemID: item.ID, col: remoteCol}})
 	}
-	if ensureSeriesHero && item.Kind == "episode" && s.FullResBackdrops() {
+	if ensureSeriesHero && item.Kind == "episode" {
 		s.ensureSeriesHeroBackdrop(ctx, item.LibraryID, item.SeriesTitle)
 	}
 	if _, err := s.store.RestoreArchivedUserState(ctx, item.LibraryID, []store.MediaItem{item}); err != nil {

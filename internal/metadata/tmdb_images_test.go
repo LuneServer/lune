@@ -68,29 +68,19 @@ func TestTMDBListAndDownloadImages(t *testing.T) {
 	if b, _ := os.ReadFile(bgPath); string(b) != "backdrop-bytes" || !strings.Contains(bgPath, "/tmdb/w1280/") {
 		t.Fatalf("downloaded backdrop %q = %q", bgPath, b)
 	}
+	// Backdrop DownloadImage always caches original too; poster does not.
+	origPath := strings.Replace(bgPath, "/tmdb/w1280/", "/tmdb/original/", 1)
+	if b, err := os.ReadFile(origPath); err != nil || string(b) != "original-backdrop-bytes" {
+		t.Fatalf("expected original backdrop cached at %q, got (%q, %v)", origPath, string(b), err)
+	}
+	origPoster := strings.Replace(path, "/tmdb/w780/", "/tmdb/original/", 1)
+	if _, err := os.Stat(origPoster); !os.IsNotExist(err) {
+		t.Fatalf("poster must not cache original at %q", origPoster)
+	}
 	if _, err := c.DownloadImage(ctx, "poster", "/../x.jpg"); !errors.Is(err, ErrInvalidImage) {
 		t.Fatalf("traversal err = %v", err)
 	}
 	if _, err := c.DownloadImage(ctx, "logo", "/best.jpg"); !errors.Is(err, ErrInvalidImage) {
 		t.Fatalf("bad kind err = %v", err)
-	}
-
-	// Full-res enabled: backdrop DownloadImage also caches original; poster does not.
-	c.SetFullResBackdrops(true)
-	bgPath2, err := c.DownloadImage(ctx, "backdrop", "/wide2.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	origPath := strings.Replace(bgPath2, "/tmdb/w1280/", "/tmdb/original/", 1)
-	if b, err := os.ReadFile(origPath); err != nil || string(b) != "original-backdrop-bytes" {
-		t.Fatalf("expected original backdrop cached at %q, got (%q, %v)", origPath, string(b), err)
-	}
-	posterPath2, err := c.DownloadImage(ctx, "poster", "/best2.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	origPoster := strings.Replace(posterPath2, "/tmdb/w780/", "/tmdb/original/", 1)
-	if _, err := os.Stat(origPoster); !os.IsNotExist(err) {
-		t.Fatalf("poster must not cache original at %q", origPoster)
 	}
 }

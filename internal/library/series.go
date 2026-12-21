@@ -91,8 +91,6 @@ func (s *Service) RefreshSeries(ctx context.Context, libraryID, seriesTitle, ove
 	if final, err := s.seriesTitleOfItem(ctx, refreshedIDs[0], resolvedTitle); err == nil {
 		resolvedTitle = final
 	}
-	if s.FullResBackdrops() {
-		s.ensureSeriesHeroBackdrop(ctx, libraryID, resolvedTitle)
-	}
+	s.ensureSeriesHeroBackdrop(ctx, libraryID, resolvedTitle)
 	return updated, resolvedTitle, nil
 }

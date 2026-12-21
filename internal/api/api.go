@@ -471,7 +471,6 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerNetworkAdminRoutes(api, deps.Config, deps.Store, runtimeNet, deps.AirlockCtrl)
 	registerAirlockRoutes(r, api, runtimeNet, deps.Store, deps.Auth, deps.Notifications, deps.Events, deps.AirlockCtrl, deps.AirlockSecret)
 	registerMaintenanceAdminRoutes(r, api, deps.Maintenance, deps.Store)
-	registerArtworkAdminRoutes(api, deps.Library, deps.Store)
 	registerRatingsAdminRoutes(api, deps.Ratings, deps.Store)
 	registerNotificationAdminRoutes(api, deps.Notifications, runtimeNet)
 	registerUserNotificationRoutes(api, deps.Store, deps.Events)
