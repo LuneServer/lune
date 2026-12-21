@@ -173,6 +173,13 @@ body {
   min-width: 0;
 }
 
+/* `PHONE_HIDDEN_META`: leaves with its separator. */
+@media (max-width: 639.98px) {
+  .lune-meta-item:has(> .lune-phone-hidden) {
+    display: none;
+  }
+}
+
 .lune-meta-item::before {
   content: "\00B7";
   flex: none;
@@ -910,6 +917,222 @@ body {
   }
 }
 
+.lune-detail {
+  /* The picture's own colour, for the shading on phones and behind a poster in light. Neutral until known. */
+  --shade-h: 233;
+  --shade-s: 35%;
+  --shade-l: 6.7%;
+  --shade: var(--shade-h) var(--shade-s) var(--shade-l);
+}
+
+.lune-detail-copy {
+  max-width: 760px;
+}
+
+@media (min-width: 640px) {
+  .lune-detail-body {
+    min-height: min(68vh, 640px);
+  }
+}
+
+/*
+ * No wide artwork: the poster stands at the right and the page's wash, made from the same poster,
+ * lights the room. The copy keeps clear of it, and the hero is just tall enough to hold it.
+ */
+.lune-detail[data-poster] {
+  --poster-w: 180px;
+  --poster-top: 72px;
+  --poster-right: 24px;
+}
+
+.lune-detail-poster {
+  position: absolute;
+  top: var(--poster-top);
+  right: var(--poster-right);
+  width: var(--poster-w);
+  aspect-ratio: 2 / 3;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 28px 60px -18px rgba(0, 0, 0, 0.7);
+}
+
+.lune-detail-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lune-detail-poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.lune-detail[data-poster] .lune-detail-scrim {
+  background: linear-gradient(90deg, rgba(8, 9, 12, 0.6) 0, rgba(8, 9, 12, 0.5) calc(var(--cx) + 420px), rgba(8, 9, 12, 0.12) 100%);
+  /* Nothing to hide at the foot, so the shading leaves slowly: over a bright poster a short fade shows as a band. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+}
+
+@media (min-width: 640px) {
+  .lune-detail[data-poster] .lune-detail-body {
+    min-height: calc(var(--poster-w) * 1.5 + var(--poster-top) + 60px);
+  }
+  .lune-detail[data-poster] .lune-detail-copy {
+    max-width: min(760px, calc(100% - var(--poster-w) - 32px));
+  }
+}
+
+@media (min-width: 768px) {
+  .lune-detail[data-poster] {
+    --poster-w: 220px;
+    --poster-top: 28px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .lune-detail[data-poster] {
+    --poster-w: 240px;
+    --poster-right: 48px;
+  }
+}
+
+/* Too narrow for the buttons beside the poster: they take the full width below it. */
+@media (min-width: 640px) and (max-width: 1279.98px) {
+  .lune-detail[data-poster] .lune-detail-body {
+    min-height: calc(var(--poster-w) * 1.5 + var(--poster-top) + 132px);
+  }
+  .lune-detail[data-poster] .lune-detail-actions {
+    margin-right: calc(-32px - var(--poster-w));
+  }
+}
+
+@media (min-width: 1280px) {
+  .lune-detail[data-poster] {
+    --poster-w: 316px;
+  }
+  .lune-detail-poster {
+    border-radius: 28px;
+  }
+}
+
+/*
+ * Phones: the picture fills the top of the screen behind the clear top bar and eases into its own dark
+ * colour under the words, which start at a fixed height so a longer synopsis never moves the picture.
+ */
+@media (max-width: 639.98px) {
+  .lune-detail {
+    --hero-top: clamp(190px, 31svh, 258px);
+  }
+
+  .lune-detail-body {
+    padding-top: var(--hero-top);
+  }
+
+  .lune-detail-art {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .lune-detail-picture {
+    height: min(100%, 460px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.6) 76%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.6) 76%, transparent 100%);
+  }
+
+  /* The first layer keeps the top bar's buttons readable over a bright sky; the second carries the words. */
+  .lune-detail-scrim,
+  .lune-detail[data-poster] .lune-detail-scrim {
+    background:
+      linear-gradient(to bottom, rgba(6, 7, 14, 0.62) 0, rgba(6, 7, 14, 0.52) 44px, rgba(6, 7, 14, 0.2) 84px, transparent 120px),
+      linear-gradient(
+        to bottom,
+        transparent calc(var(--hero-top) - 120px),
+        hsl(var(--shade) / 0.34) calc(var(--hero-top) - 56px),
+        hsl(var(--shade) / 0.66) var(--hero-top),
+        hsl(var(--shade) / 0.8) calc(var(--hero-top) + 72px),
+        hsl(var(--shade) / 0.86) 100%
+      );
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%);
+  }
+
+  .lune-detail-poster {
+    top: 68px;
+    right: 16px;
+    width: auto;
+    height: calc(var(--hero-top) - 80px);
+    border-radius: 14px;
+  }
+
+  /* The last line fades out where "More" sits. */
+  .lune-detail-cut {
+    -webkit-mask:
+      linear-gradient(#000, #000) top / 100% calc(100% - 1lh) no-repeat,
+      linear-gradient(to left, transparent 56px, #000 104px) bottom / 100% 1lh no-repeat;
+    mask:
+      linear-gradient(#000, #000) top / 100% calc(100% - 1lh) no-repeat,
+      linear-gradient(to left, transparent 56px, #000 104px) bottom / 100% 1lh no-repeat;
+  }
+
+  /* One line: Play stretches, the rest are round. */
+  .lune-detail-actions {
+    flex-wrap: nowrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .lune-detail-actions button {
+    height: 48px;
+  }
+
+  .lune-detail-actions > button:first-child {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 0 12px;
+  }
+
+  .lune-detail-actions > :not(:first-child),
+  .lune-detail-actions > div > button {
+    flex: none;
+    width: 48px;
+  }
+}
+
+/* Small phones: five controls still fit on the line. */
+@media (max-width: 374.98px) {
+  .lune-detail-actions {
+    gap: 6px;
+  }
+
+  .lune-detail-actions button {
+    height: 44px;
+  }
+
+  .lune-detail-actions > button:first-child {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .lune-detail-actions > :not(:first-child),
+  .lune-detail-actions > div > button {
+    width: 44px;
+  }
+
+  .lune-detail-actions:has(> :nth-child(5)) > button:first-child > svg {
+    display: none;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .lune-detail-actions > button:first-child > svg {
+    display: none;
+  }
+}
+
 /* Glass tab switch on the title pages: the active segment is the ink colour, so it reads in both themes. */
 .lune-tabs [role='tab'][aria-selected='true'] {
   background: var(--lune-text-primary);
@@ -927,6 +1150,34 @@ body {
   border-radius: 24px;
   -webkit-mask-image: none;
   mask-image: none;
+}
+
+/* Phones: the card reaches the top and sides of the screen, and its own colour carries on below the picture. */
+@media (max-width: 767.98px) {
+  :root[data-theme='light'] .lune-detail-art {
+    inset: 0;
+    border-radius: 0 0 24px 24px;
+  }
+}
+
+:root[data-theme='light'] .lune-detail {
+  --shade-l: 10%;
+}
+
+@media (max-width: 639.98px) {
+  :root[data-theme='light'] .lune-detail-art {
+    background: hsl(var(--shade));
+  }
+
+  :root[data-theme='light'] .lune-detail-scrim {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* The wash is pale here, so the card itself is lit in the poster's colour. */
+:root[data-theme='light'] .lune-detail[data-poster] .lune-detail-art {
+  background: radial-gradient(85% 100% at 82% 34%, hsl(var(--shade-h) var(--shade-s) 34%), hsl(var(--shade-h) var(--shade-s) 15%) 70%);
 }
 
 @media (min-width: 640px) {

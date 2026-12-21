@@ -54,17 +54,20 @@ import { MetaLine } from './MetaLine';
 import { Ambient } from './detail/Ambient';
 import { initialSeriesSeason, seriesPlayTarget } from './detail/seriesPlay';
 import {
+  ACTION_LABEL,
+  ACTION_PILL,
+  ACTION_ROW,
   DetailHero,
-  GLASS_PILL_LABELLED,
   HeroSynopsis,
   MetaBox,
+  PHONE_HIDDEN_META,
   PRIMARY_PILL,
   PillProgress,
   heroTitleClass,
 } from './detail/DetailHero';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
 import { BAR_PILL, DetailTabs, type DetailTab } from './detail/DetailTabs';
-import { EPISODE_GRID, EpisodeCard } from './detail/EpisodeCard';
+import { EPISODE_GRID, EpisodeCard, EpisodeCardSkeleton } from './detail/EpisodeCard';
 import { CastPanel, DetailBlock, ExternalChip, FactList, DiscoverLinks, SOFT_CHIP, SimilarPanel } from './detail/DetailPanels';
 
 const SERIES_EDITOR_FIELDS: MetadataFieldDef<SeriesEditableField>[] = [
@@ -469,10 +472,9 @@ export function SeriesDetailPage({
   const episodeCount = detail?.episode_count ?? initialSeries?.episode_count ?? 0;
   const watchedCount = detail?.watched_count ?? 0;
   const allWatched = episodeCount > 0 && watchedCount >= episodeCount;
+  const seasonWatched = activeSeason?.episodes.filter((e) => e.progress?.completed).length ?? 0;
   const activeSeasonAllWatched = Boolean(
-    activeSeason &&
-      activeSeason.episodes.length > 0 &&
-      activeSeason.episodes.every((e) => Boolean(e.progress?.completed)),
+    activeSeason && activeSeason.episodes.length > 0 && seasonWatched === activeSeason.episodes.length,
   );
   const isAnime = (detail?.library_kind || initialSeries?.library_kind) === 'anime';
   const isDualAudio = Boolean(detail?.dual_audio ?? initialSeries?.dual_audio);
@@ -493,8 +495,8 @@ export function SeriesDetailPage({
   const longOverview = (detail?.overview?.length ?? 0) > 240;
 
   const tabs: DetailTab[] = [{ id: 'episodes', label: 'Episodes' }];
-  if (cast.length > 0) tabs.push({ id: 'cast', label: 'Cast & crew' });
-  if (hasSimilar) tabs.push({ id: 'similar', label: 'More like this' });
+  if (cast.length > 0) tabs.push({ id: 'cast', label: 'Cast & crew', shortLabel: 'Cast' });
+  if (hasSimilar) tabs.push({ id: 'similar', label: 'More like this', shortLabel: 'Similar' });
   tabs.push({ id: 'details', label: 'Details' });
   const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
 
@@ -525,7 +527,8 @@ export function SeriesDetailPage({
       <Ambient src={[heroArt, backdropURL, playTarget?.backdrop_url, posterURL]} />
 
       <DetailHero
-        art={[backdropURL, playTarget?.backdrop_url, posterURL]}
+        art={[backdropURL, playTarget?.backdrop_url]}
+        posters={detail || !loading ? [posterURL] : undefined}
         backLabel={backLabel}
         onBack={onBack}
         onArtChange={setHeroArt}
@@ -554,7 +557,11 @@ export function SeriesDetailPage({
                 {seasonCount} {seasonCount === 1 ? 'season' : 'seasons'}
               </span>
             ),
-            genres.length > 0 && <DiscoverLinks names={genres.slice(0, 2)} kind="genre" onDiscover={onDiscover} />,
+            genres.length > 0 && (
+              <span className={PHONE_HIDDEN_META}>
+                <DiscoverLinks names={genres.slice(0, 2)} kind="genre" onDiscover={onDiscover} />
+              </span>
+            ),
             isDualAudio && <span>Dual audio</span>,
             detail?.content_rating && <MetaBox>{detail.content_rating}</MetaBox>,
           ]}
@@ -562,9 +569,7 @@ export function SeriesDetailPage({
 
         <HeroSynopsis text={detail?.overview || initialSeries?.overview} />
 
-        {/* Phones: Play and More on one line; Watch Together and Watchlist share the next. */}
-        <div className="flex flex-wrap items-center gap-2.5 mt-1 sm:mt-2">
-          <span aria-hidden="true" className="hidden max-sm:block max-sm:order-5 basis-full h-0 -my-[5px]" />
+        <div className={ACTION_ROW}>
           {playTarget && (
             <button
               type="button"
@@ -572,7 +577,7 @@ export function SeriesDetailPage({
               onFocus={() => prefetchPlayer()}
               onClick={() => onPlayEpisode(playTarget)}
               title={`${playResuming ? 'Resume' : 'Play'} ${playCode} · ${playTarget.title}`}
-              className={`${PRIMARY_PILL} max-sm:order-1 max-sm:flex-1 max-sm:justify-center`}
+              className={PRIMARY_PILL}
             >
               <Play className="w-[17px] h-[17px] fill-current shrink-0" aria-hidden="true" />
               <span className="truncate">
@@ -599,14 +604,14 @@ export function SeriesDetailPage({
                   .finally(() => setTogetherBusy(false));
               }}
               title="Watch in sync with other people on this server"
-              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+              className={ACTION_PILL}
             >
               {togetherBusy ? (
                 <Loader2 className="w-[18px] h-[18px] animate-spin" aria-hidden="true" />
               ) : (
                 <Users className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              Watch Together
+              <span className={ACTION_LABEL}>Watch Together</span>
             </button>
           )}
 
@@ -616,19 +621,20 @@ export function SeriesDetailPage({
               disabled={togglingMark === 'watchlist'}
               onClick={() => handleToggleSeriesMark('watchlist')}
               aria-pressed={detail.in_watchlist}
-              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+              title={detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
+              className={ACTION_PILL}
             >
               {detail.in_watchlist ? (
                 <BookmarkCheck className="w-[18px] h-[18px]" aria-hidden="true" />
               ) : (
                 <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              {detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
+              <span className={ACTION_LABEL}>{detail.in_watchlist ? 'In watchlist' : 'Watchlist'}</span>
             </button>
           )}
 
           {detail && (detail.representative_item_id || isAdmin) && (
-            <DetailMenu open={showMenu} onOpenChange={setShowMenu} busy={refreshing} className="max-sm:order-4">
+            <DetailMenu open={showMenu} onOpenChange={setShowMenu} busy={refreshing}>
               {detail.representative_item_id && (
                 <MenuGroup>
                   <MenuItem
@@ -688,7 +694,7 @@ export function SeriesDetailPage({
         )}
       </DetailHero>
 
-      <div className="relative px-4 sm:px-6 lg:px-12 pt-2 [:root[data-theme='light']_&]:pt-7 pb-16">
+      <div className="relative px-4 sm:px-6 lg:px-12 sm:pt-2 [:root[data-theme='light']_&]:pt-5 sm:[:root[data-theme='light']_&]:pt-7 pb-16">
         <DetailTabs
           tabs={tabs}
           active={activeTab}
@@ -701,6 +707,12 @@ export function SeriesDetailPage({
                 {watchedCount > 0 && (
                   <span className="hidden sm:inline mr-1 text-sm tabular-nums text-ink-muted">
                     {watchedCount} of {episodeCount} watched
+                  </span>
+                )}
+                {/* On phones the count is this season's, beside its name. */}
+                {seasonWatched > 0 && (
+                  <span className="sm:hidden order-1 ml-auto text-[13px] tabular-nums text-ink-secondary">
+                    {seasonWatched} of {activeSeason.episodes.length} watched
                   </span>
                 )}
                 {detail.seasons.length > 1 ? (
@@ -730,7 +742,7 @@ export function SeriesDetailPage({
                   aria-label={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
                   title={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
                   aria-pressed={activeSeasonAllWatched}
-                  className={`${BAR_PILL} px-3 sm:px-4`}
+                  className={`${BAR_PILL} max-sm:order-2 max-sm:w-10 max-sm:px-0 max-sm:justify-center ${seasonWatched > 0 ? '' : 'max-sm:ml-auto'}`}
                 >
                   <CheckCheck className="w-4 h-4" aria-hidden="true" />
                   <span className="hidden sm:inline">{activeSeasonAllWatched ? 'Season watched' : 'Mark season watched'}</span>
@@ -743,10 +755,7 @@ export function SeriesDetailPage({
             (loading || !detail ? (
               <div aria-busy="true" aria-label="Loading episodes" className={EPISODE_GRID}>
                 {Array.from({ length: 4 }, (_, i) => (
-                  <div key={i}>
-                    <div className="aspect-video rounded-[20px] bg-tone/[0.06] animate-pulse" />
-                    <div className="mt-3 h-4 w-2/3 rounded-full bg-tone/[0.06] animate-pulse" />
-                  </div>
+                  <EpisodeCardSkeleton key={i} />
                 ))}
               </div>
             ) : (
@@ -804,7 +813,7 @@ export function SeriesDetailPage({
                     },
                     {
                       label: 'Genres',
-                      value: genres.length > 2 && <DiscoverLinks names={genres} kind="genre" onDiscover={onDiscover} />,
+                      value: genres.length > 0 && <DiscoverLinks names={genres} kind="genre" onDiscover={onDiscover} />,
                     },
                   ]}
                 />
