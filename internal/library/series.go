@@ -65,7 +65,7 @@ func (s *Service) RefreshSeries(ctx context.Context, libraryID, seriesTitle, ove
 	resolvedTitle := seriesTitle
 	var refreshedIDs []string
 	for _, ep := range eps {
-		refreshed, err := s.RefreshItem(ctx, ep.Item.ID, overrideTitle, overrideYear, overrideTMDBID...)
+		refreshed, err := s.refreshItem(ctx, ep.Item.ID, overrideTitle, overrideYear, false, overrideTMDBID...)
 		if err != nil {
 			continue
 		}
@@ -90,6 +90,9 @@ func (s *Service) RefreshSeries(ctx context.Context, libraryID, seriesTitle, ove
 	}
 	if final, err := s.seriesTitleOfItem(ctx, refreshedIDs[0], resolvedTitle); err == nil {
 		resolvedTitle = final
+	}
+	if s.FullResBackdrops() {
+		s.ensureSeriesHeroBackdrop(ctx, libraryID, resolvedTitle)
 	}
 	return updated, resolvedTitle, nil
 }
