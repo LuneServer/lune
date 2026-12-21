@@ -235,25 +235,49 @@ func writePassthroughMarker(markerPath string) {
 	}
 }
 
-// tmdbOriginalPathFor maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
-// its <artworkDir>/tmdb/original/<shard>/<file> sibling. Returns ("", false) for
-// non-TMDB paths (sidecars, custom uploads, posters, etc.).
-func (s *Service) tmdbOriginalPathFor(artPath string) (string, bool) {
+// tmdbBackdropMapper resolves sharded <artworkDir>/tmdb/w1280/<shard>/<file> paths onto
+// their <artworkDir>/tmdb/original/<shard>/<file> siblings without repeatedly locking s.mu
+// or recomputing root paths across large loops.
+type tmdbBackdropMapper struct {
+	artDir    string
+	w1280Root string
+	absW1280  string
+}
+
+func (s *Service) newTMDBBackdropMapper() (tmdbBackdropMapper, bool) {
 	artDir := s.getArtworkDir()
-	if artDir == "" || artPath == "" {
-		return "", false
+	if artDir == "" {
+		return tmdbBackdropMapper{}, false
 	}
 	w1280Root := filepath.Clean(filepath.Join(artDir, "tmdb", "w1280"))
-	cleanResolved := filepath.Clean(artPath)
-	if filepath.IsAbs(w1280Root) != filepath.IsAbs(cleanResolved) {
-		if absRoot, err := filepath.Abs(w1280Root); err == nil {
-			w1280Root = absRoot
-		}
-		if absRes, err := filepath.Abs(cleanResolved); err == nil {
-			cleanResolved = absRes
+	absW1280 := w1280Root
+	if !filepath.IsAbs(absW1280) {
+		if abs, err := filepath.Abs(absW1280); err == nil {
+			absW1280 = abs
 		}
 	}
-	rel, err := filepath.Rel(w1280Root, cleanResolved)
+	return tmdbBackdropMapper{
+		artDir:    artDir,
+		w1280Root: w1280Root,
+		absW1280:  absW1280,
+	}, true
+}
+
+func (m tmdbBackdropMapper) originalPath(artPath string) (string, bool) {
+	if m.artDir == "" || artPath == "" {
+		return "", false
+	}
+	root := m.w1280Root
+	cleanResolved := filepath.Clean(artPath)
+	if filepath.IsAbs(root) != filepath.IsAbs(cleanResolved) {
+		root = m.absW1280
+		if !filepath.IsAbs(cleanResolved) {
+			if absRes, err := filepath.Abs(cleanResolved); err == nil {
+				cleanResolved = absRes
+			}
+		}
+	}
+	rel, err := filepath.Rel(root, cleanResolved)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 		return "", false
 	}
@@ -261,7 +285,18 @@ func (s *Service) tmdbOriginalPathFor(artPath string) (string, bool) {
 	if len(parts) != 2 {
 		return "", false
 	}
-	return filepath.Join(artDir, "tmdb", "original", parts[0], parts[1]), true
+	return filepath.Join(m.artDir, "tmdb", "original", parts[0], parts[1]), true
+}
+
+// tmdbOriginalPathFor maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
+// its <artworkDir>/tmdb/original/<shard>/<file> sibling. Returns ("", false) for
+// non-TMDB paths (sidecars, custom uploads, posters, etc.).
+func (s *Service) tmdbOriginalPathFor(artPath string) (string, bool) {
+	m, ok := s.newTMDBBackdropMapper()
+	if !ok {
+		return "", false
+	}
+	return m.originalPath(artPath)
 }
 
 // resolveOrQueueTMDBOriginal maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto

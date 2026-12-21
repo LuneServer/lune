@@ -249,8 +249,8 @@ func TestBackdropBackfillSkipsExistingHandlesConcurrencyAndErrors(t *testing.T) 
 	svc.SetArtworkDir(artDir)
 
 	// 1. Without TMDB enricher configured, StartBackdropBackfill returns ErrArtworkTMDBUnavailable.
-	if _, err := svc.StartBackdropBackfill(ctx); !errors.Is(err, ErrArtworkTMDBUnavailable) {
-		t.Fatalf("expected ErrArtworkTMDBUnavailable without TMDB, got %v", err)
+	if _, started, err := svc.StartBackdropBackfill(ctx); !errors.Is(err, ErrArtworkTMDBUnavailable) || started {
+		t.Fatalf("expected ErrArtworkTMDBUnavailable and started=false without TMDB, got started=%v err=%v", started, err)
 	}
 
 	lib := store.Library{ID: "lib-movies-bf", Name: "Movies", Kind: "movies", RootPath: filepath.Join(dataDir, "media")}
@@ -308,20 +308,20 @@ func TestBackdropBackfillSkipsExistingHandlesConcurrencyAndErrors(t *testing.T) 
 	}
 	svc.SetEnricher(enricher)
 
-	// 2. Concurrent triggers must be idempotent and never start a second job.
-	st1, err := svc.StartBackdropBackfill(ctx)
+	// 2. Concurrent triggers must be idempotent and return atomic started booleans.
+	st1, started1, err := svc.StartBackdropBackfill(ctx)
 	if err != nil {
 		t.Fatalf("StartBackdropBackfill 1: %v", err)
 	}
-	if !st1.Backfill.Running || st1.Backfill.Total != 3 {
-		t.Fatalf("expected running backfill with total=3 (skipping already-HD), got %+v", st1.Backfill)
+	if !started1 || !st1.Backfill.Running || st1.Backfill.Total != 3 {
+		t.Fatalf("expected started=true and running backfill with total=3, got started=%v status=%+v", started1, st1.Backfill)
 	}
-	st2, err := svc.StartBackdropBackfill(ctx)
+	st2, started2, err := svc.StartBackdropBackfill(ctx)
 	if err != nil {
 		t.Fatalf("StartBackdropBackfill 2 (concurrent): %v", err)
 	}
-	if !st2.Backfill.Running || st2.Backfill.Total != 3 {
-		t.Fatalf("expected concurrent trigger to return active run, got %+v", st2.Backfill)
+	if started2 || !st2.Backfill.Running || st2.Backfill.Total != 3 {
+		t.Fatalf("expected concurrent trigger started=false on active run, got started=%v status=%+v", started2, st2.Backfill)
 	}
 
 	close(gate)
@@ -333,13 +333,144 @@ func TestBackdropBackfillSkipsExistingHandlesConcurrencyAndErrors(t *testing.T) 
 		t.Fatalf("expected exactly 1 hit per missing item, got t1=%d t2=%d m4=%d", t1Hits.Load(), t2Hits.Load(), m4Hits.Load())
 	}
 
-	// 3. Re-running immediately skips Missing404.jpg via origUpgradeFail negative cache.
-	if _, err := svc.StartBackdropBackfill(ctx); err != nil {
+	// 3. Explicit backfill retry must attempt Missing404.jpg again rather than being suppressed by passive failure cache.
+	_, retryStarted, err := svc.StartBackdropBackfill(ctx)
+	if err != nil {
 		t.Fatalf("StartBackdropBackfill retry: %v", err)
 	}
+	if !retryStarted {
+		t.Fatalf("expected retryStarted=true for remaining failed title")
+	}
 	retryDone := waitForBackfillDone(t, svc)
-	if retryDone.Total != 1 || retryDone.Skipped != 1 || retryDone.Failed != 0 || m4Hits.Load() != 1 {
-		t.Fatalf("expected negative-cached item to be skipped without hitting TMDB again, got status=%+v m4Hits=%d", retryDone, m4Hits.Load())
+	if retryDone.Total != 1 || retryDone.Skipped != 0 || retryDone.Failed != 1 || m4Hits.Load() != 2 {
+		t.Fatalf("expected explicit retry to hit TMDB again, got status=%+v m4Hits=%d", retryDone, m4Hits.Load())
+	}
+}
+
+func TestBackdropBackfillExplicitRetryIgnoresPassiveFailureWindow(t *testing.T) {
+	fastBackfillTimers(t)
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	artDir := filepath.Join(dataDir, "artwork")
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+
+	svc := NewService(db, nil, nil)
+	svc.SetArtworkDir(artDir)
+
+	lib := store.Library{ID: "lib-retry", Name: "Movies", Kind: "movies", RootPath: filepath.Join(dataDir, "media")}
+	if err := db.CreateLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	w1280 := filepath.Join(artDir, "tmdb", "w1280", "rt", "RetryMe.jpg")
+	orig := filepath.Join(artDir, "tmdb", "original", "rt", "RetryMe.jpg")
+	if err := db.UpsertMediaItem(ctx, store.MediaItem{
+		ID:           "m-retry",
+		LibraryID:    lib.ID,
+		Kind:         "movie",
+		Title:        "Retry Me",
+		SortTitle:    "Retry Me",
+		FilePath:     "/media/retry.mkv",
+		BackdropPath: w1280,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a fresh passive failure entry (within the 10m passive cooldown window).
+	origUpgradeFail.Store(orig, time.Now())
+	t.Cleanup(func() { origUpgradeFail.Delete(orig) })
+
+	svc.SetEnricher(&stubBackdropEnricher{})
+
+	_, started, err := svc.StartBackdropBackfill(ctx)
+	if err != nil || !started {
+		t.Fatalf("StartBackdropBackfill = (started=%v, err=%v), want started=true nil", started, err)
+	}
+	done := waitForBackfillDone(t, svc)
+	if done.Total != 1 || done.Downloaded != 1 || done.Skipped != 0 || done.Failed != 0 {
+		t.Fatalf("expected explicit backfill retry to succeed despite origUpgradeFail, got %+v", done)
+	}
+	if _, stillCached := origUpgradeFail.Load(orig); stillCached {
+		t.Fatalf("expected origUpgradeFail entry to be cleared after successful backfill download")
+	}
+}
+
+func TestBackdropBackfillAtomicStartAndCancelBooleans(t *testing.T) {
+	fastBackfillTimers(t)
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	artDir := filepath.Join(dataDir, "artwork")
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	svc := NewService(db, nil, nil)
+	svc.SetArtworkDir(artDir)
+
+	// Canceling when idle reports canceled=false.
+	if _, canceled := svc.CancelBackdropBackfill(); canceled {
+		t.Fatalf("expected canceled=false when no backfill is running")
+	}
+
+	lib := store.Library{ID: "lib-cancel", Name: "Movies", Kind: "movies", RootPath: filepath.Join(dataDir, "media")}
+	if err := db.CreateLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	w1280 := filepath.Join(artDir, "tmdb", "w1280", "cn", "CancelMe.jpg")
+	if err := db.UpsertMediaItem(ctx, store.MediaItem{
+		ID:           "m-cancel",
+		LibraryID:    lib.ID,
+		Kind:         "movie",
+		Title:        "Cancel Me",
+		SortTitle:    "Cancel Me",
+		FilePath:     "/media/cancel.mkv",
+		BackdropPath: w1280,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{}, 1)
+	svc.SetEnricher(&stubBackdropEnricher{
+		ensureFn: func(ctx context.Context, _ string) (string, error) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			return "", ctx.Err()
+		},
+	})
+
+	_, started1, err := svc.StartBackdropBackfill(ctx)
+	if err != nil || !started1 {
+		t.Fatalf("first StartBackdropBackfill = (started=%v, err=%v), want true, nil", started1, err)
+	}
+	<-entered
+
+	// Second start while running returns started=false.
+	if _, started2, err := svc.StartBackdropBackfill(ctx); err != nil || started2 {
+		t.Fatalf("second StartBackdropBackfill = (started=%v, err=%v), want false, nil", started2, err)
+	}
+
+	// First cancel transitions Running->Canceled (canceled=true); second cancel is a no-op (canceled=false).
+	if _, canceled1 := svc.CancelBackdropBackfill(); !canceled1 {
+		t.Fatalf("first CancelBackdropBackfill = false, want true")
+	}
+	if _, canceled2 := svc.CancelBackdropBackfill(); canceled2 {
+		t.Fatalf("second CancelBackdropBackfill = true, want false")
+	}
+
+	done := waitForBackfillDone(t, svc)
+	if !done.Canceled {
+		t.Fatalf("expected finished status Canceled=true, got %+v", done)
+	}
+	if _, canceledAfter := svc.CancelBackdropBackfill(); canceledAfter {
+		t.Fatalf("CancelBackdropBackfill after completion = true, want false")
 	}
 }
 
@@ -488,5 +619,131 @@ func TestScanWithFullResBackdropsDownloadsSeriesHeroOnlyNotEpisodeStills(t *test
 	}
 	if est.TotalTitles != 1 || est.DownloadedTitles != 1 || est.RemainingTitles != 0 {
 		t.Fatalf("expected 1/1 downloaded after scan, got %+v", est)
+	}
+}
+
+func TestScopedSeriesHeroBackdropDownloadOnScanAndRefresh(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	artDir := filepath.Join(dataDir, "artwork")
+	mediaRoot := filepath.Join(dataDir, "shows")
+
+	// Start with Severance on disk while full-res backdrops are OFF.
+	sevDir := filepath.Join(mediaRoot, "Severance", "Season 01")
+	if err := os.MkdirAll(sevDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sevDir, "Severance S01E01.mkv"), []byte("sev-ep1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	svc := NewService(db, nil, nil)
+	svc.SetArtworkDir(artDir)
+
+	var ensured []string
+	var mu sync.Mutex
+	takeEnsured := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := append([]string(nil), ensured...)
+		ensured = nil
+		return out
+	}
+
+	enricher := &stubBackdropEnricher{
+		enrichEpisodeFn: func(_ context.Context, _, seriesTitle string, season, episode int, _ *int) (metadata.EnrichedInfo, error) {
+			prefix := strings.ToLower(seriesTitle[:2])
+			return metadata.EnrichedInfo{
+				Title:        fmt.Sprintf("%s Ep %d", seriesTitle, episode),
+				SeriesTitle:  seriesTitle,
+				BackdropPath: filepath.Join(artDir, "tmdb", "w1280", prefix, fmt.Sprintf("%sS%02dE%02d.jpg", seriesTitle, season, episode)),
+			}, nil
+		},
+		ensureFn: func(_ context.Context, localPath string) (string, error) {
+			mu.Lock()
+			ensured = append(ensured, localPath)
+			mu.Unlock()
+			if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(localPath, []byte("orig"), 0o644); err != nil {
+				return "", err
+			}
+			return localPath, nil
+		},
+	}
+	svc.SetEnricher(enricher)
+
+	lib, err := svc.CreateLibrary(ctx, "Shows", "shows", mediaRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ScanSync(ctx, lib.ID, false); err != nil {
+		t.Fatalf("initial ScanSync: %v", err)
+	}
+	if got := takeEnsured(); len(got) != 0 {
+		t.Fatalf("expected 0 original downloads when full_res_backdrops=false, got %v", got)
+	}
+
+	// Enable full-res backdrops, then add Andor episodes and run an incremental scan.
+	if _, err := svc.UpdateArtworkConfig(ctx, store.ArtworkConfig{FullResBackdrops: true}); err != nil {
+		t.Fatal(err)
+	}
+	andorDir := filepath.Join(mediaRoot, "Andor", "Season 01")
+	if err := os.MkdirAll(andorDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Andor S01E01.mkv", "Andor S01E02.mkv"} {
+		if err := os.WriteFile(filepath.Join(andorDir, name), []byte("andor-ep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.ScanSync(ctx, lib.ID, false); err != nil {
+		t.Fatalf("incremental ScanSync: %v", err)
+	}
+	gotScan := takeEnsured()
+	andorHeroOrig := filepath.Join(artDir, "tmdb", "original", "an", "AndorS01E01.jpg")
+	if len(gotScan) != 1 || gotScan[0] != andorHeroOrig {
+		t.Fatalf("incremental scan downloaded %v, want only touched series hero [%s]", gotScan, andorHeroOrig)
+	}
+
+	// Refreshing a single episode of Andor downloads only Andor's hero, not untouched Severance.
+	if err := os.Remove(andorHeroOrig); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := db.ListSeriesEpisodes(ctx, lib.ID, "Andor", "", nil, false)
+	if err != nil || len(eps) != 2 {
+		t.Fatalf("ListSeriesEpisodes(Andor) = (%d, %v), want 2", len(eps), err)
+	}
+	if _, err := svc.RefreshItem(ctx, eps[1].Item.ID, "", nil); err != nil {
+		t.Fatalf("RefreshItem: %v", err)
+	}
+	gotItem := takeEnsured()
+	if len(gotItem) != 1 || gotItem[0] != andorHeroOrig {
+		t.Fatalf("RefreshItem downloaded %v, want only [%s]", gotItem, andorHeroOrig)
+	}
+
+	// Refreshing the Andor series downloads Andor's hero once, never untouched Severance.
+	if err := os.Remove(andorHeroOrig); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.RefreshSeries(ctx, lib.ID, "Andor", "", nil); err != nil {
+		t.Fatalf("RefreshSeries: %v", err)
+	}
+	gotSeries := takeEnsured()
+	if len(gotSeries) != 1 || gotSeries[0] != andorHeroOrig {
+		t.Fatalf("RefreshSeries downloaded %v, want only [%s]", gotSeries, andorHeroOrig)
+	}
+
+	// Untouched Severance must still not have an original backdrop on disk.
+	sevHeroOrig := filepath.Join(artDir, "tmdb", "original", "se", "SeveranceS01E01.jpg")
+	if _, err := os.Stat(sevHeroOrig); !os.IsNotExist(err) {
+		t.Fatalf("expected untouched Severance original backdrop to remain absent, stat err=%v", err)
 	}
 }

@@ -133,22 +133,35 @@ func (s *Service) applyFullResBackdrops(enabled bool) {
 }
 
 // GetArtworkStatus returns the current artwork config, TMDB availability, live storage
-// estimate, and background backfill progress.
+// estimate, and background backfill progress. While a backfill is actively running, the
+// incrementally maintained estimate is returned in O(1) so frequent UI polls avoid
+// repeated full-catalog SQL and os.Stat passes on large libraries.
 func (s *Service) GetArtworkStatus(ctx context.Context) (ArtworkStatus, error) {
 	cfg, err := s.GetArtworkConfig(ctx)
 	if err != nil {
 		return ArtworkStatus{}, err
 	}
-	est, err := s.EstimateBackdropStorage(ctx)
-	if err != nil {
-		return ArtworkStatus{}, err
+	s.backfillMu.Lock()
+	bf := s.backfillStatus
+	cachedEst := s.backfillEst
+	useCachedEst := bf.Running && s.backfillEstValid
+	s.backfillMu.Unlock()
+
+	var est BackdropStorageEstimate
+	if useCachedEst {
+		est = cachedEst
+	} else {
+		est, err = s.EstimateBackdropStorage(ctx)
+		if err != nil {
+			return ArtworkStatus{}, err
+		}
 	}
 	_, hasTMDB := s.lazyArtFetcher()
 	return ArtworkStatus{
 		Config:         cfg,
 		TMDBConfigured: hasTMDB,
 		Estimate:       est,
-		Backfill:       s.GetBackdropBackfillStatus(),
+		Backfill:       bf,
 	}, nil
 }
 
@@ -162,17 +175,27 @@ func (s *Service) GetBackdropBackfillStatus() BackdropBackfillStatus {
 // EstimateBackdropStorage inspects all distinct title backdrops (movies, series, collections)
 // and computes how many lack a cached TMDB original on disk plus an estimated size range.
 func (s *Service) EstimateBackdropStorage(ctx context.Context) (BackdropStorageEstimate, error) {
+	est, _, err := s.scanBackdropStorage(ctx, false)
+	return est, err
+}
+
+func (s *Service) scanBackdropStorage(ctx context.Context, collectMissing bool) (BackdropStorageEstimate, []string, error) {
 	var est BackdropStorageEstimate
 	if s == nil || s.store == nil {
-		return est, nil
+		return est, nil, nil
+	}
+	mapper, ok := s.newTMDBBackdropMapper()
+	if !ok {
+		return est, nil, nil
 	}
 	paths, err := s.store.ListTitleBackdropPaths(ctx)
 	if err != nil {
-		return est, err
+		return est, nil, err
 	}
 	seen := make(map[string]struct{}, len(paths))
+	var missing []string
 	for _, p := range paths {
-		origPath, ok := s.tmdbOriginalPathFor(p)
+		origPath, ok := mapper.originalPath(p)
 		if !ok {
 			continue
 		}
@@ -186,13 +209,16 @@ func (s *Service) EstimateBackdropStorage(ctx context.Context) (BackdropStorageE
 			est.CurrentBytes += info.Size()
 		} else {
 			est.RemainingTitles++
+			if collectMissing {
+				missing = append(missing, origPath)
+			}
 		}
 	}
 	est.ObservedSampleCount = est.DownloadedTitles
 	est.EstimatedMinBytes, est.EstimatedMaxBytes, est.EstimatedFromObserved = computeBackdropEstimateRange(
 		est.RemainingTitles, est.DownloadedTitles, est.CurrentBytes,
 	)
-	return est, nil
+	return est, missing, nil
 }
 
 func computeBackdropEstimateRange(remaining, observedCount int, observedBytes int64) (minBytes, maxBytes int64, fromObserved bool) {
@@ -211,17 +237,18 @@ func computeBackdropEstimateRange(remaining, observedCount int, observedBytes in
 // StartBackdropBackfill launches an asynchronous background job to download full-resolution
 // TMDB backdrops for existing library titles that do not yet have them on disk.
 // Calling StartBackdropBackfill while a job is already running is safe and idempotent:
-// it returns the active status without launching a duplicate job.
-func (s *Service) StartBackdropBackfill(ctx context.Context) (ArtworkStatus, error) {
+// it returns the active status with started=false without launching a duplicate job.
+func (s *Service) StartBackdropBackfill(ctx context.Context) (ArtworkStatus, bool, error) {
 	fetcher, ok := s.lazyArtFetcher()
 	if !ok {
-		return ArtworkStatus{}, ErrArtworkTMDBUnavailable
+		return ArtworkStatus{}, false, ErrArtworkTMDBUnavailable
 	}
 
 	s.backfillMu.Lock()
 	if s.backfillStatus.Running {
 		s.backfillMu.Unlock()
-		return s.GetArtworkStatus(ctx)
+		st, err := s.GetArtworkStatus(ctx)
+		return st, false, err
 	}
 	// Reserve the slot before scanning paths so concurrent triggers cannot both start.
 	now := time.Now().UTC()
@@ -229,47 +256,55 @@ func (s *Service) StartBackdropBackfill(ctx context.Context) (ArtworkStatus, err
 	runID := s.backfillRunID
 	bgCtx, cancel := context.WithCancel(context.Background())
 	s.backfillCancel = cancel
+	s.backfillEstValid = false
 	s.backfillStatus = BackdropBackfillStatus{
 		Running:   true,
 		StartedAt: &now,
 	}
 	s.backfillMu.Unlock()
 
-	paths, err := s.collectMissingOriginalBackdrops(ctx)
+	est, paths, err := s.scanBackdropStorage(ctx, true)
 	if err != nil {
 		s.finishBackfill(runID, func(st *BackdropBackfillStatus) {
 			st.LastError = err.Error()
 		})
-		return ArtworkStatus{}, err
+		return ArtworkStatus{}, false, err
 	}
 	if len(paths) == 0 {
 		s.finishBackfill(runID, nil)
-		return s.GetArtworkStatus(ctx)
+		st, stErr := s.GetArtworkStatus(ctx)
+		return st, false, stErr
 	}
 
 	s.backfillMu.Lock()
 	if s.backfillRunID == runID {
 		s.backfillStatus.Total = len(paths)
+		s.backfillEst = est
+		s.backfillEstValid = true
 	}
 	s.backfillMu.Unlock()
 
 	go s.runBackdropBackfill(bgCtx, runID, fetcher, paths)
-	return s.GetArtworkStatus(ctx)
+	st, stErr := s.GetArtworkStatus(ctx)
+	return st, true, stErr
 }
 
-// CancelBackdropBackfill cancels any active backdrop backfill job and returns its status.
-func (s *Service) CancelBackdropBackfill() BackdropBackfillStatus {
+// CancelBackdropBackfill cancels any active backdrop backfill job and returns its status
+// along with whether this call actually initiated cancellation (atomic for audit logging).
+func (s *Service) CancelBackdropBackfill() (BackdropBackfillStatus, bool) {
 	s.backfillMu.Lock()
 	cancel := s.backfillCancel
-	if s.backfillStatus.Running {
+	canceledNow := false
+	if s.backfillStatus.Running && !s.backfillStatus.Canceled {
 		s.backfillStatus.Canceled = true
+		canceledNow = true
 	}
 	st := s.backfillStatus
 	s.backfillMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	return st
+	return st, canceledNow
 }
 
 func (s *Service) finishBackfill(runID uint64, mutate func(*BackdropBackfillStatus)) {
@@ -284,37 +319,11 @@ func (s *Service) finishBackfill(runID uint64, mutate func(*BackdropBackfillStat
 	finished := time.Now().UTC()
 	s.backfillStatus.Running = false
 	s.backfillStatus.FinishedAt = &finished
+	s.backfillEstValid = false
 	if s.backfillCancel != nil {
 		s.backfillCancel()
 		s.backfillCancel = nil
 	}
-}
-
-func (s *Service) collectMissingOriginalBackdrops(ctx context.Context) ([]string, error) {
-	if s.store == nil {
-		return nil, nil
-	}
-	paths, err := s.store.ListTitleBackdropPaths(ctx)
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]struct{}, len(paths))
-	var missing []string
-	for _, p := range paths {
-		origPath, ok := s.tmdbOriginalPathFor(p)
-		if !ok {
-			continue
-		}
-		if _, dup := seen[origPath]; dup {
-			continue
-		}
-		seen[origPath] = struct{}{}
-		if info, statErr := os.Stat(origPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
-			continue
-		}
-		missing = append(missing, origPath)
-	}
-	return missing, nil
 }
 
 func (s *Service) runBackdropBackfill(ctx context.Context, runID uint64, fetcher metadata.LazyArtFetcher, targets []string) {
@@ -345,7 +354,7 @@ func (s *Service) runBackdropBackfill(ctx context.Context, runID uint64, fetcher
 				if workCtx.Err() != nil {
 					return
 				}
-				outcome, fetchErr := s.fetchOriginalForBackfill(workCtx, fetcher, origPath)
+				outcome, downloadedBytes, fetchErr := s.fetchOriginalForBackfill(workCtx, fetcher, origPath)
 				if workCtx.Err() != nil && outcome == backfillOutcomeCanceled {
 					return
 				}
@@ -355,6 +364,16 @@ func (s *Service) runBackdropBackfill(ctx context.Context, runID uint64, fetcher
 					switch outcome {
 					case backfillOutcomeDownloaded:
 						s.backfillStatus.Downloaded++
+						if s.backfillEstValid {
+							s.backfillEst.DownloadedTitles++
+							if s.backfillEst.RemainingTitles > 0 {
+								s.backfillEst.RemainingTitles--
+							}
+							s.backfillEst.CurrentBytes += downloadedBytes
+							s.backfillEst.ObservedSampleCount = s.backfillEst.DownloadedTitles
+							s.backfillEst.EstimatedMinBytes, s.backfillEst.EstimatedMaxBytes, s.backfillEst.EstimatedFromObserved =
+								computeBackdropEstimateRange(s.backfillEst.RemainingTitles, s.backfillEst.DownloadedTitles, s.backfillEst.CurrentBytes)
+						}
 					case backfillOutcomeSkipped:
 						s.backfillStatus.Skipped++
 					case backfillOutcomeFailed:
@@ -415,22 +434,16 @@ const (
 	backfillOutcomeCanceled
 )
 
-func (s *Service) fetchOriginalForBackfill(ctx context.Context, fetcher metadata.LazyArtFetcher, origPath string) (backfillOutcome, error) {
+func (s *Service) fetchOriginalForBackfill(ctx context.Context, fetcher metadata.LazyArtFetcher, origPath string) (backfillOutcome, int64, error) {
 	// Skip if materialized on disk since the job started.
 	if info, err := os.Stat(origPath); err == nil && !info.IsDir() && info.Size() > 0 {
 		origUpgradeFail.Delete(origPath)
-		return backfillOutcomeSkipped, nil
+		return backfillOutcomeSkipped, 0, nil
 	}
-	// Respect existing failure backoff window.
-	if exp, failed := origUpgradeFail.Load(origPath); failed {
-		if time.Now().Before(exp.(time.Time)) {
-			return backfillOutcomeSkipped, nil
-		}
-		origUpgradeFail.Delete(origPath)
-	}
-	// Deduplicate against concurrent live HiDPI view upgrades.
+	// Deduplicate against concurrent live HiDPI view upgrades without letting passive
+	// origUpgradeFail entries suppress explicit admin-triggered backfill retries.
 	if _, already := origUpgradeInFlight.LoadOrStore(origPath, struct{}{}); already {
-		return backfillOutcomeSkipped, nil
+		return backfillOutcomeSkipped, 0, nil
 	}
 	defer origUpgradeInFlight.Delete(origPath)
 
@@ -438,25 +451,28 @@ func (s *Service) fetchOriginalForBackfill(ctx context.Context, fetcher metadata
 	case origUpgradeSem <- struct{}{}:
 		defer func() { <-origUpgradeSem }()
 	case <-ctx.Done():
-		return backfillOutcomeCanceled, ctx.Err()
+		return backfillOutcomeCanceled, 0, ctx.Err()
 	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	if _, err := fetcher.EnsureArtwork(fetchCtx, origPath); err != nil {
 		if ctx.Err() != nil {
-			return backfillOutcomeCanceled, ctx.Err()
+			return backfillOutcomeCanceled, 0, ctx.Err()
 		}
-		origUpgradeFail.Store(origPath, time.Now().Add(origUpgradeNegTTL))
-		return backfillOutcomeFailed, err
+		return backfillOutcomeFailed, 0, err
 	}
 	origUpgradeFail.Delete(origPath)
-	return backfillOutcomeDownloaded, nil
+	var size int64
+	if info, err := os.Stat(origPath); err == nil && !info.IsDir() {
+		size = info.Size()
+	}
+	return backfillOutcomeDownloaded, size, nil
 }
 
 // ensureTMDBOriginalBackdrop best-effort downloads the original-resolution TMDB backdrop
-// sibling for a sharded w1280 backdrop path. Used during scans/refreshes for series hero
-// backdrops when full-resolution downloads are enabled.
+// sibling for a sharded w1280 backdrop path. Used during scans/refreshes for touched series
+// hero backdrops when full-resolution downloads are enabled.
 func (s *Service) ensureTMDBOriginalBackdrop(ctx context.Context, backdropPath string) {
 	if !s.FullResBackdrops() {
 		return
@@ -491,15 +507,31 @@ func (s *Service) ensureTMDBOriginalBackdrop(ctx context.Context, backdropPath s
 	}
 }
 
-// ensureLibrarySeriesHeroBackdrops downloads full-resolution backdrops for the representative
-// hero backdrop of each series in libraryID when full-resolution downloads are enabled.
-func (s *Service) ensureLibrarySeriesHeroBackdrops(ctx context.Context, libraryID string) {
-	if !s.FullResBackdrops() || s.store == nil {
+// ensureSeriesHeroBackdrop downloads the full-resolution hero backdrop for a single
+// series in libraryID when full-resolution downloads are enabled.
+func (s *Service) ensureSeriesHeroBackdrop(ctx context.Context, libraryID, seriesTitle string) {
+	if !s.FullResBackdrops() || s.store == nil || libraryID == "" || seriesTitle == "" {
 		return
 	}
-	paths, err := s.store.ListLibrarySeriesBackdropPaths(ctx, libraryID)
+	p, err := s.store.GetSeriesHeroBackdropPath(ctx, libraryID, seriesTitle)
 	if err != nil {
-		s.logger.Warn("failed to list series hero backdrops", "library_id", libraryID, "error", err)
+		s.logger.Warn("failed to load series hero backdrop", "library_id", libraryID, "series", seriesTitle, "error", err)
+		return
+	}
+	if p != "" {
+		s.ensureTMDBOriginalBackdrop(ctx, p)
+	}
+}
+
+// ensureSeriesHeroBackdropsForItems downloads full-resolution hero backdrops for ONLY the
+// distinct series touched by itemIDs in libraryID when full-resolution downloads are enabled.
+func (s *Service) ensureSeriesHeroBackdropsForItems(ctx context.Context, libraryID string, itemIDs []string) {
+	if !s.FullResBackdrops() || s.store == nil || len(itemIDs) == 0 {
+		return
+	}
+	paths, err := s.store.ListSeriesHeroBackdropPathsForItems(ctx, libraryID, itemIDs)
+	if err != nil {
+		s.logger.Warn("failed to list touched series hero backdrops", "library_id", libraryID, "error", err)
 		return
 	}
 	for _, p := range paths {

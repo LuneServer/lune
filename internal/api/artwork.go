@@ -89,15 +89,14 @@ func registerArtworkAdminRoutes(api huma.API, libSvc *library.Service, st *store
 		if err != nil {
 			return nil, err
 		}
-		wasRunning := libSvc.GetBackdropBackfillStatus().Running
-		status, err := libSvc.StartBackdropBackfill(ctx)
+		status, started, err := libSvc.StartBackdropBackfill(ctx)
 		if err != nil {
 			if errors.Is(err, library.ErrArtworkTMDBUnavailable) {
 				return nil, huma.Error422UnprocessableEntity(err.Error())
 			}
 			return nil, huma.Error500InternalServerError("failed to start full-resolution backdrop backfill", err)
 		}
-		if !wasRunning && status.Backfill.Total > 0 && st != nil {
+		if started && st != nil {
 			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
 				EventType: "admin.backdrop_backfill_started",
 				ActorID:   actor.ID,
@@ -119,9 +118,8 @@ func registerArtworkAdminRoutes(api huma.API, libSvc *library.Service, st *store
 		if err != nil {
 			return nil, err
 		}
-		wasRunning := libSvc.GetBackdropBackfillStatus().Running
-		libSvc.CancelBackdropBackfill()
-		if wasRunning && st != nil {
+		_, canceled := libSvc.CancelBackdropBackfill()
+		if canceled && st != nil {
 			_ = st.InsertAuditEvent(ctx, store.AuditEvent{
 				EventType: "admin.backdrop_backfill_canceled",
 				ActorID:   actor.ID,

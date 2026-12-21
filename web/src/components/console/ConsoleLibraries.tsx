@@ -122,18 +122,12 @@ export function ConsoleLibraries({
         if (active) setRatingsStatus(st);
       })
       .catch(() => {});
-    api
-      .adminGetArtwork()
-      .then((st) => {
-        if (active) setArtworkStatus(st);
-      })
-      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
 
-  // Refresh the backdrop storage estimate when library item counts change (e.g. after a scan).
+  // Load and refresh the backdrop storage estimate on mount and whenever library item counts change.
   const totalLibraryItems = libraries.reduce((sum, l) => sum + l.item_count, 0);
   useEffect(() => {
     let active = true;
@@ -148,22 +142,33 @@ export function ConsoleLibraries({
     };
   }, [totalLibraryItems]);
 
-  // Poll backfill progress while a background backdrop download is active.
+  // Poll backfill progress while a background backdrop download is active using chained
+  // setTimeout so slow responses never overlap.
   const backfillRunning = Boolean(artworkStatus?.backfill.running);
   useEffect(() => {
     if (!backfillRunning) return;
     let active = true;
-    const timer = window.setInterval(() => {
-      api
-        .adminGetArtwork()
-        .then((st) => {
-          if (active) setArtworkStatus(st);
-        })
-        .catch(() => {});
-    }, 1500);
+    let timer: number | undefined;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        api
+          .adminGetArtwork()
+          .then((st) => {
+            if (!active) return;
+            setArtworkStatus(st);
+            if (st.backfill.running) {
+              schedule();
+            }
+          })
+          .catch(() => {
+            if (active) schedule();
+          });
+      }, 1500);
+    };
+    schedule();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [backfillRunning]);
 

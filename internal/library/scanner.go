@@ -105,6 +105,8 @@ type Service struct {
 	backfillMu       sync.Mutex
 	backfillRunID    uint64
 	backfillStatus   BackdropBackfillStatus
+	backfillEstValid bool
+	backfillEst      BackdropStorageEstimate
 	backfillCancel   context.CancelFunc
 }
 
@@ -1159,6 +1161,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 
 	jobs := make(chan discoveredFile)
 	results := make(chan scannedItem, batchSize)
+	var touchedEpisodeIDs []string
 
 	var writerWG sync.WaitGroup
 	writerWG.Add(1)
@@ -1170,6 +1173,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 		addedInBatch := 0
 		updatedInBatch := 0
 		var changedInBatch []string
+		var episodesInBatch []string
 		flush := func() {
 			if len(batch) == 0 {
 				return
@@ -1193,6 +1197,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 				s.markRequestsAvailableForItems(ctx, batch)
 				changedMu.Lock()
 				changedIDs = append(changedIDs, changedInBatch...)
+				touchedEpisodeIDs = append(touchedEpisodeIDs, episodesInBatch...)
 				for _, item := range newInBatch {
 					if len(addedItems) < maxAddedNotificationSamples {
 						addedItems = append(addedItems, item)
@@ -1211,6 +1216,7 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 			addedInBatch = 0
 			updatedInBatch = 0
 			changedInBatch = changedInBatch[:0]
+			episodesInBatch = episodesInBatch[:0]
 		}
 
 		ticker := time.NewTicker(500 * time.Millisecond)
@@ -1233,15 +1239,23 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 						s.syncTMDBCollections(ctx, []itemCollectionLink{{itemID: res.item.ID, col: res.collection}})
 					}
 					s.markRequestsAvailableForItems(ctx, []store.MediaItem{res.item})
-					if res.fileChanged {
+					if res.fileChanged || res.item.Kind == "episode" {
 						changedMu.Lock()
-						changedIDs = append(changedIDs, res.item.ID)
+						if res.fileChanged {
+							changedIDs = append(changedIDs, res.item.ID)
+						}
+						if res.item.Kind == "episode" {
+							touchedEpisodeIDs = append(touchedEpisodeIDs, res.item.ID)
+						}
 						changedMu.Unlock()
 					}
 					s.incScan(lib.ID, func(st *ScanStatus) { st.Updated++ })
 					continue
 				}
 				batch = append(batch, res.item)
+				if res.item.Kind == "episode" {
+					episodesInBatch = append(episodesInBatch, res.item.ID)
+				}
 				if res.collection != nil {
 					colsInBatch = append(colsInBatch, itemCollectionLink{itemID: res.item.ID, col: res.collection})
 				}
@@ -1328,8 +1342,8 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 	}
 
 	st := s.GetScanStatus(lib.ID)
-	if s.FullResBackdrops() && (st.Added > 0 || st.Updated > 0) && (lib.Kind == "shows" || lib.Kind == "anime") {
-		s.ensureLibrarySeriesHeroBackdrops(ctx, lib.ID)
+	if s.FullResBackdrops() && len(touchedEpisodeIDs) > 0 {
+		s.ensureSeriesHeroBackdropsForItems(ctx, lib.ID, touchedEpisodeIDs)
 	}
 	if st.Added+st.Updated+st.Removed >= 50 {
 		_ = s.store.Optimize(ctx)
@@ -1701,6 +1715,10 @@ func (s *Service) SearchMetadata(ctx context.Context, kind, query string, year *
 // RefreshItem re-probes, re-discovers subtitles/artwork, and re-enriches a single item.
 // Optional overrideTitle / overrideYear / overrideTMDBID let admins manually re-match misidentified titles.
 func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string, overrideYear *int, overrideTMDBID ...string) (store.MediaItem, error) {
+	return s.refreshItem(ctx, itemID, overrideTitle, overrideYear, true, overrideTMDBID...)
+}
+
+func (s *Service) refreshItem(ctx context.Context, itemID, overrideTitle string, overrideYear *int, ensureSeriesHero bool, overrideTMDBID ...string) (store.MediaItem, error) {
 	tmdbOverride := ""
 	if len(overrideTMDBID) > 0 {
 		tmdbOverride = strings.TrimSpace(overrideTMDBID[0])
@@ -1924,8 +1942,8 @@ func (s *Service) RefreshItem(ctx context.Context, itemID, overrideTitle string,
 	if remoteCol != nil {
 		s.syncTMDBCollections(ctx, []itemCollectionLink{{itemID: item.ID, col: remoteCol}})
 	}
-	if item.Kind == "episode" && s.FullResBackdrops() {
-		s.ensureLibrarySeriesHeroBackdrops(ctx, item.LibraryID)
+	if ensureSeriesHero && item.Kind == "episode" && s.FullResBackdrops() {
+		s.ensureSeriesHeroBackdrop(ctx, item.LibraryID, item.SeriesTitle)
 	}
 	if _, err := s.store.RestoreArchivedUserState(ctx, item.LibraryID, []store.MediaItem{item}); err != nil {
 		s.logger.Warn("failed to restore archived user state after refresh", "item_id", item.ID, "error", err)

@@ -141,6 +141,27 @@ func TestListTitleBackdropPaths(t *testing.T) {
 		t.Fatalf("SaveSeriesOverride: %v", err)
 	}
 
+	// Detached/orphaned series_overrides (no active episodes, empty series_title, or NULL series_title)
+	// must all be excluded from title and series hero backdrop queries.
+	if _, err := db.SaveSeriesOverride(ctx, SeriesOverride{
+		LibraryID:    showsLib.ID,
+		SeriesTitle:  "GhostShow",
+		BackdropPath: "data/artwork/tmdb/w1280/gh/GhostLockedBG.jpg",
+		LockedFields: []string{"backdrop"},
+		Aliases:      []string{"ghostshow"},
+	}); err != nil {
+		t.Fatalf("SaveSeriesOverride detached: %v", err)
+	}
+	if _, err := db.db.ExecContext(ctx, `
+		INSERT INTO series_overrides (id, library_id, series_title, backdrop_path, locked_fields)
+		VALUES
+			('ov-empty', ?, '', 'data/artwork/tmdb/w1280/em/EmptyTitleBG.jpg', '["backdrop"]'),
+			('ov-null', ?, NULL, 'data/artwork/tmdb/w1280/nu/NullTitleBG.jpg', '["backdrop"]')`,
+		showsLib.ID, showsLib.ID,
+	); err != nil {
+		t.Fatalf("insert empty/null series_overrides: %v", err)
+	}
+
 	// Collection with TMDB backdrop.
 	if _, err := db.UpsertTMDBCollection(ctx, 100, "Dune Collection", "", "data/artwork/tmdb/w1280/dc/DuneColBG.jpg"); err != nil {
 		t.Fatalf("UpsertTMDBCollection: %v", err)
@@ -160,15 +181,38 @@ func TestListTitleBackdropPaths(t *testing.T) {
 		t.Fatalf("ListTitleBackdropPaths = %v, want %v", got, want)
 	}
 
-	seriesOnly, err := db.ListLibrarySeriesBackdropPaths(ctx, showsLib.ID)
-	if err != nil {
-		t.Fatalf("ListLibrarySeriesBackdropPaths: %v", err)
+	// GetSeriesHeroBackdropPath returns locked override for active series, first episode for unlocked,
+	// and "" for detached/empty series.
+	if p, err := db.GetSeriesHeroBackdropPath(ctx, showsLib.ID, "Andor"); err != nil || p != "data/artwork/tmdb/w1280/a1/AndorEp1.jpg" {
+		t.Fatalf("GetSeriesHeroBackdropPath(Andor) = (%q, %v), want AndorEp1", p, err)
 	}
-	wantSeries := []string{
+	if p, err := db.GetSeriesHeroBackdropPath(ctx, showsLib.ID, "Severance"); err != nil || p != "data/artwork/tmdb/w1280/sv/SevLockedBG.jpg" {
+		t.Fatalf("GetSeriesHeroBackdropPath(Severance) = (%q, %v), want SevLockedBG", p, err)
+	}
+	if p, err := db.GetSeriesHeroBackdropPath(ctx, showsLib.ID, "GhostShow"); err != nil || p != "" {
+		t.Fatalf("GetSeriesHeroBackdropPath(GhostShow) = (%q, %v), want empty for detached override", p, err)
+	}
+	if p, err := db.GetSeriesHeroBackdropPath(ctx, showsLib.ID, ""); err != nil || p != "" {
+		t.Fatalf("GetSeriesHeroBackdropPath(empty) = (%q, %v), want empty", p, err)
+	}
+
+	// ListSeriesHeroBackdropPathsForItems returns hero backdrops ONLY for the touched series.
+	andorOnly, err := db.ListSeriesHeroBackdropPathsForItems(ctx, showsLib.ID, []string{"ep-a-2"})
+	if err != nil {
+		t.Fatalf("ListSeriesHeroBackdropPathsForItems(ep-a-2): %v", err)
+	}
+	if !slices.Equal(andorOnly, []string{"data/artwork/tmdb/w1280/a1/AndorEp1.jpg"}) {
+		t.Fatalf("ListSeriesHeroBackdropPathsForItems(ep-a-2) = %v, want only AndorEp1", andorOnly)
+	}
+	bothSeries, err := db.ListSeriesHeroBackdropPathsForItems(ctx, showsLib.ID, []string{"ep-a-2", "ep-b-1"})
+	if err != nil {
+		t.Fatalf("ListSeriesHeroBackdropPathsForItems(both): %v", err)
+	}
+	wantBoth := []string{
 		"data/artwork/tmdb/w1280/a1/AndorEp1.jpg",
 		"data/artwork/tmdb/w1280/sv/SevLockedBG.jpg",
 	}
-	if !slices.Equal(seriesOnly, wantSeries) {
-		t.Fatalf("ListLibrarySeriesBackdropPaths = %v, want %v", seriesOnly, wantSeries)
+	if !slices.Equal(bothSeries, wantBoth) {
+		t.Fatalf("ListSeriesHeroBackdropPathsForItems(both) = %v, want %v", bothSeries, wantBoth)
 	}
 }
