@@ -24,18 +24,68 @@ const activeDialogStack: symbol[] = [];
  */
 const menuTriggerByContainer = new WeakMap<HTMLElement, HTMLElement>();
 
+/**
+ * When a modal opens from a dropdown menu item, React typically unmounts the menu in the same
+ * commit that mounts the modal. By the time the modal's `useEffect` reads `document.activeElement`,
+ * the browser has already reset it to `document.body` because the focused menuitem was detached.
+ * Recording the enclosing menu's trigger during the interaction lets `resolveReturnFocus` hand
+ * focus back to the menu button instead of losing it to `document.body`.
+ */
+let recentMenuTrigger: { trigger: HTMLElement; at: number } | null = null;
+let menuInteractionTrackerInstalled = false;
+
+function findMenuTrigger(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof HTMLElement)) return null;
+  let cur: HTMLElement | null = target;
+  while (cur && cur !== document.body) {
+    const trigger = menuTriggerByContainer.get(cur);
+    if (trigger) return trigger;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function trackMenuInteraction(e: Event): void {
+  const trigger = findMenuTrigger(e.target);
+  if (trigger) {
+    recentMenuTrigger = { trigger, at: Date.now() };
+  } else if (e.type === 'pointerdown' || e.type === 'keydown') {
+    // Only clear on fresh user input outside any registered menu (not on synthetic focus resets).
+    recentMenuTrigger = null;
+  }
+}
+
+function ensureMenuInteractionTracker(): void {
+  if (menuInteractionTrackerInstalled || typeof document === 'undefined') return;
+  menuInteractionTrackerInstalled = true;
+  document.addEventListener('pointerdown', trackMenuInteraction, true);
+  document.addEventListener('click', trackMenuInteraction, true);
+  document.addEventListener('keydown', trackMenuInteraction, true);
+  document.addEventListener('focusin', trackMenuInteraction, true);
+}
+
 export function registerMenuTrigger(menuEl: HTMLElement | null, triggerEl: HTMLElement | null): void {
   if (menuEl && triggerEl) {
+    ensureMenuInteractionTracker();
     menuTriggerByContainer.set(menuEl, triggerEl);
   }
 }
 
 function resolveReturnFocus(el: HTMLElement | null): HTMLElement | null {
-  let cur: HTMLElement | null = el;
-  while (cur && cur !== document.body) {
-    const trigger = menuTriggerByContainer.get(cur);
-    if (trigger) return trigger;
-    cur = cur.parentElement;
+  const fromEl = findMenuTrigger(el);
+  if (fromEl) {
+    recentMenuTrigger = null;
+    return fromEl;
+  }
+  if (
+    (!el || el === document.body || el === document.documentElement || !el.isConnected) &&
+    recentMenuTrigger &&
+    Date.now() - recentMenuTrigger.at < 1500 &&
+    document.contains(recentMenuTrigger.trigger)
+  ) {
+    const trigger = recentMenuTrigger.trigger;
+    recentMenuTrigger = null;
+    return trigger;
   }
   return el;
 }
