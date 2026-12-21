@@ -130,7 +130,7 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   },
   playback: {
     title: 'Playback',
-    subtitle: 'Configure concurrent transcoding limits and idle session cleanup.',
+    subtitle: 'Video conversion, upload limits, skip buttons, and Watch Together.',
   },
   insights: {
     title: 'Insights',
@@ -142,7 +142,7 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   },
   notifications: {
     title: 'Notifications & API keys',
-    subtitle: 'Send alerts to Discord, ntfy, Pushover, email, or signed webhooks, and issue scoped API keys for automation.',
+    subtitle: 'Alerts for Discord, ntfy, Pushover, email, or webhooks, plus keys for connected apps.',
   },
   maintenance: {
     title: 'Maintenance',

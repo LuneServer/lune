@@ -19,6 +19,11 @@ export interface FormDialogProps {
   onDiscard?: () => void;
   /** Width class override (default `max-w-xl`). */
   maxWidthClass?: string;
+  /** Optional overrides for the unsaved-changes / close-confirmation dialog. */
+  discardTitle?: string;
+  discardDescription?: string;
+  discardConfirmLabel?: string;
+  discardCancelLabel?: string;
   children: ReactNode | ((controls: { requestClose: () => void }) => ReactNode);
 }
 
@@ -39,6 +44,10 @@ export function FormDialog({
   onClose,
   onDiscard,
   maxWidthClass = 'max-w-xl',
+  discardTitle = 'Discard your changes?',
+  discardDescription = 'You have unsaved entries in this form. Closing it now will clear what you typed.',
+  discardConfirmLabel = 'Discard',
+  discardCancelLabel = 'Keep editing',
   children,
 }: FormDialogProps) {
   const titleId = useId();
@@ -118,11 +127,11 @@ export function FormDialog({
 
       <ConfirmDialog
         open={confirmDiscard}
-        title="Discard your changes?"
-        description="You have unsaved entries in this form. Closing it now will clear what you typed."
+        title={discardTitle}
+        description={discardDescription}
         tone="danger"
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
+        confirmLabel={discardConfirmLabel}
+        cancelLabel={discardCancelLabel}
         onConfirm={() => {
           setConfirmDiscard(false);
           if (onDiscard) onDiscard();

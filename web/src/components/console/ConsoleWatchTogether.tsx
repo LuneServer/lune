@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, Users, X } from 'lucide-react';
+import { CheckCircle2, Loader2, X } from 'lucide-react';
 import { api, ApiError, type TogetherRoom, type WatchTogetherConfig } from '../../lib/api';
+import { formatServerError } from '../../lib/errorMessage';
 import { formatTogetherCode } from '../../lib/watchTogether';
 import { Switch } from '../Switch';
+import { LearnMore } from './LearnMore';
+import { PANEL } from './ui';
 
 const STATE_LABEL: Record<TogetherRoom['state'], string> = {
   lobby: 'In lobby',
@@ -28,7 +31,13 @@ export function ConsoleWatchTogether() {
         setSizeInput(String(res.config.max_participants));
         setRooms(res.rooms);
       })
-      .catch((e) => setErr(e instanceof ApiError ? e.message : 'Failed to load Watch Together settings'));
+      .catch((e) =>
+        setErr(
+          e instanceof ApiError
+            ? formatServerError(e.message, 'Couldn’t load Watch Together settings.')
+            : 'Couldn’t load Watch Together settings.',
+        ),
+      );
 
   useEffect(() => {
     void load();
@@ -45,7 +54,11 @@ export function ConsoleWatchTogether() {
       setSaved(true);
       if (!res.enabled) setRooms([]);
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Failed to save Watch Together settings');
+      setErr(
+        e instanceof ApiError
+          ? formatServerError(e.message, 'Couldn’t save Watch Together settings.')
+          : 'Couldn’t save Watch Together settings.',
+      );
     } finally {
       setSaving(false);
     }
@@ -62,14 +75,18 @@ export function ConsoleWatchTogether() {
   }
 
   return (
-    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-5">
+    <div className={`${PANEL} p-5 sm:p-6 space-y-5`}>
       <div>
         <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Watch Together</h2>
-        <p className="text-sm text-ink-secondary mt-0.5 max-w-prose">
-          Lets people on this server watch in sync from their own devices. Each person streams
-          separately, so a room can use one transcode per person; their library access and content
-          ratings still apply.
+        <p className="text-sm text-ink-secondary mt-0.5">
+          Let people on this server watch in sync from their own devices.
         </p>
+        <LearnMore>
+          <p>
+            Each person streams separately, so a room can use one transcode per person. Everyone’s library access
+            and content rating limits still apply.
+          </p>
+        </LearnMore>
       </div>
 
       <div className="divide-y divide-tone/[0.08]">
@@ -149,7 +166,11 @@ export function ConsoleWatchTogether() {
                           await api.adminEndTogetherRoom(r.id);
                           setRooms((prev) => prev.filter((x) => x.id !== r.id));
                         } catch (e) {
-                          setErr(e instanceof ApiError ? e.message : 'Failed to end room');
+                          setErr(
+                            e instanceof ApiError
+                              ? formatServerError(e.message, 'Couldn’t end that room.')
+                              : 'Couldn’t end that room.',
+                          );
                         }
                       }}
                       className="inline-flex items-center gap-1 h-11 px-4 rounded-full text-sm font-medium text-ink-secondary hover:text-danger hover:bg-danger/10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
