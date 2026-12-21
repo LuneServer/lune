@@ -123,6 +123,19 @@ export function GridHeader({
   );
 }
 
+/** A list that couldn't be fetched, never to be confused with an empty one. */
+export function LoadError({ title, onRetry }: { title: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="relative mt-10 py-16 flex flex-col items-center gap-3 text-center">
+      <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{title}</h2>
+      <p className="text-[15px] text-ink-secondary max-w-md">Something went wrong. Check your connection and try again.</p>
+      <button type="button" onClick={onRetry} className={`${BAR_PILL} mt-2`}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
 /** Nothing to show: one sentence, and at most one way forward. */
 export function GridEmpty({ message, action }: { message: string; action?: { label: string; onClick: () => void } }) {
   return (

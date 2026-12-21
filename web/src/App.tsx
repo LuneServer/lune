@@ -79,7 +79,7 @@ import {
 import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
-import { GridEmpty, GridHeader, SortMenu, ViewToggle } from './components/library/GridPage';
+import { GridEmpty, GridHeader, LoadError, SortMenu, ViewToggle } from './components/library/GridPage';
 import { BAR_PILL } from './components/detail/DetailTabs';
 import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
 import { HomeStage, stageTitleKeys } from './components/home/HomeStage';
@@ -1105,6 +1105,8 @@ export function App() {
               : dedupeInFlight(`recent:${view.libraryId}`, () => api.listRecentlyAdded(view.libraryId, 30))
             )
           : null;
+      // Reported where it is awaited; /libraries is awaited first, so a quick failure isn't unhandled.
+      earlyRecentPromise?.catch(() => {});
 
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
       let libs = librariesRef.current;
@@ -1169,18 +1171,25 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, series: cached.series, items: cached.items });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
         const libFilter = view.kind === 'library' ? view.libraryId : undefined;
-        const [sRes, iRes] = await Promise.all([
-          // Search results have no sort control: always best match first.
-          api.listSeries({ library_id: libFilter, q, sort: 'relevance' }, signal).catch(() => null),
-          api.listItems({ library_id: libFilter, q, sort: 'relevance', limit: 80 }, signal).catch(() => null),
-        ]);
-        if (isStale() || !sRes || !iRes) return;
-        const items = iRes.items.filter((m) => m.kind !== 'episode');
-        viewCache.setGrid(gKey, { series: sRes.series, items }, epoch);
-        setGridState({ key: gKey, series: sRes.series, items });
+        try {
+          const [sRes, iRes] = await Promise.all([
+            // Search results have no sort control: always best match first.
+            api.listSeries({ library_id: libFilter, q, sort: 'relevance' }, signal),
+            api.listItems({ library_id: libFilter, q, sort: 'relevance', limit: 80 }, signal),
+          ]);
+          if (isStale()) return;
+          const items = iRes.items.filter((m) => m.kind !== 'episode');
+          viewCache.setGrid(gKey, { series: sRes.series, items }, epoch);
+          setGridState({ key: gKey, series: sRes.series, items });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+        }
         return;
       }
 
@@ -1777,15 +1786,20 @@ export function App() {
   const activeGridKey = gridKeyFor(view, search, sort, filters, ratingSource);
   const cachedGrid = activeGridKey ? viewCache.getGrid(activeGridKey) : undefined;
   const gridReady = Boolean(activeGridKey && (gridState.key === activeGridKey || cachedGrid));
+  const gridFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
+  const retryGrid = () => void loadData({ force: true });
   // When changing filters or sort inside the same library, keep the previous wall visible (dimmed)
-  // while the new query loads instead of flashing a skeleton or empty state.
+  // while the new query loads instead of flashing a skeleton or empty state. Not once it has failed:
+  // the old titles would pass for the new result.
   const sameLibraryPrev =
     !gridReady &&
+    !gridFailed &&
     view.kind === 'library' &&
     gridState.key.includes(`|library:${view.libraryId}:`) &&
     (gridState.series.length > 0 || gridState.items.length > 0);
   const sameSearchPrev =
     !gridReady &&
+    !gridFailed &&
     search.trim() !== '' &&
     gridState.key.includes('|search:') &&
     (gridState.series.length > 0 || gridState.items.length > 0);
@@ -2531,7 +2545,7 @@ export function App() {
             const firstPoster = searchEntries
               .map((e) => (e.kind === 'series' ? e.series.poster_url : e.item.poster_url))
               .find(Boolean);
-            const searchLoading = !gridReady;
+            const searchLoading = !gridReady && !gridFailed;
             return (
               <div className="relative">
                 <HoverAmbient fallback={firstPoster} resetKey={search.trim()} />
@@ -2554,7 +2568,9 @@ export function App() {
                     </>
                   }
                 />
-                {searchLoading && count === 0 ? (
+                {gridFailed ? (
+                  <LoadError title="Couldn’t load these results" onRetry={retryGrid} />
+                ) : searchLoading && count === 0 ? (
                   viewMode === 'list' ? (
                     <ListRowsSkeleton count={6} className="relative mt-6" />
                   ) : (
@@ -2747,7 +2763,9 @@ export function App() {
                   </>
                 }
               />
-              {!gridReady ? (
+              {gridFailed ? (
+                <LoadError title="Couldn’t load what’s new" onRetry={retryGrid} />
+              ) : !gridReady ? (
                 viewMode === 'list' ? (
                   <ListRowsSkeleton count={8} className="relative mt-6" />
                 ) : (
@@ -2794,7 +2812,9 @@ export function App() {
                     ) : undefined
                   }
                 />
-                {!gridReady ? (
+                {gridFailed ? (
+                  <LoadError title={`Couldn’t load ${view.value}`} onRetry={retryGrid} />
+                ) : !gridReady ? (
                   viewMode === 'list' ? (
                     <ListRowsSkeleton count={8} className="relative mt-6" />
                   ) : (
@@ -2857,12 +2877,11 @@ export function App() {
             const filmTotal =
               (gridState.key === activeGridKey ? gridState.itemsTotal : cachedGrid?.itemsTotal) ?? libItems.length;
             const filtered = countActiveFilters(filters) > 0 || favoritesOnly;
-            const libraryLoadFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
             const libraryLoading =
-              !libraryLoadFailed && ((!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded));
+              !gridFailed && ((!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded));
             // Filtered: how many match, out of the whole library where the total is known.
             const shownFilms = favoritesOnly ? visibleItems.length : filmTotal;
-            const librarySubtitle = libraryLoading || libraryLoadFailed
+            const librarySubtitle = libraryLoading || gridFailed
               ? activeLibrary.kind === 'movies'
                 ? plural(activeLibrary.item_count, 'film', 'films')
                 : activeLibrary.kind === 'shows'
@@ -2905,9 +2924,9 @@ export function App() {
                   series={visibleSeries}
                   items={visibleItems}
                   loading={libraryLoading}
-                  refreshing={sameLibraryPrev && !libraryLoadFailed}
-                  loadError={libraryLoadFailed ? `Couldn’t load ${activeLibrary.name}` : undefined}
-                  onRetry={libraryLoadFailed ? () => void loadData({ force: true }) : undefined}
+                  refreshing={sameLibraryPrev}
+                  loadError={gridFailed ? `Couldn’t load ${activeLibrary.name}` : undefined}
+                  onRetry={retryGrid}
                   facets={activeFacets}
                   filters={filters}
                   onFiltersChange={setFilters}
