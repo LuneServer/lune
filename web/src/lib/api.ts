@@ -92,6 +92,7 @@ export interface RatingsStatus {
   running: boolean;
   stats: RatingsStats;
   last_sync?: RatingsSyncReport;
+  last_successful_at?: string;
 }
 
 export interface MDBListTestResult {
@@ -383,6 +384,8 @@ export interface MaintenanceStatus {
   running: boolean;
   progress?: MaintenanceProgress;
   last_run?: MaintenanceRunReport;
+  /** Most recent full housekeeping pass (excludes single-task manual runs). */
+  last_full_run?: MaintenanceRunReport;
   /** Most recent outcome per task, preserved across single-task runs. */
   task_results?: Partial<Record<MaintenanceTask, MaintenanceTaskResult>>;
   next_run_at?: string;

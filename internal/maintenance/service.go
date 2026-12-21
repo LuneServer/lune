@@ -20,6 +20,7 @@ import (
 const (
 	ConfigSettingKey        = "maintenance_config"
 	LastRunSettingKey       = "maintenance_last_run"
+	LastFullRunSettingKey   = "maintenance_last_full_run"
 	LastScheduledSettingKey = "maintenance_last_scheduled_at"
 	TaskRunsSettingKey      = "maintenance_task_runs"
 )
@@ -410,6 +411,7 @@ type Status struct {
 	Running        bool                  `json:"running"`
 	Progress       *RunProgress          `json:"progress,omitempty"`
 	LastRun        *RunReport            `json:"last_run,omitempty"`
+	LastFullRun    *RunReport            `json:"last_full_run,omitempty"`
 	TaskResults    map[string]TaskResult `json:"task_results,omitempty"`
 	NextRunAt      *time.Time            `json:"next_run_at,omitempty"`
 	ServerTimezone string                `json:"server_timezone,omitempty"`
@@ -500,6 +502,7 @@ type Service struct {
 	cancelRun       context.CancelFunc
 	progress        *RunProgress
 	lastRun         *RunReport
+	lastFullRun     *RunReport
 	taskResults     map[string]TaskResult
 	lastScheduledAt time.Time
 	nextRunAt       *time.Time
@@ -557,6 +560,16 @@ func (s *Service) loadPersisted(ctx context.Context) {
 			s.lastRun = &rep
 		}
 	}
+	if raw, err := s.store.GetSetting(ctx, LastFullRunSettingKey); err == nil && strings.TrimSpace(raw) != "" {
+		var rep RunReport
+		if err := json.Unmarshal([]byte(raw), &rep); err == nil && !rep.StartedAt.IsZero() {
+			s.lastFullRun = &rep
+		}
+	}
+	if s.lastFullRun == nil && s.lastRun != nil && s.lastRun.Task == "" {
+		cp := *s.lastRun
+		s.lastFullRun = &cp
+	}
 	if raw, err := s.store.GetSetting(ctx, LastScheduledSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw)); err == nil && !ts.IsZero() {
 			s.lastScheduledAt = ts.UTC()
@@ -599,7 +612,20 @@ func (s *Service) Status() Status {
 		if len(s.lastRun.Errors) > 0 {
 			cp.Errors = append([]string(nil), s.lastRun.Errors...)
 		}
+		if len(s.lastRun.Skipped) > 0 {
+			cp.Skipped = append([]SkippedTask(nil), s.lastRun.Skipped...)
+		}
 		out.LastRun = &cp
+	}
+	if s.lastFullRun != nil {
+		cp := *s.lastFullRun
+		if len(s.lastFullRun.Errors) > 0 {
+			cp.Errors = append([]string(nil), s.lastFullRun.Errors...)
+		}
+		if len(s.lastFullRun.Skipped) > 0 {
+			cp.Skipped = append([]SkippedTask(nil), s.lastFullRun.Skipped...)
+		}
+		out.LastFullRun = &cp
 	}
 	if len(s.taskResults) > 0 {
 		out.TaskResults = make(map[string]TaskResult, len(s.taskResults))
@@ -1304,6 +1330,10 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	s.mu.Lock()
 	cp := report
 	s.lastRun = &cp
+	if task == "" {
+		fullCopy := report
+		s.lastFullRun = &fullCopy
+	}
 	if trigger == TriggerScheduled {
 		s.lastScheduledAt = report.FinishedAt
 	}
@@ -1332,6 +1362,11 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		if b, err := json.Marshal(report); err == nil {
 			if err := s.store.SetSetting(persistCtx, LastRunSettingKey, string(b)); err != nil {
 				s.logger.Warn("failed to persist maintenance run report", "error", err)
+			}
+			if task == "" {
+				if err := s.store.SetSetting(persistCtx, LastFullRunSettingKey, string(b)); err != nil {
+					s.logger.Warn("failed to persist maintenance last full run report", "error", err)
+				}
 			}
 		}
 		if len(taskSnapshot) > 0 {

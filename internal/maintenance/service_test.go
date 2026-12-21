@@ -331,4 +331,23 @@ func TestTaskResultsPersistAcrossSingleTaskRunsAndReload(t *testing.T) {
 	if got[TaskRatings].IMDbMatched != 42 {
 		t.Fatalf("reloaded ratings imdb_matched = %d, want 42", got[TaskRatings].IMDbMatched)
 	}
+	if reloaded.Status().LastFullRun != nil {
+		t.Fatalf("single-task runs must not populate LastFullRun, got %+v", reloaded.Status().LastFullRun)
+	}
+
+	// Running a full pass populates LastFullRun, and a subsequent single-task run leaves it intact.
+	if _, err := svc.RunNow(ctx); err != nil {
+		t.Fatalf("RunNow full pass: %v", err)
+	}
+	fullAt := svc.Status().LastFullRun
+	if fullAt == nil || fullAt.Task != "" {
+		t.Fatalf("expected full pass in LastFullRun, got %+v", fullAt)
+	}
+	if _, err := svc.RunTask(ctx, TaskOptimizeDB); err != nil {
+		t.Fatalf("RunTask after full pass: %v", err)
+	}
+	reloaded2 := NewService(ctx, db, Options{DataDir: dataDir})
+	if reloaded2.Status().LastFullRun == nil || !reloaded2.Status().LastFullRun.FinishedAt.Equal(fullAt.FinishedAt) {
+		t.Fatalf("reloaded LastFullRun = %+v, want FinishedAt %v", reloaded2.Status().LastFullRun, fullAt.FinishedAt)
+	}
 }
