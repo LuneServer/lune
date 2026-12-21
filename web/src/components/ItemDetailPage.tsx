@@ -796,10 +796,23 @@ export function ItemDetailPage({
 
   return (
     <div className="relative">
-      <Ambient src={heroArt || backdropSrc || (isEpisode ? seriesDetail?.backdrop_url : posterSrc) || undefined} />
+      <Ambient
+        src={[
+          heroArt,
+          backdropSrc,
+          isEpisode ? seriesDetail?.backdrop_url : undefined,
+          posterSrc,
+          isEpisode ? seriesDetail?.poster_url : undefined,
+        ]}
+      />
 
       <DetailHero
-        art={[backdropSrc, isEpisode ? seriesDetail?.backdrop_url : undefined]}
+        art={[
+          backdropSrc,
+          isEpisode ? seriesDetail?.backdrop_url : undefined,
+          posterSrc,
+          isEpisode ? seriesDetail?.poster_url : undefined,
+        ]}
         backLabel={backLabel}
         onBack={onBack}
         onArtChange={setHeroArt}

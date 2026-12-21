@@ -263,3 +263,90 @@ func TestMediaDetailProgressDirectLinkDiscoveryAndSeriesBulkWatched(t *testing.T
 		t.Fatalf("expected watched_count=0 after bulk unwatched, got %d", serDetail.WatchedCount)
 	}
 }
+
+func TestSeriesDetailOverviewPrefersRegularSeasonOverSpecials(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+
+	authSvc := auth.NewService(db, nil)
+	libSvc := library.NewService(db, stubProber{}, nil)
+	streamSvc, _ := stream.NewService(ctx, db, dataDir, nil)
+	defer streamSvc.Shutdown()
+	h := NewHandler(Dependencies{
+		Config:    config.Config{EdgeMode: config.EdgeModeDev, DataDir: dataDir},
+		Store:     db,
+		Auth:      authSvc,
+		Library:   libSvc,
+		Stream:    streamSvc,
+		StartedAt: time.Now(),
+	})
+
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/setup", map[string]any{
+		"username": "admin", "password": "strong-password-123",
+	}, nil, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d", rec.Code)
+	}
+	adminCookie := rec.Result().Cookies()[0]
+
+	lib := store.Library{ID: "lib-anime", Name: "Anime", Kind: "anime", RootPath: t.TempDir()}
+	if err := db.CreateLibrary(ctx, lib); err != nil {
+		t.Fatalf("CreateLibrary: %v", err)
+	}
+
+	s0, s1, e1 := 0, 1, 1
+	// Show with both Season 0 special and Season 1 episode.
+	for _, item := range []store.MediaItem{
+		{
+			ID: "aot-s0e1", LibraryID: lib.ID, Kind: "episode", Title: "Since That Day",
+			SeriesTitle: "Attack on Titan", SeasonNumber: &s0, EpisodeNumber: &e1,
+			FilePath: filepath.Join(lib.RootPath, "aot-s0e1.mp4"), Overview: "A recap special overview.",
+		},
+		{
+			ID: "aot-s1e1", LibraryID: lib.ID, Kind: "episode", Title: "To You, in 2000 Years",
+			SeriesTitle: "Attack on Titan", SeasonNumber: &s1, EpisodeNumber: &e1,
+			FilePath: filepath.Join(lib.RootPath, "aot-s1e1.mp4"), Overview: "After one hundred years of peace, humanity is attacked.",
+		},
+		// Specials-only show should still fall back to the special's overview.
+		{
+			ID: "ova-s0e1", LibraryID: lib.ID, Kind: "episode", Title: "Bonus OVA",
+			SeriesTitle: "OVA Only", SeasonNumber: &s0, EpisodeNumber: &e1,
+			FilePath: filepath.Join(lib.RootPath, "ova-s0e1.mp4"), Overview: "Standalone OVA description.",
+		},
+	} {
+		if err := db.UpsertMediaItem(ctx, item); err != nil {
+			t.Fatalf("UpsertMediaItem(%s): %v", item.ID, err)
+		}
+	}
+
+	rec = doJSON(t, h, http.MethodGet,
+		"/api/v1/series/detail?library_id="+url.QueryEscape(lib.ID)+"&title="+url.QueryEscape("Attack on Titan"),
+		nil, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("series detail status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Overview string `json:"overview"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if got.Overview != "After one hundred years of peace, humanity is attacked." {
+		t.Fatalf("got series overview %q, want regular Season 1 overview instead of Season 0 recap", got.Overview)
+	}
+
+	rec = doJSON(t, h, http.MethodGet,
+		"/api/v1/series/detail?library_id="+url.QueryEscape(lib.ID)+"&title="+url.QueryEscape("OVA Only"),
+		nil, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("specials-only series detail status = %d", rec.Code)
+	}
+	got.Overview = ""
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if got.Overview != "Standalone OVA description." {
+		t.Fatalf("got specials-only overview %q, want fallback to Season 0 overview", got.Overview)
+	}
+}

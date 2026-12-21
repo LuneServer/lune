@@ -197,7 +197,6 @@ export function CollectionDetailPage({
     detail.poster_url,
     ...detail.items.map((it) => it.poster_url),
   ];
-  const ambientSrc = heroArt || detail.poster_url || detail.items[0]?.poster_url;
   const firstItem = detail.items[0] ?? null;
   const span = yearSpan(detail.items);
   const runtime = totalRuntime(detail.items);
@@ -205,7 +204,7 @@ export function CollectionDetailPage({
 
   return (
     <div className="relative w-full">
-      <Ambient src={ambientSrc} />
+      <Ambient src={[heroArt, ...artCandidates]} />
 
       <DetailHero art={artCandidates} backLabel={backLabel} onBack={onBack} onArtChange={setHeroArt}>
         <h1 className={heroTitleClass(detail.name)}>{detail.name}</h1>

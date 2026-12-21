@@ -358,17 +358,24 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		}
 		episodeRatings := loadExternalRatingsForKeys(ctx, st, episodeKeys)
 
+		var regularOverview, fallbackOverview string
 		for i, ep := range eps {
 			summary := toMediaSummaryDTO(ep.Item)
 			summary.ExternalRatings = episodeRatings[itemExternalRatingKey(ep.Item)]
+			isRegularSeason := ep.Item.SeasonNumber == nil || *ep.Item.SeasonNumber > 0
 			if out.Body.OriginalTitle == "" && ep.Item.OriginalTitle != "" {
 				out.Body.OriginalTitle = ep.Item.OriginalTitle
 			}
 			if out.Body.Tagline == "" && ep.Item.Tagline != "" {
 				out.Body.Tagline = ep.Item.Tagline
 			}
-			if out.Body.Overview == "" && ep.Item.Overview != "" {
-				out.Body.Overview = ep.Item.Overview
+			if ep.Item.Overview != "" {
+				if isRegularSeason && regularOverview == "" {
+					regularOverview = ep.Item.Overview
+				}
+				if fallbackOverview == "" {
+					fallbackOverview = ep.Item.Overview
+				}
 			}
 			if ep.Item.Rating > out.Body.Rating {
 				out.Body.Rating = ep.Item.Rating
@@ -447,6 +454,12 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 				Item:     summary,
 				Progress: progDTO,
 			})
+		}
+
+		if regularOverview != "" {
+			out.Body.Overview = regularOverview
+		} else {
+			out.Body.Overview = fallbackOverview
 		}
 
 		if st != nil {

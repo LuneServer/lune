@@ -51,7 +51,7 @@ const IdentifyModal = lazy(() => import('./IdentifyModal').then((m) => ({ defaul
 const ImageEditorModal = lazy(() => import('./ImageEditorModal').then((m) => ({ default: m.ImageEditorModal })));
 import { MetaLine } from './MetaLine';
 import { Ambient } from './detail/Ambient';
-import { seriesPlayTarget } from './detail/seriesPlay';
+import { initialSeriesSeason, seriesPlayTarget } from './detail/seriesPlay';
 import {
   DetailHero,
   GLASS_PILL_LABELLED,
@@ -168,11 +168,7 @@ export function SeriesDetailPage({
       ? viewCache.getItemSimilar(cachedSeries.representative_item_id) ?? null
       : null,
   );
-  const [selectedSeason, setSelectedSeason] = useState<number | null>(() => {
-    if (!cachedSeries) return null;
-    if (cachedSeries.next_up?.season_number != null) return cachedSeries.next_up.season_number;
-    return cachedSeries.seasons.length > 0 ? cachedSeries.seasons[0].season_number : null;
-  });
+  const [selectedSeason, setSelectedSeason] = useState<number | null>(() => initialSeriesSeason(cachedSeries));
   const [loading, setLoading] = useState(!cachedSeries);
   const [togglingId, setTogglingId] = useState('');
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'series-watched' | 'season-watched' | null>(null);
@@ -251,8 +247,7 @@ export function SeriesDetailPage({
       setDetail(d);
       setSelectedSeason((cur) => {
         if (cur !== null && d.seasons.some((s) => s.season_number === cur)) return cur;
-        if (d.next_up?.season_number != null) return d.next_up.season_number;
-        return d.seasons.length > 0 ? d.seasons[0].season_number : null;
+        return initialSeriesSeason(d);
       });
       return d;
     },
@@ -267,13 +262,7 @@ export function SeriesDetailPage({
         ? viewCache.getItemSimilar(cached.representative_item_id) ?? null
         : null,
     );
-    if (cached) {
-      setSelectedSeason((cur) => {
-        if (cur !== null && cached.seasons.some((s) => s.season_number === cur)) return cur;
-        if (cached.next_up?.season_number != null) return cached.next_up.season_number;
-        return cached.seasons.length > 0 ? cached.seasons[0].season_number : null;
-      });
-    }
+    setSelectedSeason(initialSeriesSeason(cached));
     setLoading(!cached);
     setError('');
     setShowMenu(false);
@@ -535,10 +524,10 @@ export function SeriesDetailPage({
 
   return (
     <div className="relative">
-      <Ambient src={heroArt || backdropURL || playTarget?.backdrop_url || posterURL || undefined} />
+      <Ambient src={[heroArt, backdropURL, playTarget?.backdrop_url, posterURL]} />
 
       <DetailHero
-        art={[backdropURL, playTarget?.backdrop_url]}
+        art={[backdropURL, playTarget?.backdrop_url, posterURL]}
         backLabel={backLabel}
         onBack={onBack}
         onArtChange={setHeroArt}

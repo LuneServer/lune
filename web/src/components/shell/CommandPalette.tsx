@@ -11,6 +11,7 @@ import {
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { mergeByScore } from '../../lib/searchMerge';
 import { artworkThumbUrl } from '../../lib/prefetch';
+import { FadeInImg } from '../FadeInImg';
 
 export interface PaletteCommand {
   id: string;
@@ -46,7 +47,7 @@ interface Row {
   title: string;
   detail?: string;
   tag?: string;
-  thumb?: { url?: string; shape: 'poster' | 'still' };
+  thumb?: { urls: string[]; shape: 'poster' | 'still' };
   icon?: ReactNode;
   run: () => void;
 }
@@ -66,6 +67,15 @@ const MAX_EPISODES = 4;
 function withKind(kind: string | undefined, library: string | undefined, rest: (string | undefined)[]): string {
   const sameWord = kind && library && library.toLowerCase().startsWith(kind.toLowerCase());
   return [sameWord ? undefined : kind, library, ...rest].filter(Boolean).join(' · ');
+}
+
+function thumbUrls(...raw: (string | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const u of raw) {
+    const t = artworkThumbUrl(u, 160);
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
 }
 
 export function CommandPalette(props: Props) {
@@ -169,7 +179,7 @@ function PaletteDialog({
             group: 'Titles',
             title: s.title,
             detail: withKind('Series', libraryName(s.library_id), [seasons]),
-            thumb: { url: artworkThumbUrl(s.poster_url, 160), shape: 'poster' },
+            thumb: { urls: thumbUrls(s.poster_url), shape: 'poster' },
             run: close(() => onSelectSeries(s)),
           });
           continue;
@@ -183,7 +193,7 @@ function PaletteDialog({
             it.year ? String(it.year) : undefined,
             it.duration_ms > 0 ? formatDuration(it.duration_ms) : undefined,
           ]),
-          thumb: { url: artworkThumbUrl(it.poster_url, 160), shape: 'poster' },
+          thumb: { urls: thumbUrls(it.poster_url), shape: 'poster' },
           run: close(() => onSelectItem(it)),
         });
       }
@@ -200,7 +210,7 @@ function PaletteDialog({
           group: 'Episodes',
           title: ep.title,
           detail: [ep.series_title, code].filter(Boolean).join(' · '),
-          thumb: { url: artworkThumbUrl(ep.backdrop_url ?? ep.poster_url, 160), shape: 'still' },
+          thumb: { urls: thumbUrls(ep.backdrop_url, ep.poster_url), shape: 'still' },
           run: close(() => onSelectItem(ep)),
         });
       }
@@ -212,7 +222,7 @@ function PaletteDialog({
             group: 'Collections',
             title: col.name,
             detail: `${col.item_count} ${col.item_count === 1 ? 'title' : 'titles'}`,
-            thumb: { url: artworkThumbUrl(col.poster_url, 160), shape: 'poster' },
+            thumb: { urls: thumbUrls(col.poster_url), shape: 'poster' },
             run: close(() => onSelectCollection(col.id)),
           });
         }
@@ -386,18 +396,31 @@ function PaletteDialog({
 }
 
 function RowLead({ row }: { row: Row }) {
+  const urls = row.thumb?.urls ?? [];
+  const urlsKey = urls.join('|');
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [urlsKey]);
+
   if (row.thumb) {
     const size = row.thumb.shape === 'poster' ? 'w-[27px] h-10' : 'w-[71px] h-10';
-    return row.thumb.url ? (
-      <img
-        src={row.thumb.url}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        className={`${size} shrink-0 rounded-md object-cover bg-elevated`}
-      />
-    ) : (
-      <span className={`${size} shrink-0 rounded-md bg-elevated`} aria-hidden="true" />
+    const src = urls[idx];
+    return (
+      <span className={`${size} shrink-0 rounded-md bg-elevated overflow-hidden block`} aria-hidden="true">
+        {src && (
+          <FadeInImg
+            key={src}
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setIdx((i) => i + 1)}
+            className="w-full h-full object-cover"
+          />
+        )}
+      </span>
     );
   }
   return (
