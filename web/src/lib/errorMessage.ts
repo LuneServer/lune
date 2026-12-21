@@ -1,31 +1,148 @@
+const WRONG_LOGIN = 'That username and password don’t match. Check both and try again.';
+const DEAD_INVITE =
+  'This invitation doesn’t work any more. Ask the person who sent it for a new one.';
+const CODE_MISMATCH = 'That code didn’t work. Codes change every 30 seconds, so try the newest one.';
+const NOT_ALLOWED = 'You don’t have permission to do that.';
+
 const KNOWN_MESSAGES: Record<string, string> = {
-  'invalid username or password': 'Incorrect username or password.',
-  'invalid credentials': 'Incorrect username or password.',
+  'invalid username or password': WRONG_LOGIN,
+  'invalid credentials': WRONG_LOGIN,
+  'two-factor authentication code required': 'Type the code from your authenticator app.',
+  'invalid two-factor authentication code': CODE_MISMATCH,
+  'two-factor authentication is already enabled': 'Two-step sign-in is already on.',
+  'start two-factor setup first': 'This set-up has expired. Start two-step sign-in again.',
+  'this profile cannot manage two-factor authentication': 'This profile can’t use two-step sign-in.',
+  'two-factor authentication is required for your account by an administrator':
+    'This server needs you to keep two-step sign-in on.',
+  'setup code required: find it in the server log': 'Type the setup code from the server log.',
+  'invalid setup code': 'That setup code isn’t right. Copy it from the server log and try again.',
+  'initial setup has already been completed': 'This server is already set up. Reload the page to sign in.',
   'collection not found': 'This collection couldn’t be found.',
   'library or media item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'media item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'series not found': 'This series couldn’t be found.',
   'library not found': 'This library couldn’t be found.',
-  'invite not found': 'This invitation link is invalid or has expired.',
-  'invitation not found': 'This invitation link is invalid or has expired.',
-  'invite expired': 'This invitation link has expired.',
-  'invite already used': 'This invitation link has already been used.',
-  'account is disabled': 'This account has been disabled.',
-  'user is disabled': 'This account has been disabled.',
-  'authentication required': 'Please sign in to continue.',
-  'unauthorized': 'Please sign in to continue.',
+  'resource not found': 'This couldn’t be found. It may have been removed.',
+  'invite not found': DEAD_INVITE,
+  'invitation not found': DEAD_INVITE,
+  'invite expired': DEAD_INVITE,
+  'invite has expired': DEAD_INVITE,
+  'invite has been revoked': DEAD_INVITE,
+  'invite already used': DEAD_INVITE,
+  'invite has already been used': DEAD_INVITE,
+  'username already exists': 'That username is taken. Choose another one.',
+  'username must be between 2 and 64 characters': 'Your username needs 2 to 64 characters.',
+  'username must not contain spaces or control characters': 'Your username can’t have spaces in it.',
+  'display_name must be between 1 and 64 characters': 'Your name needs 1 to 64 characters.',
+  'display_name must be at most 64 characters': 'Your name can have up to 64 characters.',
+  'password must be at least 8 characters': 'Your password needs at least 8 characters.',
+  'this profile cannot change its password': 'This profile doesn’t have a password of its own.',
+  'invalid current password': 'That isn’t your password.',
+  'invalid profile pin': 'That PIN isn’t right.',
+  'current pin or password required to change the pin': 'Type your current PIN first.',
+  'pin must be between 4 and 8 digits': 'A PIN needs 4 to 8 digits.',
+  'pin must contain only digits': 'A PIN can only have digits in it.',
+  'expired_token': 'That code has run out. Get a new one on your device.',
+  'access_denied': 'That sign-in was turned down.',
+  'account is disabled': 'This account has been turned off. Ask the person who runs this server.',
+  'user is disabled': 'This account has been turned off. Ask the person who runs this server.',
+  'authentication required': 'You’ve been signed out. Reload the page to sign in again.',
+  'unauthorized': 'You’ve been signed out. Reload the page to sign in again.',
+  'server is busy; try again shortly': 'The server is busy. Try again in a moment.',
+  'internal authentication error': 'Something went wrong on the server. Try again.',
   'access to this library is restricted': 'You don’t have access to this library.',
-  'forbidden': 'You don’t have permission to view this.',
-  'too many requests': 'Too many attempts. Please wait a moment and try again.',
+  'forbidden': NOT_ALLOWED,
+  'insufficient permissions': NOT_ALLOWED,
+  'administrator privileges required': 'Only an admin can do that.',
+  'admin privileges required': 'Only an admin can do that.',
+
+  // Watch Together
+  'watch together is turned off on this server': 'Watch Together is turned off on this server.',
+  "that watch together room doesn't exist or has ended": 'That code doesn’t match a room that’s open now. Check it, or ask for a new one.',
+  "you aren't in this room": 'You’ve left this room. Join it again to carry on.',
+  'only the host can do that': 'Only the host can do that.',
+  'the room changed; try again': 'The room changed just now. Try again.',
+  'this room is full': 'This room is full.',
+  'the host has locked this room': 'The host has locked this room, so no one else can join.',
+  'too many watch together rooms are active': 'There are too many rooms open on this server. Try again later.',
+  "this title isn't available to your profile": 'You don’t have access to this title.',
+  'invalid watch together request': 'That didn’t work. Try again.',
+  "there's no one with that username you can add": 'There’s no one with that username you can add.',
+  'that invite has expired': 'That invitation has expired.',
+
+  // Importing what someone has watched
+  "that server isn't on your administrator's list of approved import servers; choose an approved server, import a json export, or ask an administrator to import for you":
+    'You can only import from servers your admin has approved. Choose one from the list, use a Lune file, or ask your admin to import for you.',
+  'this profile can only import a json export': 'This profile can only import a Lune file.',
+  'too many failed sign-ins to the media server; try again later':
+    'Too many failed sign-ins to that server. Wait a while and try again.',
+  'plex token is required': 'Type your Plex token first.',
+  'server_url is required': 'Type the server’s address first.',
+  'server_url must be a valid http:// or https:// url': 'The address needs to start with http:// or https://.',
+  'server address is not allowed': 'Lune isn’t allowed to connect to that address.',
 };
+
+/** Error categories the server puts in front of the part worth reading. */
+const CATEGORY_PREFIX =
+  /^(?:validation error|validation failed|conflict|forbidden|invalid import request|remote server (?:authentication|request) failed): /i;
+
+const REMOTE_NAMES: Record<string, string> = { plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' };
+
+/** Form fields as people see them, for the server's length and type checks. */
+const FIELD_NAMES: Record<string, string> = {
+  username: 'Your username',
+  display_name: 'Your name',
+  password: 'Your password',
+  current_password: 'Your current password',
+  new_password: 'Your new password',
+  pin: 'Your PIN',
+  setup_token: 'The setup code',
+  totp_code: 'The code',
+  code: 'The code',
+};
+
+/** Turns "body.username: expected length >= 2" into "Your username needs at least 2 characters." */
+function fieldMessage(details: string): string {
+  const m = /^body\.([a-z_]+): expected length (>=|<=) (\d+)/.exec(details);
+  if (!m || !FIELD_NAMES[m[1]]) return 'Something you typed isn’t right. Check it and try again.';
+  const [, field, op, count] = m;
+  if (field === 'username' && op === '>=') return KNOWN_MESSAGES['username must be between 2 and 64 characters'];
+  if (op === '>=' && count === '1') return `${FIELD_NAMES[field]} can’t be empty.`;
+  return `${FIELD_NAMES[field]} ${op === '>=' ? 'needs at least' : 'can have up to'} ${count} characters.`;
+}
+
+/** "retry in 14m32s" as a wait worth telling someone about, or '' when the server didn't say. */
+function waitText(message: string): string {
+  const m = /retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/.exec(message);
+  if (!m) return '';
+  const minutes = Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0) + Number(m[3] ?? 0) / 60;
+  if (minutes <= 0) return '';
+  if (minutes <= 1) return 'a minute';
+  if (minutes > 90) return `${Math.ceil(minutes / 60)} hours`;
+  return `${Math.ceil(minutes)} minutes`;
+}
+
+function remoteServerMessage(text: string): string {
+  const m = /^(plex|jellyfin|emby) (.+)$/.exec(text);
+  if (!m) return '';
+  const name = REMOTE_NAMES[m[1]];
+  if (/^rejected/.test(m[2]) || /access token$/.test(m[2])) return `${name} didn’t accept that sign-in. Check it and try again.`;
+  if (/request failed|returned http|auth returned|failed to decode/.test(m[2])) {
+    return `Lune couldn’t get an answer from ${name}. Check the address, and that the server is on.`;
+  }
+  return '';
+}
 
 /**
  * Turns a raw server error message (often lowercase or developer-oriented, like
- * "invalid username or password" or "library or media item not found") into plain,
- * sentence-case copy suitable for the UI.
+ * "invalid username or password" or "validation failed (body.username: expected length >= 2)")
+ * into a plain sentence that says what to do next. This is the one place those are translated.
+ *
+ * `overrides` replaces a translation where the same server message means something else, such as a
+ * wrong current password on the change password form. Keys are the raw message in lower case.
  */
-export function formatServerError(err: unknown, fallback: string): string {
+export function formatServerError(err: unknown, fallback: string, overrides?: Record<string, string>): string {
   const raw =
     typeof err === 'string'
       ? err
@@ -35,13 +152,25 @@ export function formatServerError(err: unknown, fallback: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
 
-  const key = trimmed.toLowerCase().replace(/[.!]+$/, '');
-  const mapped = KNOWN_MESSAGES[key];
+  const invalid = /^validation failed \((.*)\)$/i.exec(trimmed);
+  if (invalid) return fieldMessage(invalid[1]);
+
+  const text = trimmed.replace(CATEGORY_PREFIX, '');
+  const key = text.toLowerCase().replace(/[.!]+$/, '');
+  const mapped = overrides?.[key] ?? KNOWN_MESSAGES[key];
   if (mapped) return mapped;
 
   if (key.includes('rate limit') || key.includes('too many')) {
-    return 'Too many attempts. Please wait a moment and try again.';
+    return `Too many attempts. Wait ${waitText(key) || 'a few minutes'} and try again.`;
   }
+  // The browser's own wording for a server that can't be reached, and answers with no words in them.
+  if (/^(failed to fetch|load failed|networkerror)/.test(key)) {
+    return 'Lune can’t reach the server. Check your connection and try again.';
+  }
+  if (/^request failed \(\d+\)$/.test(key)) return fallback;
 
-  return trimmed[0].toUpperCase() + trimmed.slice(1);
+  const remote = remoteServerMessage(key);
+  if (remote) return remote;
+
+  return text[0].toUpperCase() + text.slice(1);
 }
