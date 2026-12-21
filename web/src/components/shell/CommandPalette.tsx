@@ -290,6 +290,7 @@ function PaletteDialog({
   };
 
   const isSearching = loading || (q !== '' && results.q !== q);
+  const hasDirectMatches = rows.some((r) => r.group !== 'Search');
   const activeRowId = rows[active] ? `palette-row-${active}` : undefined;
   let lastGroup = '';
 
@@ -338,6 +339,11 @@ function PaletteDialog({
         </div>
 
         <div ref={listRef} id="palette-list" role="listbox" aria-label="Results" className="flex-1 min-h-0 overflow-y-auto p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-2">
+          {q !== '' && !isSearching && !hasDirectMatches && (
+            <div role="status" className="px-3 py-6 text-center text-sm text-ink-secondary">
+              Nothing found for “{q}”.
+            </div>
+          )}
           {rows.length === 0 && (
             <div className="px-3 py-10 text-center text-sm text-ink-secondary">
               {isSearching ? 'Searching…' : 'Nothing matches.'}

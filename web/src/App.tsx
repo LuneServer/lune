@@ -205,7 +205,8 @@ type View =
   | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
-  | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions };
+  | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions }
+  | { kind: 'not_found'; path: string };
 
 const VALID_DISCOVER_KINDS = new Set<DiscoverFilterKind>(['genre', 'person', 'studio']);
 
@@ -291,6 +292,8 @@ function viewToPath(v: View): string {
     case 'console':
       if (v.section === 'insights' && v.insight) return `/console/insights/${insightPath(v.insight)}`;
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
+    case 'not_found':
+      return v.path;
   }
 }
 
@@ -312,26 +315,31 @@ function pathToView(pathname: string): View {
   if (parts[0] === 'console') {
     const sec = (parts[1] ?? 'overview') as ConsoleSection;
     if (sec === 'insights') {
-      return { kind: 'console', section: 'insights', insight: parseInsightPath(parts.slice(2)) };
+      const insight = parts.length > 2 ? parseInsightPath(parts.slice(2)) : undefined;
+      if (parts.length > 2 && !insight) return { kind: 'not_found', path: clean };
+      return { kind: 'console', section: 'insights', insight };
     }
-    return {
-      kind: 'console',
-      section: VALID_CONSOLE_SECTIONS.has(sec) ? sec : 'overview',
-    };
+    if (parts.length > 2 || !VALID_CONSOLE_SECTIONS.has(sec)) {
+      return { kind: 'not_found', path: clean };
+    }
+    return { kind: 'console', section: sec };
   }
   if (parts[0] === 'history') {
     const insight = parseInsightPath(parts.slice(1));
+    if (!insight) return { kind: 'not_found', path: clean };
     // Members drill into titles only.
-    return { kind: 'history', insight: insight?.kind === 'user' ? undefined : insight };
+    return { kind: 'history', insight: insight.kind === 'user' ? undefined : insight };
   }
-  if (parts[0] === 'collections' && parts[1]) {
+  if (parts[0] === 'collections' && parts[1] && parts.length === 2) {
     return { kind: 'collection', collectionId: decodeURIComponent(parts[1]) };
   }
   if (parts[0] === 'libraries' && parts[1]) {
-    if (parts[2] === 'recent') {
+    if (parts[2] === 'recent' && parts.length === 3) {
       return { kind: 'recent', libraryId: decodeURIComponent(parts[1]) };
     }
-    return { kind: 'library', libraryId: decodeURIComponent(parts[1]) };
+    if (parts.length === 2) {
+      return { kind: 'library', libraryId: decodeURIComponent(parts[1]) };
+    }
   }
   if (parts[0] === 'discover' && parts[1] && parts[2]) {
     const fk = decodeURIComponent(parts[1]) as DiscoverFilterKind;
@@ -350,16 +358,16 @@ function pathToView(pathname: string): View {
       title: decodeURIComponent(parts.slice(2).join('/')),
     };
   }
-  if (parts[0] === 'items' && parts[1]) {
+  if (parts[0] === 'items' && parts[1] && parts.length === 2) {
     return { kind: 'item', itemId: decodeURIComponent(parts[1]) };
   }
-  if (parts[0] === 'watch' && parts[1]) {
+  if (parts[0] === 'watch' && parts[1] && parts.length === 2) {
     return { kind: 'watch', itemId: decodeURIComponent(parts[1]) };
   }
-  if (parts[0] === 'together' && parts[1]) {
+  if (parts[0] === 'together' && parts[1] && parts.length === 2) {
     return { kind: 'together', code: decodeURIComponent(parts[1]) };
   }
-  return { kind: 'home' };
+  return { kind: 'not_found', path: clean };
 }
 
 type ViewMode = 'poster' | 'list';
@@ -1148,7 +1156,8 @@ export function App() {
         view.kind === 'requests' ||
         view.kind === 'collections' ||
         view.kind === 'collection' ||
-        view.kind === 'history'
+        view.kind === 'history' ||
+        view.kind === 'not_found'
       ) {
         return;
       }
@@ -2171,6 +2180,14 @@ export function App() {
       }}
     >
     <div className="lune-backdrop isolate min-h-dvh flex">
+      {!isWatchView && (
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:inline-flex focus:items-center focus:h-11 focus:px-5 focus:rounded-full focus:bg-accent focus:text-on-accent focus:text-sm font-semibold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-tone/55"
+        >
+          Skip to content
+        </a>
+      )}
       {!isWatchView && <AppSidebar {...shellNav} />}
 
       <div className={`flex-1 min-w-0 flex flex-col ${isWatchView ? '' : MOBILE_TAB_BAR_PADDING}`}>
@@ -2178,7 +2195,7 @@ export function App() {
 
       {/* Full-Bleed Detail Pages (Item / Series) */}
       {isFullBleedPage ? (
-        <main className="flex-1 w-full">
+        <main id="main-content" tabIndex={-1} className="flex-1 w-full focus:outline-none">
           <ChunkErrorBoundary resetKey={viewToPath(view)}>
           {view.kind === 'item' && (
             <Suspense
@@ -2198,6 +2215,7 @@ export function App() {
                 refreshKey={detailRefreshKey}
                 backLabel={backLabelFor({ kind: 'home' })}
                 onBack={() => goBack({ kind: 'home' })}
+                onGoHome={() => navigateTo({ kind: 'home' })}
                 onPlay={(it, opts) => startPlayback(it, opts)}
                 onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
                 onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
@@ -2230,6 +2248,7 @@ export function App() {
                   isAdmin={user.role === 'admin'}
                   backLabel={backLabelFor({ kind: 'collections' })}
                   onBack={() => goBack({ kind: 'collections' })}
+                  onGoHome={() => navigateTo({ kind: 'home' })}
                   onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
                   onPlay={(it) => startPlayback(it)}
                   onDeleted={() => navigateTo({ kind: 'collections' })}
@@ -2279,7 +2298,11 @@ export function App() {
           </ChunkErrorBoundary>
         </main>
       ) : (
-        <>
+        <div
+          id={showHomeStage ? 'main-content' : undefined}
+          tabIndex={showHomeStage ? -1 : undefined}
+          className="flex-1 min-w-0 flex flex-col focus:outline-none"
+        >
         {showHomeStage && (
           <HomeStage
             upNext={upNextEntries}
@@ -2296,7 +2319,9 @@ export function App() {
         )}
         {/* Standard Padded Container Views */}
         <main
-          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-12 ${
+          id={showHomeStage ? undefined : 'main-content'}
+          tabIndex={showHomeStage ? undefined : -1}
+          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-12 focus:outline-none ${
             // The console is a working surface: let it use the whole window.
             view.kind === 'console' ? '' : 'max-w-[1600px] '
           }${
@@ -2308,6 +2333,24 @@ export function App() {
           }`}
         >
           <ChunkErrorBoundary resetKey={viewToPath(view)}>
+          {view.kind === 'not_found' && (
+            <div className="py-24 flex flex-col items-center text-center">
+              <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+                Page not found
+              </h1>
+              <p className="mt-3 text-[15px] text-ink-secondary max-w-md leading-relaxed">
+                We couldn’t find a page at this address.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateTo({ kind: 'home' })}
+                className="mt-6 inline-flex items-center justify-center h-11 px-6 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              >
+                Go home
+              </button>
+            </div>
+          )}
+
           {view.kind === 'console' && user.role === 'admin' && (
             <Suspense fallback={<RouteFallback />}>
               <AdminConsole
@@ -2891,7 +2934,7 @@ export function App() {
           })()}
           </ChunkErrorBoundary>
         </main>
-        </>
+        </div>
       )}
       </div>
 

@@ -1044,34 +1044,48 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
         </div>
       )}
 
-      {empty ? (
-        <div className="relative py-20 flex flex-col items-center text-center">
-          <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
-            <Clock className="w-5 h-5" aria-hidden="true" />
+      {empty ? (() => {
+        const rangeEmptyTitle =
+          range === '7'
+            ? 'Nothing watched in the last 7 days'
+            : range === '30'
+              ? 'Nothing watched in the last 30 days'
+              : range === '365'
+                ? 'Nothing watched in the last year'
+                : range === 'custom'
+                  ? 'Nothing watched in this period'
+                  : 'Nothing watched yet';
+        return (
+          <div className="relative py-20 flex flex-col items-center text-center">
+            <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
+              <Clock className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
+              {hasFilters ? 'No plays match' : rangeEmptyTitle}
+            </h2>
+            <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
+              {hasFilters
+                ? 'Try a wider time range or clear your filters.'
+                : range !== 'all'
+                  ? 'Your watch history appears here once you play something, or you can view all history.'
+                  : 'Your watch history and personal insights appear here once you play something.'}
+            </p>
+            {(hasFilters || range !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRange('all');
+                  setSearchInput('');
+                  setFilter(NO_FILTERS);
+                }}
+                className={`${CANVAS_PILL} mt-6`}
+              >
+                {hasFilters ? 'Clear filters' : 'Show all history'}
+              </button>
+            )}
           </div>
-          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-            {hasFilters || range !== 'all' ? 'No plays match' : 'Nothing watched yet'}
-          </h2>
-          <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
-            {hasFilters || range !== 'all'
-              ? 'Try a wider time range or clear your filters.'
-              : 'Your watch history and personal insights appear here once you play something.'}
-          </p>
-          {(hasFilters || range !== 'all') && (
-            <button
-              type="button"
-              onClick={() => {
-                setRange('all');
-                setSearchInput('');
-                setFilter(NO_FILTERS);
-              }}
-              className={`${CANVAS_PILL} mt-6`}
-            >
-              Show all history
-            </button>
-          )}
-        </div>
-      ) : (
+        );
+      })() : (
         <>
           {/* Headline figures: calm editorial strip, no boxed icon-tile grid */}
           {stats ? (

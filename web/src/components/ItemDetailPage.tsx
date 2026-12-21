@@ -45,6 +45,7 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { formatEpisodeCode } from '../lib/episodeFormat';
+import { formatServerError } from '../lib/errorMessage';
 import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
@@ -166,6 +167,7 @@ interface Props {
   refreshKey?: number;
   backLabel: string;
   onBack: () => void;
+  onGoHome?: () => void;
   onPlay: (item: MediaItemSummary, opts?: PlaybackLaunchOptions) => void;
   /** Opens a Watch Together room for this item and takes you to its lobby (absent when off). */
   onWatchTogether?: (item: MediaItemSummary, opts: PlaybackLaunchOptions) => Promise<void>;
@@ -310,6 +312,7 @@ export function ItemDetailPage({
   refreshKey = 0,
   backLabel,
   onBack,
+  onGoHome,
   onPlay,
   onWatchTogether,
   onSelectItem,
@@ -416,7 +419,12 @@ export function ItemDetailPage({
         })
         .catch((err) => {
           if (active && !controller.signal.aborted) {
-            setError(err instanceof Error ? err.message : 'Unable to load item');
+            setError(
+              formatServerError(
+                err,
+                'It may have been removed from the library, or you no longer have access to it.',
+              ),
+            );
           }
         })
         .finally(() => {
@@ -711,6 +719,13 @@ export function ItemDetailPage({
         <p role="alert" className="text-[15px] text-white/80 max-w-[560px]">
           {error || 'It may have been removed from the library, or you no longer have access to it.'}
         </p>
+        {onGoHome && (
+          <div className="pt-2">
+            <button type="button" onClick={onGoHome} className={PRIMARY_PILL}>
+              Go home
+            </button>
+          </div>
+        )}
       </DetailHero>
     );
   }

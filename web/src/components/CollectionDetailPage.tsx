@@ -21,6 +21,7 @@ import {
 import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
 import { artworkThumbUrl } from '../lib/prefetch';
 import { useDialogFocus } from '../lib/useDialogFocus';
+import { formatServerError } from '../lib/errorMessage';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Ambient } from './detail/Ambient';
 import { DetailHero, DetailHeroSkeleton, GLASS_PILL_LABELLED, HeroSynopsis, heroTitleClass, PRIMARY_PILL } from './detail/DetailHero';
@@ -36,6 +37,7 @@ interface Props {
   isAdmin?: boolean;
   backLabel?: string;
   onBack: () => void;
+  onGoHome?: () => void;
   onSelectItem: (item: MediaItemSummary) => void;
   onPlay?: (item: MediaItemSummary) => void;
   onDeleted: () => void;
@@ -62,6 +64,7 @@ export function CollectionDetailPage({
   isAdmin = false,
   backLabel = 'Collections',
   onBack,
+  onGoHome,
   onSelectItem,
   onPlay,
   onDeleted,
@@ -101,7 +104,7 @@ export function CollectionDetailPage({
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load collection');
+        setError(formatServerError(err, 'This collection couldn’t be found.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -185,7 +188,19 @@ export function CollectionDetailPage({
           <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
             <CollectionsIcon className="w-5 h-5" />
           </div>
-          <h1 className="text-lg font-semibold text-ink">{error || 'Collection not found'}</h1>
+          <h1 className="text-lg font-semibold text-ink">Collection not found</h1>
+          <p role="alert" className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
+            {error || 'This collection may have been deleted or you may no longer have access to it.'}
+          </p>
+          {onGoHome && (
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="mt-6 inline-flex items-center justify-center h-11 px-6 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            >
+              Go home
+            </button>
+          )}
         </div>
       </div>
     );
