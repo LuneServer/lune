@@ -25,8 +25,8 @@ import {
   type RatingsStatus,
 } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
-import { registerMenuTrigger } from '../../lib/useDialogFocus';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
 import { Switch } from '../Switch';
 import { FormDialog } from './FormDialog';
@@ -136,9 +136,6 @@ export function ConsoleLibraries({
   const [editNameErr, setEditNameErr] = useState('');
   const [editPathErr, setEditPathErr] = useState('');
   const [editErr, setEditErr] = useState('');
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const menuPanelRef = useRef<HTMLDivElement>(null);
 
   // Collections settings
   const [collectionsCfg, setCollectionsCfg] = useState<CollectionsConfig | null>(null);
@@ -255,26 +252,6 @@ export function ConsoleLibraries({
       setSavingCollections(false);
     }
   }
-
-  useEffect(() => {
-    if (!menuFor) return;
-    registerMenuTrigger(menuPanelRef.current, menuButtonRef.current);
-    const onPointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuFor('');
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMenuFor('');
-        menuButtonRef.current?.focus();
-      }
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [menuFor]);
 
   const hasRunningScan = libraries.some((l) => l.scan?.running);
   const onLibrariesChangedRef = useRef(onLibrariesChanged);
@@ -652,69 +629,63 @@ export function ConsoleLibraries({
                       {scanning ? (pct === null ? 'Scanning…' : `Scanning… ${pct}%`) : 'Scan now'}
                     </button>
 
-                    <div className="relative" ref={menuFor === lib.id ? menuRef : undefined}>
-                      <button
-                        ref={menuFor === lib.id ? menuButtonRef : undefined}
-                        type="button"
-                        aria-label={`More actions for ${lib.name}`}
-                        aria-haspopup="menu"
-                        aria-expanded={menuFor === lib.id}
-                        title="More actions"
-                        onClick={() => setMenuFor((v) => (v === lib.id ? '' : lib.id))}
-                        className={`inline-flex items-center justify-center w-11 h-11 rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
-                          menuFor === lib.id || isEditing
-                            ? 'bg-tone/12 text-ink'
-                            : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
-                        }`}
-                      >
-                        <MoreHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
-                      </button>
-                      {menuFor === lib.id && (
-                        <div
-                          ref={menuPanelRef}
-                          role="menu"
-                          className="absolute right-0 top-12 z-30 w-60 rounded-[22px] bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5"
+                    <DetailMenu
+                      open={menuFor === lib.id}
+                      onOpenChange={(open) => setMenuFor(open ? lib.id : '')}
+                      label={`More actions for ${lib.name}`}
+                      align="end"
+                      panelClassName="sm:w-60"
+                      trigger={
+                        <>
+                          <MoreHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
+                          <span className="sr-only">More actions for {lib.name}</span>
+                        </>
+                      }
+                      triggerClassName={`inline-flex items-center justify-center w-11 h-11 rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                        menuFor === lib.id || isEditing
+                          ? 'bg-tone/12 text-ink'
+                          : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
+                      }`}
+                    >
+                      <MenuGroup>
+                        <MenuItem
+                          icon={<Pencil className="w-4 h-4" />}
+                          onSelect={() => (isEditing ? cancelEditLibrary() : startEditLibrary(lib))}
                         >
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => (isEditing ? cancelEditLibrary() : startEditLibrary(lib))}
-                            className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                          >
-                            <Pencil className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
-                            Edit folders and name
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={busyID === lib.id || scanning}
-                            onClick={() => {
-                              setMenuFor('');
-                              setConfirmRescanFor(lib.id);
-                            }}
-                            className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                          >
-                            <RotateCcw className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
-                            Re-scan every file
-                          </button>
-                          <div className="my-1 border-t border-tone/[0.08]" role="separator" />
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={busyID === lib.id}
-                            onClick={() => {
-                              setMenuFor('');
-                              setDeleteErr('');
-                              setConfirmDeleteLib(lib);
-                            }}
-                            className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                          >
-                            <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            Remove library…
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                          Edit folders and name
+                        </MenuItem>
+                        <MenuItem
+                          icon={<RotateCcw className="w-4 h-4" />}
+                          disabled={busyID === lib.id || scanning}
+                          onSelect={() => {
+                            setMenuFor('');
+                            setConfirmRescanFor(lib.id);
+                          }}
+                        >
+                          Re-scan every file
+                        </MenuItem>
+                      </MenuGroup>
+                      <MenuGroup>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-disabled={busyID === lib.id || undefined}
+                          onClick={
+                            busyID === lib.id
+                              ? undefined
+                              : () => {
+                                  setMenuFor('');
+                                  setDeleteErr('');
+                                  setConfirmDeleteLib(lib);
+                                }
+                          }
+                          className="w-full flex items-center gap-3 h-11 sm:h-9 px-3 rounded-[14px] text-[15px] sm:text-sm font-medium text-left text-danger hover:bg-danger/10 focus-visible:bg-danger/10 focus-visible:outline-none aria-disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span className="flex-1 min-w-0 truncate">Remove library…</span>
+                        </button>
+                      </MenuGroup>
+                    </DetailMenu>
                   </div>
 
                   {/* Inline Edit Panel */}

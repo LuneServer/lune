@@ -30,8 +30,8 @@ import {
 import { QUALITY_LADDER, formatMbps } from '../../lib/autoQuality';
 import { copyText } from '../../lib/clipboard';
 import { formatServerError } from '../../lib/errorMessage';
-import { registerMenuTrigger } from '../../lib/useDialogFocus';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
 import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
@@ -95,9 +95,6 @@ export function ConsoleUsers({
 
   // Per-row action menu & delete confirm
   const [menuFor, setMenuFor] = useState('');
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const menuPanelRef = useRef<HTMLDivElement>(null);
   const [rowErr, setRowErr] = useState<{ userId: string; message: string } | null>(null);
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<AdminUser | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
@@ -148,26 +145,6 @@ export function ConsoleUsers({
       .then((st) => setAirlockActive(Boolean(st.active)))
       .catch(() => setAirlockActive(false));
   }, []);
-
-  useEffect(() => {
-    if (!menuFor) return;
-    registerMenuTrigger(menuPanelRef.current, menuButtonRef.current);
-    const onPointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuFor('');
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMenuFor('');
-        menuButtonRef.current?.focus();
-      }
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [menuFor]);
 
   function resetAddForm() {
     setNewUsername('');
@@ -591,150 +568,123 @@ export function ConsoleUsers({
                         Sessions
                       </button>
 
-                      <div className="relative" ref={menuFor === u.id ? menuRef : undefined}>
-                        <button
-                          ref={menuFor === u.id ? menuButtonRef : undefined}
-                          type="button"
-                          aria-label={`More actions for ${u.display_name}`}
-                          aria-haspopup="menu"
-                          aria-expanded={menuFor === u.id}
-                          title="More actions"
-                          onClick={() => setMenuFor((v) => (v === u.id ? '' : u.id))}
-                          className={`inline-flex items-center justify-center w-11 h-11 rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
-                            menuFor === u.id
-                              ? 'bg-tone/12 text-ink'
-                              : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
-                          }`}
-                        >
-                          <MoreHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
-                        </button>
-                        {menuFor === u.id && (
-                          <div
-                            ref={menuPanelRef}
-                            role="menu"
-                            className="absolute right-0 top-12 z-30 w-60 rounded-[22px] bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5"
+                      <DetailMenu
+                        open={menuFor === u.id}
+                        onOpenChange={(open) => setMenuFor(open ? u.id : '')}
+                        label={`More actions for ${u.display_name}`}
+                        align="end"
+                        panelClassName="sm:w-60"
+                        trigger={
+                          <>
+                            <MoreHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
+                            <span className="sr-only">More actions for {u.display_name}</span>
+                          </>
+                        }
+                        triggerClassName={`inline-flex items-center justify-center w-11 h-11 rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                          menuFor === u.id
+                            ? 'bg-tone/12 text-ink'
+                            : 'text-ink-secondary hover:text-ink hover:bg-tone/10'
+                        }`}
+                      >
+                        <MenuGroup>
+                          {!u.is_managed && (
+                            <MenuItem
+                              icon={<KeyRound className="w-4 h-4" />}
+                              onSelect={() => {
+                                setMenuFor('');
+                                setEditUserId('');
+                                setSessionsUserId('');
+                                setAdmitUserId('');
+                                setResetErr('');
+                                setResetPassword('');
+                                setResetUserId(resetUserId === u.id ? '' : u.id);
+                              }}
+                            >
+                              Reset password
+                            </MenuItem>
+                          )}
+                          {airlockActive && !u.is_managed && (
+                            <MenuItem
+                              icon={<Tv className="w-4 h-4" />}
+                              onSelect={() => {
+                                setMenuFor('');
+                                setEditUserId('');
+                                setSessionsUserId('');
+                                setResetUserId('');
+                                setAdmitPair(null);
+                                setAdmitKnock('');
+                                setAdmitErr('');
+                                setAdmitUserId(admitUserId === u.id ? '' : u.id);
+                              }}
+                            >
+                              Admit device
+                            </MenuItem>
+                          )}
+                          <MenuItem
+                            icon={<ArrowLeftRight className="w-4 h-4" />}
+                            onSelect={() => {
+                              setMenuFor('');
+                              setImportTarget(u);
+                            }}
                           >
-                            {!u.is_managed && (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setMenuFor('');
-                                  setEditUserId('');
-                                  setSessionsUserId('');
-                                  setAdmitUserId('');
-                                  setResetErr('');
-                                  setResetPassword('');
-                                  setResetUserId(resetUserId === u.id ? '' : u.id);
-                                }}
-                                className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                              >
-                                <KeyRound className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
-                                Reset password
-                              </button>
-                            )}
-                            {airlockActive && !u.is_managed && (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setMenuFor('');
-                                  setEditUserId('');
-                                  setSessionsUserId('');
-                                  setResetUserId('');
-                                  setAdmitPair(null);
-                                  setAdmitKnock('');
-                                  setAdmitErr('');
-                                  setAdmitUserId(admitUserId === u.id ? '' : u.id);
-                                }}
-                                className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                              >
-                                <Tv className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
-                                Admit device
-                              </button>
-                            )}
+                            Import watch history…
+                          </MenuItem>
+                          {u.has_pin && (
+                            <MenuItem
+                              icon={<LockOpen className="w-4 h-4 text-warning" />}
+                              onSelect={() => {
+                                setMenuFor('');
+                                void handleClearPIN(u);
+                              }}
+                            >
+                              Clear profile PIN
+                            </MenuItem>
+                          )}
+                          {u.totp_enabled && (
+                            <MenuItem
+                              icon={<ShieldOff className="w-4 h-4 text-warning" />}
+                              onSelect={() => {
+                                setMenuFor('');
+                                void handleResetTOTP(u);
+                              }}
+                            >
+                              Reset two-factor sign-in
+                            </MenuItem>
+                          )}
+                        </MenuGroup>
+                        {!isSelf && (
+                          <MenuGroup>
+                            <MenuItem
+                              icon={
+                                u.disabled ? (
+                                  <CheckCircle className="w-4 h-4 text-healthy" />
+                                ) : (
+                                  <Ban className="w-4 h-4 text-warning" />
+                                )
+                              }
+                              onSelect={() => {
+                                setMenuFor('');
+                                void handleToggleDisabled(u);
+                              }}
+                            >
+                              {u.disabled ? 'Enable account' : 'Disable account'}
+                            </MenuItem>
                             <button
                               type="button"
                               role="menuitem"
                               onClick={() => {
                                 setMenuFor('');
-                                setImportTarget(u);
+                                setDeleteErr('');
+                                setConfirmDeleteUser(u);
                               }}
-                              className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                              className="w-full flex items-center gap-3 h-11 sm:h-9 px-3 rounded-[14px] text-[15px] sm:text-sm font-medium text-left text-danger hover:bg-danger/10 focus-visible:bg-danger/10 focus-visible:outline-none transition-colors cursor-pointer"
                             >
-                              <ArrowLeftRight className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
-                              Import watch history…
+                              <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              <span className="flex-1 min-w-0 truncate">Delete account…</span>
                             </button>
-                            {u.has_pin && (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setMenuFor('');
-                                  void handleClearPIN(u);
-                                }}
-                                className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                              >
-                                <LockOpen className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
-                                Clear profile PIN
-                              </button>
-                            )}
-                            {u.totp_enabled && (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setMenuFor('');
-                                  void handleResetTOTP(u);
-                                }}
-                                className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                              >
-                                <ShieldOff className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
-                                Reset two-factor sign-in
-                              </button>
-                            )}
-                            {!isSelf && (
-                              <>
-                                <div className="my-1 border-t border-tone/[0.08]" role="separator" />
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setMenuFor('');
-                                    void handleToggleDisabled(u);
-                                  }}
-                                  className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                                >
-                                  {u.disabled ? (
-                                    <>
-                                      <CheckCircle className="w-4 h-4 text-healthy shrink-0" aria-hidden="true" />
-                                      Enable account
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Ban className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
-                                      Disable account
-                                    </>
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setMenuFor('');
-                                    setDeleteErr('');
-                                    setConfirmDeleteUser(u);
-                                  }}
-                                  className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                                >
-                                  <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                  Delete account…
-                                </button>
-                              </>
-                            )}
-                          </div>
+                          </MenuGroup>
                         )}
-                      </div>
+                      </DetailMenu>
                     </div>
                   </div>
 
