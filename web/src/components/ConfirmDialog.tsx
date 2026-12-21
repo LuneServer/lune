@@ -20,7 +20,8 @@ interface Props {
 /**
  * Reusable accessible confirmation dialog. Portaled above all page layers with trapped keyboard
  * focus, Escape dismissal, and focus restoration. Destructive actions focus Cancel by default so
- * pressing Enter never triggers an accidental deletion.
+ * pressing Enter never triggers an accidental deletion. While busy the buttons are only marked
+ * disabled, so focus stays on the one pressed and is still there if the action fails.
  */
 export function ConfirmDialog({
   open,
@@ -72,10 +73,10 @@ export function ConfirmDialog({
           </h2>
           <button
             type="button"
-            disabled={busy}
-            onClick={onClose}
+            aria-disabled={busy || undefined}
+            onClick={busy ? undefined : onClose}
             aria-label="Close"
-            className="w-11 h-11 -mr-2 -mt-2 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            className="w-11 h-11 -mr-2 -mt-2 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -95,18 +96,18 @@ export function ConfirmDialog({
           <button
             ref={cancelRef}
             type="button"
-            disabled={busy}
-            onClick={onClose}
-            className="h-11 rounded-full px-5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            aria-disabled={busy || undefined}
+            onClick={busy ? undefined : onClose}
+            className="h-11 rounded-full px-5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             {cancelLabel}
           </button>
           <button
             ref={confirmRef}
             type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className={`inline-flex items-center justify-center gap-2 h-11 rounded-full px-5 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+            aria-disabled={busy || undefined}
+            onClick={busy ? undefined : onConfirm}
+            className={`inline-flex items-center justify-center gap-2 h-11 rounded-full px-5 text-sm font-semibold transition-colors cursor-pointer aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
               tone === 'danger'
                 ? 'bg-danger hover:bg-danger/90 text-on-danger'
                 : 'bg-accent hover:bg-accent-hover text-on-accent'
