@@ -146,6 +146,7 @@ func main() {
 		}
 	}()
 	libSvc := library.NewService(db, metadata.NewFFProbe(), logger)
+	defer libSvc.CancelBackdropBackfill()
 	libSvc.SetArtworkDir(filepath.Join(cfg.DataDir, "artwork"))
 	libSvc.SetSubtitlesDir(filepath.Join(cfg.DataDir, "subtitles"))
 	var tmdbDiscoverer requests.TMDBDiscoverer

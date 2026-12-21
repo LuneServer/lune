@@ -543,3 +543,125 @@ func TestTMDBClient_ShardedDeduplicationAndLazyBackdrops(t *testing.T) {
 		t.Fatalf("expected poster self-heal to re-fetch once, got %d hits", posterHits.Load())
 	}
 }
+
+func TestTMDBFullResBackdropsToggleAndFallback(t *testing.T) {
+	var movieOrigHits atomic.Int32
+	var colOrigHits atomic.Int32
+	var stillOrigHits atomic.Int32
+	var showFallbackOrigHits atomic.Int32
+	var failMovieOrig atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search/movie":
+			_, _ = w.Write([]byte(`{"results":[{"id":157336,"title":"Interstellar","release_date":"2014-11-05"}]}`))
+		case "/movie/157336":
+			_, _ = w.Write([]byte(`{
+				"id":157336,"title":"Interstellar","release_date":"2014-11-05",
+				"poster_path":"/InterPoster.jpg","backdrop_path":"/InterBG.jpg",
+				"belongs_to_collection":{"id":77,"name":"Space Saga","poster_path":"/ColPoster.jpg","backdrop_path":"/ColBG.jpg"}
+			}`))
+		case "/search/tv":
+			_, _ = w.Write([]byte(`{"results":[{"id":63639,"name":"The Expanse","first_air_date":"2015-12-14"}]}`))
+		case "/tv/63639":
+			_, _ = w.Write([]byte(`{"id":63639,"name":"The Expanse","first_air_date":"2015-12-14","poster_path":"/ShowPoster.jpg","backdrop_path":"/ShowBG.jpg"}`))
+		case "/tv/63639/season/1/episode/1":
+			_, _ = w.Write([]byte(`{"name":"Dulcinea","still_path":"/Ep1Still.jpg"}`))
+		case "/tv/63639/season/1/episode/2":
+			_, _ = w.Write([]byte(`{"name":"The Big Empty","still_path":""}`))
+		case "/w780/InterPoster.jpg", "/w780/ColPoster.jpg", "/w780/ShowPoster.jpg":
+			_, _ = w.Write([]byte("poster"))
+		case "/original/InterBG.jpg":
+			movieOrigHits.Add(1)
+			if failMovieOrig.Load() {
+				http.Error(w, "upstream failure", http.StatusBadGateway)
+				return
+			}
+			_, _ = w.Write([]byte("movie-orig-bytes"))
+		case "/original/ColBG.jpg":
+			colOrigHits.Add(1)
+			_, _ = w.Write([]byte("col-orig-bytes"))
+		case "/original/Ep1Still.jpg":
+			stillOrigHits.Add(1)
+			_, _ = w.Write([]byte("still-orig-bytes"))
+		case "/original/ShowBG.jpg":
+			showFallbackOrigHits.Add(1)
+			_, _ = w.Write([]byte("show-orig-bytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	client := NewTMDBClient("test-key", srv.URL, dataDir)
+	client.imageBase = srv.URL
+	ctx := context.Background()
+	y2014 := 2014
+	y2015 := 2015
+
+	// Default (false): no original backdrops downloaded during enrichment.
+	if client.FullResBackdrops() {
+		t.Fatalf("expected FullResBackdrops()=false by default")
+	}
+	infoOff, err := client.EnrichMovie(ctx, "m1", "Interstellar", &y2014)
+	if err != nil {
+		t.Fatalf("EnrichMovie (off): %v", err)
+	}
+	wantW1280 := filepath.Join(dataDir, "artwork", "tmdb", "w1280", "in", "InterBG.jpg")
+	wantOrig := filepath.Join(dataDir, "artwork", "tmdb", "original", "in", "InterBG.jpg")
+	if infoOff.BackdropPath != wantW1280 {
+		t.Fatalf("off BackdropPath = %q, want %q", infoOff.BackdropPath, wantW1280)
+	}
+	if movieOrigHits.Load() != 0 || colOrigHits.Load() != 0 {
+		t.Fatalf("expected 0 original downloads when off, got movie=%d col=%d", movieOrigHits.Load(), colOrigHits.Load())
+	}
+
+	// Enabled (true): movie & collection originals are downloaded eagerly during enrichment,
+	// while canonical w1280 path is still stored.
+	client.SetFullResBackdrops(true)
+	infoOn, err := client.EnrichMovie(ctx, "m1", "Interstellar", &y2014)
+	if err != nil {
+		t.Fatalf("EnrichMovie (on): %v", err)
+	}
+	if infoOn.BackdropPath != wantW1280 {
+		t.Fatalf("on BackdropPath = %q, want canonical %q", infoOn.BackdropPath, wantW1280)
+	}
+	if b, err := os.ReadFile(wantOrig); err != nil || string(b) != "movie-orig-bytes" {
+		t.Fatalf("expected movie original on disk, got (%q, %v)", string(b), err)
+	}
+	wantColOrig := filepath.Join(dataDir, "artwork", "tmdb", "original", "co", "ColBG.jpg")
+	if b, err := os.ReadFile(wantColOrig); err != nil || string(b) != "col-orig-bytes" {
+		t.Fatalf("expected collection original on disk, got (%q, %v)", string(b), err)
+	}
+
+	// Episode with still_path: episode stills must NOT be downloaded at original resolution.
+	if _, err := client.EnrichEpisode(ctx, "e1", "The Expanse", 1, 1, &y2015); err != nil {
+		t.Fatalf("EnrichEpisode ep1: %v", err)
+	}
+	if stillOrigHits.Load() != 0 {
+		t.Fatalf("episode still must not download original, got %d hits", stillOrigHits.Load())
+	}
+	// Episode without still_path falls back to show backdrop -> original IS downloaded.
+	if _, err := client.EnrichEpisode(ctx, "e2", "The Expanse", 1, 2, &y2015); err != nil {
+		t.Fatalf("EnrichEpisode ep2: %v", err)
+	}
+	if showFallbackOrigHits.Load() != 1 {
+		t.Fatalf("expected show backdrop fallback original to download once, got %d", showFallbackOrigHits.Load())
+	}
+
+	// Failure resilience: if TMDB /original fails during enrichment, enrichment still succeeds
+	// and keeps BackdropPath set so lazy fallback works later.
+	_ = os.Remove(wantOrig)
+	failMovieOrig.Store(true)
+	infoFail, err := client.EnrichMovie(ctx, "m2", "Interstellar", &y2014)
+	if err != nil {
+		t.Fatalf("EnrichMovie should succeed even when original fetch fails: %v", err)
+	}
+	if infoFail.BackdropPath != wantW1280 {
+		t.Fatalf("BackdropPath after failed original = %q, want %q", infoFail.BackdropPath, wantW1280)
+	}
+	if _, err := os.Stat(wantOrig); !os.IsNotExist(err) {
+		t.Fatalf("expected no original file after failed fetch, stat err=%v", err)
+	}
+}

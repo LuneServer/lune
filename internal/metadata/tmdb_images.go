@@ -112,5 +112,12 @@ func (c *TMDBClient) DownloadImage(ctx context.Context, kind, filePath string) (
 	if _, _, _, ok := c.tmdbArtworkPath(size, filePath); !ok {
 		return "", fmt.Errorf("%w: invalid tmdb image path", ErrInvalidImage)
 	}
-	return c.downloadTMDBArtwork(ctx, size, filePath, false)
+	p, err := c.downloadTMDBArtwork(ctx, size, filePath, false)
+	if err != nil {
+		return "", err
+	}
+	if kind == "backdrop" && c.fullResBackdrops.Load() {
+		_, _ = c.downloadTMDBArtwork(ctx, "original", filePath, false)
+	}
+	return p, nil
 }

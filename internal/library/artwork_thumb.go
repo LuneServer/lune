@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/LuneServer/lune/internal/metadata"
 )
 
 // NormalizeArtworkWidth maps an optional requested thumbnail width (?w=) onto a small
@@ -101,12 +99,43 @@ type decodeCall struct {
 // a TMDB original backdrop upgrade is downloading in the background, or on a transient
 // resize error), signaling HTTP handlers to avoid long-lived browser caching.
 func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, requestedWidth int) (path string, fallback bool, err error) {
+	bucket := NormalizeArtworkWidth(requestedWidth)
+	// If artPath is a sharded TMDB w1280 backdrop and the full-resolution original is already
+	// cached on disk (e.g. eagerly downloaded during scan or backfill), serve bucket > 1280
+	// directly from the original without first fetching w1280. For smaller resized buckets
+	// (<= 1280), prefer w1280 when already on disk (cheaper to decode) and otherwise downsample
+	// locally from the cached original so no extra upstream w1280 request is needed.
+	if origPath, isTMDBBackdrop := s.tmdbOriginalPathFor(artPath); isTMDBBackdrop {
+		if info, statErr := os.Stat(origPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
+			origUpgradeFail.Delete(origPath)
+			if bucket > 1280 {
+				return s.resolveThumbFromFile(ctx, origPath, bucket)
+			}
+			if bucket > 0 {
+				if wInfo, wErr := os.Stat(artPath); wErr == nil && !wInfo.IsDir() && wInfo.Size() > 0 {
+					return s.resolveThumbFromFile(ctx, artPath, bucket)
+				}
+				return s.resolveThumbFromFile(ctx, origPath, bucket)
+			}
+		}
+	}
+
 	resolved, err := s.ResolveArtwork(ctx, artPath)
 	if err != nil {
-		return "", false, err
+		// If w1280 cannot be fetched (e.g. offline or TMDB unconfigured) but the original is
+		// already cached on disk, serve it rather than failing the request.
+		if origPath, ok := s.tmdbOriginalPathFor(artPath); ok {
+			if info, statErr := os.Stat(origPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
+				resolved = origPath
+				err = nil
+			}
+		}
+		if err != nil {
+			return "", false, err
+		}
 	}
-	bucket := NormalizeArtworkWidth(requestedWidth)
-	if bucket == 0 || s.artworkDir == "" {
+	artDir := s.getArtworkDir()
+	if bucket == 0 || artDir == "" {
 		return resolved, false, nil
 	}
 	// Sharded TMDB backdrops are stored at w1280 so clients that omit ?w= never pull raw 4K
@@ -121,6 +150,14 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 			return resolved, true, nil
 		}
 	}
+	return s.resolveThumbFromFile(ctx, resolved, bucket)
+}
+
+func (s *Service) resolveThumbFromFile(ctx context.Context, resolved string, bucket int) (path string, fallback bool, err error) {
+	artDir := s.getArtworkDir()
+	if bucket == 0 || artDir == "" {
+		return resolved, false, nil
+	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() || info.Size() == 0 {
 		return resolved, false, nil
@@ -128,7 +165,7 @@ func (s *Service) ResolveArtworkSized(ctx context.Context, artPath string, reque
 
 	srcSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", resolved, info.ModTime().UnixNano(), info.Size())))
 	srcKey := hex.EncodeToString(srcSum[:16])
-	thumbPath := filepath.Join(s.artworkDir, ArtworkThumbsDirName, srcKey[:2], fmt.Sprintf("%s_w%d.jpg", srcKey, bucket))
+	thumbPath := filepath.Join(artDir, ArtworkThumbsDirName, srcKey[:2], fmt.Sprintf("%s_w%d.jpg", srcKey, bucket))
 	markerPath := thumbPath + passthroughSuffix
 	if ti, statErr := os.Stat(thumbPath); statErr == nil && !ti.IsDir() && ti.Size() > 0 {
 		touchThumb(thumbPath, ti)
@@ -198,14 +235,16 @@ func writePassthroughMarker(markerPath string) {
 	}
 }
 
-// resolveOrQueueTMDBOriginal maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
-// <artworkDir>/tmdb/original/<shard>/<file>. If the original is already on disk, it is
-// returned immediately. Otherwise, when a LazyArtFetcher is configured and the path is not in
-// the negative cache, an asynchronous background fetch is started and pending=true is returned
-// so the caller can serve the w1280 fallback without blocking.
-func (s *Service) resolveOrQueueTMDBOriginal(resolved string) (origPath string, pending bool) {
-	w1280Root := filepath.Clean(filepath.Join(s.artworkDir, "tmdb", "w1280"))
-	cleanResolved := filepath.Clean(resolved)
+// tmdbOriginalPathFor maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
+// its <artworkDir>/tmdb/original/<shard>/<file> sibling. Returns ("", false) for
+// non-TMDB paths (sidecars, custom uploads, posters, etc.).
+func (s *Service) tmdbOriginalPathFor(artPath string) (string, bool) {
+	artDir := s.getArtworkDir()
+	if artDir == "" || artPath == "" {
+		return "", false
+	}
+	w1280Root := filepath.Clean(filepath.Join(artDir, "tmdb", "w1280"))
+	cleanResolved := filepath.Clean(artPath)
 	if filepath.IsAbs(w1280Root) != filepath.IsAbs(cleanResolved) {
 		if absRoot, err := filepath.Abs(w1280Root); err == nil {
 			w1280Root = absRoot
@@ -222,13 +261,25 @@ func (s *Service) resolveOrQueueTMDBOriginal(resolved string) (origPath string, 
 	if len(parts) != 2 {
 		return "", false
 	}
-	candidate := filepath.Join(s.artworkDir, "tmdb", "original", parts[0], parts[1])
+	return filepath.Join(artDir, "tmdb", "original", parts[0], parts[1]), true
+}
+
+// resolveOrQueueTMDBOriginal maps a sharded <artworkDir>/tmdb/w1280/<shard>/<file> path onto
+// <artworkDir>/tmdb/original/<shard>/<file>. If the original is already on disk, it is
+// returned immediately. Otherwise, when a LazyArtFetcher is configured and the path is not in
+// the negative cache, an asynchronous background fetch is started and pending=true is returned
+// so the caller can serve the w1280 fallback without blocking.
+func (s *Service) resolveOrQueueTMDBOriginal(resolved string) (origPath string, pending bool) {
+	candidate, ok := s.tmdbOriginalPathFor(resolved)
+	if !ok {
+		return "", false
+	}
 	if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() && info.Size() > 0 {
 		origUpgradeFail.Delete(candidate)
 		return candidate, false
 	}
-	fetcher, ok := s.enricher.(metadata.LazyArtFetcher)
-	if !ok || fetcher == nil {
+	fetcher, ok := s.lazyArtFetcher()
+	if !ok {
 		return "", false
 	}
 	if exp, failed := origUpgradeFail.Load(candidate); failed {
