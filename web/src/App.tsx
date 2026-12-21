@@ -45,6 +45,7 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
+import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
   clearAllCaches,
   dedupeInFlight,
@@ -781,9 +782,8 @@ export function App() {
 
   // Watch Together membership. It lives here, not in TheaterPlayer, because the player remounts
   // whenever the room moves to another item.
-  const [together, setTogether] = useState<WatchTogetherSession | null>(null);
-  const togetherRef = useRef(together);
-  togetherRef.current = together;
+  const { together, togetherRef, enterTogether, resumeTogether, clearTogether, leaveTogether } =
+    useTogetherMembership<WatchTogetherSession>(view.kind);
   const togetherRoom = useTogetherRoom(together);
   const togetherClosed = useTogetherClosed(together);
   useEffect(() => {
@@ -792,28 +792,24 @@ export function App() {
     return () => together.stop();
   }, [together]);
   useEffect(() => {
-    if (togetherClosed) setTogether(null);
-  }, [togetherClosed]);
+    if (togetherClosed) clearTogether();
+  }, [togetherClosed, clearTogether]);
 
-  const leaveTogether = useCallback(async () => {
-    const cur = togetherRef.current;
-    setTogether(null);
-    if (cur) await cur.leave();
-  }, []);
-
-  const joinTogether = useCallback((res: TogetherRoomResponse) => {
-    setTogether(new WatchTogetherSession(res));
-  }, []);
+  const joinTogether = useCallback(
+    (res: TogetherRoomResponse) => enterTogether(new WatchTogetherSession(res)),
+    [enterTogether],
+  );
 
   // Watch Together from a detail page: open a room (in its lobby) and go straight to the player,
   // which loads the title behind the lobby so it's ready when everyone presses Start.
   const startTogether = useCallback(
     async (item: MediaItemSummary, opts: PlaybackLaunchOptions) => {
       const res = await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 });
-      setTogether(new WatchTogetherSession(res));
-      navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts });
+      enterTogether(new WatchTogetherSession(res), () =>
+        navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
+      );
     },
-    [navigateTo],
+    [enterTogether, navigateTo],
   );
 
   // Invites waiting for this user, refreshed by the `together.invites` live event.
@@ -831,14 +827,15 @@ export function App() {
     async (invite: TogetherInvite) => {
       const res = await api.acceptTogetherInvite(invite.room_id);
       setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
-      setTogether(new WatchTogetherSession(res));
-      navigateTo({
-        kind: 'watch',
-        itemId: res.room.item_id,
-        launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
-      });
+      enterTogether(new WatchTogetherSession(res), () =>
+        navigateTo({
+          kind: 'watch',
+          itemId: res.room.item_id,
+          launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
+        }),
+      );
     },
-    [navigateTo],
+    [enterTogether, navigateTo],
   );
   const declineTogetherInvite = useCallback(async (invite: TogetherInvite) => {
     await api.declineTogetherInvite(invite.room_id);
@@ -908,16 +905,13 @@ export function App() {
     api.clearUserNotifications(true).catch(() => {});
   }, []);
 
-  // Leaving the player leaves the room.
-  useEffect(() => {
-    if (together && view.kind !== 'watch' && view.kind !== 'together') void leaveTogether();
-  }, [together, view.kind, leaveTogether]);
-
   // Follow the room to its current item (on joining, and when anyone changes episode).
   const togetherItemId = togetherRoom?.item_id;
   const togetherCanWatch = together?.me?.can_watch !== false;
   useEffect(() => {
     if (!together || !togetherItemId || !togetherCanWatch) return;
+    // Already leaving (Back from the player to the Watch Together page): don't pull them back in.
+    if (togetherRef.current !== together) return;
     if (view.kind !== 'watch' && view.kind !== 'together') return;
     if (view.kind === 'watch' && view.itemId === togetherItemId) return;
     const nextView: View = {
@@ -932,7 +926,7 @@ export function App() {
       viewToPath(nextView),
     );
     setView(nextView);
-  }, [together, togetherItemId, togetherCanWatch, view]);
+  }, [together, togetherRef, togetherItemId, togetherCanWatch, view]);
 
   const bootstrap = useCallback(async () => {
     const initialView = pathToView(window.location.pathname);
@@ -1042,10 +1036,10 @@ export function App() {
       .getTogetherOverview()
       .then((o) => {
         const current = o.current;
-        if (current) setTogether((prev) => prev ?? new WatchTogetherSession(current));
+        if (current) resumeTogether(new WatchTogetherSession(current));
       })
       .catch(() => {});
-  }, [user]);
+  }, [user, resumeTogether]);
 
   const loadData = useCallback(
     async (opts?: { force?: boolean; signal?: AbortSignal }) => {
