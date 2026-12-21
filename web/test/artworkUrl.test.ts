@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { artworkSrcSet, artworkThumbUrl, tmdbSrcSet } from '../src/lib/artworkUrl.ts';
+import { artworkSrcSet, artworkThumbUrl, sharperArtworkUrl, tmdbSrcSet } from '../src/lib/artworkUrl.ts';
 
 test('artworkThumbUrl appends w= only to resizable same-origin artwork URLs', () => {
   assert.equal(artworkThumbUrl(undefined, 360), undefined);
@@ -68,4 +68,19 @@ test('tmdbSrcSet rewrites TMDB CDN sizes into width descriptors', () => {
     ]),
     'https://image.tmdb.org/t/p/w780/bg.jpg 780w, https://image.tmdb.org/t/p/w1280/bg.jpg 1280w',
   );
+});
+
+test('sharperArtworkUrl asks for 1920 only when 1280 falls short on this screen', () => {
+  const url = '/api/v1/items/abc/artwork/backdrop?v=1';
+  // The Home card on a 1440 and a 1920 wide window, at double density.
+  assert.equal(sharperArtworkUrl(url, 923, 2), `${url}&w=1920`);
+  assert.equal(sharperArtworkUrl(url, 1080, 2), `${url}&w=1920`);
+  // Ordinary screens, slight display scaling, tablets and phones.
+  assert.equal(sharperArtworkUrl(url, 1080, 1), undefined);
+  assert.equal(sharperArtworkUrl(url, 1080, 1.25), undefined);
+  assert.equal(sharperArtworkUrl(url, 571, 2), undefined);
+  assert.equal(sharperArtworkUrl(url, 330, 3), undefined);
+  // Pictures the server can't resize.
+  assert.equal(sharperArtworkUrl('https://image.tmdb.org/t/p/w1280/abc.jpg', 1080, 2), undefined);
+  assert.equal(sharperArtworkUrl(undefined, 1080, 2), undefined);
 });

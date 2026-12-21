@@ -46,6 +46,7 @@ import {
   prefetchPlayer,
   prefetchSeriesDetail,
 } from '../../lib/prefetch';
+import { sharperArtworkUrl } from '../../lib/artworkUrl';
 
 export interface StageUpNext {
   item: MediaItemSummary;
@@ -156,9 +157,31 @@ interface CardContent {
 const STAGE_ART_SIZES =
   '(max-width: 640px) calc(181vw - 108px), (max-width: 767px) max(560px, 78vw), (max-width: 1023px) max(560px, calc(78vw - 69px)), min(1080px, calc(78vw - 200px))';
 
-/** Card artwork that never shows a broken image: backdrop, else poster, else the Lune placeholder. */
-function StageArt({ src, priority, onError }: { src?: string; priority?: boolean; onError: () => void }) {
-  const [tall, setTall] = useState(false);
+/** How long a card has to stay in front before its sharper picture is fetched; longer than a step takes. */
+const SHARPEN_AFTER_MS = 900;
+
+/** One card picture, or the Lune placeholder when there is none (left). Remount it (`key`) for a new `src`. */
+function StageArt({ src, front, onError }: { src?: string; front: boolean; onError: () => void }) {
+  const picture = useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = useState<'wide' | 'tall' | null>(null);
+  /** The 1920w copy's address once wanted; null after it failed, so it isn't tried again. */
+  const [sharp, setSharp] = useState<string | null>();
+  const [sharpReady, setSharpReady] = useState(false);
+
+  // Every card shows a 1280w copy first, so Home appears as fast as before and passing cards cost no more.
+  // On a high-resolution desktop the open card then gets a 1920w one over it. That is cheap for the server:
+  // scans keep the original backdrop, and where one is missing (an older library, an episode still) the
+  // server answers with the 1280w copy at once and fetches the original in the background, once per title,
+  // as title pages already make it do. A poster only stands in for a missing backdrop, so it stays at 1280w.
+  useEffect(() => {
+    if (!front || loaded !== 'wide' || sharp !== undefined) return;
+    const t = window.setTimeout(
+      () => setSharp(sharperArtworkUrl(src, picture.current?.offsetWidth ?? 0, window.devicePixelRatio)),
+      SHARPEN_AFTER_MS,
+    );
+    return () => window.clearTimeout(t);
+  }, [front, loaded, sharp, src]);
+
   if (!src) {
     return (
       <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-elevated via-surface to-canvas">
@@ -166,22 +189,36 @@ function StageArt({ src, priority, onError }: { src?: string; priority?: boolean
       </div>
     );
   }
-  // Capping at 1280w keeps Home LCP fast and avoids triggering background original artwork upgrades.
   return (
-    <img
-      key={src}
-      src={artworkThumbUrl(src, 1280)}
-      srcSet={artworkSrcSet(src, [720, 1280])}
-      sizes={STAGE_ART_SIZES}
-      alt=""
-      draggable={false}
-      fetchPriority={priority ? 'high' : 'low'}
-      decoding={priority ? 'sync' : 'async'}
-      onLoad={(e) => setTall(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth)}
-      onError={onError}
-      data-tall={tall || undefined}
-      className="lune-stage-picture"
-    />
+    <>
+      <img
+        ref={picture}
+        src={artworkThumbUrl(src, 1280)}
+        srcSet={artworkSrcSet(src, [720, 1280])}
+        sizes={STAGE_ART_SIZES}
+        alt=""
+        draggable={false}
+        fetchPriority={front ? 'high' : 'low'}
+        decoding={front ? 'sync' : 'async'}
+        onLoad={(e) => setLoaded(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth ? 'tall' : 'wide')}
+        onError={onError}
+        data-tall={loaded === 'tall' || undefined}
+        className="lune-stage-picture"
+      />
+      {sharp && (
+        <img
+          src={sharp}
+          alt=""
+          draggable={false}
+          fetchPriority="low"
+          decoding="async"
+          onLoad={() => setSharpReady(true)}
+          // The copy underneath stays, so a failure shows nothing.
+          onError={() => setSharp(null)}
+          className={`lune-stage-picture transition-opacity duration-300 motion-reduce:transition-none ${sharpReady ? '' : 'opacity-0'}`}
+        />
+      )}
+    </>
   );
 }
 
@@ -862,7 +899,7 @@ function StageCard({
       {/* Artwork is always dark-graded under the shading, so the copy is cinema-light in both themes. */}
       <div data-theme="dark" className="lune-stage-clip text-ink">
         <div className="lune-stage-art">
-          {showArt && <StageArt src={src} priority={front} onError={() => setFailed((n) => n + 1)} />}
+          {showArt && <StageArt key={src} src={src} front={front} onError={() => setFailed((n) => n + 1)} />}
         </div>
         <div aria-hidden="true" className="lune-stage-shade" />
         <div aria-hidden="true" className="lune-stage-dim" />
