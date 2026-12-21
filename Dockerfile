@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:22-slim AS web-builder
+FROM --platform=$BUILDPLATFORM node:25-slim AS web-builder
 WORKDIR /web
 
 COPY web/package.json web/package-lock.json ./
