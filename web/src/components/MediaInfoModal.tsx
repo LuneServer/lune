@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Copy, Film, HardDrive, Subtitles, Volume2, X } from 'lucide-react';
 import { formatBytes, formatDuration, type MediaItemDetail } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { copyText } from '../lib/clipboard';
 
 interface Props {
@@ -10,23 +10,9 @@ interface Props {
 }
 
 export function MediaInfoModal({ detail, onClose }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(panelRef, { onClose });
   const [copiedPath, setCopiedPath] = useState(false);
-
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const videoStreams = detail.streams.filter((s) => s.type === 'video');
   const audioStreams = detail.streams.filter((s) => s.type === 'audio');
@@ -47,11 +33,12 @@ export function MediaInfoModal({ detail, onClose }: Props) {
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="media-info-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <header className="shrink-0 flex items-start justify-between gap-4 px-5 sm:px-6 pt-5 pb-4 border-b border-tone/[0.08]">
           <div className="min-w-0">

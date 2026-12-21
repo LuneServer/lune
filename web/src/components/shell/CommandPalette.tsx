@@ -8,7 +8,7 @@ import {
   type MediaItemSummary,
   type SeriesSummary,
 } from '../../lib/api';
-import { useBodyScrollLock } from '../../lib/useBodyScrollLock';
+import { useDialogFocus } from '../../lib/useDialogFocus';
 import { mergeByScore } from '../../lib/searchMerge';
 import { artworkThumbUrl } from '../../lib/prefetch';
 
@@ -84,7 +84,6 @@ function PaletteDialog({
   onSelectCollection,
   onShowAllResults,
 }: Props) {
-  useBodyScrollLock(true);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<{
     q: string;
@@ -99,18 +98,14 @@ function PaletteDialog({
   });
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const returnFocusRef = useRef<Element | null>(null);
 
-  useEffect(() => {
-    returnFocusRef.current = document.activeElement;
-    inputRef.current?.focus();
-    return () => {
-      const el = returnFocusRef.current;
-      if (el instanceof HTMLElement && document.contains(el)) el.focus();
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    initialFocusRef: inputRef,
+  });
 
   const q = query.trim();
 
@@ -294,10 +289,11 @@ function PaletteDialog({
     <div className="fixed inset-0 z-[70]" onKeyDown={onKeyDown}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" aria-hidden="true" onClick={onClose} />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Search and go to"
-        className="absolute inset-0 sm:inset-auto sm:left-1/2 sm:top-[12vh] sm:-translate-x-1/2 sm:w-[min(680px,calc(100vw-2rem))] flex flex-col sm:max-h-[72vh] bg-surface sm:rounded-[24px] sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="absolute inset-0 sm:inset-auto sm:left-1/2 sm:top-[12vh] sm:-translate-x-1/2 sm:w-[min(680px,calc(100vw-2rem))] flex flex-col sm:max-h-[72vh] bg-surface sm:rounded-[24px] sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <div className="shrink-0 flex items-center gap-3 h-15 px-4 sm:px-5 border-b border-tone/[0.08] pt-[env(safe-area-inset-top)] sm:pt-0 box-content sm:box-border">
           <Search className="w-[18px] h-[18px] text-ink-secondary shrink-0" aria-hidden="true" />

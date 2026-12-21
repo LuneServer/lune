@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { History, LogOut, Server, SlidersHorizontal, Smartphone, Users } from 'lucide-react';
+import { registerMenuTrigger } from '../../lib/useDialogFocus';
 import { AppLink } from '../AppLink';
 import { ProfileAvatar } from '../ProfileAvatar';
 import { ThemeSwitcher } from '../ThemeSwitcher';
@@ -76,6 +77,7 @@ export function AccountMenu({
 
   useEffect(() => {
     if (!open) return;
+    registerMenuTrigger(menuRef.current, triggerRef.current);
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;

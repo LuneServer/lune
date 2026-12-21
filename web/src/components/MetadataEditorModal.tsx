@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, ImageIcon, Loader2, Lock, LockOpen, Plus, Trash2, X } from 'lucide-react';
 import type { CastEdit } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 export type MetadataFieldKind = 'text' | 'textarea' | 'year' | 'rating' | 'date' | 'list' | 'cast';
 
@@ -198,7 +198,7 @@ export function MetadataEditorModal<K extends string>({
   onEditImages,
   suggestions,
 }: Props<K>) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLFormElement>(null);
   const [values, setValues] = useState<Record<K, string>>(initial);
   const [locked, setLocked] = useState<Set<K>>(() => new Set(initialLocked));
   const [lockTouched, setLockTouched] = useState<Set<K>>(() => new Set());
@@ -206,20 +206,10 @@ export function MetadataEditorModal<K extends string>({
   const [error, setError] = useState('');
   const [focusedList, setFocusedList] = useState<K | null>(null);
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [saving, onClose]);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !saving,
+  });
 
   // A trailing ", " left by a picked suggestion is not a change.
   const norm = (k: K, v: string) =>
@@ -292,12 +282,13 @@ export function MetadataEditorModal<K extends string>({
       }}
     >
       <form
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="metadata-editor-title"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-dvh sm:h-auto sm:max-h-[90dvh] sm:max-w-2xl flex flex-col sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full h-dvh sm:h-auto sm:max-h-[90dvh] sm:max-w-2xl flex flex-col sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <header className="px-5 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-5 pb-4 border-b border-tone/[0.08] flex items-start justify-between gap-4 shrink-0">
           <div className="min-w-0">
