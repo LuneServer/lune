@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUpDown,
-  Check,
   ChevronDown,
   Heart,
   LayoutGrid,
@@ -304,6 +303,7 @@ export function LibraryPage({
           <DetailMenu
             open={sortOpen}
             onOpenChange={setSortOpen}
+            label="Sort"
             align="end"
             trigger={
               <>
@@ -322,7 +322,7 @@ export function LibraryPage({
                 <MenuItem
                   key={s.value}
                   icon={null}
-                  trailing={sort === s.value ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                  checked={sort === s.value}
                   onSelect={() => {
                     onSortChange(s.value);
                     setSortOpen(false);
@@ -335,7 +335,7 @@ export function LibraryPage({
             <MenuGroup label="Show as">
               <MenuItem
                 icon={<LayoutGrid />}
-                trailing={viewMode === 'poster' ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                checked={viewMode === 'poster'}
                 onSelect={() => {
                   onViewModeChange('poster');
                   setSortOpen(false);
@@ -345,7 +345,7 @@ export function LibraryPage({
               </MenuItem>
               <MenuItem
                 icon={<List />}
-                trailing={viewMode === 'list' ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                checked={viewMode === 'list'}
                 onSelect={() => {
                   onViewModeChange('list');
                   setSortOpen(false);

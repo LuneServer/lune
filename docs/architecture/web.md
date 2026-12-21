@@ -88,7 +88,7 @@ lune-web/
         │   ├── DetailHero.tsx        # Title-page hero (film, episode, series): one big cinema-dark picture with copy and actions on it, fading into the page at its foot; exports the shared pill recipes (`PRIMARY_PILL` — the one white pill per screen — `GLASS_PILL`, `GLASS_ROUND`, `GLASS_CHIP`)
         │   ├── DetailTabs.tsx        # Glass segment switch under a title's picture (arrow keys move between tabs) with an optional right-hand control (`BAR_PILL`: season picker, "All seasons")
         │   ├── DetailPanels.tsx      # Tab panels: Details (label-over-value facts, `SOFT_CHIP` genres/collections/links), Cast & crew (credits as text, cast as a grid of faces), More like this (poster grid)
-        │   ├── DetailMenu.tsx        # The title page's "…" menu (everything except Play, Watch Together, Watchlist): glass popover on wider screens, bottom sheet on phones
+        │   ├── DetailMenu.tsx        # The title page's "…" menu (everything except Play, Watch Together, Watchlist): glass popover on wider screens, bottom sheet on phones. Also Sort / Filters. Portaled to `body`, so it moves focus itself: first item on open, arrows and letters in a `menu`, Tab past either end closes, focus returns to the button
         │   ├── EpisodeCard.tsx       # 16:9 episode card for the Episodes tab (picture plays, text opens the episode; watched dim with a check, next one tagged) and its grid
         │   └── seriesPlay.ts         # What Play starts on a series: `next_up`, else the first regular episode (never a season-0 special on an untouched show)
         ├── home/

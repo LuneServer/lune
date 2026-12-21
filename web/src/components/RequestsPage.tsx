@@ -1173,6 +1173,7 @@ export function RequestsPage({
                   <DetailMenu
                     open={sortOpen}
                     onOpenChange={setSortOpen}
+                    label="Sort"
                     align="end"
                     trigger={
                       <>
@@ -1191,7 +1192,7 @@ export function RequestsPage({
                         <MenuItem
                           key={s.value}
                           icon={null}
-                          trailing={sort === s.value ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                          checked={sort === s.value}
                           onSelect={() => {
                             handleSortChange(s.value);
                             setSortOpen(false);
@@ -1204,7 +1205,7 @@ export function RequestsPage({
                     <MenuGroup label="Show as">
                       <MenuItem
                         icon={<LayoutGrid />}
-                        trailing={viewMode === 'poster' ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                        checked={viewMode === 'poster'}
                         onSelect={() => {
                           handleSetViewMode('poster');
                           setSortOpen(false);
@@ -1214,7 +1215,7 @@ export function RequestsPage({
                       </MenuItem>
                       <MenuItem
                         icon={<List />}
-                        trailing={viewMode === 'list' ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                        checked={viewMode === 'list'}
                         onSelect={() => {
                           handleSetViewMode('list');
                           setSortOpen(false);
