@@ -5,6 +5,7 @@ import { copyText } from '../../lib/clipboard';
 import { formatServerError } from '../../lib/errorMessage';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
 import { FormDialog } from './FormDialog';
+import { formatExactDateTime, formatRelativeExpiry } from './maintenanceFormat';
 import { PANEL, StatusDot, SwitchRow, TONAL_PILL } from './ui';
 
 interface Props {
@@ -320,7 +321,15 @@ export function ConsoleInvites({
                               : `${inv.library_ids.length} ${inv.library_ids.length === 1 ? 'library' : 'libraries'}`}
                           </span>
                           <span>·</span>
-                          <span>Expires {new Date(inv.expires_at).toLocaleString()}</span>
+                          <time
+                            dateTime={inv.expires_at}
+                            title={formatExactDateTime(inv.expires_at)}
+                          >
+                            <span aria-hidden="true">{formatRelativeExpiry(inv.expires_at)}</span>
+                            <span className="sr-only">
+                              {formatRelativeExpiry(inv.expires_at)} ({formatExactDateTime(inv.expires_at)})
+                            </span>
+                          </time>
                           <span>·</span>
                           <span className="font-mono text-xs">{inv.token_prefix}…</span>
                         </div>

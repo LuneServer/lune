@@ -31,7 +31,12 @@ import { CompactRowsSkeleton } from '../LoadingSkeleton';
 import { Switch } from '../Switch';
 import { FormDialog } from './FormDialog';
 import { MediaFolderInput } from './MediaFolderInput';
-import { formatRelativeScanTime } from './maintenanceFormat';
+import {
+  formatRelativeScanTime,
+  ratingsErrorSummary,
+  ratingsLastWorkedAt,
+  ratingsSyncHasError,
+} from './maintenanceFormat';
 import { PANEL, StatusDot, TONAL_PILL } from './ui';
 
 /** A library's kind as a word, shown only when the name doesn't already say it. */
@@ -606,12 +611,12 @@ export function ConsoleLibraries({
                         <StatusDot tone="healthy" />
                         <span>Scanned {scannedAgo}</span>
                       </>
-                    ) : (
+                    ) : lib.item_count === 0 ? (
                       <>
                         <StatusDot tone="idle" />
                         <span>Not scanned yet</span>
                       </>
-                    )}
+                    ) : null}
                   </div>
 
                   {/* Actions */}
@@ -954,10 +959,15 @@ export function ConsoleLibraries({
           <div className="min-w-0 flex-1">
             <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Ratings</h2>
             <p className="text-[13px] text-ink-secondary mt-0.5 leading-relaxed">{ratingsSummary}</p>
-            {(ratingsStatus?.last_sync?.imdb_error || ratingsStatus?.last_sync?.mdblist_error) && (
+            {ratingsSyncHasError(ratingsStatus?.last_sync) && (
               <p className="text-[13px] text-danger mt-1">
-                Last refresh failed:{' '}
-                {[ratingsStatus.last_sync.imdb_error, ratingsStatus.last_sync.mdblist_error].filter(Boolean).join(' · ')}
+                Latest update failed
+                {ratingsLastWorkedAt(ratingsStatus)
+                  ? ` · last worked ${formatRelativeScanTime(ratingsLastWorkedAt(ratingsStatus))}`
+                  : ''}
+                {ratingsErrorSummary(ratingsStatus?.last_sync)
+                  ? ` (${ratingsErrorSummary(ratingsStatus?.last_sync)})`
+                  : ''}
               </p>
             )}
           </div>
@@ -982,8 +992,8 @@ export function ConsoleLibraries({
                 <div className="text-sm font-medium text-ink">IMDb ratings</div>
                 <p className="text-[13px] text-ink-secondary mt-0.5">
                   Included automatically without an API key ({ratingsStatus.stats.imdb} titles matched).
-                  {ratingsStatus.last_sync
-                    ? ` Last refreshed ${formatRelativeScanTime(ratingsStatus.last_sync.finished_at)}.`
+                  {ratingsLastWorkedAt(ratingsStatus)
+                    ? ` Last updated ${formatRelativeScanTime(ratingsLastWorkedAt(ratingsStatus))}.`
                     : ''}
                 </p>
               </div>

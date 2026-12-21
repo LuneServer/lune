@@ -23,6 +23,7 @@ import {
   type MaintenanceRunReport,
   type MaintenanceStatus,
   type MaintenanceTask,
+  type RatingsStatus,
 } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
 import { Switch } from '../Switch';
@@ -31,6 +32,10 @@ import {
   TASK_NAMES,
   describeMaintenanceHeadline,
   describeTaskState,
+  formatPastDay,
+  ratingsErrorSummary,
+  ratingsLastWorkedAt,
+  ratingsSyncHasError,
   resolveTaskResult,
 } from './maintenanceFormat';
 import { PANEL, StatusDot, TONAL_PILL } from './ui';
@@ -160,6 +165,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
   const [status, setStatus] = useState<MaintenanceStatus | null>(null);
   const [cfg, setCfg] = useState<MaintenanceConfig>(DEFAULT_CONFIG);
   const [backups, setBackups] = useState<BackupList | null>(null);
+  const [ratingsStatus, setRatingsStatus] = useState<RatingsStatus | null>(null);
 
   // Schedule editor (in-place inside Status panel)
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -236,16 +242,27 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
     }
   }
 
+  async function refreshRatings() {
+    try {
+      const rs = await api.adminGetRatings();
+      setRatingsStatus(rs);
+    } catch {
+      // Non-fatal
+    }
+  }
+
   async function loadInitial() {
     setLoading(true);
     setLoadErr('');
     try {
-      const [res, list] = await Promise.all([
+      const [res, list, rs] = await Promise.all([
         api.adminGetMaintenance(),
         api.adminListBackups().catch(() => null),
+        api.adminGetRatings().catch(() => null),
       ]);
       hydrate(res);
       setBackups(list);
+      setRatingsStatus(rs);
       syncStagedRestore(list, res);
       setLoaded(true);
     } catch (error) {
@@ -263,11 +280,16 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
     let cancelled = false;
     setLoading(true);
     setLoadErr('');
-    Promise.all([api.adminGetMaintenance(), api.adminListBackups().catch(() => null)])
-      .then(([res, list]) => {
+    Promise.all([
+      api.adminGetMaintenance(),
+      api.adminListBackups().catch(() => null),
+      api.adminGetRatings().catch(() => null),
+    ])
+      .then(([res, list, rs]) => {
         if (!cancelled) {
           hydrate(res);
           setBackups(list);
+          setRatingsStatus(rs);
           syncStagedRestore(list, res);
           setLoaded(true);
         }
@@ -428,6 +450,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
       setFeedbackWarn(result.warn);
       if (!task || task === 'backup') {
         void refreshBackups();
+      }
+      if (!task || task === 'ratings') {
+        void refreshRatings();
       }
     } catch (error) {
       setRunErr(
@@ -594,7 +619,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
   const isRunning = Boolean(status?.running || runningNow);
   const stagedRestore = backups?.staged_restore ?? status?.staged_restore;
-  const headline = describeMaintenanceHeadline(status, cfg, runningNow);
+  const headline = describeMaintenanceHeadline(status, cfg, runningNow, new Date(), ratingsStatus);
 
   return (
     <div className="space-y-6">
@@ -896,7 +921,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         <div className="divide-y divide-tone/[0.08]">
           {MAINTENANCE_TASKS.map((task) => {
             const enabled = taskEnabledInConfig(task.id, cfg);
-            const state = describeTaskState(task.id, status, runningTask, enabled);
+            const state = describeTaskState(task.id, status, runningTask, enabled, new Date(), ratingsStatus);
             const result = resolveTaskResult(task.id, status);
             const isOpen = expandedTask === task.id;
             const isThisRunning =
@@ -1209,17 +1234,32 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     )}
 
                     {task.id === 'ratings' && (
-                      <div className="space-y-1 text-[13px] text-ink-secondary">
+                      <div className="space-y-1.5 text-[13px] text-ink-secondary">
                         <p>
                           Refreshes IMDb scores, plus Rotten Tomatoes and Metacritic when an MDBList key is set up under
                           Libraries.
                         </p>
-                        {result && ((result.imdb_matched ?? 0) > 0 || (result.mdblist_fetched ?? 0) > 0) && (
-                          <p className="tabular-nums text-ink">
-                            IMDb: {result.imdb_matched ?? 0} matched
-                            {result.mdblist_fetched ? ` · MDBList: ${result.mdblist_fetched} refreshed` : ''}
-                          </p>
-                        )}
+                        {(() => {
+                          const workedAt = ratingsLastWorkedAt(ratingsStatus);
+                          const workedWhen = workedAt ? formatPastDay(workedAt) : '';
+                          const failed = ratingsSyncHasError(ratingsStatus?.last_sync);
+                          const errText = ratingsErrorSummary(ratingsStatus?.last_sync);
+                          const imdbCount = ratingsStatus?.stats?.imdb ?? result?.imdb_matched ?? 0;
+                          return (
+                            <>
+                              <p className="tabular-nums text-ink">
+                                {workedWhen ? `Last worked: ${workedWhen}` : 'Hasn’t updated yet'}
+                                {imdbCount > 0 ? ` · ${imdbCount} IMDb titles matched` : ''}
+                                {result?.mdblist_fetched ? ` · ${result.mdblist_fetched} MDBList refreshed` : ''}
+                              </p>
+                              {failed && (
+                                <p className="text-danger">
+                                  Latest try failed{errText ? `: ${errText}` : '.'}
+                                </p>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
 

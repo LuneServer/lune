@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import {
   describeMaintenanceHeadline,
   describeTaskState,
+  formatExactDateTime,
   formatFrequency,
   formatNextRun,
   formatPastDay,
+  formatRelativeExpiry,
   formatRelativeScanTime,
+  ratingsLastWorkedAt,
 } from '../src/components/console/maintenanceFormat.ts';
-import type { MaintenanceConfig, MaintenanceStatus } from '../src/lib/api.ts';
+import type { MaintenanceConfig, MaintenanceStatus, RatingsStatus } from '../src/lib/api.ts';
 
 const BASE_CFG: MaintenanceConfig = {
   enabled: true,
@@ -132,11 +135,100 @@ test('describeMaintenanceHeadline reports real state without inventing past runs
   assert.equal(h2.tone, 'healthy');
   assert.equal(h2.title, 'Everything ran last night');
 
-  const singleTask = describeMaintenanceHeadline(
-    { ...ranOk, last_run: { ...ranOk.last_run!, task: 'backup' } },
+  // Running one task by hand without any full run must NOT claim maintenance as a whole ran.
+  const singleTaskOnly = describeMaintenanceHeadline(
+    {
+      ...ranOk,
+      last_run: { ...ranOk.last_run!, task: 'backup' },
+      task_results: { backup: { finished_at: lastNight, outcome: 'completed', backup_bytes: 1024 } },
+    },
     BASE_CFG,
     false,
     now,
   );
-  assert.equal(singleTask.title, 'Back up the database ran last night');
+  assert.equal(singleTaskOnly.tone, 'idle');
+  assert.equal(singleTaskOnly.title, 'Hasn’t run yet');
+
+  // When a full run happened earlier and a single task runs later, overall status still describes the full run.
+  const fullPlusSingle = describeMaintenanceHeadline(
+    {
+      ...ranOk,
+      last_full_run: ranOk.last_run,
+      last_run: { ...ranOk.last_run!, task: 'backup' },
+    },
+    BASE_CFG,
+    false,
+    now,
+  );
+  assert.equal(fullPlusSingle.tone, 'healthy');
+  assert.equal(fullPlusSingle.title, 'Everything ran last night');
+
+  // If any task failed, overall status reports the failure.
+  const taskFailed = describeMaintenanceHeadline(
+    {
+      ...ranOk,
+      last_full_run: ranOk.last_run,
+      task_results: { backup: { finished_at: lastNight, outcome: 'failed', error: 'disk full' } },
+    },
+    BASE_CFG,
+    false,
+    now,
+  );
+  assert.equal(taskFailed.tone, 'danger');
+  assert.equal(taskFailed.title, '1 task failed');
+
+  // When automatic maintenance is turned off and nothing failed, say so plainly.
+  const turnedOff = describeMaintenanceHeadline(
+    { config: { ...BASE_CFG, enabled: false }, running: false },
+    { ...BASE_CFG, enabled: false },
+    false,
+    now,
+  );
+  assert.equal(turnedOff.tone, 'idle');
+  assert.equal(turnedOff.title, 'Automatic maintenance is off');
+});
+
+test('formatRelativeExpiry and formatExactDateTime produce plain invite/key expiry labels', () => {
+  const now = new Date(2026, 11, 21, 22, 0, 0);
+  assert.equal(formatRelativeExpiry(new Date(2026, 11, 21, 22, 25, 0).toISOString(), now), 'Expires in 25 minutes');
+  assert.equal(formatRelativeExpiry(new Date(2026, 11, 22, 4, 0, 0).toISOString(), now), 'Expires in 6 hours');
+  assert.equal(formatRelativeExpiry(new Date(2026, 11, 22, 22, 0, 0).toISOString(), now), 'Expires tomorrow');
+  assert.equal(formatRelativeExpiry(new Date(2026, 11, 24, 22, 9, 0).toISOString(), now), 'Expires in 3 days');
+  assert.equal(formatRelativeExpiry(new Date(2026, 11, 19, 22, 0, 0).toISOString(), now), 'Expired 2 days ago');
+  assert.equal(formatExactDateTime(new Date(2026, 11, 24, 22, 9, 0).toISOString()), '24 December 2026, 22:09');
+});
+
+test('ratings failure shows last time it worked rather than the failed attempt timestamp', () => {
+  const now = new Date(2026, 11, 21, 14, 0, 0);
+  const workedAt = new Date(2026, 11, 5, 21, 14, 0).toISOString();
+  const failedAt = new Date(2026, 11, 21, 13, 55, 0).toISOString();
+
+  const failedRatings: RatingsStatus = {
+    config: { imdb_enabled: true, has_mdblist_api_key: false },
+    available_sources: ['imdb', 'tmdb'],
+    running: false,
+    stats: { total: 76, imdb: 76, rt_critic: 0, rt_audience: 0, metacritic: 0 },
+    last_successful_at: workedAt,
+    last_sync: {
+      started_at: failedAt,
+      finished_at: failedAt,
+      duration_ms: 200,
+      imdb_matched: 0,
+      imdb_error: 'HTTP 503',
+      mdblist_fetched: 0,
+    },
+  };
+
+  assert.equal(ratingsLastWorkedAt(failedRatings), workedAt);
+  const state = describeTaskState('ratings', { config: BASE_CFG, running: false }, null, true, now, failedRatings);
+  assert.equal(state.tone, 'danger');
+  assert.equal(state.summary, 'Latest try failed · last worked 5 December');
+  assert.equal(state.detailNote, 'IMDb: HTTP 503');
+
+  // If no sync ever worked, do not show the failed attempt's time as a success.
+  const neverWorked: RatingsStatus = { ...failedRatings, last_successful_at: undefined };
+  assert.equal(ratingsLastWorkedAt(neverWorked), undefined);
+  const stateNever = describeTaskState('ratings', { config: BASE_CFG, running: false }, null, true, now, neverWorked);
+  assert.equal(stateNever.tone, 'danger');
+  assert.equal(stateNever.summary, 'Latest try failed');
 });
