@@ -77,7 +77,7 @@ const PANEL_CLASS = 'rounded-[24px] bg-surface border border-tone/[0.08]';
 const CANVAS_PILL =
   'relative inline-flex items-center gap-2 h-10 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] border border-tone/[0.1] text-sm font-semibold text-ink disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
 const FILTER_CHIP =
-  'inline-flex items-center gap-1.5 h-8 px-3.5 shrink-0 rounded-full border text-sm whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
+  'lune-hit inline-flex items-center gap-1.5 h-8 px-3.5 shrink-0 rounded-full border text-sm whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
 const FILTER_CHIP_OFF = 'bg-tone/[0.07] border-tone/[0.08] text-ink/80 font-medium hover:bg-tone/[0.13] hover:text-ink';
 const FILTER_CHIP_ON = 'bg-ink border-transparent text-canvas font-semibold';
 
@@ -517,7 +517,7 @@ function FiltersMenu({
           <button
             type="button"
             onClick={() => onChange(NO_FILTERS)}
-            className="self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
+            className="lune-hit self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
             Clear all filters
@@ -927,7 +927,7 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
           type="button"
           onClick={() => setRange(r.id)}
           aria-pressed={range === r.id}
-          className={`h-8 px-3.5 text-sm rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+          className={`lune-hit h-8 px-3.5 text-sm rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
             range === r.id ? 'bg-ink text-canvas font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
           }`}
         >

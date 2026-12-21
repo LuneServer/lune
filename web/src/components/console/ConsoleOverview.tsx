@@ -15,7 +15,7 @@ import {
   scanPercent,
 } from '../../lib/api';
 import type { ConsoleSection } from '../AdminConsole';
-import { formatEventTime, getEventMeta, type ConsoleAlert } from './auditUtils';
+import { formatEventTime, getEventMeta, serverNeedsAttention, type ConsoleAlert } from './auditUtils';
 import { PANEL, PanelHeader, StatusDot, TEXT_LINK } from './ui';
 import { getCacheEpoch, viewCache } from '../../lib/cache';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
@@ -206,8 +206,9 @@ export function ConsoleOverview({
   const activeInvites = invites.filter((i) => i.status === 'active').length;
 
   const healthy = health?.status === 'ok' && health.database_ok !== false;
-  const serverTone = !health ? 'idle' : healthy ? (alerts.length > 0 ? 'warning' : 'healthy') : 'danger';
-  const serverWord = !health ? 'Checking…' : !healthy ? 'Degraded' : alerts.length > 0 ? 'Needs a look' : 'Healthy';
+  const needsLook = serverNeedsAttention(alerts);
+  const serverTone = !health ? 'idle' : healthy ? (needsLook ? 'warning' : 'healthy') : 'danger';
+  const serverWord = !health ? 'Checking…' : !healthy ? 'Degraded' : needsLook ? 'Needs a look' : 'Healthy';
 
   const visibleAlerts = alerts.slice(0, 6);
   // Consecutive identical events (the same sign-in over and over) read as one row with a count.
@@ -319,23 +320,31 @@ export function ConsoleOverview({
           />
           <ul className="divide-y divide-tone/[0.06] -my-1">
             {visibleAlerts.map((al) => (
-              <li key={al.id} className="flex items-center gap-3 py-2.5">
-                <StatusDot tone={al.severity === 'error' ? 'danger' : 'warning'} />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-ink">{al.title}</div>
-                  <div className="text-[13px] text-ink-secondary truncate">{al.detail}</div>
+              <li key={al.id} className="flex items-start gap-3 py-3">
+                <span className="pt-1.5">
+                  <StatusDot tone={al.severity === 'error' ? 'danger' : 'warning'} />
+                </span>
+                <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-ink">{al.title}</div>
+                    <div className="text-[13px] text-ink-secondary break-words sm:truncate">{al.detail}</div>
+                  </div>
+                  {al.actionSection && al.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(al.actionSection!)}
+                      className={`${TEXT_LINK} self-start sm:self-auto shrink-0`}
+                    >
+                      {al.actionLabel}
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
-                {al.actionSection && al.actionLabel && (
-                  <button type="button" onClick={() => onNavigate(al.actionSection!)} className={TEXT_LINK}>
-                    {al.actionLabel}
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
                 <button
                   type="button"
                   aria-label={`Dismiss: ${al.title}`}
                   onClick={() => onDismissAlerts([al.id])}
-                  className="grid place-items-center w-11 h-11 -mr-2 shrink-0 rounded-full text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                  className="grid place-items-center w-11 h-11 -mr-2 -mt-1.5 shrink-0 rounded-full text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>

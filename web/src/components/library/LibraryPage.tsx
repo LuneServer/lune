@@ -288,7 +288,7 @@ export function LibraryPage({
                   type="button"
                   aria-pressed={animeFilter === tab}
                   onClick={() => onAnimeFilterChange(tab)}
-                  className={`h-8 px-3.5 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+                  className={`lune-hit h-8 px-3.5 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                     animeFilter === tab ? 'bg-ink text-canvas font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
                   }`}
                 >
@@ -703,7 +703,7 @@ function FilterSheet({
         <button
           type="button"
           onClick={() => onChange({})}
-          className="self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+          className="lune-hit self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
         >
           <X className="w-4 h-4" aria-hidden="true" />
           Clear all filters

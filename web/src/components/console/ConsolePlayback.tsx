@@ -270,6 +270,7 @@ export function ConsolePlayback() {
           <PanelHeader
             title="Transcoding engine"
             detail="Detected FFmpeg encoders and HDR tone-mapping on this server."
+            stackOnMobile
             actions={
               <span className="inline-flex items-center gap-2 text-sm font-medium text-ink">
                 <StatusDot
@@ -359,8 +360,8 @@ export function ConsolePlayback() {
 
         <div className="divide-y divide-tone/[0.08]">
           {/* Server-wide transcoding switch */}
-          <div className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+          <div className="py-4 first:pt-1 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Transcoding</div>
               <p className="text-[13px] leading-relaxed text-ink-secondary">
                 Re-encode video when a device can&apos;t play the original, or when a quality limit needs a
@@ -640,8 +641,8 @@ export function ConsolePlayback() {
           </div>
 
           {/* Hardware HEVC & 10-bit HDR Encoding */}
-          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+          <div className="py-4 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Hardware HEVC and 10-bit HDR transcoding</div>
               <p className="text-[13px] leading-relaxed text-ink-secondary">
                 Encode transcoded streams with hardware HEVC for clients that can play it, and
@@ -663,8 +664,8 @@ export function ConsolePlayback() {
           </div>
 
           {/* Hardware AV1 Encoding */}
-          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+          <div className="py-4 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Hardware AV1 transcoding</div>
               <p className="text-[13px] leading-relaxed text-ink-secondary">
                 Prefer hardware AV1 for clients that can play it. Other clients get HEVC when it is
@@ -685,8 +686,8 @@ export function ConsolePlayback() {
           </div>
 
           {/* Community skip segments (TheIntroDB + IntroDB) */}
-          <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+          <div className="py-4 last:pb-1 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Community skip timestamps</div>
               <p className="text-[13px] leading-relaxed text-ink-secondary">
                 Looks up intro, recap, credits and preview timestamps on TheIntroDB (theintrodb.org) and

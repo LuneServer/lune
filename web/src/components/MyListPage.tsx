@@ -116,7 +116,7 @@ export function MyListPage({
               aria-controls={`${tabBaseId}-panel`}
               tabIndex={tab === 'watchlist' ? 0 : -1}
               onClick={() => onTabChange('watchlist')}
-              className={`inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+              className={`lune-hit inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                 tab === 'watchlist'
                   ? 'bg-ink text-canvas font-semibold'
                   : 'text-ink-secondary font-medium hover:text-ink'
@@ -136,7 +136,7 @@ export function MyListPage({
               aria-controls={`${tabBaseId}-panel`}
               tabIndex={tab === 'favorites' ? 0 : -1}
               onClick={() => onTabChange('favorites')}
-              className={`inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+              className={`lune-hit inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                 tab === 'favorites'
                   ? 'bg-ink text-canvas font-semibold'
                   : 'text-ink-secondary font-medium hover:text-ink'
@@ -161,7 +161,7 @@ export function MyListPage({
             <div
               role="group"
               aria-label="View layout"
-              className="lune-glass inline-flex items-center p-1 rounded-full"
+              className="lune-glass inline-flex items-center gap-1 p-1 rounded-full"
             >
               <button
                 type="button"
@@ -169,7 +169,7 @@ export function MyListPage({
                 aria-label="Poster grid"
                 title="Poster grid"
                 onClick={() => onViewModeChange('poster')}
-                className={`w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+                className={`lune-hit w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                   viewMode === 'poster'
                     ? 'bg-ink text-canvas'
                     : 'text-ink-secondary hover:text-ink'
@@ -183,7 +183,7 @@ export function MyListPage({
                 aria-label="List view"
                 title="List view"
                 onClick={() => onViewModeChange('list')}
-                className={`w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+                className={`lune-hit w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                   viewMode === 'list'
                     ? 'bg-ink text-canvas'
                     : 'text-ink-secondary hover:text-ink'

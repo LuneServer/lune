@@ -17,7 +17,7 @@ const SEG =
 /** Posters / list switch: a glass pill, the current choice solid silver. */
 export function ViewToggle({ mode, onChange }: { mode: 'poster' | 'list'; onChange: (next: 'poster' | 'list') => void }) {
   return (
-    <div role="group" aria-label="View layout" className="lune-glass inline-flex items-center p-1 rounded-full">
+    <div role="group" aria-label="View layout" className="lune-glass inline-flex items-center gap-1 p-1 rounded-full">
       <button
         type="button"
         aria-pressed={mode === 'poster'}

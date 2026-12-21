@@ -894,8 +894,8 @@ export function ConsoleLibraries({
 
     {/* Collections Feature Card (off by default) */}
     <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1 space-y-1">
           <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Collections</h2>
           <p className="text-sm text-ink-secondary">
             Group movies into trilogies, sagas, or custom curated sets. Off by default until enabled.
@@ -912,8 +912,8 @@ export function ConsoleLibraries({
 
       {collectionsCfg && (
         <div className="pt-3 border-t border-tone/[0.08] space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-0.5">
+          <div className="flex items-start sm:items-center justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <div className="text-sm font-medium text-ink">Auto TMDB collections</div>
               <p className="text-[13px] text-ink-secondary">
                 Automatically group movies that belong to a TMDB collection during library scans.
@@ -962,8 +962,8 @@ export function ConsoleLibraries({
 
       {ratingsStatus && (
         <div className="pt-3 border-t border-hairline/70 space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
+          <div className="flex items-start sm:items-center justify-between gap-4">
+            <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-ink">IMDb ratings</div>
               <p className="text-[13px] text-ink-secondary mt-0.5">
                 Zero-config, from IMDb’s public dataset ({ratingsStatus.stats.imdb} titles cached).
