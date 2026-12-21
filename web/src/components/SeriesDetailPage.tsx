@@ -623,7 +623,7 @@ export function SeriesDetailPage({
               ) : (
                 <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              {detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}
+              {detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
             </button>
           )}
 
@@ -636,7 +636,7 @@ export function SeriesDetailPage({
                     disabled={togglingMark === 'favorite'}
                     onSelect={closeMenuThen(() => void handleToggleSeriesMark('favorite'))}
                   >
-                    {detail.is_favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                    {detail.is_favorite ? 'Remove from favourites' : 'Add to favourites'}
                   </MenuItem>
                   <MenuItem
                     icon={<CheckCheck />}

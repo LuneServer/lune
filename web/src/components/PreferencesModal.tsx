@@ -97,7 +97,7 @@ const SECTIONS: { id: SectionId; label: string; description: string; icon: Lucid
   },
   {
     id: 'languages',
-    label: 'Audio & Subtitles',
+    label: 'Audio & subtitles',
     description: 'Default tracks, anime Sub/Dub behaviour, and how subtitles look.',
     icon: Languages,
   },
@@ -109,7 +109,7 @@ const SECTIONS: { id: SectionId; label: string; description: string; icon: Lucid
   },
   {
     id: 'account',
-    label: 'Account & Security',
+    label: 'Account & security',
     description: 'Display name, profile icon & photo, PIN, two-factor authentication, and watch history.',
     icon: UserRound,
   },
@@ -1111,7 +1111,7 @@ export function PreferencesModal({
                   />
                   <SettingRow
                     stacked
-                    title="Profile Icon & Photo"
+                    title="Profile icon & photo"
                     description="Pick a preset icon or upload a custom photo. Changes apply right away."
                   >
                     <ProfileIconPicker
@@ -1527,7 +1527,7 @@ export function PreferencesModal({
                   )}
                 </SettingsGroup>
 
-                <SettingsGroup title="Watch History">
+                <SettingsGroup title="Watch history">
                   <SettingRow
                     title={
                       <span className="flex items-center gap-2">
@@ -1535,7 +1535,7 @@ export function PreferencesModal({
                         Import and export watch state
                       </span>
                     }
-                    description="Bring watched progress, favorites, and watchlist from Plex, Jellyfin, Emby, or a JSON backup."
+                    description="Bring watched progress, favourites, and watchlist from Plex, Jellyfin, Emby, or a JSON backup."
                     control={
                       <button
                         type="button"
@@ -1566,12 +1566,12 @@ export function PreferencesModal({
                   </div>
                   {serverVersion && (
                     <SettingRow
-                      title="Server Version"
+                      title="Server version"
                       control={<span className="text-sm text-ink-secondary tabular-nums">{serverVersion}</span>}
                     />
                   )}
                   <SettingRow
-                    title="Source & Licence"
+                    title="Source & licence"
                     description="Free and open-source software under AGPL-3.0."
                     control={
                       <a
@@ -1586,7 +1586,7 @@ export function PreferencesModal({
                   />
                 </SettingsGroup>
 
-                <SettingsGroup title="Data & Credits">
+                <SettingsGroup title="Data & credits">
                   <div className="px-4 py-4 space-y-3">
                     <a
                       href="https://www.themoviedb.org/"

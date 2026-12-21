@@ -685,7 +685,7 @@ export function App() {
       case 'home':
         return 'Home';
       case 'mylist':
-        return target.tab === 'favorites' ? 'Favorites' : 'My List';
+        return target.tab === 'favorites' ? 'Favourites' : 'My List';
       case 'history':
         return 'History';
       case 'collections':
@@ -2071,8 +2071,9 @@ export function App() {
     },
     {
       id: 'favorites',
-      label: 'Favorites',
+      label: 'Favourites',
       detail: 'My List',
+      keywords: 'favorites favourites liked hearts saved',
       icon: <Heart className={iconClass} />,
       run: () => navigateTo({ kind: 'mylist', tab: 'favorites' }),
     },
@@ -2563,7 +2564,7 @@ export function App() {
                       onClick={() => navigateTo({ kind: 'mylist', tab: 'watchlist' })}
                       className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
                     >
-                      <span>My Watchlist</span>
+                      <span>My watchlist</span>
                       <ChevronRight className="w-4 h-4 text-ink-secondary group-hover:text-ink group-hover:translate-x-0.5 transition-all" />
                     </button>
                   }
@@ -2577,7 +2578,7 @@ export function App() {
                         }
                         onPreview={tintFrom}
                         onRemove={handleRemoveWatchlist}
-                        removeLabel="Remove from Watchlist"
+                        removeLabel="Remove from watchlist"
                       />
                     </div>
                   ))}
@@ -2602,7 +2603,7 @@ export function App() {
                         onClick={() => navigateTo({ kind: 'console', section: 'libraries' })}
                         className="mt-5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
                       >
-                        Configure Libraries
+                        Configure libraries
                       </button>
                     )}
                   </div>
@@ -2623,7 +2624,7 @@ export function App() {
                           onClick={() => navigateTo({ kind: 'recent', libraryId: library.id })}
                           className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
                         >
-                          <span>Recently Added in {library.name}</span>
+                          <span>Recently added in {library.name}</span>
                           <ChevronRight className="w-4 h-4 text-ink-secondary group-hover:text-ink group-hover:translate-x-0.5 transition-all" />
                         </button>
                       }
@@ -2872,7 +2873,7 @@ export function App() {
                   onAnimeFilterChange={showAnimeSwitch ? setAnimeFilter : undefined}
                   emptyMessage={
                     favoritesOnly
-                      ? `No favorites in ${activeLibrary.name} yet.`
+                      ? `No favourites in ${activeLibrary.name} yet.`
                       : activeFilterCount > 0
                         ? `Nothing in ${activeLibrary.name} matches these filters.`
                         : `${activeLibrary.name} is empty. Run a scan in Console to fill it.`

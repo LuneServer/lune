@@ -261,9 +261,9 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
                   {submitting
                     ? 'Authenticating…'
                     : isSetup
-                      ? 'Create Administrator'
+                      ? 'Create administrator'
                       : isInvite
-                        ? 'Create Account'
+                        ? 'Create account'
                         : 'Sign in'}
                 </button>
 

@@ -544,7 +544,7 @@ function ChipRow({
           className={chip(favoritesOnly)}
         >
           <Heart className={`w-3.5 h-3.5 ${favoritesOnly ? 'fill-current' : ''}`} aria-hidden="true" />
-          Favorites
+          Favourites
         </button>
         {active.map((a) => (
           <button

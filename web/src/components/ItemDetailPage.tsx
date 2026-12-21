@@ -580,7 +580,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update favorite');
+      setError(err instanceof Error ? err.message : 'Failed to update favourite');
     } finally {
       setTogglingMark(null);
     }
@@ -936,7 +936,7 @@ export function ItemDetailPage({
               ) : (
                 <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              {detail.in_watchlist ? 'In Watchlist' : 'Watchlist'}
+              {detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
             </button>
           )}
 
@@ -1109,7 +1109,7 @@ export function ItemDetailPage({
                   disabled={togglingMark === 'favorite'}
                   onSelect={closeMenuThen(() => void toggleFavorite())}
                 >
-                  {detail.is_favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                  {detail.is_favorite ? 'Remove from favourites' : 'Add to favourites'}
                 </MenuItem>
                 <MenuItem icon={<Check />} disabled={togglingMark === 'watched'} onSelect={() => void toggleWatched()}>
                   {isWatched ? 'Mark as unwatched' : 'Mark as watched'}

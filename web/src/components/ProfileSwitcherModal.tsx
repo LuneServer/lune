@@ -432,12 +432,12 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         ? `Enter PIN for ${view.profile.display_name}`
         : `Switch to ${view.profile.display_name}`
       : view.kind === 'create'
-        ? 'Add Profile'
+        ? 'Add profile'
         : view.kind === 'edit'
           ? `Edit ${view.profile.display_name}`
           : manageMode
-            ? 'Manage Profiles'
-            : 'Switch Profile';
+            ? 'Manage profiles'
+            : 'Switch profile';
 
   const headerSubtitle =
     view.kind === 'grid'

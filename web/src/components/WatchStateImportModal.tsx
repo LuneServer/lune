@@ -327,7 +327,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
             </h2>
             <p className="text-sm text-ink-secondary mt-0.5">
               {targetUser
-                ? `Migrate watched progress, favorites, and watchlist into @${targetUser.username}.`
+                ? `Migrate watched progress, favourites, and watchlist into @${targetUser.username}.`
                 : 'Import watch progress from Plex, Jellyfin, Emby, or a Lune JSON backup.'}
             </p>
           </div>
@@ -628,7 +628,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                     <div>
                       <div className="text-sm font-medium text-ink">Export watch state</div>
                       <p className="text-xs text-ink-secondary mt-0.5">
-                        Download your current watch progress, favorites, and watchlist as portable JSON.
+                        Download your current watch progress, favourites, and watchlist as portable JSON.
                       </p>
                     </div>
                     <button
@@ -737,7 +737,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                 {(result.progress_updated > 0 || result.favorites_added > 0 || result.watchlist_added > 0) && (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary tabular-nums">
                     <span>Progress: {result.progress_updated}</span>
-                    <span>Favorites: {result.favorites_added}</span>
+                    <span>Favourites: {result.favorites_added}</span>
                     <span>Watchlist: {result.watchlist_added}</span>
                   </div>
                 )}

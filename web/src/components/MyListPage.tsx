@@ -73,8 +73,8 @@ export function MyListPage({
       ? 'Loading…'
       : tab === 'favorites'
         ? count === 0
-          ? 'No favorites saved yet'
-          : `${count} ${count === 1 ? 'favorite' : 'favorites'}`
+          ? 'No favourites saved yet'
+          : `${count} ${count === 1 ? 'favourite' : 'favourites'}`
         : count === 0
           ? 'Nothing saved to watch yet'
           : `${count} ${count === 1 ? 'title' : 'titles'} saved to watch`;
@@ -86,7 +86,7 @@ export function MyListPage({
   }
 
   const removeHandler = tab === 'favorites' ? onRemoveFavorite : onRemoveWatchlist;
-  const removeLabel = tab === 'favorites' ? 'Remove from Favorites' : 'Remove from Watchlist';
+  const removeLabel = tab === 'favorites' ? 'Remove from favourites' : 'Remove from watchlist';
 
   return (
     <div className="relative space-y-7">
@@ -143,7 +143,7 @@ export function MyListPage({
               }`}
             >
               <Heart className="w-3.5 h-3.5" aria-hidden="true" />
-              Favorites
+              Favourites
               {favoriteItems.length > 0 && (
                 <span className="tabular-nums opacity-65">{favoriteItems.length}</span>
               )}
@@ -215,11 +215,11 @@ export function MyListPage({
               )}
             </div>
             <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-              {tab === 'favorites' ? 'No favorites yet' : 'Your watchlist is empty'}
+              {tab === 'favorites' ? 'No favourites yet' : 'Your watchlist is empty'}
             </h2>
             <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
               {tab === 'favorites'
-                ? 'Mark films, series, or episodes as Favorite from their page to keep them close.'
+                ? 'Mark films, series, or episodes as a favourite from their page to keep them close.'
                 : 'Save anything you want to watch later from a library preview or title page.'}
             </p>
             {onBrowse && browseLabel && (

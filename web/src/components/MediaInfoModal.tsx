@@ -50,7 +50,7 @@ export function MediaInfoModal({ detail, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Media Info"
+            aria-label="Close media info"
             className="w-11 h-11 -mr-2 -mt-1.5 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <X className="w-5 h-5" aria-hidden="true" />

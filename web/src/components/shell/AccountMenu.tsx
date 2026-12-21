@@ -174,7 +174,7 @@ export function AccountMenu({
             className={itemClass}
           >
             <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
-            Switch Profile
+            Switch profile
           </button>
 
           <button
