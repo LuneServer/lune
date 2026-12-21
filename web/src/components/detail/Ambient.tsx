@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ambientFetchTarget } from '../../lib/ambientUrl';
 import { artworkThumbUrl } from '../../lib/artworkUrl';
+import { pictureShade, type PictureShade } from '../../lib/pictureShade';
 
 /** One artwork in the stack: `art` is its pre-blurred image once ready; `raw` means the CSS blur fallback. */
 type Layer = { id: number; src: string; art?: string; raw?: boolean; shown?: boolean };
@@ -28,7 +29,7 @@ const ART_WIDTH = 64;
 const BLUR_RADIUS = 3;
 const SATURATE = 1.6;
 
-type Art = { url: string; raw: boolean };
+type Art = { url: string; raw: boolean; shade?: PictureShade };
 const artCache = new Map<string, Promise<Art>>();
 
 function blurredArt(src: string): Promise<Art> {
@@ -40,6 +41,24 @@ function blurredArt(src: string): Promise<Art> {
     if (artCache.size > 150) artCache.delete(artCache.keys().next().value!);
   }
   return art;
+}
+
+/**
+ * The colour to shade this artwork with, read from the same small copy as the page tint, which then
+ * has it ready. Undefined until known, or when the picture can't be read.
+ */
+export function useArtShade(src: string | undefined): PictureShade | undefined {
+  const thumb = artworkThumbUrl(src, 360);
+  const [found, setFound] = useState<{ thumb: string; shade?: PictureShade }>();
+  useEffect(() => {
+    if (!thumb) return;
+    let live = true;
+    void blurredArt(thumb).then(({ shade }) => live && setFound({ thumb, shade }));
+    return () => {
+      live = false;
+    };
+  }, [thumb]);
+  return found?.thumb === thumb ? found?.shade : undefined;
 }
 
 async function renderArt(src: string): Promise<Art> {
@@ -68,7 +87,7 @@ async function renderArt(src: string): Promise<Art> {
     for (let pass = 0; pass < 3; pass++) boxBlur(frame.data, w, h, BLUR_RADIUS);
     saturate(frame.data, SATURATE);
     ctx.putImageData(frame, 0, 0);
-    return { url: canvas.toDataURL('image/png'), raw: false };
+    return { url: canvas.toDataURL('image/png'), raw: false, shade: pictureShade(frame.data, w, h) };
   } catch {
     return { url: src, raw: true };
   }
