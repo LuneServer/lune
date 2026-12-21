@@ -449,6 +449,11 @@ func (s *Service) ListItems(ctx context.Context, f store.MediaListFilter) ([]sto
 	return s.store.ListMediaItems(ctx, f)
 }
 
+// ItemLetters indexes the titles ListItems lists for f by first letter; nil unless sorted by title.
+func (s *Service) ItemLetters(ctx context.Context, f store.MediaListFilter) ([]store.TitleLetter, error) {
+	return s.store.MediaItemLetters(ctx, f)
+}
+
 func (s *Service) GetLibraryFacets(ctx context.Context, libraryID string) (store.LibraryFacets, error) {
 	return s.store.GetLibraryFacets(ctx, libraryID)
 }
