@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Plus, RefreshCw } from 'lucide-react';
 import { GLASS_ROUND } from './detail/DetailHero';
 import {
   api,
@@ -114,7 +114,7 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   },
   libraries: {
     title: 'Libraries',
-    subtitle: 'Configure mounted media directories, trigger scans, and refresh metadata.',
+    subtitle: 'Where your films and shows live, and when they were last scanned.',
   },
   requests: {
     title: 'Requests',
@@ -122,11 +122,11 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   },
   users: {
     title: 'Users',
-    subtitle: 'Manage accounts, roles, library permissions, and active sessions.',
+    subtitle: 'People who can sign in, what they can watch, and their active sessions.',
   },
   invites: {
     title: 'Invites',
-    subtitle: 'Generate and revoke time-limited onboarding links for new accounts.',
+    subtitle: 'Shareable links that let someone create their own account.',
   },
   playback: {
     title: 'Playback',
@@ -146,7 +146,7 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   },
   maintenance: {
     title: 'Maintenance',
-    subtitle: 'Configure periodic housekeeping, retention windows, and run cleanup passes.',
+    subtitle: 'Lune tidies up after itself overnight. You rarely need to touch this.',
   },
   activity: {
     title: 'Activity & security',
@@ -188,7 +188,13 @@ export function AdminConsole({
   const [telemetryLoaded, setTelemetryLoaded] = useState(Boolean(cached));
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingStreamId, setStoppingStreamId] = useState('');
+  const [addModalSection, setAddModalSection] = useState<'libraries' | 'users' | 'invites' | null>(null);
+  const addTriggerRef = useRef<HTMLButtonElement>(null);
   const sectionStripRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    setAddModalSection(null);
+  }, [section]);
 
   // Phones: keep the current section visible in the horizontal strip.
   useEffect(() => {
@@ -333,29 +339,51 @@ export function AdminConsole({
   }, [badgesKey, onBadgesChange]);
 
   const meta = SECTION_META[section];
+  const addLabel =
+    section === 'libraries'
+      ? 'Add library'
+      : section === 'users'
+        ? 'Add user'
+        : section === 'invites'
+          ? 'Create invite'
+          : null;
 
   return (
     <div data-console className="space-y-6">
-      {/* Console header: the section's name, what it's for, and a refresh. */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
+      {/* Console header: the section's name, what it's for, and a primary Add action where applicable. */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
           <h1 className="text-[34px] sm:text-[44px] leading-[1.05] pb-[0.16em] -mb-[0.16em] font-bold tracking-[-0.04em] text-ink">{meta.title}</h1>
           <p className="text-[15px] text-ink-secondary mt-2">{meta.subtitle}</p>
         </div>
 
-        <button
-          type="button"
-          disabled={refreshing}
-          aria-label="Refresh"
-          title="Refresh"
-          onClick={() => {
-            onLibrariesChanged();
-            refreshTelemetry();
-          }}
-          className={`${GLASS_ROUND} mt-1`}
-        >
-          <RefreshCw className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0 mt-1">
+          {addLabel && (section === 'libraries' || section === 'users' || section === 'invites') && (
+            <button
+              ref={addTriggerRef}
+              type="button"
+              onClick={() => setAddModalSection(section)}
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-11 pl-3.5 pr-4.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            >
+              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {addLabel}
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={refreshing}
+            aria-label="Refresh"
+            title="Refresh"
+            onClick={() => {
+              onLibrariesChanged();
+              refreshTelemetry();
+            }}
+            className={GLASS_ROUND}
+          >
+            <RefreshCw className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       {/* Category Sidebar + Active Panel */}
@@ -442,6 +470,10 @@ export function AdminConsole({
               <ConsoleLibraries
                 libraries={libraries}
                 loading={!librariesLoaded && libraries.length === 0}
+                addOpen={addModalSection === 'libraries'}
+                onOpenAdd={() => setAddModalSection('libraries')}
+                onCloseAdd={() => setAddModalSection(null)}
+                addTriggerRef={addTriggerRef}
                 onLibrariesChanged={onLibrariesChanged}
                 onRefreshTelemetry={refreshTelemetry}
                 onCollectionsConfigChange={onCollectionsConfigChange}
@@ -463,6 +495,9 @@ export function AdminConsole({
                 loading={!telemetryLoaded && users.length === 0}
                 libraries={libraries}
                 publicUrl={publicUrl}
+                addOpen={addModalSection === 'users'}
+                onCloseAdd={() => setAddModalSection(null)}
+                addTriggerRef={addTriggerRef}
                 onChanged={refreshTelemetry}
               />
             )}
@@ -473,6 +508,10 @@ export function AdminConsole({
                 loading={!telemetryLoaded && invites.length === 0}
                 libraries={libraries}
                 publicUrl={publicUrl}
+                addOpen={addModalSection === 'invites'}
+                onOpenAdd={() => setAddModalSection('invites')}
+                onCloseAdd={() => setAddModalSection(null)}
+                addTriggerRef={addTriggerRef}
                 onChanged={refreshTelemetry}
               />
             )}
