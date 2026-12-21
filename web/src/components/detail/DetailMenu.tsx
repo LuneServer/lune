@@ -42,7 +42,7 @@ export function DetailMenu({
   panelClassName?: string;
   children: ReactNode;
 }) {
-  const rootRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const onOpenChangeRef = useRef(onOpenChange);
@@ -62,8 +62,13 @@ export function DetailMenu({
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) onOpenChangeRef.current(false);
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      // Let the mobile backdrop dismiss on click so the tap is absorbed and never clicks through.
+      if (backdropRef.current?.contains(target)) return;
+      if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      onOpenChangeRef.current(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -71,16 +76,16 @@ export function DetailMenu({
         buttonRef.current?.focus();
       }
     };
-    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 
   return (
-    <div ref={rootRef} className={`relative ${className}`}>
+    <div className={`relative ${className}`}>
       <button
         ref={buttonRef}
         type="button"
@@ -96,7 +101,15 @@ export function DetailMenu({
       </button>
       {open && (
         <>
-          <div aria-hidden="true" className="sm:hidden fixed inset-0 z-50 bg-black/40" />
+          <div
+            ref={backdropRef}
+            aria-hidden="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenChange(false);
+            }}
+            className="sm:hidden fixed inset-0 z-50 bg-black/40"
+          />
           <div
             ref={menuRef}
             role={popup}
