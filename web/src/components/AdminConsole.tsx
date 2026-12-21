@@ -351,13 +351,35 @@ export function AdminConsole({
   return (
     <div data-console className="space-y-6">
       {/* Console header: the section's name, what it's for, and a primary Add action where applicable. */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="space-y-3 sm:space-y-0 sm:flex sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0 flex-1">
-          <h1 className="text-[34px] sm:text-[44px] leading-[1.05] pb-[0.16em] -mb-[0.16em] font-bold tracking-[-0.04em] text-ink">{meta.title}</h1>
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="text-[34px] sm:text-[44px] leading-[1.05] pb-[0.16em] -mb-[0.16em] font-bold tracking-[-0.04em] text-ink">
+              {meta.title}
+            </h1>
+            <span className="sm:hidden shrink-0 mt-0.5">
+              <button
+                type="button"
+                disabled={refreshing}
+                aria-label="Refresh"
+                title="Refresh"
+                onClick={() => {
+                  onLibrariesChanged();
+                  refreshTelemetry();
+                }}
+                className={GLASS_ROUND}
+              >
+                <RefreshCw
+                  className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </span>
+          </div>
           <p className="text-[15px] text-ink-secondary mt-2">{meta.subtitle}</p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 mt-1">
+        <div className="flex items-center gap-2 shrink-0 sm:mt-1">
           {addLabel && (section === 'libraries' || section === 'users' || section === 'invites') && (
             <button
               ref={addTriggerRef}
@@ -370,19 +392,21 @@ export function AdminConsole({
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={refreshing}
-            aria-label="Refresh"
-            title="Refresh"
-            onClick={() => {
-              onLibrariesChanged();
-              refreshTelemetry();
-            }}
-            className={GLASS_ROUND}
-          >
-            <RefreshCw className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
-          </button>
+          <span className="hidden sm:inline-flex">
+            <button
+              type="button"
+              disabled={refreshing}
+              aria-label="Refresh"
+              title="Refresh"
+              onClick={() => {
+                onLibrariesChanged();
+                refreshTelemetry();
+              }}
+              className={GLASS_ROUND}
+            >
+              <RefreshCw className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
+            </button>
+          </span>
         </div>
       </div>
 

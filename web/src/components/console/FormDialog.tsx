@@ -73,6 +73,7 @@ export function FormDialog({
     <>
       {createPortal(
         <div
+          data-console
           className="fixed inset-0 z-[60] bg-scrim/70 backdrop-blur-md flex items-end sm:items-center justify-center sm:p-4"
           onClick={requestClose}
         >

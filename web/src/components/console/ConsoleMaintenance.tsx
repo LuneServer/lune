@@ -631,7 +631,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
 
       {/* Overall Status + Schedule Panel (matches mockup top panel) */}
       <div ref={statusCardRef} className={`scroll-mt-20 ${PANEL} p-5 sm:p-6 space-y-4`}>
-        <div className="flex flex-wrap items-center gap-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <StatusDot tone={headline.tone} pulse={headline.pulse} />
             <div className="min-w-0">

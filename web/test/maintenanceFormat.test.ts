@@ -131,4 +131,12 @@ test('describeMaintenanceHeadline reports real state without inventing past runs
   const h2 = describeMaintenanceHeadline(ranOk, BASE_CFG, false, now);
   assert.equal(h2.tone, 'healthy');
   assert.equal(h2.title, 'Everything ran last night');
+
+  const singleTask = describeMaintenanceHeadline(
+    { ...ranOk, last_run: { ...ranOk.last_run!, task: 'backup' } },
+    BASE_CFG,
+    false,
+    now,
+  );
+  assert.equal(singleTask.title, 'Back up the database ran last night');
 });

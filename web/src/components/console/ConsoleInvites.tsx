@@ -287,7 +287,7 @@ export function ConsoleInvites({
                       : 'bg-warning/15 text-warning';
               return (
                 <div key={inv.id} className="py-4 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0 flex-1">
                       <span className="mt-1.5">
                         <StatusDot tone={dotTone} />
@@ -331,7 +331,7 @@ export function ConsoleInvites({
                       <button
                         type="button"
                         onClick={() => handleRevoke(inv.id)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:text-danger hover:bg-danger/10 text-sm font-medium text-ink-secondary px-4 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 shrink-0"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:text-danger hover:bg-danger/10 text-sm font-medium text-ink-secondary px-4 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 shrink-0 self-start sm:self-auto"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         Revoke

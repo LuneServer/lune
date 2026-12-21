@@ -500,6 +500,15 @@ export function describeMaintenanceHeadline(
       subtitle: nextLine,
     };
   }
+  const singleTaskName =
+    lastRun.task && lastRun.task in TASK_NAMES ? TASK_NAMES[lastRun.task as MaintenanceTask] : undefined;
+  if (singleTaskName) {
+    return {
+      tone: cfg.enabled ? 'healthy' : 'idle',
+      title: when ? `${singleTaskName} ran ${whenLower}` : `${singleTaskName} finished`,
+      subtitle: nextLine,
+    };
+  }
   return {
     tone: cfg.enabled ? 'healthy' : 'idle',
     title: when ? `Everything ran ${whenLower}` : 'Last run completed',

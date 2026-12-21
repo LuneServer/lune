@@ -455,8 +455,8 @@ export function ConsoleUsers({
                 : `${u.library_ids?.length ?? 0} of ${libraries.length} libraries`;
               return (
                 <div key={u.id} className="py-4 flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
                       <ProfileAvatar
                         displayName={u.display_name}
                         username={u.username}

@@ -950,7 +950,7 @@ export function ConsoleLibraries({
 
       {/* Ratings Card (compact summary matching mockup, opens settings in place) */}
       <div className={`${PANEL} p-5 sm:p-6 space-y-4`}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
           <div className="min-w-0 flex-1">
             <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Ratings</h2>
             <p className="text-[13px] text-ink-secondary mt-0.5 leading-relaxed">{ratingsSummary}</p>
@@ -965,7 +965,7 @@ export function ConsoleLibraries({
             type="button"
             aria-expanded={ratingsExpanded}
             onClick={() => setRatingsExpanded((v) => !v)}
-            className={TONAL_PILL}
+            className={`${TONAL_PILL} self-start sm:self-auto shrink-0`}
           >
             {ratingsExpanded
               ? 'Done'

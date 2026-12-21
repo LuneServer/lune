@@ -72,7 +72,7 @@ export function ImportServersCard() {
       ) : servers.length === 0 ? (
         <p className="text-sm text-ink-secondary">
           No servers approved. Members can still import a Lune JSON export, and you can import for them from their
-          account below.
+          account above.
         </p>
       ) : (
         <ul className="divide-y divide-tone/[0.08]">
