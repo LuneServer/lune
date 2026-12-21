@@ -4,8 +4,10 @@ import { test } from 'node:test';
 import {
   cardPose,
   createSwipeGate,
+  dragIntent,
   dragPosition,
   releaseStep,
+  releaseVelocity,
   stepTarget,
   wrapDistance,
 } from '../src/lib/stageMotion.ts';
@@ -37,15 +39,41 @@ test('a drag reaches one card either way and barely gives at the ends of a pair'
 });
 
 test('releaseStep moves on after a real drag or a flick, and settles back otherwise', () => {
-  assert.equal(releaseStep(0.3, 0), 1);
-  assert.equal(releaseStep(-0.3, 0), -1);
-  assert.equal(releaseStep(0.1, 0), 0);
+  assert.equal(releaseStep(0.3, 0, 3, 8), 1);
+  assert.equal(releaseStep(-0.3, 0, 3, 8), -1);
+  assert.equal(releaseStep(0.1, 0, 3, 8), 0);
   // Pointer moving left (negative) brings the next card in.
-  assert.equal(releaseStep(0.05, -0.8), 1);
-  assert.equal(releaseStep(-0.05, 0.8), -1);
+  assert.equal(releaseStep(0.05, -0.8, 3, 8), 1);
+  assert.equal(releaseStep(-0.05, 0.8, 3, 8), -1);
   // Flicked back the way it came.
-  assert.equal(releaseStep(0.05, 0.8), 0);
-  assert.equal(releaseStep(0, 0), 0);
+  assert.equal(releaseStep(0.05, 0.8, 3, 8), 0);
+  assert.equal(releaseStep(0, 0, 3, 8), 0);
+});
+
+test('a flick past the closed end of a pair, or with one card, goes nowhere', () => {
+  assert.equal(releaseStep(-0.1, 2, 0, 2), 0);
+  assert.equal(releaseStep(0.1, -2, 1, 2), 0);
+  assert.equal(releaseStep(0.1, -2, 0, 2), 1);
+  assert.equal(releaseStep(-0.1, 2, 1, 2), -1);
+  assert.equal(releaseStep(0.1, -2, 0, 1), 0);
+  // Three or more go round.
+  assert.equal(releaseStep(-0.1, 2, 0, 3), -1);
+  assert.equal(releaseStep(0.1, -2, 2, 3), 1);
+});
+
+test('holding still before letting go is not a flick', () => {
+  assert.equal(releaseVelocity(-0.8, 16), -0.8);
+  assert.equal(releaseVelocity(-0.8, 300), 0);
+});
+
+test('a finger moving mostly down is left to scroll the page; a mouse drags whatever its angle', () => {
+  assert.equal(dragIntent(3, 2, true), 'wait');
+  assert.equal(dragIntent(-8, 3, true), 'start');
+  assert.equal(dragIntent(5, 9, true), 'drop');
+  assert.equal(dragIntent(8, 9, true), 'drop');
+  assert.equal(dragIntent(2, 5, true), 'wait');
+  assert.equal(dragIntent(8, 20, false), 'start');
+  assert.equal(dragIntent(3, 20, false), 'wait');
 });
 
 test('cardPose is untouched in the middle and evenly mirrored at the sides', () => {
