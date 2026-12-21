@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, X } from 'lucide-react';
-import { formatWatched, noVideoTranscodePct, playbackMix, type PlaybackMixPart } from '../../lib/playbackFormat';
+import { formatWatched, nowPlayingSummary, noVideoTranscodePct, playbackMix, type PlaybackMixPart } from '../../lib/playbackFormat';
 import { NowPlaying } from './NowPlaying';
 import {
   api,
@@ -204,7 +204,6 @@ export function ConsoleOverview({
   const scanning = libraries.find((l) => l.scan?.running);
   const activeSessions = users.reduce((sum, u) => sum + (u.active_sessions ?? 0), 0);
   const activeInvites = invites.filter((i) => i.status === 'active').length;
-  const transcoded = streams.filter((s) => s.mode !== 'direct').length;
 
   const healthy = health?.status === 'ok' && health.database_ok !== false;
   const serverTone = !health ? 'idle' : healthy ? (alerts.length > 0 ? 'warning' : 'healthy') : 'danger';
@@ -363,9 +362,7 @@ export function ConsoleOverview({
             ) : (
               <span className="inline-flex items-center gap-2">
                 <StatusDot tone="live" pulse />
-                {plural(streams.length, 'stream')}
-                {transcoded > 0 ? ` · ${transcoded} transcoding` : ' · all Direct Play'}
-                {transcodingEnabled ? '' : ' · transcoding off'}
+                {nowPlayingSummary(streams, transcodingEnabled)}
               </span>
             )
           }

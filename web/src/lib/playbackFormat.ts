@@ -9,12 +9,59 @@ export const MODE_LABEL: Record<string, string> = {
   '': 'Unknown',
 };
 
+/** True only when the server is re-encoding video (Direct Play and Direct Stream are not transcodes). */
+export function isTranscodingMode(mode?: PlaybackMode): boolean {
+  return mode === 'transcode';
+}
+
 /** Badge classes per playback type: green = no work for the server, amber = transcoding. */
 export function modeBadgeClass(mode?: PlaybackMode): string {
   if (mode === 'direct') return 'bg-healthy/15 text-healthy';
   if (mode === 'remux') return 'bg-telemetry/15 text-telemetry';
-  if (mode === 'transcode') return 'bg-warning/15 text-warning';
+  if (isTranscodingMode(mode)) return 'bg-warning/15 text-warning';
   return 'bg-tone/[0.08] text-ink-secondary';
+}
+
+export interface ActiveStreamCounts {
+  total: number;
+  directPlay: number;
+  directStream: number;
+  transcoding: number;
+}
+
+/** Classify active streams using the same mode mapping as the per-stream badges. */
+export function countActiveStreams(streams: readonly { mode?: PlaybackMode }[]): ActiveStreamCounts {
+  let directPlay = 0;
+  let directStream = 0;
+  let transcoding = 0;
+  for (const s of streams) {
+    if (isTranscodingMode(s.mode)) transcoding += 1;
+    else if (s.mode === 'remux') directStream += 1;
+    else if (s.mode === 'direct') directPlay += 1;
+  }
+  return { total: streams.length, directPlay, directStream, transcoding };
+}
+
+/** Header summary for Console › Overview › Now playing (e.g. "2 streams · 1 transcoding"). */
+export function nowPlayingSummary(
+  streams: readonly { mode?: PlaybackMode }[],
+  transcodingEnabled = true,
+): string {
+  const { total, directPlay, directStream, transcoding } = countActiveStreams(streams);
+  if (total === 0) return '';
+  const parts = [`${total.toLocaleString()} ${total === 1 ? 'stream' : 'streams'}`];
+  if (transcoding > 0) {
+    parts.push(`${transcoding.toLocaleString()} transcoding`);
+  } else if (directPlay === total) {
+    parts.push(total === 1 ? MODE_LABEL.direct : `all ${MODE_LABEL.direct}`);
+  } else if (directStream === total) {
+    parts.push(total === 1 ? MODE_LABEL.remux : `all ${MODE_LABEL.remux}`);
+  } else {
+    if (directPlay > 0) parts.push(`${directPlay.toLocaleString()} ${MODE_LABEL.direct}`);
+    if (directStream > 0) parts.push(`${directStream.toLocaleString()} ${MODE_LABEL.remux}`);
+  }
+  if (!transcodingEnabled) parts.push('transcoding off');
+  return parts.join(' · ');
 }
 
 /** Playback types in cost order, coloured like the Now playing badges. */
