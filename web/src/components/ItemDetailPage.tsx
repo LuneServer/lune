@@ -792,7 +792,7 @@ export function ItemDetailPage({
 
   const hasTrackChoice = Boolean(detail && ((detail.versions?.length ?? 0) > 1 || audioTracks.length > 1 || subtitleTracks.length > 0));
   const trackSelectClass =
-    'appearance-none w-full h-10 rounded-[12px] bg-white/10 hover:bg-white/15 pl-3 pr-9 text-base sm:text-sm text-ink tabular-nums truncate transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 [&>option]:bg-[#1c1d22] [&>option]:text-white';
+    'appearance-none w-full h-10 rounded-[12px] bg-tone/[0.08] hover:bg-tone/[0.13] pl-3 pr-9 text-base sm:text-sm text-ink tabular-nums truncate transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 [&>option]:bg-surface [&>option]:text-ink';
 
   return (
     <div className="relative">
