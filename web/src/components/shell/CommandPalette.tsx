@@ -11,6 +11,7 @@ import {
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { mergeByScore } from '../../lib/searchMerge';
 import { artworkThumbUrl } from '../../lib/prefetch';
+import { formatEpisodeCode } from '../../lib/episodeFormat';
 import { FadeInImg } from '../FadeInImg';
 
 export interface PaletteCommand {
@@ -201,10 +202,7 @@ function PaletteDialog({
 
       const episodes = results.items.filter((it) => it.kind === 'episode').slice(0, MAX_EPISODES);
       for (const ep of episodes) {
-        const code =
-          ep.season_number !== undefined && ep.episode_number !== undefined
-            ? `S${ep.season_number} · E${ep.episode_number}`
-            : undefined;
+        const code = formatEpisodeCode(ep) || undefined;
         out.push({
           key: `item:${ep.id}`,
           group: 'Episodes',

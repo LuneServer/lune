@@ -10,6 +10,7 @@ import {
   type SeriesSummary,
 } from '../../lib/api';
 import { viewCache } from '../../lib/cache';
+import { formatEpisodeCode } from '../../lib/episodeFormat';
 import {
   artworkSrcSet,
   artworkThumbUrl,
@@ -114,8 +115,9 @@ export function LibraryPreview({
       pct = Math.min(100, Math.round((prog.position_ms / prog.duration_ms) * 100));
       left = formatTimeLeft(Math.max(0, prog.duration_ms - prog.position_ms));
     }
-    if (next?.season_number != null && next.episode_number != null) {
-      playLabel = `${resuming ? 'Resume' : 'Play'} S${next.season_number} E${next.episode_number}`;
+    const nextCode = formatEpisodeCode(next);
+    if (nextCode) {
+      playLabel = `${resuming ? 'Resume' : 'Play'} ${nextCode}`;
     }
   }
 

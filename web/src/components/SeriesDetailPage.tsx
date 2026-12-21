@@ -35,6 +35,7 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
@@ -451,10 +452,7 @@ export function SeriesDetailPage({
     detail?.seasons.find((s) => s.season_number === selectedSeason) ?? detail?.seasons[0];
 
   const { target: playTarget, progress: playProgress, resuming: playResuming } = seriesPlayTarget(detail);
-  const playCode =
-    playTarget && playTarget.season_number != null && playTarget.episode_number != null
-      ? `S${playTarget.season_number} E${playTarget.episode_number}`
-      : '';
+  const playCode = formatEpisodeCode(playTarget);
   const playPct =
     playResuming && playProgress && playProgress.duration_ms > 0
       ? Math.min(100, Math.round((playProgress.position_ms / playProgress.duration_ms) * 100))

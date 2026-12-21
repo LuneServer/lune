@@ -22,11 +22,12 @@ test('films read year · runtime and drop what is missing', () => {
 });
 
 test('episodes read code · runtime, or code · title when recent', () => {
-  assert.equal(itemCaption(episode), 'S05E08 · 42m');
-  assert.equal(itemCaption(episode, true), 'S05E08 · Let It Burn');
-  assert.equal(itemCaption({ ...episode, title: 's05e08' }, true), 'S05E08');
-  assert.equal(itemCaption({ ...episode, season_number: undefined }), 'E08 · 42m');
-  assert.equal(itemCaption({ ...episode, season_number: undefined, episode_number: undefined, absolute_episode_number: 7 }), 'EP 07 · 42m');
+  assert.equal(itemCaption(episode), 'S5 E8 · 42m');
+  assert.equal(itemCaption(episode, true), 'S5 E8 · Let It Burn');
+  assert.equal(itemCaption({ ...episode, title: 's05e08' }, true), 'S5 E8');
+  assert.equal(itemCaption({ ...episode, title: 'S5 E8' }, true), 'S5 E8');
+  assert.equal(itemCaption({ ...episode, season_number: undefined }), 'E8 · 42m');
+  assert.equal(itemCaption({ ...episode, season_number: undefined, episode_number: undefined, absolute_episode_number: 7 }), 'EP 7 · 42m');
 });
 
 test('series read year · seasons or episodes', () => {

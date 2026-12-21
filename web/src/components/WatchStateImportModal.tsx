@@ -23,6 +23,7 @@ import {
   type WatchStateImportResult,
 } from '../lib/api';
 import { useDialogFocus } from '../lib/useDialogFocus';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { Switch } from './Switch';
 
 interface TargetUser {
@@ -295,8 +296,8 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
   });
 
   function formatItemLabel(d: WatchStateImportResult['details'][number]): string {
-    if (d.series_title && d.season_number !== undefined && d.episode_number !== undefined) {
-      const code = `S${String(d.season_number).padStart(2, '0')}E${String(d.episode_number).padStart(2, '0')}`;
+    const code = d.series_title ? formatEpisodeCode(d) : '';
+    if (d.series_title && code) {
       return `${d.series_title} · ${code}${d.title ? ` · ${d.title}` : ''}`;
     }
     return d.year ? `${d.title} (${d.year})` : d.title;

@@ -1,5 +1,6 @@
-// The line under a poster. Mirrors the Apple clients' `LuneShellFormat` card subtitles, so the
-// same title reads the same on every platform. Ratings are never part of it.
+import { formatEpisodeCode, isDuplicateEpisodeTitle } from './episodeFormat.ts';
+
+// The line under a poster. Ratings are never part of it.
 
 interface CaptionItem {
   kind: string;
@@ -28,26 +29,18 @@ export function captionDuration(ms: number): string {
   return `${m}m`;
 }
 
-/** "S01E05", "E05" or "EP 05"; empty when the episode has no numbers. */
-export function episodeCode(item: CaptionItem): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  if (item.season_number != null && item.episode_number != null) {
-    return `S${pad(item.season_number)}E${pad(item.episode_number)}`;
-  }
-  if (item.episode_number != null) return `E${pad(item.episode_number)}`;
-  if (item.absolute_episode_number != null) return `EP ${pad(item.absolute_episode_number)}`;
-  return '';
-}
+/** "S1 E5", "E5" or "EP 5"; empty when the episode has no numbers. */
+export const episodeCode = formatEpisodeCode;
 
 /**
- * A film or episode: "2019 · 2h 3m", "S01E05 · 42m". With `recent` (Recently Added) an episode
- * reads "S01E05 · Title" instead, or just the code when its title is only a copy of it.
+ * A film or episode: "2019 · 2h 3m", "S1 E5 · 42m". With `recent` (Recently added) an episode
+ * reads "S1 E5 · Title" instead, or just the code when its title is only a copy of it.
  */
 export function itemCaption(item: CaptionItem, recent = false): string {
   const code = item.kind === 'episode' ? episodeCode(item) : '';
   if (recent && code) {
     const title = item.title.trim();
-    return !title || title.toUpperCase() === code ? code : `${code} · ${title}`;
+    return !title || isDuplicateEpisodeTitle(title, code) ? code : `${code} · ${title}`;
   }
   return [code || (item.year && item.year > 0 ? String(item.year) : ''), captionDuration(item.duration_ms)]
     .filter(Boolean)

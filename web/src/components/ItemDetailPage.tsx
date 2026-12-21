@@ -44,6 +44,7 @@ import {
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
@@ -767,10 +768,7 @@ export function ItemDetailPage({
       ? 'Specials'
       : `Season ${currentSeason.season_number}`
     : '';
-  const episodeCode =
-    activeItem.season_number != null && activeItem.episode_number != null
-      ? `S${activeItem.season_number} E${activeItem.episode_number}`
-      : '';
+  const episodeCode = formatEpisodeCode(activeItem);
 
   // The hero shows three lines of synopsis; Details repeats it only when that cut it short.
   const longOverview = (activeItem.overview?.length ?? 0) > 240;
