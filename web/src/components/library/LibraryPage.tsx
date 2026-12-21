@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUpDown,
-  Check,
   ChevronDown,
   Heart,
   LayoutGrid,
@@ -27,6 +26,7 @@ import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { BAR_PILL } from '../detail/DetailTabs';
 import { LibraryPreview, entryArt, entryKey, type LibraryEntry } from './LibraryPreview';
 import { LibraryWallSkeleton } from '../LoadingSkeleton';
+import { LoadError } from './GridPage';
 
 type ViewMode = 'poster' | 'list';
 type AnimeFilter = 'all' | 'series' | 'movies';
@@ -304,6 +304,7 @@ export function LibraryPage({
           <DetailMenu
             open={sortOpen}
             onOpenChange={setSortOpen}
+            label="Sort"
             align="end"
             trigger={
               <>
@@ -322,7 +323,7 @@ export function LibraryPage({
                 <MenuItem
                   key={s.value}
                   icon={null}
-                  trailing={sort === s.value ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                  checked={sort === s.value}
                   onSelect={() => {
                     onSortChange(s.value);
                     setSortOpen(false);
@@ -335,7 +336,7 @@ export function LibraryPage({
             <MenuGroup label="Show as">
               <MenuItem
                 icon={<LayoutGrid />}
-                trailing={viewMode === 'poster' ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                checked={viewMode === 'poster'}
                 onSelect={() => {
                   onViewModeChange('poster');
                   setSortOpen(false);
@@ -345,7 +346,7 @@ export function LibraryPage({
               </MenuItem>
               <MenuItem
                 icon={<List />}
-                trailing={viewMode === 'list' ? <Check className="w-4 h-4 text-ink" /> : undefined}
+                checked={viewMode === 'list'}
                 onSelect={() => {
                   onViewModeChange('list');
                   setSortOpen(false);
@@ -391,17 +392,7 @@ export function LibraryPage({
       {loading && entries.length === 0 ? (
         <LibraryWallSkeleton viewMode={viewMode} />
       ) : loadError && entries.length === 0 ? (
-        <div role="alert" className="relative mt-10 py-16 flex flex-col items-center gap-3 text-center">
-          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{loadError}</h2>
-          <p className="text-[15px] text-ink-secondary max-w-md">
-            Something went wrong while fetching this library.
-          </p>
-          {onRetry && (
-            <button type="button" onClick={onRetry} className={`${BAR_PILL} mt-2`}>
-              Try again
-            </button>
-          )}
-        </div>
+        <LoadError title={loadError} onRetry={() => onRetry?.()} />
       ) : entries.length === 0 ? (
         <div className="relative mt-10 py-16 flex flex-col items-center gap-4 text-center">
           <p className="text-[15px] text-ink-secondary max-w-md">{emptyMessage}</p>
