@@ -13,6 +13,8 @@ import {
 import { MediaFolderInput } from './MediaFolderInput';
 import { Switch } from '../Switch';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { registerMenuTrigger } from '../../lib/useDialogFocus';
 
 /** A library's kind as a word, shown only when the name doesn't already say it. */
 const KIND_WORD: Record<Library['kind'], string> = {
@@ -75,9 +77,11 @@ export function ConsoleLibraries({
   const [creating, setCreating] = useState(false);
   const [busyID, setBusyID] = useState('');
   const [expandedErrors, setExpandedErrors] = useState<Set<string>>(new Set());
-  // Library whose ⋯ menu is open, library awaiting "Re-scan all files" confirmation, and inline editor state.
+  // Library whose ⋯ menu is open, library awaiting "Re-scan all files" or delete confirmation, and inline editor state.
   const [menuFor, setMenuFor] = useState('');
   const [confirmRescanFor, setConfirmRescanFor] = useState('');
+  const [confirmDeleteLib, setConfirmDeleteLib] = useState<Library | null>(null);
+  const [deleteErr, setDeleteErr] = useState('');
   const [editingID, setEditingID] = useState('');
   const [editName, setEditName] = useState('');
   const [editPaths, setEditPaths] = useState<string[]>(['']);
@@ -85,6 +89,8 @@ export function ConsoleLibraries({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editErr, setEditErr] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const menuPanelRef = useRef<HTMLDivElement>(null);
 
   // Collections feature configuration (off by default)
   const [collectionsCfg, setCollectionsCfg] = useState<CollectionsConfig | null>(null);
@@ -182,11 +188,15 @@ export function ConsoleLibraries({
 
   useEffect(() => {
     if (!menuFor) return;
+    registerMenuTrigger(menuPanelRef.current, menuButtonRef.current);
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuFor('');
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuFor('');
+      if (e.key === 'Escape') {
+        setMenuFor('');
+        menuButtonRef.current?.focus();
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -376,10 +386,15 @@ export function ConsoleLibraries({
 
   async function handleDeleteLibrary(id: string) {
     setBusyID(id);
+    setDeleteErr('');
     try {
       await api.deleteLibrary(id);
+      setConfirmDeleteLib(null);
+      if (editingID === id) cancelEditLibrary();
       onLibrariesChanged();
       onRefreshTelemetry();
+    } catch (err) {
+      setDeleteErr(err instanceof ApiError ? err.message : 'Failed to remove library.');
     } finally {
       setBusyID('');
     }
@@ -620,6 +635,7 @@ export function ConsoleLibraries({
                 </button>
                 <div className="relative" ref={menuFor === lib.id ? menuRef : undefined}>
                   <button
+                    ref={menuFor === lib.id ? menuButtonRef : undefined}
                     type="button"
                     aria-label={`More actions for ${lib.name}`}
                     aria-haspopup="menu"
@@ -634,8 +650,9 @@ export function ConsoleLibraries({
                   </button>
                   {menuFor === lib.id && (
                     <div
+                      ref={menuPanelRef}
                       role="menu"
-                      className="absolute left-0 top-9 z-30 w-56 rounded-xl bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5"
+                      className="absolute right-0 top-12 z-30 w-60 rounded-[22px] bg-surface/95 backdrop-blur-xl backdrop-saturate-150 border border-tone/12 shadow-2xl p-1.5"
                     >
                       <button
                         type="button"
@@ -645,22 +662,29 @@ export function ConsoleLibraries({
                           setMenuFor('');
                           setConfirmRescanFor(lib.id);
                         }}
-                        className="w-full flex items-center gap-2.5 px-4 py-2 rounded-full text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                       >
-                        <RotateCcw className="w-3.5 h-3.5 text-ink-secondary" />
-                        Re-scan all files…
+                        <RotateCcw className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
+                        Re-scan every file
+                      </button>
+                      <div className="my-1 border-t border-tone/[0.08]" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busyID === lib.id}
+                        onClick={() => {
+                          setMenuFor('');
+                          setDeleteErr('');
+                          setConfirmDeleteLib(lib);
+                        }}
+                        className="w-full flex items-center gap-2.5 h-10 px-3 rounded-[14px] text-sm font-medium text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        Remove library…
                       </button>
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  disabled={busyID === lib.id}
-                  onClick={() => handleDeleteLibrary(lib.id)}
-                  className="inline-flex items-center justify-center w-11 h-11 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
               </div>
 
               {isEditing && (
@@ -1037,6 +1061,34 @@ export function ConsoleLibraries({
         </div>
       )}
     </div>
+
+    <ConfirmDialog
+      open={confirmDeleteLib !== null}
+      title={confirmDeleteLib ? `Remove ${confirmDeleteLib.name}?` : 'Remove library?'}
+      description={
+        confirmDeleteLib ? (
+          <>
+            <p>
+              This removes <span className="font-medium text-ink">{confirmDeleteLib.name}</span> from Lune,
+              along with its indexed titles, watch progress, and watchlist and favourite entries.
+            </p>
+            <p>Your media files on disk will not be touched.</p>
+          </>
+        ) : null
+      }
+      tone="danger"
+      confirmLabel="Remove library"
+      busyLabel="Removing…"
+      busy={Boolean(confirmDeleteLib && busyID === confirmDeleteLib.id)}
+      error={deleteErr}
+      onConfirm={() => {
+        if (confirmDeleteLib) void handleDeleteLibrary(confirmDeleteLib.id);
+      }}
+      onClose={() => {
+        setConfirmDeleteLib(null);
+        setDeleteErr('');
+      }}
+    />
     </div>
   );
 }
