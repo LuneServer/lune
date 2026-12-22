@@ -26,6 +26,7 @@ import {
 } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { useDiscardGuard } from './useDiscardGuard';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
 import { Switch } from '../Switch';
@@ -133,7 +134,9 @@ export function ConsoleLibraries({
   const [confirmRescanFor, setConfirmRescanFor] = useState('');
   const [confirmDeleteLib, setConfirmDeleteLib] = useState<Library | null>(null);
   const [deleteErr, setDeleteErr] = useState('');
+  const [scanErr, setScanErr] = useState<{ libraryId: string; message: string } | null>(null);
   const [editingID, setEditingID] = useState('');
+  const [editSnapshot, setEditSnapshot] = useState('');
   const [editName, setEditName] = useState('');
   const [editPaths, setEditPaths] = useState<string[]>(['']);
   const [editIgnoreText, setEditIgnoreText] = useState('');
@@ -203,7 +206,8 @@ export function ConsoleLibraries({
     try {
       const updated = await api.adminUpdateRatingsConfig(opts);
       setRatingsStatus(updated);
-      setMdblistKeyInput('');
+      // A key still being typed stays when another setting is saved.
+      if (opts.mdblist_api_key || opts.clear_mdblist_api_key) setMdblistKeyInput('');
       onRatingsSourcesChange?.(updated.available_sources);
       const startsSync =
         Boolean(opts.mdblist_api_key) || (opts.imdb_enabled && !ratingsStatus?.config.imdb_enabled);
@@ -284,11 +288,16 @@ export function ConsoleLibraries({
   }, [libraries]);
 
   async function startScan(id: string, force: boolean) {
+    setScanErr(null);
     try {
       const st = await api.scanLibrary(id, false, force);
       if (st.running) watchedScansRef.current.add(id);
     } catch (err) {
-      if (!(err instanceof ApiError)) throw err;
+      // 409: a scan is already running, which the refreshed list shows.
+      if (!(err instanceof ApiError && err.status === 409)) {
+        const fallback = 'Couldn’t start the scan. Try again.';
+        setScanErr({ libraryId: id, message: err instanceof ApiError ? formatServerError(err.message, fallback) : fallback });
+      }
     }
     onLibrariesChanged();
     onRefreshTelemetry();
@@ -378,20 +387,27 @@ export function ConsoleLibraries({
 
     setBusyID(lib.id);
     try {
-      await startScan(lib.id, false).catch(() => undefined);
+      await startScan(lib.id, false);
     } finally {
       setBusyID('');
     }
   }
 
+  const editFields = JSON.stringify([editName, editPaths, editIgnoreText]);
+  const { guard: beforeLeavingEdit, dialog: discardDialog } = useDiscardGuard(
+    libraries.some((l) => l.id === editingID) && editFields !== editSnapshot,
+  );
+
   function startEditLibrary(lib: Library) {
-    setMenuFor('');
     setConfirmRescanFor('');
     setEditingID(lib.id);
     setEditName(lib.name);
     const curPaths = libraryPaths(lib);
-    setEditPaths(curPaths.length > 0 ? curPaths : ['']);
-    setEditIgnoreText(formatIgnoreText(lib.ignore_patterns));
+    const paths = curPaths.length > 0 ? curPaths : [''];
+    const ignores = formatIgnoreText(lib.ignore_patterns);
+    setEditPaths(paths);
+    setEditIgnoreText(ignores);
+    setEditSnapshot(JSON.stringify([lib.name, paths, ignores]));
     setEditNameErr('');
     setEditPathErr('');
     setEditErr('');
@@ -431,7 +447,7 @@ export function ConsoleLibraries({
         paths: cleanedPaths,
         ignore_patterns: parseIgnoreText(editIgnoreText),
       });
-      setEditingID('');
+      setEditingID((open) => (open === libId ? '' : open));
       onLibrariesChanged();
       onRefreshTelemetry();
     } catch (err) {
@@ -655,7 +671,10 @@ export function ConsoleLibraries({
                       <MenuGroup>
                         <MenuItem
                           icon={<Pencil className="w-4 h-4" />}
-                          onSelect={() => (isEditing ? cancelEditLibrary() : startEditLibrary(lib))}
+                          onSelect={() => {
+                            setMenuFor('');
+                            beforeLeavingEdit(() => (isEditing ? cancelEditLibrary() : startEditLibrary(lib)));
+                          }}
                         >
                           Edit folders and name
                         </MenuItem>
@@ -692,6 +711,12 @@ export function ConsoleLibraries({
                       </MenuGroup>
                     </DetailMenu>
                   </div>
+
+                  {scanErr?.libraryId === lib.id && (
+                    <p role="alert" className="basis-full pl-[58px] text-[13px] text-danger">
+                      {scanErr.message}
+                    </p>
+                  )}
 
                   {/* Inline Edit Panel */}
                   {isEditing && (
@@ -1267,6 +1292,8 @@ export function ConsoleLibraries({
         </form>
         )}
       </FormDialog>
+
+      {discardDialog}
 
       {/* Confirm Remove Library Dialog */}
       <ConfirmDialog
