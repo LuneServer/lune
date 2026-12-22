@@ -37,7 +37,7 @@ export function SubtitleStyleControls({ value, onChange, showPreview, compact }:
       )}
 
       <div>
-        <div className={heading}>{compact ? 'Text Size' : 'Text size'}</div>
+        <div className={heading}>Text size</div>
         <div className={compact ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-3 gap-1.5'}>
           {SUBTITLE_SIZES.map((sz) => (
             <button

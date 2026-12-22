@@ -402,7 +402,7 @@ export function SubtitleManagerModal({
                   className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-tone/55"
                 >
                   <Upload className="w-4 h-4" aria-hidden="true" />
-                  {uploadFile ? 'Choose Different File' : 'Select Subtitle File'}
+                  {uploadFile ? 'Choose a different file' : 'Choose a subtitle file'}
                 </label>
               </div>
 
@@ -431,12 +431,12 @@ export function SubtitleManagerModal({
                   </div>
                 </div>
                 <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div className="text-sm font-medium text-ink">Forced / Signs &amp; Songs</div>
-                  <Switch checked={uploadForced} onChange={setUploadForced} label="Forced / Signs and Songs" />
+                  <div className="text-sm font-medium text-ink">Forced / signs and songs</div>
+                  <Switch checked={uploadForced} onChange={setUploadForced} label="Forced / signs and songs" />
                 </div>
                 <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div className="text-sm font-medium text-ink">SDH / Hearing Impaired</div>
-                  <Switch checked={uploadSDH} onChange={setUploadSDH} label="SDH / Hearing Impaired" />
+                  <div className="text-sm font-medium text-ink">SDH / hearing impaired</div>
+                  <Switch checked={uploadSDH} onChange={setUploadSDH} label="SDH / hearing impaired" />
                 </div>
               </div>
 

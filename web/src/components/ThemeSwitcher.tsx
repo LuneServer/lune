@@ -12,8 +12,8 @@ interface Props {
 
 const OPTIONS: { id: ThemePreference; label: string; title: string; icon: typeof Monitor }[] = [
   { id: 'system', label: 'System', title: 'Match device setting', icon: Monitor },
-  { id: 'light', label: 'Light', title: 'Light Mode', icon: Sun },
-  { id: 'dark', label: 'Dark', title: 'Dark Mode', icon: Moon },
+  { id: 'light', label: 'Light', title: 'Light mode', icon: Sun },
+  { id: 'dark', label: 'Dark', title: 'Dark mode', icon: Moon },
 ];
 
 export function ThemeSwitcher({ variant = 'compact', fullWidth = false }: Props) {
