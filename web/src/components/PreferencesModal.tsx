@@ -194,7 +194,7 @@ export function PreferencesModal({
         { policy: null },
         async (changes) => {
           await loadOwnProfile(userId);
-          if (changes.policy) await api.setTogetherInvitePolicy(changes.policy);
+          if (changes.policy) await api.setTogetherInvitePolicy(changes.policy, userId);
           return { policy: changes.policy ?? null };
         },
         (err) => formatServerError(err, SAVE_FAILED),

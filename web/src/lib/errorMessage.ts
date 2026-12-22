@@ -9,6 +9,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'invalid credentials': WRONG_LOGIN,
   'two-factor authentication code required': 'Type the code from your authenticator app.',
   'invalid two-factor authentication code': CODE_MISMATCH,
+  'a different profile is signed in now':
+    'Someone switched profile in another tab. Reload the page before changing anything here.',
   'two-factor authentication is already enabled': 'Two-step sign-in is already on.',
   'start two-factor setup first': 'This set-up has expired. Start two-step sign-in again.',
   'this profile cannot manage two-factor authentication': 'This profile can’t use two-step sign-in.',
