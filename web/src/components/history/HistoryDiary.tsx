@@ -99,7 +99,7 @@ function Row({ row, subject, onOpen, onResume, onOpenPlays }: { row: DiaryRow; s
           )}
         </h3>
         {second && <p className={`mt-0.5 text-[13px] sm:text-[15px] text-ink-secondary ${subject ? 'leading-snug' : 'truncate'}`}>{second}</p>}
-        <p className="mt-1 sm:mt-1.5 text-[13px] text-ink-secondary tabular-nums truncate">
+        <p className={`mt-1 sm:mt-1.5 text-[13px] text-ink-secondary tabular-nums ${subject ? 'leading-snug' : 'truncate'}`}>
           {time} ·{' '}
           {plays > 1 && (
             <>
@@ -114,7 +114,12 @@ function Row({ row, subject, onOpen, onResume, onOpenPlays }: { row: DiaryRow; s
             </>
           )}
           {formatWatched(row.watched_ms)}
-          {address && ` · ${address}`}
+          {address && (
+            <>
+              {' · '}
+              <span className="inline-block">{address}</span>
+            </>
+          )}
         </p>
         {gone && <p className="mt-0.5 text-[13px] text-ink-secondary truncate">No longer in your library</p>}
       </div>
