@@ -19,7 +19,7 @@ interface Props {
 export function SubtitleStyleControls({ value, onChange, showPreview, compact }: Props) {
   const heading = compact
     ? 'text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70 mb-2'
-    : 'text-xs font-medium text-ink mb-1.5';
+    : 'text-[13px] font-medium text-ink-secondary mb-1.5';
   const set = (patch: Partial<SubtitleStyle>) => onChange({ ...value, ...patch });
 
   return (
@@ -37,7 +37,7 @@ export function SubtitleStyleControls({ value, onChange, showPreview, compact }:
       )}
 
       <div>
-        <div className={heading}>Text Size</div>
+        <div className={heading}>{compact ? 'Text Size' : 'Text size'}</div>
         <div className={compact ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-3 gap-1.5'}>
           {SUBTITLE_SIZES.map((sz) => (
             <button
@@ -52,10 +52,10 @@ export function SubtitleStyleControls({ value, onChange, showPreview, compact }:
                         ? 'bg-white text-[#0c0d12]'
                         : 'bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/[0.14]'
                     }`
-                  : `min-h-10 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                  : `min-h-11 rounded-full text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                       value.size === sz.id
                         ? 'bg-accent text-on-accent'
-                        : 'bg-surface text-ink-secondary hover:text-ink'
+                        : 'bg-tone/[0.06] text-ink-secondary hover:text-ink'
                     }`
               }
             >
@@ -128,8 +128,8 @@ function ToggleChip({
                 ? 'bg-white/[0.16] text-white ring-1 ring-white/30'
                 : 'bg-white/[0.08] text-white/80 hover:text-white hover:bg-white/[0.12]'
             }`
-          : `flex items-center justify-between gap-2 px-2.5 min-h-10 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
-              on ? 'bg-accent/20 text-ink ring-1 ring-accent/50' : 'bg-surface text-ink-secondary hover:text-ink'
+          : `flex items-center justify-between gap-2 px-2.5 min-h-11 rounded-full text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+              on ? 'bg-tone/14 text-ink ring-1 ring-tone/35' : 'bg-tone/[0.06] text-ink-secondary hover:text-ink'
             }`
       }
     >

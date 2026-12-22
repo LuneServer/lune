@@ -3042,21 +3042,11 @@ export function App() {
         <ChunkErrorBoundary resetKey="prefs" compact>
           <Suspense fallback={null}>
           <PreferencesModal
-            displayName={user.display_name}
-            username={user.username}
-            avatarUrl={user.avatar_url}
-            avatarIcon={user.avatar_icon}
-            initialPrefs={user.preferences}
-            isManaged={Boolean(user.is_managed)}
+            user={user}
             serverVersion={systemInfo.version}
             tagline={systemInfo.tagline}
             onClose={() => setShowPrefs(false)}
-            onSaved={(displayName, preferences) =>
-              setUser((prev) => (prev ? { ...prev, display_name: displayName, preferences } : prev))
-            }
-            onAvatarChanged={({ avatar_url, avatar_icon }) =>
-              setUser((prev) => (prev ? { ...prev, avatar_url, avatar_icon } : prev))
-            }
+            onUserChanged={(changes) => setUser((prev) => (prev?.id === user.id ? { ...prev, ...changes } : prev))}
             onWatchStateImported={() => {
               handleCatalogMutated();
               setDetailRefreshKey((k) => k + 1);
