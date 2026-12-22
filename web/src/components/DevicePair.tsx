@@ -79,7 +79,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
       if (approve) {
         await api.approveDevice(device.user_code);
         setStatus('ok');
-        setMessage('Device authorized. Your app will sign in automatically within a few seconds.');
+        setMessage('Approved. Your device will sign in within a few seconds.');
       } else {
         await api.denyDevice(device.user_code);
         setStatus('ok');
@@ -181,7 +181,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
                 onClick={() => void decide(true)}
                 className="flex-1 h-12 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
               >
-                Authorize
+                Approve
               </button>
             </div>
           </div>
