@@ -62,6 +62,14 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'administrator privileges required': 'Only an admin can do that.',
   'admin privileges required': 'Only an admin can do that.',
 
+  // Requests
+  'title is already in your library': 'This is already in your library.',
+  'title already has an active request': 'Someone has already asked for this title.',
+  'request cannot be modified in its current state': 'This request has already been dealt with. Refresh to see where it is now.',
+  'request not found': 'This request is no longer there. It may have been deleted.',
+  'media requests are disabled': 'Requests are turned off on this server.',
+  'media request operation failed': 'Something went wrong. Try again in a moment.',
+
   // Watch Together
   'watch together is turned off on this server': 'Watch Together is turned off on this server.',
   "that watch together room doesn't exist or has ended": 'That code doesn’t match a room that’s open now. Check it, or ask for a new one.',

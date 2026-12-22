@@ -17,7 +17,7 @@ import { GLASS_ROUND } from './DetailHero';
 
 const PHONE_QUERY = '(max-width: 639.98px)';
 
-function useIsPhone(): boolean {
+export function useIsPhone(): boolean {
   const [phone, setPhone] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia(PHONE_QUERY).matches : false,
   );
@@ -54,6 +54,7 @@ export function DetailMenu({
   triggerClassName = '',
   align = 'start',
   panelClassName = 'sm:w-64',
+  solid = false,
   children,
 }: {
   open: boolean;
@@ -75,6 +76,8 @@ export function DetailMenu({
   align?: 'start' | 'end';
   /** Popover width on wider screens. */
   panelClassName?: string;
+  /** No see-through panel: for a longer form over posters, which would show between its controls. */
+  solid?: boolean;
   children: ReactNode;
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -294,7 +297,7 @@ export function DetailMenu({
               }}
               onBlur={onPanelBlur}
               style={isPhone ? undefined : (popoverStyle ?? { position: 'fixed', visibility: 'hidden' })}
-              className={`lune-glass lune-popover z-[60] rounded-[22px] p-1.5 overflow-y-auto overscroll-contain focus:outline-none ${
+              className={`lune-glass lune-popover z-[60] rounded-[22px] p-1.5 overflow-y-auto overscroll-contain focus:outline-none ${solid ? '!bg-surface' : ''} ${
                 isPhone
                   ? 'fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] max-h-[min(78dvh,calc(100dvh-4.5rem))]'
                   : panelClassName

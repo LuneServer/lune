@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strconv"
@@ -122,6 +123,8 @@ type HistoryFilter struct {
 	// RestrictLibraries limits results to LibraryIDs (an empty list matches nothing).
 	RestrictLibraries bool
 	LibraryIDs        []string
+	// HiddenItemIDs leaves out titles the viewer may not see now (see HiddenHistoryItems).
+	HiddenItemIDs []string
 	// Location buckets statistics (days, hours) in the viewer's time zone; nil means UTC.
 	Location *time.Location
 }
@@ -429,6 +432,12 @@ func (f HistoryFilter) where() (string, []any) {
 			}
 		}
 	}
+	if len(f.HiddenItemIDs) > 0 {
+		// A list of strings always marshals.
+		ids, _ := json.Marshal(f.HiddenItemIDs)
+		conds = append(conds, "h.item_id NOT IN (SELECT value FROM json_each(?))")
+		args = append(args, string(ids))
+	}
 	return strings.Join(conds, " AND "), args
 }
 
@@ -693,12 +702,16 @@ func (s *Store) PlaybackHistoryStats(ctx context.Context, f HistoryFilter, inclu
 }
 
 // bucketHistory fills the per-day series and the weekday × hour heatmap in the filter's time
-// zone. SQL groups by UTC hour; Go maps each hour into local time, which (unlike a fixed offset)
-// stays right across daylight-saving changes.
+// zone. SQL groups by UTC quarter-hour; Go maps each into local time, which (unlike a fixed offset)
+// stays right across daylight-saving changes. Quarters, because some zones are 30 or 45 minutes off.
 func (s *Store) bucketHistory(ctx context.Context, f HistoryFilter, where string, args []any, play, playN string, st *HistoryStats) error {
 	loc := f.location()
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT substr(h.started_at, 1, 13), `+playN+`, SUM(h.watched_ms)
+		SELECT substr(h.started_at, 1, 14) || CASE
+			WHEN substr(h.started_at, 15, 2) < '15' THEN '00'
+			WHEN substr(h.started_at, 15, 2) < '30' THEN '15'
+			WHEN substr(h.started_at, 15, 2) < '45' THEN '30'
+			ELSE '45' END, `+playN+`, SUM(h.watched_ms)
 		FROM `+historyFrom+` WHERE `+where+` GROUP BY 1 ORDER BY 1`, args...)
 	if err != nil {
 		return err
@@ -708,13 +721,13 @@ func (s *Store) bucketHistory(ctx context.Context, f HistoryFilter, where string
 	byDay := map[string]*HistoryDayStat{}
 	var firstDay, lastDay time.Time
 	for rows.Next() {
-		var hour string
+		var quarter string
 		var plays int
 		var watched int64
-		if err := rows.Scan(&hour, &plays, &watched); err != nil {
+		if err := rows.Scan(&quarter, &plays, &watched); err != nil {
 			return err
 		}
-		t, perr := time.ParseInLocation("2006-01-02T15", hour, time.UTC)
+		t, perr := time.ParseInLocation("2006-01-02T15:04", quarter, time.UTC)
 		if perr != nil {
 			continue
 		}
@@ -777,7 +790,7 @@ func localDay(t time.Time) time.Time {
 // PlaybackHistoryOptions returns the clients (and, unless f.UserID is set, users) present in
 // the history within f's library/user scope, for filter dropdowns.
 func (s *Store) PlaybackHistoryOptions(ctx context.Context, f HistoryFilter, includeUsers bool) (HistoryOptions, error) {
-	scope := HistoryFilter{UserID: f.UserID, RestrictLibraries: f.RestrictLibraries, LibraryIDs: f.LibraryIDs}
+	scope := HistoryFilter{UserID: f.UserID, RestrictLibraries: f.RestrictLibraries, LibraryIDs: f.LibraryIDs, HiddenItemIDs: f.HiddenItemIDs}
 	where, args := scope.where()
 	var out HistoryOptions
 

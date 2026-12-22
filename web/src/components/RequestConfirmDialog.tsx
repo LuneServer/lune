@@ -11,6 +11,8 @@ import { LibraryIcon } from './shell/nav';
 interface Props {
   item: DiscoverItem;
   typeLabel: string;
+  /** Someone has to approve it first, which the sheet says. */
+  needsApproval: boolean;
   submitting: boolean;
   error: string;
   onClose: () => void;
@@ -23,7 +25,7 @@ interface Props {
  * does the overview scroll between them. Bottom sheet on phones (safe-area padded), centred dialog
  * from `sm`.
  */
-export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClose, onSubmit }: Props) {
+export function RequestConfirmDialog({ item, typeLabel, needsApproval, submitting, error, onClose, onSubmit }: Props) {
   const titleId = useId();
   const overviewId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -66,10 +68,10 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
 
         <button
           type="button"
-          disabled={submitting}
-          onClick={onClose}
+          aria-disabled={submitting || undefined}
+          onClick={submitting ? undefined : onClose}
           aria-label="Close"
-          className="absolute top-3 right-3 z-10 w-11 h-11 rounded-full bg-surface/80 hover:bg-tone/12 border border-tone/12 text-ink-secondary hover:text-ink grid place-items-center transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+          className="absolute top-3 right-3 z-10 w-11 h-11 rounded-full bg-surface/80 hover:bg-tone/12 border border-tone/12 text-ink-secondary hover:text-ink grid place-items-center transition-colors cursor-pointer aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
         >
           <X className="w-4 h-4" />
         </button>
@@ -140,7 +142,7 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
               {item.overview}
             </p>
           ) : (
-            <p className="text-sm text-ink-secondary">No synopsis available.</p>
+            <p className="text-sm text-ink-secondary">No description available.</p>
           )}
         </div>
 
@@ -151,24 +153,25 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
               {error}
             </div>
           )}
+          {needsApproval && !error && <p className="text-[13px] text-ink-secondary">An admin will be asked to approve it.</p>}
           <div className="flex items-center gap-2.5 sm:justify-end">
             <button
               type="button"
-              disabled={submitting}
-              onClick={onClose}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center rounded-full h-11 px-5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+              aria-disabled={submitting || undefined}
+              onClick={submitting ? undefined : onClose}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center rounded-full h-11 px-5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
             >
               Cancel
             </button>
             <button
               ref={submitRef}
               type="button"
-              disabled={submitting}
-              onClick={onSubmit}
-              className="flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-full h-11 px-6 bg-ink hover:opacity-90 disabled:opacity-50 text-canvas text-[15px] font-semibold transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              aria-disabled={submitting || undefined}
+              onClick={submitting ? undefined : onSubmit}
+              className="flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-full h-11 px-6 bg-ink hover:opacity-90 aria-disabled:opacity-60 text-canvas text-[15px] font-semibold transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               {submitting ? <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" /> : <Plus className="w-4 h-4" aria-hidden="true" />}
-              {submitting ? 'Requesting…' : `Request ${typeLabel}`}
+              {submitting ? 'Requesting…' : `Request ${typeLabel.toLowerCase()}`}
             </button>
           </div>
         </div>

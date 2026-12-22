@@ -88,4 +88,7 @@ export interface ConsoleBadge {
   tone: 'default' | 'warn';
 }
 
+/** The colours of a count that needs a look: solid, so a small number reads in both themes. */
+export const WARN_BADGE = 'bg-[#f5c451] text-[#0c0d12] font-semibold';
+
 export type ConsoleBadges = Partial<Record<ConsoleSection, ConsoleBadge>>;

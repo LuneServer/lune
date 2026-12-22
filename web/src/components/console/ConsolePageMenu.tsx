@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { NavSheet, NavSheetRow } from '../shell/NavSheet';
-import { CONSOLE_GROUPS, CONSOLE_SECTIONS, type ConsoleBadge, type ConsoleBadges, type ConsoleSection } from './sections';
+import { CONSOLE_GROUPS, CONSOLE_SECTIONS, WARN_BADGE, type ConsoleBadge, type ConsoleBadges, type ConsoleSection } from './sections';
 
 function CountBadge({ badge }: { badge: ConsoleBadge }) {
   return (
     <span
-      className={`inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-xs font-medium tabular-nums ${
-        badge.tone === 'warn' ? 'bg-warning/15 text-warning' : 'text-ink-secondary'
+      className={`inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-xs tabular-nums ${
+        badge.tone === 'warn' ? WARN_BADGE : 'font-medium text-ink-secondary'
       }`}
     >
       {badge.text}
