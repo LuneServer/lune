@@ -108,6 +108,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
   const [runningCheck, setRunningCheck] = useState(false);
   const [importError, setImportError] = useState('');
   const [result, setResult] = useState<WatchStateImportResult | null>(null);
+  const outcomeRef = useRef<HTMLDivElement>(null);
   const [detailFilter, setDetailFilter] = useState<'all' | 'applied' | 'skipped' | 'unmatched'>('all');
 
   // Export state
@@ -303,6 +304,11 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
       setImporting(false);
     }
   }
+
+  // The outcome appears under the form, below the fold on a phone, so bring it into view.
+  useEffect(() => {
+    if (result || importError) outcomeRef.current?.scrollIntoView({ block: 'start' });
+  }, [result, importError]);
 
   const filteredDetails = (result?.details ?? []).filter((d) => {
     if (detailFilter === 'all') return true;
@@ -705,7 +711,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
             </div>
 
             {importError && (
-              <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger flex items-start gap-2">
+              <div ref={outcomeRef} role="alert" className="scroll-my-5 rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{importError}</span>
               </div>
@@ -713,7 +719,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
 
             {/* Summary Report */}
             {result && (
-              <div className="rounded-2xl bg-canvas border border-tone/12 p-4 space-y-4">
+              <div ref={outcomeRef} className="scroll-mt-5 rounded-2xl bg-canvas border border-tone/12 p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Server className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
