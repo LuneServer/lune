@@ -2010,6 +2010,12 @@ export function App() {
     (upNextEntries.length > 0 || watchlistItems.length > 0 || homeShelves.some((sh) => sh.entries.length > 0));
 
   const homePartFailed = homeFailed.upNext || homeFailed.watchlist || homeFailed.shelves.length > 0;
+  const homeAllFailed =
+    libraries.length > 0 &&
+    !showHomeStage &&
+    homeFailed.upNext &&
+    homeFailed.watchlist &&
+    homeFailed.shelves.length === homeShelves.length;
 
   // Nothing appears twice on Home: each row leaves out what the carousel and the rows above it already
   // show, matching episodes to their series as well as items by id.
@@ -2645,10 +2651,11 @@ export function App() {
 
           {view.kind === 'home' && !isSearching && (
             <div className="space-y-10">
-              {homeFailed.upNext && upNextEntries.length === 0 && (
+              {homeAllFailed && <LoadError title="Couldn’t load Home" onRetry={retryGrid} />}
+              {!homeAllFailed && homeFailed.upNext && upNextEntries.length === 0 && (
                 <ShelfFailed name="Continue watching" retrying={homeLoading} onRetry={retryGrid} />
               )}
-              {homeFailed.watchlist && watchlistItems.length === 0 && (
+              {!homeAllFailed && homeFailed.watchlist && watchlistItems.length === 0 && (
                 <ShelfFailed name="My watchlist" retrying={homeLoading} onRetry={retryGrid} />
               )}
               {homeRows.watchlist.length > 0 && (
@@ -2697,7 +2704,7 @@ export function App() {
                 )
               ) : homeShelves.length === 0 && (!homeLoaded || homeLoading) ? (
                 <HomePageSkeleton />
-              ) : homeLoaded && !showHomeStage && !homePartFailed ? (
+              ) : homeAllFailed ? null : homeLoaded && !showHomeStage && !homePartFailed ? (
                 <Suspense fallback={null}>
                   <HomeFilling
                     libraries={libraries}
