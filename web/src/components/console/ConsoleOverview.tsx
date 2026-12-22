@@ -15,7 +15,8 @@ import {
   scanPercent,
 } from '../../lib/api';
 import type { ConsoleSection } from '../AdminConsole';
-import { formatEventTime, getEventMeta, serverNeedsAttention, type ConsoleAlert } from './auditUtils';
+import { ActivityRow } from './ActivityRow';
+import { serverNeedsAttention, type ConsoleAlert } from './auditUtils';
 import { PANEL, PanelHeader, StatusDot, TEXT_LINK } from './ui';
 import { getCacheEpoch, viewCache } from '../../lib/cache';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
@@ -140,6 +141,8 @@ interface Props {
   /** Server-wide Transcoding setting (and FFmpeg); off means every stream plays the original. */
   transcodingEnabled: boolean;
   events: AuditEvent[];
+  /** The log couldn't be read, so an empty list doesn't mean nothing happened. */
+  eventsFailed?: boolean;
   users: AdminUser[];
   invites: Invite[];
   alerts: ConsoleAlert[];
@@ -192,6 +195,7 @@ export function ConsoleOverview({
   streams,
   transcodingEnabled,
   events,
+  eventsFailed = false,
   users,
   invites,
   alerts,
@@ -215,7 +219,13 @@ export function ConsoleOverview({
   const recentEvents: { ev: AuditEvent; count: number; first: AuditEvent }[] = [];
   for (const ev of events) {
     const last = recentEvents[recentEvents.length - 1];
-    if (last && last.ev.event_type === ev.event_type && last.ev.detail === ev.detail && last.ev.client_ip === ev.client_ip) {
+    if (
+      last &&
+      last.ev.event_type === ev.event_type &&
+      last.ev.actor_id === ev.actor_id &&
+      last.ev.detail === ev.detail &&
+      last.ev.client_ip === ev.client_ip
+    ) {
       last.count += 1;
       last.first = ev;
     } else {
@@ -402,36 +412,14 @@ export function ConsoleOverview({
           {!telemetryLoaded && recentEvents.length === 0 ? (
             <CompactRowsSkeleton count={4} />
           ) : recentEvents.length === 0 ? (
-            <p className="text-sm text-ink-secondary">Sign-ins, scans and changes will be listed here.</p>
+            <p className="text-sm text-ink-secondary">
+              {eventsFailed ? 'Couldn’t load the activity.' : 'Sign-ins and changes will be listed here.'}
+            </p>
           ) : (
             <ul className="divide-y divide-tone/[0.06] -my-1">
-              {recentEvents.map(({ ev, count, first }) => {
-                const meta = getEventMeta(ev.event_type);
-                const alert = meta.category === 'alert';
-                const latest = formatEventTime(ev.created_at);
-                const earliest = formatEventTime(first.created_at);
-                return (
-                  <li key={ev.id} className="flex items-start gap-3 py-2.5">
-                    {alert && (
-                      <span className="pt-1.5">
-                        <StatusDot tone="warning" />
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm text-ink truncate">
-                        {meta.label}
-                        {count > 1 && <span className="text-ink-secondary tabular-nums"> ×{count}</span>}
-                      </div>
-                      <div className="text-[13px] text-ink-secondary truncate">
-                        {[ev.detail, ev.client_ip || 'local'].filter(Boolean).join(' · ')}
-                      </div>
-                    </div>
-                    <time dateTime={ev.created_at} className="text-[13px] text-ink-secondary tabular-nums whitespace-nowrap pt-0.5">
-                      {count > 1 && earliest !== latest ? `${earliest}–${latest}` : latest}
-                    </time>
-                  </li>
-                );
-              })}
+              {recentEvents.map(({ ev, count, first }) => (
+                <ActivityRow key={ev.id} ev={ev} showDate repeats={{ count, since: first.created_at }} />
+              ))}
             </ul>
           )}
         </section>

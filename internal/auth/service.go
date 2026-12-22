@@ -204,6 +204,9 @@ type TOTPSetupResult struct {
 	OTPAuthURL string
 	Issuer     string
 	Account    string
+	// ReplacesPrevious is true when an earlier unconfirmed secret has just stopped working. The old
+	// one is never handed out again: anyone holding a copy of the session could read it.
+	ReplacesPrevious bool
 }
 
 type AuthResult struct {
@@ -495,6 +498,8 @@ func (s *Service) BeginTOTPSetup(ctx context.Context, user store.User) (TOTPSetu
 		OTPAuthURL: BuildTOTPURI(user.Username, secret),
 		Issuer:     totpIssuer,
 		Account:    user.Username,
+
+		ReplacesPrevious: user.TOTPSecret != "",
 	}, nil
 }
 
@@ -980,6 +985,16 @@ func (s *Service) clearDevicePollInterval(codeHash string) {
 // ListAuditEvents returns recent security events (admin-only at the API layer).
 func (s *Service) ListAuditEvents(ctx context.Context, limit int) ([]store.AuditEvent, error) {
 	return s.store.ListAuditEvents(ctx, limit)
+}
+
+// AuditPeople names the accounts audit events refer to (admin-only at the API layer).
+func (s *Service) AuditPeople(ctx context.Context, ids, usernames []string) ([]store.AuditPerson, error) {
+	return s.store.AuditPeople(ctx, ids, usernames)
+}
+
+// AuditTitles names the library items audit events refer to (admin-only at the API layer).
+func (s *Service) AuditTitles(ctx context.Context, ids []string) ([]store.AuditTitle, error) {
+	return s.store.AuditTitles(ctx, ids)
 }
 
 // ListUsers returns all user accounts (admin-only).

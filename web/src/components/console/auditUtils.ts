@@ -1,10 +1,5 @@
 import type { AuditEvent, HealthStatus, Library } from '../../lib/api';
-
-export interface EventMeta {
-  label: string;
-  category: 'auth' | 'admin' | 'user' | 'alert';
-  badgeClass: string;
-}
+import { describeEvent, sentenceText } from './activityText.ts';
 
 export interface ConsoleAlert {
   id: string;
@@ -88,6 +83,7 @@ export function buildConsoleAlerts(params: {
     if (!isAlertEvent(ev)) continue;
     const id = `audit-${ev.id}`;
     if (dismissedIds.has(id)) continue;
+    const text = describeEvent(ev);
     alerts.push({
       id,
       severity: ev.event_type === 'auth.rate_limited' ? 'error' : 'warn',
@@ -97,8 +93,8 @@ export function buildConsoleAlerts(params: {
           : ev.event_type === 'auth.disabled'
             ? 'disabled_account'
             : 'failed_login',
-      title: getEventMeta(ev.event_type).label,
-      detail: `${ev.detail || ev.event_type}${ev.client_ip ? ` · ${ev.client_ip}` : ''}`,
+      title: sentenceText(text),
+      detail: [text.note, ev.client_ip, formatEventTime(ev.created_at)].filter(Boolean).join(' · '),
       actionLabel: 'View activity',
       actionSection: 'activity',
     });
@@ -107,87 +103,65 @@ export function buildConsoleAlerts(params: {
   return alerts;
 }
 
-const EVENT_WORDS: Record<string, string> = {
-  'auth.login': 'Signed in',
-  'auth.logout': 'Signed out',
-  'auth.device_login': 'Signed in on a device',
-  'auth.device_approved': 'Device approved',
-  'auth.device_denied': 'Device denied',
-  'auth.invite_accepted': 'Invite accepted',
-  'auth.other_sessions_revoked': 'Signed out other sessions',
-  'auth.pair_ticket_redeemed': 'Device paired',
-  'setup.completed': 'Server set up',
-  'admin.ip_unbanned': 'IP address unbanned',
-  'admin.totp_reset': 'Two-factor reset',
-  'admin.totp_policy_updated': 'Two-factor policy changed',
-  'admin.pin_set': 'PIN set',
-  'admin.pin_cleared': 'PIN cleared',
-};
+export type ActivityFilter = 'all' | 'look' | 'signins' | 'changes' | 'requests';
 
-/** "admin.user_role_changed" → "User role changed": audit codes in words, with hand-written ones for the common sign-in events. */
-export function humanizeEvent(eventType: string): string {
-  if (EVENT_WORDS[eventType]) return EVENT_WORDS[eventType];
-  const tail = eventType.includes('.') ? eventType.slice(eventType.indexOf('.') + 1) : eventType;
-  const words = tail
-    .replace(/[._]+/g, ' ')
-    .replace(/\bapi\b/g, 'API')
-    .replace(/\bip\b/g, 'IP')
-    .replace(/\bconfig\b/g, 'settings')
-    .trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : eventType;
+export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
+  { id: 'all', label: 'Everything' },
+  { id: 'look', label: 'Needs a look' },
+  { id: 'signins', label: 'Sign-ins' },
+  { id: 'changes', label: 'Changes' },
+  { id: 'requests', label: 'Requests' },
+];
+
+const REQUEST_EVENT = /^(?:request\.|admin\.request_)/;
+/** Sign-in settings people change for themselves: found under both Sign-ins and Changes. */
+const OWN_SECURITY_EVENT = /^auth\.(?:totp_(?:enabled|disabled)|pin_(?:set|cleared))$/;
+
+/** Goes by prefix, so an event this client doesn't know still turns up where people look for it. */
+export function inFilter(ev: AuditEvent, filter: ActivityFilter): boolean {
+  const type = ev.event_type;
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'look':
+      return isAlertEvent(ev);
+    case 'signins':
+      return /^(?:auth|setup|airlock|security)\./.test(type);
+    case 'changes':
+      return (/^(?:admin|user|household|importer)\./.test(type) && !REQUEST_EVENT.test(type)) || OWN_SECURITY_EVENT.test(type);
+    case 'requests':
+      return REQUEST_EVENT.test(type);
+  }
 }
 
-export function getEventMeta(eventType: string): EventMeta {
-  switch (eventType) {
-    case 'auth.rate_limited':
-      return {
-        label: 'Rate-limited login blocked',
-        category: 'alert',
-        badgeClass: 'bg-danger/15 text-danger',
-      };
-    case 'auth.failed':
-      return {
-        label: 'Failed sign-in attempt',
-        category: 'alert',
-        badgeClass: 'bg-warning/15 text-warning',
-      };
-    case 'auth.disabled':
-      return {
-        label: 'Disabled account blocked',
-        category: 'alert',
-        badgeClass: 'bg-danger/15 text-danger',
-      };
-    case 'auth.login':
-    case 'auth.device_login':
-    case 'auth.device_approved':
-    case 'auth.invite_accepted':
-    case 'setup.completed':
-      return {
-        label: humanizeEvent(eventType),
-        category: 'auth',
-        badgeClass: 'bg-tone/[0.08] text-ink',
-      };
-    default:
-      if (eventType.startsWith('admin.')) {
-        return {
-          label: humanizeEvent(eventType),
-          category: 'admin',
-          badgeClass: 'bg-tone/[0.08] text-ink',
-        };
-      }
-      if (eventType.startsWith('user.')) {
-        return {
-          label: humanizeEvent(eventType),
-          category: 'user',
-          badgeClass: 'bg-tone/[0.08] text-ink',
-        };
-      }
-      return {
-        label: humanizeEvent(eventType),
-        category: 'auth',
-        badgeClass: 'bg-tone/[0.08] text-ink',
-      };
-  }
+/** Matches what a row says and everything the log holds behind it. */
+export function matchesSearch(ev: AuditEvent, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const text = describeEvent(ev);
+  return [
+    sentenceText(text),
+    text.note,
+    ev.event_type,
+    ev.detail,
+    ev.client_ip,
+    ev.actor?.username,
+    ev.target?.username,
+  ].some((s) => s?.toLowerCase().includes(q));
+}
+
+/** Everything a row shows when it is opened needs the full date, the seconds and the time zone. */
+export function formatExactTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const date = d.toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+  const time = d.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZoneName: 'short',
+  });
+  return `${date}, ${time}`;
 }
 
 /** Time for today's events, date and time for older ones, so a list spanning days reads in order. */

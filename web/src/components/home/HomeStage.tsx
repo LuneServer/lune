@@ -33,10 +33,12 @@ import { useArtShade } from '../detail/Ambient';
 import {
   cardPose,
   createSwipeGate,
+  dragIntent,
   dragPosition,
   easeOutQuart,
   modulo,
   releaseStep,
+  releaseVelocity,
   stepTarget,
   wrapDistance,
 } from '../../lib/stageMotion';
@@ -152,10 +154,10 @@ interface CardContent {
   progress: number;
 }
 
-// Rendered width of the picture. The stage is the viewport minus the sidebar rail (0px < md, 88px md, 256px lg) and
+// Rendered width of the picture. The stage is the viewport minus the sidebar rail (0px < md, 88px md, 208px lg, 256px xl) and
 // the card's --W follows index.css. On phones the picture is taller than the card is wide, so it is cropped at the sides.
 const STAGE_ART_SIZES =
-  '(max-width: 640px) calc(181vw - 108px), (max-width: 767px) max(560px, 78vw), (max-width: 1023px) max(560px, calc(78vw - 69px)), min(1080px, calc(78vw - 200px))';
+  '(max-width: 640px) calc(181vw - 108px), (max-width: 767px) max(560px, 78vw), (max-width: 1023px) max(560px, calc(78vw - 69px)), (max-width: 1279px) max(560px, calc(78vw - 162px)), min(1080px, calc(78vw - 200px))';
 
 /** How long a card has to stay in front before its sharper picture is fetched; longer than a step takes. */
 const SHARPEN_AFTER_MS = 900;
@@ -311,7 +313,7 @@ interface Motion {
   /** Pixels between two cards, and the neighbours' scale. */
   step: number;
   neighbourScale: number;
-  drag: { id: number; x: number; pos: number; lastX: number; lastT: number; velocity: number } | null;
+  drag: { id: number; x: number; y: number; pos: number; lastX: number; lastT: number; velocity: number } | null;
   /** The pointer has moved far enough to be dragging, so the click that ends it isn't one. */
   dragged: boolean;
 }
@@ -590,6 +592,8 @@ export function HomeStage({
     const gate = createSwipeGate();
     let idle = 0;
     const onWheel = (e: WheelEvent) => {
+      // One title has nowhere to go: leave the swipe to the browser.
+      if (entriesRef.current.length < 2) return;
       const sideways = e.shiftKey && !e.deltaX;
       const dx = sideways ? e.deltaY : e.deltaX;
       if (Math.abs(dx) <= (sideways ? 0 : Math.abs(e.deltaY))) return;
@@ -616,18 +620,34 @@ export function HomeStage({
 
   // The cards stay under the finger or mouse and settle on release.
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !e.isPrimary || entries.length < 2) return;
-    if ((e.target as Element).closest('.lune-stage-arrow')) return;
+    if (e.button !== 0 || !e.isPrimary) return;
     const m = motion.current;
     m.dragged = false;
-    m.drag = { id: e.pointerId, x: e.clientX, pos: m.pos, lastX: e.clientX, lastT: e.timeStamp, velocity: 0 };
+    if (entries.length < 2 || (e.target as Element).closest('.lune-stage-arrow')) return;
+    m.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, pos: m.pos, lastX: e.clientX, lastT: e.timeStamp, velocity: 0 };
+  };
+  /** The hold ended without a release here: go back to the card it started on. */
+  const cancelDrag = () => {
+    const m = motion.current;
+    const held = m.drag;
+    m.drag = null;
+    // `dragged` stays set, so a click from the button still being held doesn't open anything.
+    if (held && m.dragged) goTo(m.current);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const m = motion.current;
+    if (!(e.buttons & 1)) {
+      // Released somewhere that never told us, such as outside the shelf before the drag began.
+      cancelDrag();
+      if (e.isPrimary) m.dragged = false;
+      return;
+    }
     const drag = m.drag;
     if (!drag || drag.id !== e.pointerId) return;
     if (!m.dragged) {
-      if (Math.abs(e.clientX - drag.x) < 7) return;
+      const intent = dragIntent(e.clientX - drag.x, e.clientY - drag.y, e.pointerType === 'touch');
+      if (intent === 'drop') m.drag = null;
+      if (intent !== 'start') return;
       m.dragged = true;
       e.currentTarget.setPointerCapture(drag.id);
       cancelAnimationFrame(m.raf);
@@ -651,13 +671,35 @@ export function HomeStage({
     window.setTimeout(() => {
       m.dragged = false;
     }, 0);
-    if (drag) goTo(m.current + (e.type === 'pointerup' ? releaseStep(m.pos - m.current, drag.velocity) : 0));
+    if (!drag) return;
+    const velocity = releaseVelocity(drag.velocity, e.timeStamp - drag.lastT);
+    goTo(m.current + (e.type === 'pointerup' ? releaseStep(m.pos - m.current, velocity, m.current, entries.length) : 0));
   };
   const onClickCapture = (e: MouseEvent) => {
-    if (!motion.current.dragged) return;
+    // `detail` is 0 for a click made with the keyboard, which never ends a drag.
+    if (!motion.current.dragged || e.detail === 0) return;
     e.preventDefault();
     e.stopPropagation();
   };
+
+  const cancelDragRef = useRef(cancelDrag);
+  cancelDragRef.current = cancelDrag;
+  useEffect(() => {
+    const onBlur = () => cancelDragRef.current();
+    window.addEventListener('blur', onBlur);
+    return () => window.removeEventListener('blur', onBlur);
+  }, []);
+
+  // Escape puts the still above a dot away however it was called up.
+  const peeking = peeked !== null;
+  useEffect(() => {
+    if (!peeking) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setPeeked(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [peeking]);
 
   const activeRatingSources = useActiveRatingSources();
   // Names what the carousel holds: the queue, or the fallbacks when nothing is in progress.
@@ -738,6 +780,9 @@ export function HomeStage({
           onPointerMove={onPointerMove}
           onPointerUp={onPointerEnd}
           onPointerCancel={onPointerEnd}
+          // Not the capture a touch gives its own target, which ends as the track takes over.
+          onLostPointerCapture={(e) => e.target === e.currentTarget && cancelDrag()}
+          onContextMenu={cancelDrag}
           onClickCapture={onClickCapture}
           onDragStart={(e) => e.preventDefault()}
           className="lune-stage-track"
@@ -796,7 +841,6 @@ export function HomeStage({
                 onPointerEnter={(e) => e.pointerType === 'mouse' && peek(entry, e.currentTarget)}
                 onFocus={(e) => e.currentTarget.matches(':focus-visible') && peek(entry, e.currentTarget)}
                 onBlur={() => setPeeked(null)}
-                onKeyDown={(e) => e.key === 'Escape' && setPeeked(null)}
                 className="group h-6 px-0.5 grid place-items-center cursor-pointer focus-visible:outline-none"
               >
                 <span
@@ -982,7 +1026,9 @@ function StageCard({
           </button>
         )}
         {!front && (
-          <button type="button" tabIndex={-1} onClick={onShow} className="lune-stage-peek" aria-label={`Show ${c.title}`} />
+          // Pointer only, and not a button: the card is hidden from screen readers, so nothing in it may
+          // take focus. The arrows, arrow keys and dots do the same.
+          <div onClick={onShow} className="lune-stage-peek" />
         )}
       </div>
     </article>

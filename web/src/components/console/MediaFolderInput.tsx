@@ -104,9 +104,13 @@ export function MediaFolderInput({
         aria-expanded={available ? open : undefined}
         aria-controls={available ? listId : undefined}
         aria-label={ariaLabel}
-        placeholder={`Folder, e.g. ${base}/${placeholderLeaf}`}
+        placeholder={`e.g. /media/${placeholderLeaf}`}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          // The list doesn't follow what's typed, and it covers the button that comes next.
+          setOpen(false);
+        }}
         onFocus={openList}
         onClick={openList}
         onKeyDown={(e) => {

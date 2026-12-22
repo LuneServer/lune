@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus, Search, X } from 'lucide-react';
-import { api, ApiError, type CollectionDetail, type CollectionSummary } from '../lib/api';
+import { api, type CollectionDetail, type CollectionSummary } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
 import { artworkThumbUrl, prefetchCollectionDetail } from '../lib/prefetch';
 import { useDialogFocus } from '../lib/useDialogFocus';
@@ -65,7 +66,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
           })
           .catch((err) => {
             if (!active || controller.signal.aborted) return;
-            setError(err instanceof Error ? err.message : 'Unable to load collections');
+            setError(formatServerError(err, 'Couldn’t load your collections. Try again.'));
           })
           .finally(() => {
             if (active) setLoading(false);
@@ -271,7 +272,7 @@ function CreateCollectionModal({
       });
       onCreated(created);
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to create collection');
+      setErr(formatServerError(error, 'Couldn’t make this collection. Try again.'));
     } finally {
       setSaving(false);
     }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { History, LogOut, Server, SlidersHorizontal, Smartphone, Users } from 'lucide-react';
+import { LogOut, Server, SlidersHorizontal, Smartphone, Users } from 'lucide-react';
 import { registerMenuTrigger } from '../../lib/useDialogFocus';
 import { AppLink } from '../AppLink';
 import { ProfileAvatar } from '../ProfileAvatar';
@@ -12,8 +12,6 @@ interface Props
     ShellNavProps,
     | 'user'
     | 'activeKey'
-    | 'watchTogetherEnabled'
-    | 'watchTogetherInviteCount'
     | 'hrefFor'
     | 'onNavigate'
     | 'onOpenPreferences'
@@ -26,14 +24,12 @@ interface Props
 
 /**
  * The signed-in user's menu: settings, pairing a device, profile switching, theme, sign out. The phone variant also
- * carries Watch Together, History and Console, which the sidebar shows as rows of their own.
+ * carries Console, which the sidebar shows as a row of its own.
  */
 export function AccountMenu({
   variant,
   user,
   activeKey,
-  watchTogetherEnabled,
-  watchTogetherInviteCount,
   hrefFor,
   onNavigate,
   onOpenPreferences,
@@ -201,51 +197,18 @@ export function AccountMenu({
             Pair a device
           </AppLink>
 
-          {variant === 'avatar' && (
-            <>
-              {watchTogetherEnabled && (
-                <AppLink
-                  href={hrefFor({ kind: 'together' })}
-                  onNavigate={() => {
-                    setOpen(false);
-                    onNavigate({ kind: 'together' });
-                  }}
-                  className={`${itemClass} ${activeKey === 'together' ? 'bg-tone/[0.08]' : ''}`}
-                >
-                  <Users className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
-                  <span className="flex-1 truncate">Watch Together</span>
-                  {watchTogetherInviteCount > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-telemetry/18 text-telemetry text-[11px] font-semibold tabular-nums">
-                      {watchTogetherInviteCount}
-                    </span>
-                  )}
-                </AppLink>
-              )}
-              <AppLink
-                href={hrefFor({ kind: 'history' })}
-                onNavigate={() => {
-                  setOpen(false);
-                  onNavigate({ kind: 'history' });
-                }}
-                className={`${itemClass} ${activeKey === 'history' ? 'bg-tone/[0.08]' : ''}`}
-              >
-                <History className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
-                History
-              </AppLink>
-              {user.role === 'admin' && (
-                <AppLink
-                  href={hrefFor({ kind: 'console', section: 'overview' })}
-                  onNavigate={() => {
-                    setOpen(false);
-                    onNavigate({ kind: 'console', section: 'overview' });
-                  }}
-                  className={`${itemClass} ${activeKey === 'console' ? 'bg-tone/[0.08]' : ''}`}
-                >
-                  <Server className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
-                  Console
-                </AppLink>
-              )}
-            </>
+          {variant === 'avatar' && user.role === 'admin' && (
+            <AppLink
+              href={hrefFor({ kind: 'console', section: 'overview' })}
+              onNavigate={() => {
+                setOpen(false);
+                onNavigate({ kind: 'console', section: 'overview' });
+              }}
+              className={`${itemClass} ${activeKey === 'console' ? 'bg-tone/[0.08]' : ''}`}
+            >
+              <Server className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+              Console
+            </AppLink>
           )}
 
           <div className="px-2.5 py-2.5 border-y border-tone/[0.08] my-1 space-y-2">

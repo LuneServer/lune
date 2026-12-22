@@ -85,6 +85,8 @@ type SubtitleStreamDTO struct {
 	RequiresBurnIn bool   `json:"requires_burn_in,omitempty"`
 	StreamIndex    *int   `json:"stream_index,omitempty"` // FFmpeg stream index for embedded/burn-in tracks
 	URL            string `json:"url"`
+	// FileName is a sidecar's own file name, without its folder. Only item details for admins have it.
+	FileName string `json:"file_name,omitempty" doc:"Sidecar file name, only in item details for admins"`
 }
 
 // PlaybackPlan is returned to clients after capability negotiation.
@@ -933,6 +935,14 @@ func (s *Service) InspectItemTracks(ctx context.Context, user store.User, item s
 
 	ffmpegAvail := s.transcoder != nil && s.transcoder.Available()
 	subDTOs := buildSubtitleCatalog(sidecarTracks, streams, ffmpegAvail, "")
+	if user.Role == "admin" {
+		// buildSubtitleCatalog lists the sidecars first, in order.
+		for i, tr := range sidecarTracks {
+			if tr.Path != "" {
+				subDTOs[i].FileName = filepath.Base(tr.Path)
+			}
+		}
+	}
 	prefs := user.Preferences()
 	selectedAudioIdx, selectedAudioLang := selectPreferredAudioWithSeries(audioTracks, nil, prefs, seriesPref, isAnime, subDTOs)
 	selectedSubIdx := selectPreferredSubtitleWithSeries(subDTOs, selectedAudioLang, prefs, seriesPref, isAnime)

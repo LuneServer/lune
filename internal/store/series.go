@@ -65,6 +65,7 @@ type SeriesListFilter struct {
 	HDR               bool
 	DualAudio         bool
 	Watched           string // "" | "watched" | "unwatched"
+	Favorite          bool   // only series with an episode among the user's favourites (UserID)
 	Sort              string
 }
 
@@ -184,6 +185,10 @@ func (s *Store) ListSeriesFiltered(ctx context.Context, f SeriesListFilter) ([]S
 	}
 	if f.DualAudio {
 		having = append(having, "MAX(CASE WHEN instr(m.audio_languages, ',') > 0 THEN 1 ELSE 0 END) = 1")
+	}
+	if f.Favorite {
+		having = append(having, "MAX(CASE WHEN m.id IN (SELECT item_id FROM user_media_marks WHERE user_id = ? AND kind = 'favorite') THEN 1 ELSE 0 END) = 1")
+		havingArgs = append(havingArgs, f.UserID)
 	}
 
 	joinProgress := ""

@@ -28,11 +28,27 @@ export function dragPosition(pos: number, current: number, count: number): numbe
 }
 
 /**
- * Which way a released drag goes: -1, 0 or 1 cards. `moved` is how far the shelf is from the card it
- * started on; `velocity` is the pointer's, in px/ms (positive to the right, which moves the shelf back).
+ * Whether a press has become a drag: `start` it, `drop` it, or `wait` for more movement. A finger moving
+ * more down than across is scrolling the page, so the shelf lets go of it before moving at all.
  */
-export function releaseStep(moved: number, velocity: number): -1 | 0 | 1 {
+export function dragIntent(dx: number, dy: number, touch: boolean): 'start' | 'drop' | 'wait' {
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  if (touch && y >= x) return y >= 7 ? 'drop' : 'wait';
+  return x >= 7 ? 'start' : 'wait';
+}
+
+/** The pointer's speed as it lets go: held still for a moment first, it is no longer a flick. */
+export const releaseVelocity = (velocity: number, stillFor: number) => (stillFor > 80 ? 0 : velocity);
+
+/**
+ * Which way a released drag goes from card `current`: -1, 0 or 1 cards. `moved` is how far the shelf is
+ * from that card; `velocity` is the pointer's, in px/ms (positive to the right, which moves the shelf
+ * back). With fewer than three cards nothing waits past the ends, so it stays.
+ */
+export function releaseStep(moved: number, velocity: number, current: number, count: number): -1 | 0 | 1 {
   const dir = moved > 0 ? 1 : moved < 0 ? -1 : 0;
+  if (count < 3 && (current + dir < 0 || current + dir >= count)) return 0;
   if (Math.abs(moved) > 0.16) return dir;
   return Math.abs(velocity) > 0.35 && -velocity * moved > 0 ? dir : 0;
 }
