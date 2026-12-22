@@ -17,6 +17,18 @@ export function setPictureUnderHeader(hero: object, under: boolean): void {
   if (isOver() !== before) for (const notify of listeners) notify();
 }
 
+/**
+ * Whether the picture is still under the bar, from the observer's report on the mark at the top of the
+ * copy. A mark touching the bar's lower edge counts as intersecting and is not reported again on the way
+ * back up, so that has to count as under the bar.
+ */
+export function copyIsBelowBar(
+  entry: { isIntersecting: boolean; boundingClientRect: { top: number } },
+  barHeight: number,
+): boolean {
+  return entry.isIntersecting || entry.boundingClientRect.top > barHeight;
+}
+
 export function subscribePictureUnderHeader(notify: () => void): () => void {
   listeners.add(notify);
   return () => listeners.delete(notify);
