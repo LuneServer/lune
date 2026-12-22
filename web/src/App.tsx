@@ -30,6 +30,7 @@ import {
   type LibraryFacets,
   type LibraryFilters,
   type MediaItemSummary,
+  type MediaRequest,
   type NextUpItem,
   type PlaybackLaunchOptions,
   type PlaybackProgress,
@@ -202,7 +203,7 @@ type View =
   | { kind: 'discover'; filterKind: DiscoverFilterKind; value: string }
   | { kind: 'pair' }
   | { kind: 'together'; code?: string }
-  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject }
+  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject; settings?: boolean }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
   | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions }
@@ -291,6 +292,7 @@ function viewToPath(v: View): string {
       return v.code ? `/together/${encodeURIComponent(v.code)}` : '/together';
     case 'console':
       if (v.section === 'insights' && v.insight) return `/console/insights/${insightPath(v.insight)}`;
+      if (v.section === 'requests' && v.settings) return '/console/requests/settings';
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
     case 'not_found':
       return v.path;
@@ -318,6 +320,9 @@ function pathToView(pathname: string): View {
       const insight = parts.length > 2 ? parseInsightPath(parts.slice(2)) : undefined;
       if (parts.length > 2 && !insight) return { kind: 'not_found', path: clean };
       return { kind: 'console', section: 'insights', insight };
+    }
+    if (sec === 'requests' && parts[2] === 'settings' && parts.length === 3) {
+      return { kind: 'console', section: 'requests', settings: true };
     }
     if (parts.length > 2 || !VALID_CONSOLE_SECTIONS.has(sec)) {
       return { kind: 'not_found', path: clean };
@@ -722,6 +727,17 @@ export function App() {
     (subject: InsightSubject, entry: { item_id: string }) => {
       if (subject.kind === 'series') navigateTo({ kind: 'series', libraryId: subject.libraryId, title: subject.title });
       else navigateTo({ kind: 'item', itemId: entry.item_id });
+    },
+    [navigateTo],
+  );
+
+  const openRequestedTitle = useCallback(
+    (req: MediaRequest) => {
+      if (req.media_type === 'tv' && req.library_id && req.library_series_title) {
+        navigateTo({ kind: 'series', libraryId: req.library_id, title: req.library_series_title });
+      } else if (req.library_item_id) {
+        navigateTo({ kind: 'item', itemId: req.library_item_id });
+      }
     },
     [navigateTo],
   );
@@ -2382,6 +2398,14 @@ export function App() {
                     : goToTargetOrBack({ kind: 'console', section: 'insights' })
                 }
                 onOpenInLibrary={openInsightInLibrary}
+                requestsEnabled={requestsEnabled}
+                requestSettings={view.settings === true}
+                onRequestSettings={(open) =>
+                  open
+                    ? navigateTo({ kind: 'console', section: 'requests', settings: true })
+                    : goToTargetOrBack({ kind: 'console', section: 'requests' })
+                }
+                onOpenRequested={openRequestedTitle}
                 onBadgesChange={setConsoleBadges}
                 currentUserId={user.id}
                 libraries={libraries}
