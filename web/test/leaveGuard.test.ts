@@ -7,6 +7,7 @@ import {
   guardLeave,
   holdBack,
   holdLink,
+  mayLeave,
 } from '../src/lib/leaveGuard.ts';
 
 let entries: { entryId: number }[];
@@ -165,4 +166,15 @@ test('the router learns whether a link has to wait', () => {
   asked[0].leave();
   assert.equal(went, true);
   assert.equal(holdLink(() => {}), false);
+});
+
+test('work that waits for the answer hears both, and isn’t left waiting', async () => {
+  assert.equal(await mayLeave(), true);
+  const { asked, stop } = guard();
+  const first = mayLeave();
+  asked[0].stay();
+  assert.equal(await first, false);
+  const second = mayLeave();
+  stop();
+  assert.equal(await second, false);
 });

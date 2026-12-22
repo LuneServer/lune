@@ -1199,14 +1199,18 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 			if info, err := os.Stat(target); err == nil && info.Size() > 0 {
 				return finishTarget()
 			}
-			detail := ""
+			t.mu.Lock()
+			superseded := t.sessions[sessionID] != sess || sess.done != doneCh
+			t.mu.Unlock()
+			if superseded {
+				// Stopped, or restarted at another segment by a seek: says nothing about the file.
+				return "", sessHW != HWAccelNone, fmt.Errorf("transcode process was replaced before producing %s", fileName)
+			}
+			exit := &ffmpegExitError{fileName: fileName}
 			if stderrBuf != nil {
-				detail = stderrBuf.String()
+				exit.stderr = stderrBuf.String()
 			}
-			if detail != "" {
-				return "", sessHW != HWAccelNone, fmt.Errorf("transcode process exited before producing %s: %s", fileName, detail)
-			}
-			return "", sessHW != HWAccelNone, fmt.Errorf("transcode process exited before producing %s", fileName)
+			return "", sessHW != HWAccelNone, exit
 		case <-ticker.C:
 		}
 	}

@@ -99,6 +99,11 @@ export function askToLeave(go: () => void, stay: () => void = () => {}): void {
   if (!holdLink(go, stay)) go();
 }
 
+/** The same, for work that has to wait for the answer: false when they stay. */
+export function mayLeave(): Promise<boolean> {
+  return new Promise((answer) => askToLeave(() => answer(true), () => answer(false)));
+}
+
 /** For the router, before it follows a link: true when `go` waits for an answer. */
 export function holdLink(go: () => void, stay: () => void = () => {}): boolean {
   const hold = asking();
