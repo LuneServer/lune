@@ -89,6 +89,7 @@ import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
 import { GridEmpty, GridHeader, LoadError, SortMenu, ViewToggle } from './components/library/GridPage';
+import { PageMessage } from './components/PageMessage';
 import { BAR_PILL } from './components/detail/DetailTabs';
 import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
 import { HomeStage, stageTitleKeys } from './components/home/HomeStage';
@@ -1790,6 +1791,22 @@ export function App() {
     !gridFailed &&
     view.kind === 'library' &&
     gridState.key.includes(`|library:${view.libraryId}:`) &&
+  const collectionsOff = (
+    <PageMessage
+      page="Collections"
+      title="Collections are turned off"
+      text={
+        user?.role === 'admin'
+          ? 'Turn them on to group films that belong together.'
+          : 'Whoever runs this server can turn them on.'
+      }
+      action={
+        user?.role === 'admin'
+          ? { label: 'Open library settings', onClick: () => navigateTo({ kind: 'console', section: 'libraries' }) }
+          : undefined
+      }
+    />
+  );
     (gridState.series.length > 0 || (gridState.slots?.items.length ?? 0) > 0);
   const sameSearchPrev =
     !gridReady &&
@@ -2281,14 +2298,7 @@ export function App() {
                 />
               </Suspense>
             ) : (
-              <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12">
-                <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                  <div className="text-sm font-medium text-ink">Collections are disabled</div>
-                  <p className="text-xs text-ink-secondary">
-                    Collections are currently turned off on this server.
-                  </p>
-                </div>
-              </div>
+              <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-5 sm:py-8">{collectionsOff}</div>
             )
           )}
           {view.kind === 'series' && (
@@ -2396,6 +2406,14 @@ export function App() {
                 requestSettings={view.settings === true}
                 onRequestSettings={(open) =>
                   open
+          {view.kind === 'console' && user.role !== 'admin' && (
+            <PageMessage
+              page="Console"
+              title="The Console is for admins"
+              text="It’s where this server is looked after. Whoever runs it can open it."
+              action={{ label: 'Go home', onClick: () => navigateTo({ kind: 'home' }) }}
+            />
+          )}
                     ? navigateTo({ kind: 'console', section: 'requests', settings: true })
                     : goToTargetOrBack({ kind: 'console', section: 'requests' })
                 }
@@ -2451,12 +2469,7 @@ export function App() {
                 />
               </Suspense>
             ) : (
-              <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                <div className="text-sm font-medium text-ink">Collections are disabled</div>
-                <p className="text-xs text-ink-secondary">
-                  Collections are currently turned off on this server.
-                </p>
-              </div>
+              collectionsOff
             )
           )}
 
