@@ -91,7 +91,7 @@ import { MediaListRow, SeriesListRow } from './components/MediaListRow';
 import { GridEmpty, GridHeader, LoadError, SortMenu, ViewToggle } from './components/library/GridPage';
 import { PageMessage } from './components/PageMessage';
 import { BAR_PILL } from './components/detail/DetailTabs';
-import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
+import { MediaShelf, SHELF_CARD_CLASS, ShelfFailed } from './components/MediaShelf';
 import { HomeStage, stageTitleKeys } from './components/home/HomeStage';
 import { useHomeDiscovery } from './components/home/HomeDiscovery';
 import { itemTitleKeys, markSeen, recentTitleKeys, seenAny } from './components/home/titleKeys';
@@ -104,6 +104,8 @@ import {
   RouteFallback,
 } from './components/LoadingSkeleton';
 import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
+
+const HOME_OK = { upNext: false, watchlist: false, shelves: [] as string[] };
 
 const AuthScreen = lazy(() => chunkLoaders.authScreen().then((m) => ({ default: m.AuthScreen })));
 const TotpEnrollmentScreen = lazy(() =>
@@ -515,6 +517,8 @@ export function App() {
   const [myListLoaded, setMyListLoaded] = useState<boolean>(() => Boolean(viewCache.getMyList()));
   const [favoritesLoaded, setFavoritesLoaded] = useState<boolean>(() => Boolean(viewCache.getFavorites()));
   const [homeLoading, setHomeLoading] = useState(false);
+  /** The parts of Home that couldn't be loaded last time; `shelves` holds library ids. */
+  const [homeFailed, setHomeFailed] = useState<{ upNext: boolean; watchlist: boolean; shelves: string[] }>(HOME_OK);
   // Read by loadData without making it re-run whenever a shelf lands.
   const homeShelvesRef = useRef(homeShelves);
   homeShelvesRef.current = homeShelves;
@@ -568,13 +572,13 @@ export function App() {
   const entryFiltersRef = useRef(new Map<number, { filters: LibraryFilters; animeFilter: typeof animeFilter; sort: SortOption }>());
   const libraryFiltersRef = useRef({ filters, animeFilter, sort });
   libraryFiltersRef.current = { filters, animeFilter, sort };
+  /** The carousel card in front per visit to Home, as title keys (see titleKeys.ts). */
+  const entryStageCardRef = useRef(new Map<number, string[]>());
   const nextEntryIdRef = useRef(2);
   const currentEntryIdRef = useRef(1);
   // Desktop library wall scrolls inside the viewport frame.
   const libraryScrollElRef = useRef<HTMLDivElement | null>(null);
   const handleLibraryScrollContainer = useCallback((el: HTMLDivElement | null) => {
-  /** The carousel card in front per visit to Home, as title keys (see titleKeys.ts). */
-  const entryStageCardRef = useRef(new Map<number, string[]>());
     libraryScrollElRef.current = el;
   }, []);
   const readScrollTop = () => (libraryScrollElRef.current ? libraryScrollElRef.current.scrollTop : window.scrollY);
@@ -1107,9 +1111,9 @@ export function App() {
         view.kind === 'home' && search.trim() === '' && (force || !viewCache.isHomeFresh());
       const personalPromise = homeNeedsFetch
         ? Promise.all([
-            api.getContinueWatching(signal).catch(() => ({ items: [] as ContinueWatchingItem[] })),
-            api.getNextUp(20, signal).catch(() => ({ items: [] as NextUpItem[] })),
-            api.listWatchlist(30, signal).catch(() => ({ items: [] as MediaItemSummary[], total: 0 })),
+            api.getContinueWatching(signal).catch(() => null),
+            api.getNextUp(20, signal).catch(() => null),
+            api.listWatchlist(30, signal).catch(() => null),
           ])
         : null;
       if (homeNeedsFetch) setHomeLoading(true);
@@ -1242,6 +1246,7 @@ export function App() {
             setNextUpItems(cached.nextUpItems ?? []);
             setWatchlistItems(cached.watchlistItems);
             setHomeShelves(cached.homeShelves);
+            setHomeFailed(HOME_OK);
             setHomeLoaded(true);
           }
           setHomeLoading(false);
@@ -1252,9 +1257,10 @@ export function App() {
           // Continue Watching / Next Up / Watchlist (and with them the hero) land together.
           const personal = personalPromise.then((res) => {
             if (isStale()) return res;
-            setContinueItems(res[0].items);
-            setNextUpItems(res[1].items);
-            setWatchlistItems(res[2].items);
+            // A part that failed keeps what it last showed.
+            if (res[0]) setContinueItems(res[0].items);
+            if (res[1]) setNextUpItems(res[1].items);
+            if (res[2]) setWatchlistItems(res[2].items);
             return res;
           });
           // Recently Added shelves fill in one by one as each library answers (never before the
@@ -1265,6 +1271,7 @@ export function App() {
             const prev = previous.get(lib.id);
             return prev ? { library: lib, entries: prev.entries } : undefined;
           });
+          const failedShelves: string[] = [];
           const publish = () => setHomeShelves(slots.filter((sh): sh is HomeShelf => sh !== undefined));
           const shelves = await Promise.all(
             libs.map(async (lib, i): Promise<HomeShelf> => {
@@ -1272,7 +1279,10 @@ export function App() {
               const [res] = await Promise.all([
                 api
                   .listRecentlyAdded(lib.id, 15, signal)
-                  .catch(() => ({ items: prev?.entries ?? ([] as RecentlyAddedEntry[]) })),
+                  .catch(() => {
+                    failedShelves.push(lib.id);
+                    return { items: prev?.entries ?? ([] as RecentlyAddedEntry[]) };
+                  }),
                 personal,
               ]);
               const shelf = { library: lib, entries: res.items };
@@ -1285,15 +1295,19 @@ export function App() {
           );
           const [cwRes, nuRes, wlRes] = await personal;
           if (isStale()) return;
-          viewCache.setHome(
-            {
-              continueItems: cwRes.items,
-              nextUpItems: nuRes.items,
-              watchlistItems: wlRes.items,
-              homeShelves: shelves,
-            },
-            epoch,
-          );
+          setHomeFailed({ upNext: !cwRes || !nuRes, watchlist: !wlRes, shelves: failedShelves });
+          // Only a whole Home is kept, so the next visit asks again for what is missing.
+          if (cwRes && nuRes && wlRes && failedShelves.length === 0) {
+            viewCache.setHome(
+              {
+                continueItems: cwRes.items,
+                nextUpItems: nuRes.items,
+                watchlistItems: wlRes.items,
+                homeShelves: shelves,
+              },
+              epoch,
+            );
+          }
           setHomeShelves(shelves);
           setHomeLoaded(true);
         } finally {
@@ -1777,20 +1791,6 @@ export function App() {
   const gridReady = Boolean(activeGridKey && (gridState.key === activeGridKey || cachedGrid));
   const gridFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
   const retryGrid = () => void loadData({ force: true });
-  // A library page whose library isn't in hand: the list is still coming, or it failed to load.
-  const awaitingLibrary = librariesFailed ? (
-    <LoadError title="Couldn’t load this library" onRetry={retryGrid} />
-  ) : (
-    <LibraryPageSkeleton />
-  );
-  // When changing filters or sort inside the same library, keep the previous wall visible (dimmed)
-  // while the new query loads instead of flashing a skeleton or empty state. Not once it has failed:
-  // the old titles would pass for the new result.
-  const sameLibraryPrev =
-    !gridReady &&
-    !gridFailed &&
-    view.kind === 'library' &&
-    gridState.key.includes(`|library:${view.libraryId}:`) &&
   const collectionsOff = (
     <PageMessage
       page="Collections"
@@ -1807,6 +1807,20 @@ export function App() {
       }
     />
   );
+  // A library page whose library isn't in hand: the list is still coming, or it failed to load.
+  const awaitingLibrary = librariesFailed ? (
+    <LoadError title="Couldn’t load this library" onRetry={retryGrid} />
+  ) : (
+    <LibraryPageSkeleton />
+  );
+  // When changing filters or sort inside the same library, keep the previous wall visible (dimmed)
+  // while the new query loads instead of flashing a skeleton or empty state. Not once it has failed:
+  // the old titles would pass for the new result.
+  const sameLibraryPrev =
+    !gridReady &&
+    !gridFailed &&
+    view.kind === 'library' &&
+    gridState.key.includes(`|library:${view.libraryId}:`) &&
     (gridState.series.length > 0 || (gridState.slots?.items.length ?? 0) > 0);
   const sameSearchPrev =
     !gridReady &&
@@ -1994,6 +2008,8 @@ export function App() {
     view.kind === 'home' &&
     !isSearching &&
     (upNextEntries.length > 0 || watchlistItems.length > 0 || homeShelves.some((sh) => sh.entries.length > 0));
+
+  const homePartFailed = homeFailed.upNext || homeFailed.watchlist || homeFailed.shelves.length > 0;
 
   // Nothing appears twice on Home: each row leaves out what the carousel and the rows above it already
   // show, matching episodes to their series as well as items by id.
@@ -2347,6 +2363,8 @@ export function App() {
             unwatched={homeDiscovery.unwatched}
             discoverySettled={homeDiscovery.unwatchedSettled}
             onRemoveUpNext={handleRemoveContinueWatching}
+            startAt={entryStageCardRef.current.get(currentEntryIdRef.current)}
+            onFront={(keys) => entryStageCardRef.current.set(currentEntryIdRef.current, keys)}
             onPlay={(it) => startPlayback(it)}
             onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
             onOpenSeries={(ser) =>
@@ -2373,8 +2391,6 @@ export function App() {
           {view.kind === 'not_found' && (
             <div className="py-24 flex flex-col items-center text-center">
               <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
-            startAt={entryStageCardRef.current.get(currentEntryIdRef.current)}
-            onFront={(keys) => entryStageCardRef.current.set(currentEntryIdRef.current, keys)}
                 Page not found
               </h1>
               <p className="mt-3 text-[15px] text-ink-secondary max-w-md leading-relaxed">
@@ -2390,6 +2406,14 @@ export function App() {
             </div>
           )}
 
+          {view.kind === 'console' && user.role !== 'admin' && (
+            <PageMessage
+              page="Console"
+              title="The Console is for admins"
+              text="It’s where this server is looked after. Whoever runs it can open it."
+              action={{ label: 'Go home', onClick: () => navigateTo({ kind: 'home' }) }}
+            />
+          )}
           {view.kind === 'console' && user.role === 'admin' && (
             <Suspense fallback={<RouteFallback />}>
               <AdminConsole
@@ -2406,14 +2430,6 @@ export function App() {
                 requestSettings={view.settings === true}
                 onRequestSettings={(open) =>
                   open
-          {view.kind === 'console' && user.role !== 'admin' && (
-            <PageMessage
-              page="Console"
-              title="The Console is for admins"
-              text="It’s where this server is looked after. Whoever runs it can open it."
-              action={{ label: 'Go home', onClick: () => navigateTo({ kind: 'home' }) }}
-            />
-          )}
                     ? navigateTo({ kind: 'console', section: 'requests', settings: true })
                     : goToTargetOrBack({ kind: 'console', section: 'requests' })
                 }
@@ -2629,6 +2645,12 @@ export function App() {
 
           {view.kind === 'home' && !isSearching && (
             <div className="space-y-10">
+              {homeFailed.upNext && upNextEntries.length === 0 && (
+                <ShelfFailed name="Continue watching" retrying={homeLoading} onRetry={retryGrid} />
+              )}
+              {homeFailed.watchlist && watchlistItems.length === 0 && (
+                <ShelfFailed name="My watchlist" retrying={homeLoading} onRetry={retryGrid} />
+              )}
               {homeRows.watchlist.length > 0 && (
                 <MediaShelf
                   itemCount={homeRows.watchlist.length}
@@ -2662,6 +2684,8 @@ export function App() {
               {libraries.length === 0 ? (
                 !librariesLoaded || homeLoading ? (
                   <HomePageSkeleton />
+                ) : librariesFailed ? (
+                  <LoadError title="Couldn’t load your libraries" onRetry={retryGrid} />
                 ) : (
                   <Suspense fallback={null}>
                     <HomeStart
@@ -2673,7 +2697,7 @@ export function App() {
                 )
               ) : homeShelves.length === 0 && (!homeLoaded || homeLoading) ? (
                 <HomePageSkeleton />
-              ) : homeLoaded && !showHomeStage ? (
+              ) : homeLoaded && !showHomeStage && !homePartFailed ? (
                 <Suspense fallback={null}>
                   <HomeFilling
                     libraries={libraries}
@@ -2685,6 +2709,16 @@ export function App() {
               ) : (
                 homeRows.recent.map(({ library, entries }) => {
                   const count = entries.length;
+                  if (homeFailed.shelves.includes(library.id) && !homeShelves.some((sh) => sh.library.id === library.id && sh.entries.length > 0)) {
+                    return (
+                      <ShelfFailed
+                        key={library.id}
+                        name={`Recently added in ${library.name}`}
+                        retrying={homeLoading}
+                        onRetry={retryGrid}
+                      />
+                    );
+                  }
                   if (count === 0) return null;
                   return (
                     <MediaShelf
