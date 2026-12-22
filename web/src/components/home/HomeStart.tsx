@@ -242,12 +242,15 @@ export function HomeFilling({ libraries, isAdmin, onChanged, onOpenConsole }: Pr
         <p role="status" className="mt-6 flex items-center gap-2.5 text-[15px] text-ink">
           <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
           <span className="tabular-nums">
-            {running.scan.total ? `${running.scan.scanned} of ${running.scan.total} files checked` : 'Counting your files…'}
+            {running.scan.total ? `${running.scan.scanned} of ${running.scan.total} files checked` : 'Looking for new titles…'}
           </span>
         </p>
-        <div className="mt-3 h-1 rounded-full bg-tone/10 overflow-hidden" aria-hidden="true">
-          <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct ?? 0}%` }} />
-        </div>
+        {/* No total yet, or one this person isn't told: a bar would sit at nothing. */}
+        {pct !== null && (
+          <div className="mt-3 h-1 rounded-full bg-tone/10 overflow-hidden" aria-hidden="true">
+            <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
+          </div>
+        )}
       </Message>
     );
   }
