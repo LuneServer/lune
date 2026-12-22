@@ -396,6 +396,7 @@ export function ConsoleLibraries({
   const editFields = JSON.stringify([editName, editPaths, editIgnoreText]);
   const { guard: beforeLeavingEdit, dialog: discardDialog } = useDiscardGuard(
     libraries.some((l) => l.id === editingID) && editFields !== editSnapshot,
+    { onDiscard: cancelEditLibrary, busy: savingEdit },
   );
 
   function startEditLibrary(lib: Library) {

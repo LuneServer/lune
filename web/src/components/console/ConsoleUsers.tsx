@@ -291,6 +291,7 @@ export function ConsoleUsers({
   const isListed = (id: string) => users.some((u) => u.id === id);
   const { guard: beforeLeavingForm, dialog: discardDialog } = useDiscardGuard(
     (isListed(editUserId) && editFields !== editSnapshot) || (isListed(resetUserId) && resetPassword !== ''),
+    { onDiscard: closePanels },
   );
 
   function closePanels() {
