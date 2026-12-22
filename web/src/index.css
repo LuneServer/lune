@@ -772,6 +772,8 @@ body {
 .lune-ambient {
   position: fixed;
   inset: 0;
+  /* A page's space-y-* would otherwise hold it off the bottom of the window. */
+  margin: 0;
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
