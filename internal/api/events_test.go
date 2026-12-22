@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -298,5 +299,60 @@ func TestEventsSSEScanACLAndUserScoping(t *testing.T) {
 	case frame := <-adminFrames:
 		t.Fatalf("admin should not receive maya's user.state_changed, got %+v", frame)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// An open connection must follow a limit an admin sets while it is open.
+func TestLibraryEventsFollowLimitsSetWhileConnected(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "lune.db")
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	authSvc := auth.NewService(db, nil)
+	if err := db.CreateLibrary(ctx, store.Library{ID: "lib", Name: "Films", Kind: "movies", RootPath: "/films"}); err != nil {
+		t.Fatal(err)
+	}
+	connected := store.User{ID: "u", Username: "maya", PasswordHash: "hash", Role: "member", AllLibraries: true}
+	if err := db.CreateUser(ctx, connected); err != nil {
+		t.Fatal(err)
+	}
+	scan := events.Event{Type: events.TypeLibraryUpdated, LibraryID: "lib", Added: 3, Updated: 2, Removed: 1}
+	change := func(query string) {
+		t.Helper()
+		if _, err := raw.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got, ok := filterEventForUser(ctx, authSvc, connected, scan); !ok || got != scan {
+		t.Fatalf("without a limit: %+v, %v", got, ok)
+	}
+	change(`UPDATE users SET max_content_rating = 'PG' WHERE id = 'u'`)
+	if got, ok := filterEventForUser(ctx, authSvc, connected, scan); !ok || got.LibraryID != "lib" || got.Added+got.Updated+got.Removed != 0 {
+		t.Errorf("with an age limit: %+v, %v; want the event without numbers", got, ok)
+	}
+	// An admin away from home is a member on this connection, whatever the account says.
+	change(`UPDATE users SET role = 'admin' WHERE id = 'u'`)
+	if got, _ := filterEventForUser(ctx, authSvc, connected, scan); got.Added != 0 {
+		t.Errorf("the account's role undid the connection's: %+v", got)
+	}
+	change(`UPDATE users SET role = 'member', all_libraries = 0 WHERE id = 'u'`)
+	if got, ok := filterEventForUser(ctx, authSvc, connected, scan); ok {
+		t.Errorf("library taken away: still told %+v", got)
+	}
+	if got, ok := filterEventForUser(ctx, authSvc, connected, events.Event{Type: events.TypeLibraryDeleted, LibraryID: "lib"}); !ok || got.LibraryID != "" {
+		t.Errorf("deleted library: %+v, %v; want it unnamed", got, ok)
+	}
+	change(`UPDATE users SET disabled = 1 WHERE id = 'u'`)
+	if _, ok := filterEventForUser(ctx, authSvc, connected, scan); ok {
+		t.Error("a disabled account is still told about libraries")
 	}
 }

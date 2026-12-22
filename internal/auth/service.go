@@ -638,6 +638,22 @@ func (s *Service) Authenticate(ctx context.Context, rawToken, clientIP string) (
 	return user, sess, nil
 }
 
+// ReloadUser reads a signed-in user again, for a connection that stays open while an admin may change
+// what they can see. An admin being treated as a member on this connection stays one.
+func (s *Service) ReloadUser(ctx context.Context, user store.User) (store.User, error) {
+	fresh, err := s.store.GetUserByID(ctx, user.ID)
+	if err != nil {
+		return store.User{}, err
+	}
+	if fresh.Disabled {
+		return store.User{}, ErrAccountDisabled
+	}
+	if user.Role != "admin" {
+		fresh.Role = user.Role
+	}
+	return s.enforceManagedProfileOwner(ctx, fresh)
+}
+
 // enforceManagedProfileOwner verifies that a managed profile's owning account exists and is
 // active, and clamps the profile's effective content rating to the owner's cap.
 func (s *Service) enforceManagedProfileOwner(ctx context.Context, user store.User) (store.User, error) {
