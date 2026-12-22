@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Server, Trash2 } from 'lucide-react';
-import { api, ApiError, type ImportServer } from '../../lib/api';
+import { api, type ImportServer } from '../../lib/api';
+import { formatServerError } from '../../lib/errorMessage';
 
 const SOURCE_LABELS: Record<ImportServer['source'], string> = {
   plex: 'Plex',
@@ -29,7 +30,7 @@ export function ImportServersCard() {
     api
       .adminGetImportServers()
       .then((res) => setServers(res.servers))
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Could not load approved servers'))
+      .catch((err) => setError(formatServerError(err, 'Couldn’t load the servers. Reload the page to try again.')))
       .finally(() => setLoading(false));
   }, []);
 
@@ -41,7 +42,7 @@ export function ImportServersCard() {
       setServers(res.servers);
       return true;
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not save approved servers');
+      setError(formatServerError(err, 'Couldn’t save that. Try again.'));
       return false;
     } finally {
       setSaving(false);
@@ -60,10 +61,10 @@ export function ImportServersCard() {
   return (
     <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
       <div>
-        <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Approved import servers</h3>
+        <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Servers people can import from</h3>
         <p className="text-sm text-ink-secondary mt-0.5">
-          Members can import their watch history straight from these Plex, Jellyfin or Emby servers, signing in with
-          their own account. Lune connects to them on the member's behalf, so members can't use any other address.
+          People can bring in what they’ve watched from these Plex, Jellyfin or Emby servers, with their own sign-in
+          for that server. Lune makes the connection, so they can’t use any other address.
         </p>
       </div>
 
@@ -71,8 +72,7 @@ export function ImportServersCard() {
         <p className="text-sm text-ink-secondary">Loading…</p>
       ) : servers.length === 0 ? (
         <p className="text-sm text-ink-secondary">
-          No servers approved. Members can still import a Lune JSON export, and you can import for them from their
-          account below.
+          None yet. People can still import a file saved from Lune, and you can import for them from their account.
         </p>
       ) : (
         <ul className="divide-y divide-tone/[0.08]">
@@ -102,6 +102,7 @@ export function ImportServersCard() {
 
       <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-12 gap-3">
         <select
+          aria-label="Kind of server"
           value={source}
           onChange={(e) => setSource(e.target.value as ImportServer['source'])}
           className={`${inputClass} md:col-span-2`}
@@ -113,6 +114,7 @@ export function ImportServersCard() {
         <input
           type="url"
           required
+          aria-label="Server address"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           placeholder={source === 'plex' ? 'http://192.168.1.10:32400' : 'http://192.168.1.10:8096'}
@@ -123,7 +125,8 @@ export function ImportServersCard() {
           value={label}
           maxLength={80}
           onChange={(e) => setLabel(e.target.value)}
-          placeholder="Label (optional)"
+          aria-label="Name, if you want one"
+          placeholder="Name (optional)"
           className={`${inputClass} md:col-span-3`}
         />
         <button
@@ -136,7 +139,7 @@ export function ImportServersCard() {
       </form>
 
       {error && (
-        <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">{error}</div>
+        <div role="alert" className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">{error}</div>
       )}
     </div>
   );

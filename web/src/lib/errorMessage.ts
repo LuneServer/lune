@@ -83,12 +83,23 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'plex token is required': 'Type your Plex token first.',
   'server_url is required': 'Type the server’s address first.',
   'server_url must be a valid http:// or https:// url': 'The address needs to start with http:// or https://.',
+  'not a valid url': 'That address isn’t right. Check it and try again.',
+  'must start with http:// or https://': 'The address needs to start with http:// or https://.',
+  'must include a host': 'That address isn’t right. Check it and try again.',
+  'must not contain credentials, a query or a fragment':
+    'Leave out any sign-in details, and anything after a ? or #.',
+  'watch-state import failed': 'Couldn’t import that. Try again.',
+  'failed to export watch state': 'Couldn’t save the file. Try again.',
+  'data payload is required for json import': 'Choose a file first.',
   'server address is not allowed': 'Lune isn’t allowed to connect to that address.',
 };
 
 /** Error categories the server puts in front of the part worth reading. */
 const CATEGORY_PREFIX =
   /^(?:validation error|validation failed|conflict|forbidden|invalid import request|remote server (?:authentication|request) failed): /i;
+
+/** Which entry of a list the server means, such as "servers[0].url: ". */
+const LIST_POSITION = /^[a-z_]+\[\d+\]\.[a-z_]+: /i;
 
 const REMOTE_NAMES: Record<string, string> = { plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' };
 
@@ -107,6 +118,7 @@ const FIELD_NAMES: Record<string, string> = {
 
 /** Turns "body.username: expected length >= 2" into "Your username needs at least 2 characters." */
 function fieldMessage(details: string): string {
+  if (details.startsWith('body.data')) return 'Lune couldn’t read everything in that file. Save it again, then try the new one.';
   const m = /^body\.([a-z_]+): expected length (>=|<=) (\d+)/.exec(details);
   if (!m || !FIELD_NAMES[m[1]]) return 'Something you typed isn’t right. Check it and try again.';
   const [, field, op, count] = m;
@@ -136,6 +148,14 @@ function folderMessage(text: string): string {
 }
 
 function remoteServerMessage(text: string): string {
+  if (text.startsWith('remote_user_id is required')) {
+    return 'More than one person uses that server. Check the connection, then choose whose account to import.';
+  }
+  if (text.startsWith('unsupported export version')) {
+    return 'That file comes from a newer version of Lune. Update this server, then try again.';
+  }
+  const limit = /^at most (\d+) servers$/.exec(text);
+  if (limit) return `You can add up to ${limit[1]} servers.`;
   const m = /^(plex|jellyfin|emby) (.+)$/.exec(text);
   if (!m) return '';
   const name = REMOTE_NAMES[m[1]];
@@ -167,7 +187,7 @@ export function formatServerError(err: unknown, fallback: string, overrides?: Re
   const invalid = /^validation failed \((.*)\)$/i.exec(trimmed);
   if (invalid) return fieldMessage(invalid[1]);
 
-  const text = trimmed.replace(CATEGORY_PREFIX, '');
+  const text = trimmed.replace(LIST_POSITION, '').replace(CATEGORY_PREFIX, '');
   const key = text.toLowerCase().replace(/[.!]+$/, '');
   const mapped = overrides?.[key] ?? KNOWN_MESSAGES[key];
   if (mapped) return mapped;
@@ -179,7 +199,8 @@ export function formatServerError(err: unknown, fallback: string, overrides?: Re
   if (/^(failed to fetch|load failed|networkerror)/.test(key)) {
     return 'Lune can’t reach the server. Check your connection and try again.';
   }
-  if (/^request failed \(\d+\)$/.test(key)) return fallback;
+  // A fault inside the server: its details are for the log, so say what didn't happen instead.
+  if (/^request failed \(\d+\)$/.test(key) || /^internal [a-z ]*error( \(|$)/.test(key)) return fallback;
 
   const folder = folderMessage(text);
   if (folder) return folder;

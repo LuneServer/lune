@@ -93,3 +93,20 @@ test('names the folder the server couldn’t use', () => {
     'Lune isn’t allowed to open /media/films. Change who can read that folder, then try again.',
   );
 });
+
+test('messages from importing name the problem, not the field', () => {
+  assert.equal(
+    formatServerError('servers[0].url: must start with http:// or https://', 'x'),
+    'The address needs to start with http:// or https://.',
+  );
+  assert.match(formatServerError('validation failed (body.data.items[0].title: expected required property)', 'x'), /that file/);
+  assert.equal(formatServerError('internal library error (tmdb /search/movie returned status 500)', 'Couldn’t search.'), 'Couldn’t search.');
+  assert.equal(formatServerError('at most 20 servers', 'x'), 'You can add up to 20 servers.');
+  assert.match(
+    formatServerError(
+      'invalid import request: remote_user_id is required when authenticating with an API key on a multi-user jellyfin server',
+      'x',
+    ),
+    /choose whose account/,
+  );
+});
