@@ -34,6 +34,14 @@ test('lobbyLine names who the room is still waiting for', () => {
   assert.equal(lobbyLine([me, member('Maya', { start_ready: true })], [], 'me'), 'Starting…');
 });
 
+test('a player that failed is named, with who can start anyway', () => {
+  const me = member('me', { start_ready: true });
+  const sam = member('Sam', { playback_failed: true });
+  assert.equal(lobbyMemberStatus(sam), 'Can’t play');
+  assert.equal(lobbyLine([me, sam], [], 'me'), 'The video won’t play for Sam. The host can start without them.');
+  assert.equal(lobbyLine([me, sam], [], 'me', true), 'The video won’t play for Sam. You can start without them.');
+});
+
 test('lobbyLine leaves out people the room does not wait for', () => {
   const me = member('me', { start_ready: true });
   assert.equal(lobbyLine([me, member('Sam', { status: 'away' })], [], 'me'), 'Starting…');

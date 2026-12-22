@@ -45,7 +45,7 @@ export class WatchTogetherSession {
   private heartbeatQueued = false;
   private samples: ClockSample[] = [];
   private offsetMs = 0;
-  private local = { status: 'loading' as LocalTogetherStatus, positionMs: 0, epoch: 0 };
+  private local = { status: 'loading' as LocalTogetherStatus, positionMs: 0, epoch: 0, failed: false };
   private started = false;
 
   constructor(res: TogetherRoomResponse) {
@@ -117,12 +117,12 @@ export class WatchTogetherSession {
     return this.room.control_mode === 'everyone' || this.isHost;
   }
 
-  /** Records this client's player status; changes are sent immediately. */
-  report(status: LocalTogetherStatus, positionMs: number, epoch: number) {
+  /** Records this client's player status; changes are sent immediately. `failed`: it has given up. */
+  report(status: LocalTogetherStatus, positionMs: number, epoch: number, failed = false) {
     // -1 means "never synced to any epoch"; the server only accepts real epochs.
     epoch = Math.max(0, epoch);
-    const changed = status !== this.local.status || epoch !== this.local.epoch;
-    this.local = { status, positionMs: Math.max(0, Math.round(positionMs)), epoch };
+    const changed = status !== this.local.status || epoch !== this.local.epoch || failed !== this.local.failed;
+    this.local = { status, positionMs: Math.max(0, Math.round(positionMs)), epoch, failed };
     if (changed) this.sendHeartbeat();
   }
 
@@ -242,6 +242,7 @@ export class WatchTogetherSession {
         status: this.local.status,
         position_ms: this.local.positionMs,
         epoch: this.local.epoch,
+        playback_failed: this.local.failed,
       });
       const rttMs = performance.now() - sentAt;
       this.addClockSample({ rttMs, offsetMs: ack.server_time_ms - (sentWall + rttMs / 2) });
@@ -308,7 +309,7 @@ export function lobbyVotes(room: TogetherRoom): { voted: number; total: number }
 
 /** Members holding the room up while it waits. */
 export function waitingOn(room: TogetherRoom): TogetherMember[] {
-  return room.members.filter((m) => m.can_watch && m.status !== 'ready' && m.status !== 'away');
+  return room.members.filter((m) => m.can_watch && !m.playback_failed && m.status !== 'ready' && m.status !== 'away');
 }
 
 export function formatTogetherCode(code: string): string {

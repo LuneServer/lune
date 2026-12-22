@@ -91,7 +91,7 @@ export function WatchTogetherLobby({
                       status={status}
                       srStatus={status || 'Not ready yet'}
                       ready={m.can_watch && m.start_ready}
-                      faded={!m.can_watch || m.status === 'away'}
+                      faded={!m.can_watch || m.status === 'away' || m.playback_failed}
                     >
                       <ProfileAvatar
                         size="md"
@@ -139,9 +139,13 @@ export function WatchTogetherLobby({
               <button
                 type="button"
                 autoFocus
-                disabled={busy !== null || cantWatch}
-                onClick={() => void run('vote', () => session.setStartReady(!votedMe))}
-                className={`w-full inline-flex items-center justify-center gap-2 h-12 rounded-full text-[15px] font-semibold transition-colors disabled:opacity-60 cursor-pointer disabled:cursor-default ${RING} ${
+                disabled={cantWatch}
+                // Not `disabled` while sending: that would drop keyboard focus.
+                aria-disabled={busy !== null || undefined}
+                onClick={() => {
+                  if (busy === null) void run('vote', () => session.setStartReady(!votedMe));
+                }}
+                className={`w-full inline-flex items-center justify-center gap-2 h-12 rounded-full text-[15px] font-semibold transition-colors disabled:opacity-60 aria-disabled:opacity-60 cursor-pointer disabled:cursor-default ${RING} ${
                   votedMe ? 'bg-white/[0.12] hover:bg-white/[0.18] text-white' : 'bg-white text-[#0c0d12] hover:bg-[#e5e5ea]'
                 }`}
               >
@@ -149,7 +153,7 @@ export function WatchTogetherLobby({
                 {votedMe ? 'Not ready yet' : 'I’m ready'}
               </button>
               <p role="status" className="mt-3 text-center text-sm leading-relaxed text-[#a1a1a6] text-pretty">
-                {lobbyLine(room.members, room.invited.map((i) => i.display_name), session.memberId)}
+                {lobbyLine(room.members, room.invited.map((i) => i.display_name), session.memberId, session.isHost)}
                 {me?.status !== 'ready' && !cantWatch && (
                   <span className="mt-1 flex items-center justify-center gap-1.5 text-[13px]">
                     <Loader2 className="w-3 h-3 motion-safe:animate-spin" aria-hidden="true" />

@@ -202,6 +202,7 @@ function RoomDetails({
 
 function statusLabel(m: TogetherMember, lobby: boolean): string {
   if (!m.can_watch) return 'Can’t watch this title';
+  if (m.playback_failed && m.status !== 'away') return 'The video won’t play for them';
   if (lobby && m.status !== 'away') return m.start_ready ? 'Ready' : 'Not ready yet';
   switch (m.status) {
     case 'ready':
@@ -229,7 +230,7 @@ function MemberRow({
   onRemove: () => void;
 }) {
   const dot =
-    !member.can_watch || member.status === 'away'
+    !member.can_watch || member.status === 'away' || member.playback_failed
       ? 'bg-white/30'
       : (lobby ? member.start_ready : member.status === 'ready')
         ? 'bg-healthy'

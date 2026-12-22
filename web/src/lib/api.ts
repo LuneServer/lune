@@ -1011,6 +1011,8 @@ export interface TogetherMember {
   can_watch: boolean;
   /** Voted to start while the room is in its lobby. */
   start_ready: boolean;
+  /** Their player has given up on this item. */
+  playback_failed?: boolean;
   position_ms: number;
   joined_at: string;
 }
@@ -1330,6 +1332,8 @@ export interface PlaybackPlan {
   limit_bitrate?: number;
   /** What lowered quality below the source; absent when the source plays as is. */
   limited_by?: PlaybackLimitReason;
+  /** The file describes more data than it has, so it breaks off part way. */
+  file_incomplete?: boolean;
 }
 
 export type PlaybackLimitReason = 'client' | 'auto' | 'auto_step_down' | 'user_cap' | 'budget';
@@ -2568,7 +2572,7 @@ export const api = {
     }),
   togetherHeartbeat: (
     roomId: string,
-    body: { status: 'loading' | 'ready' | 'buffering'; position_ms: number; epoch: number },
+    body: { status: 'loading' | 'ready' | 'buffering'; position_ms: number; epoch: number; playback_failed?: boolean },
   ) =>
     request<TogetherHeartbeatAck>(`/api/v1/together/${encodeURIComponent(roomId)}/heartbeat`, {
       method: 'POST',
