@@ -66,7 +66,8 @@ import {
   skipLabel,
   type SkipState,
 } from '../lib/skipSegments';
-import { resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
+import { saveSubtitleStyle } from '../lib/playerPreferences';
+import { changedSubtitleOptions, resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
 import { cleanCueText } from '../lib/vttCueText';
 import {
   LONG_STALL_MS,
@@ -120,6 +121,8 @@ interface Props {
   userPreferences?: UserPreferences;
   /** Called after the player saves a preference (e.g. subtitle style) to the server. */
   onPreferencesSaved?: (prefs: UserPreferences) => void;
+  /** Whose settings the player saves to. */
+  userId?: string;
   onClose: () => void;
   onSelectItem: (next: MediaItemSummary) => void;
   onProgressUpdated: () => void;
@@ -203,6 +206,7 @@ export function TheaterPlayer({
   launchOptions,
   userPreferences,
   onPreferencesSaved,
+  userId,
   onClose,
   onSelectItem,
   onProgressUpdated,
@@ -414,7 +418,9 @@ export function TheaterPlayer({
   const [subRetryNonce, setSubRetryNonce] = useState(0);
   const [subStyle, setSubStyle] = useState<SubtitleStyle>(() => resolveSubtitleStyle(userPreferences?.subtitle_style));
   const subStyleSaveTimerRef = useRef<number | null>(null);
-  const pendingSubStyleRef = useRef<SubtitleStyle | null>(null);
+  /** Subtitle options changed here and not saved yet. */
+  const pendingSubStyleRef = useRef<Partial<SubtitleStyle>>({});
+  const subStyleSavesRef = useRef<Promise<void>>(Promise.resolve());
   const [subOffsetSec, setSubOffsetSec] = useState(0);
   const subTrackKeyRef = useRef<string>('');
   const subStreamStartRef = useRef<number>(0);
@@ -457,17 +463,21 @@ export function TheaterPlayer({
       window.clearTimeout(subStyleSaveTimerRef.current);
       subStyleSaveTimerRef.current = null;
     }
-    const next = pendingSubStyleRef.current;
-    const base = userPreferencesRef.current;
-    pendingSubStyleRef.current = null;
-    if (!next || !base) return;
-    api
-      .updateUserProfile({ preferences: { ...base, subtitle_style: next } })
-      .then((profile) => onPreferencesSavedRef.current?.(profile.preferences))
-      .catch(() => {
-        // Keep the local choice for this session; the next change retries the save.
-      });
-  }, []);
+    if (!userId || Object.keys(pendingSubStyleRef.current).length === 0) return;
+    // One save at a time: each reads the latest saved settings first, so two at once could undo
+    // each other.
+    subStyleSavesRef.current = subStyleSavesRef.current.then(async () => {
+      const changes = pendingSubStyleRef.current;
+      pendingSubStyleRef.current = {};
+      if (Object.keys(changes).length === 0) return;
+      try {
+        onPreferencesSavedRef.current?.(await saveSubtitleStyle(userId, changes));
+      } catch {
+        // Keep the local choice for this session; the next change sends this one again.
+        pendingSubStyleRef.current = { ...changes, ...pendingSubStyleRef.current };
+      }
+    });
+  }, [userId]);
   // Don't lose a style change made just before closing the player.
   useEffect(() => flushSubStyle, [flushSubStyle]);
 
@@ -2481,7 +2491,7 @@ export function TheaterPlayer({
   // devices. Apply locally at once, then save after a short pause so rapid taps make one request.
   function handleSubStyleChange(next: SubtitleStyle) {
     setSubStyle(next);
-    pendingSubStyleRef.current = next;
+    pendingSubStyleRef.current = { ...pendingSubStyleRef.current, ...changedSubtitleOptions(subStyle, next) };
     if (subStyleSaveTimerRef.current !== null) window.clearTimeout(subStyleSaveTimerRef.current);
     subStyleSaveTimerRef.current = window.setTimeout(flushSubStyle, 600);
   }

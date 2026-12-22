@@ -3015,8 +3015,9 @@ export function App() {
             animeLibraryIds={new Set(libraries.filter((l) => l.kind === 'anime').map((l) => l.id))}
             launchOptions={view.launchOptions}
             userPreferences={user.preferences}
+            userId={user.id}
             onPreferencesSaved={(preferences) =>
-              setUser((prev) => (prev ? { ...prev, preferences } : prev))
+              setUser((prev) => (prev?.id === user.id ? { ...prev, preferences } : prev))
             }
             onClose={() => {
               setDetailRefreshKey((k) => k + 1);
