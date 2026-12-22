@@ -25,6 +25,7 @@ import {
   type NotificationTestResult,
 } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
+import { TechnicalDetails } from '../TechnicalDetails';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Switch } from '../Switch';
 import { FormDialog } from './FormDialog';
@@ -172,7 +173,7 @@ export function ConsoleNotifications() {
     try {
       const res = await api.adminListNotificationChannels();
       setChannels(res.channels ?? []);
-      setAvailableEvents(res.available_events ?? []);
+      setAvailableEvents((res.available_events ?? []).map(inPlainWords));
     } catch (error) {
       setErr(
         error instanceof ApiError
@@ -315,8 +316,8 @@ export function ConsoleNotifications() {
           latency_ms: 0,
           error:
             error instanceof ApiError
-              ? formatServerError(error.message, 'Test delivery failed.')
-              : 'Test delivery failed.',
+              ? formatServerError(error.message, '')
+              : '',
         },
       }));
     } finally {
@@ -548,7 +549,10 @@ export function ConsoleNotifications() {
                     ) : (
                       <>
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>{testRes.error || 'Test delivery failed.'}</span>
+                        <div className="min-w-0">
+                          The test message couldn’t be sent.
+                          <TechnicalDetails text={testRes.error} />
+                        </div>
                       </>
                     )}
                   </div>
@@ -557,7 +561,10 @@ export function ConsoleNotifications() {
                 {!testRes && ch.last_error && (
                   <div className="rounded-2xl bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning flex items-center gap-2">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Latest delivery failed: {ch.last_error}</span>
+                    <div className="min-w-0">
+                      The last alert couldn’t be sent.
+                      <TechnicalDetails text={ch.last_error} />
+                    </div>
                   </div>
                 )}
               </div>
@@ -982,7 +989,7 @@ export function ConsoleNotifications() {
                 </label>
                 <div className="sm:col-span-12 space-y-1">
                   <span className="text-xs font-medium text-ink-secondary">
-                    HMAC-SHA256 Signing Secret (optional{editor.config.has_secret ? ' — saved' : ''})
+                    Signing secret, HMAC-SHA256 (optional{editor.config.has_secret ? ', saved' : ''})
                   </span>
                   <div className="flex gap-2">
                     <input
