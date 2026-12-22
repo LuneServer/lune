@@ -58,7 +58,7 @@ import {
   type GridViewData,
 } from './lib/cache';
 import { fetchLibraryFirstPage, fetchLibraryItems, libraryGrid, libraryGridKey } from './lib/libraryGrid';
-import { placePage } from './lib/libraryWall';
+import { placePage, sortOnReturn } from './lib/libraryWall';
 import { useLibraryPages } from './lib/useLibraryPages';
 import {
   chunkLoaders,
@@ -793,7 +793,7 @@ export function App() {
         setSearch('');
         setFilters(saved?.filters ?? {});
         setAnimeFilter(saved?.animeFilter ?? 'all');
-        if (saved) setSort(saved.sort);
+        if (saved) setSort((current) => sortOnReturn(popView.kind, saved.sort, current));
         setHistoryDepth((d) => Math.max(0, d - 1));
         setInviteToken(extractInviteToken(window.location.pathname));
         setView(popView);

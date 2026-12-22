@@ -118,3 +118,11 @@ export function visibleRows(top: number, bottom: number, stride: number, rowCoun
   const from = Math.min(rowCount - 1, Math.max(0, Math.floor(top / stride)));
   return { from, to: Math.max(from + 1, Math.min(rowCount, Math.ceil(bottom / stride))) };
 }
+
+/**
+ * The sort after Back or Forward. One choice serves every list, so only a page that shows a list
+ * brings back the one it had; the others leave a newer choice alone.
+ */
+export function sortOnReturn<T>(page: string, saved: T, current: T): T {
+  return page === 'library' || page === 'discover' ? saved : current;
+}
