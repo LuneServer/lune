@@ -695,7 +695,7 @@ export function PreferencesModal({
                 <SettingsGroup title="Notifications">
                   <ToggleRow
                     title="In-app notifications"
-                    description="Shows the bell, for Watch Together invitations, news about your requests and alerts."
+                    description="Shows the bell, for Watch Together invitations, news about your requests and alerts. It’s beside your name in the sidebar, or at the top on phones."
                     checked={values.notifications_enabled ?? true}
                     onChange={(v) => set({ notifications_enabled: v })}
                     error={prefs.errors.notifications_enabled}
