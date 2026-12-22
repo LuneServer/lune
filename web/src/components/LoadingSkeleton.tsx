@@ -74,10 +74,10 @@ export function LibraryWallSkeleton({ viewMode = 'poster' }: { viewMode?: 'poste
     <div
       aria-busy="true"
       aria-label="Loading library"
-      className="relative mt-6 xl:flex-1 xl:min-h-0 xl:grid xl:grid-cols-[minmax(340px,400px)_minmax(0,1fr)] 2xl:grid-cols-[440px_minmax(0,1fr)] xl:gap-8"
+      className="relative mt-6 xl:flex-1 xl:min-h-0 xl:grid xl:grid-cols-[336px_minmax(0,1fr)] 2xl:grid-cols-[380px_minmax(0,1fr)] xl:gap-7 2xl:gap-8"
     >
       <div className="hidden xl:flex flex-col rounded-[28px] bg-surface/60 border border-tone/[0.08] overflow-hidden animate-pulse">
-        <div className="aspect-video w-full bg-tone/[0.07]" />
+        <div className="h-[236px] w-full bg-tone/[0.07]" />
         <div className="p-6 space-y-3">
           <div className="h-7 w-2/3 rounded-xl bg-tone/[0.09]" />
           <div className="h-3.5 w-1/2 rounded-full bg-tone/[0.07]" />
@@ -90,7 +90,7 @@ export function LibraryWallSkeleton({ viewMode = 'poster' }: { viewMode?: 'poste
         </div>
       </div>
       <div className="min-w-0">
-        <PosterGridSkeleton count={15} wall />
+        <PosterGridSkeleton count={12} wall />
       </div>
     </div>
   );

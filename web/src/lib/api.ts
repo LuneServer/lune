@@ -1167,6 +1167,16 @@ export interface LibraryFilters {
   hdr?: boolean;
   dual_audio?: boolean;
   watched?: 'watched' | 'unwatched';
+  /** Only titles among the user's favourites. */
+  favorite?: boolean;
+}
+
+/** Where titles with one first letter start in a list sorted by name. */
+export interface TitleLetter {
+  /** "A" to "Z", "#" for digits and symbols (sorted before A), "other" for accents and other scripts (after Z). */
+  letter: string;
+  offset: number;
+  count: number;
 }
 
 /** `relevance` (best match first) only applies with a search query, where it is the server's default. */
@@ -2187,6 +2197,10 @@ export const api = {
       sort?: SortOption;
       limit?: number;
       offset?: number;
+      /** Leaves out episodes, which `listSeries` lists by series. */
+      standalone?: boolean;
+      /** Also returns `letters` for the whole list, when it is sorted by title. */
+      letters?: boolean;
     },
     signal?: AbortSignal,
   ) => {
@@ -2205,11 +2219,14 @@ export const api = {
     if (params?.hdr) qs.set('hdr', 'true');
     if (params?.dual_audio) qs.set('dual_audio', 'true');
     if (params?.watched) qs.set('watched', params.watched);
+    if (params?.favorite) qs.set('favorite', 'true');
     if (params?.sort) qs.set('sort', params.sort);
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.offset) qs.set('offset', String(params.offset));
+    if (params?.standalone) qs.set('standalone', 'true');
+    if (params?.letters) qs.set('letters', 'true');
     const qStr = qs.toString();
-    return request<{ items: MediaItemSummary[]; total: number; limit?: number; offset?: number }>(
+    return request<{ items: MediaItemSummary[]; total: number; limit?: number; offset?: number; letters?: TitleLetter[] }>(
       `/api/v1/items${qStr ? `?${qStr}` : ''}`,
       signal ? { signal } : undefined,
     );
@@ -2323,6 +2340,8 @@ export const api = {
       person?: string;
       studio?: string;
       sort?: SortOption;
+      /** Also returns `letters`, when the list is sorted by title. */
+      letters?: boolean;
     },
     signal?: AbortSignal,
   ) => {
@@ -2340,9 +2359,11 @@ export const api = {
     if (params?.hdr) qs.set('hdr', 'true');
     if (params?.dual_audio) qs.set('dual_audio', 'true');
     if (params?.watched) qs.set('watched', params.watched);
+    if (params?.favorite) qs.set('favorite', 'true');
     if (params?.sort) qs.set('sort', params.sort);
+    if (params?.letters) qs.set('letters', 'true');
     const qStr = qs.toString();
-    return request<{ series: SeriesSummary[] }>(
+    return request<{ series: SeriesSummary[]; letters?: TitleLetter[] }>(
       `/api/v1/series${qStr ? `?${qStr}` : ''}`,
       signal ? { signal } : undefined,
     );

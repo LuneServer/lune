@@ -4,9 +4,11 @@ import {
   type MediaItemDetail,
   type RatingSource,
   type SeriesDetail,
+  type SimilarMediaResponse,
   type SortOption,
 } from './api';
 import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, seriesCacheKey, viewCache } from './cache';
+import { fetchLibraryFirstPage, libraryGrid, libraryGridKey } from './libraryGrid';
 export { artworkSrcSet, artworkThumbUrl, tmdbSrcSet, type ArtworkWidth } from './artworkUrl';
 
 /**
@@ -111,14 +113,18 @@ export function prefetchItemDetail(itemId: string): Promise<MediaItemDetail | nu
   }).catch(() => null);
 }
 
-export function prefetchItemSimilar(itemId: string): void {
-  if (viewCache.isItemSimilarFresh(itemId)) return;
+export function loadItemSimilar(itemId: string): Promise<SimilarMediaResponse | null> {
+  if (viewCache.isItemSimilarFresh(itemId)) return Promise.resolve(viewCache.getItemSimilar(itemId) ?? null);
   const epoch = getCacheEpoch();
-  void dedupeInFlight(`similar:${itemId}`, async () => {
+  return dedupeInFlight(`similar:${itemId}`, async () => {
     const res = await api.getSimilarItems(itemId, 12);
     viewCache.setItemSimilar(itemId, res, epoch);
     return res;
-  }).catch(() => {});
+  }).catch(() => null);
+}
+
+export function prefetchItemSimilar(itemId: string): void {
+  void loadItemSimilar(itemId);
 }
 
 export function prefetchSeriesDetail(libraryId: string, title: string): Promise<SeriesDetail | null> {
@@ -146,12 +152,7 @@ export function prefetchSeriesTrackPref(libraryId: string, title: string): void 
   }).catch(() => {});
 }
 
-export function prefetchLibraryView(
-  lib: Library,
-  sort: SortOption,
-  ratingSource: RatingSource,
-  pageSize = 120,
-): void {
+export function prefetchLibraryView(lib: Library, sort: SortOption, ratingSource: RatingSource): void {
   warmChunk(chunkLoaders.libraryPage);
   const epoch = getCacheEpoch();
   if (!viewCache.isLibraryFacetsFresh(lib.id)) {
@@ -161,37 +162,11 @@ export function prefetchLibraryView(
       return facets;
     }).catch(() => {});
   }
-  const gKey = `${ratingSource}|library:${lib.id}:${sort}`;
+  const gKey = libraryGridKey(ratingSource, lib.id, sort);
   if (viewCache.isGridFresh(gKey)) return;
-
-  void dedupeInFlight(`grid:${gKey}`, async () => {
-    if (lib.kind === 'shows') {
-      const sRes = await api.listSeries({ library_id: lib.id, sort });
-      const data = { series: sRes.series, items: [] };
-      viewCache.setGrid(gKey, data, epoch);
-      return data;
-    }
-    if (lib.kind === 'movies') {
-      const iRes = await api.listItems({ library_id: lib.id, sort, limit: pageSize });
-      const items = iRes.items.filter((m) => m.kind !== 'episode');
-      const data = { series: [], items, itemsTotal: iRes.total, itemsOffset: iRes.items.length };
-      viewCache.setGrid(gKey, data, epoch);
-      return data;
-    }
-    const [sRes, iRes] = await Promise.all([
-      api.listSeries({ library_id: lib.id, sort }),
-      api.listItems({
-        library_id: lib.id,
-        ...(lib.kind === 'anime' ? { kind: 'movie' } : {}),
-        sort,
-        limit: pageSize,
-      }),
-    ]);
-    const items = iRes.items.filter((m) => m.kind !== 'episode');
-    const data = { series: sRes.series, items, itemsTotal: iRes.total, itemsOffset: iRes.items.length };
-    viewCache.setGrid(gKey, data, epoch);
-    return data;
-  }).catch(() => {});
+  void dedupeInFlight(`grid:${gKey}`, () => fetchLibraryFirstPage(lib, sort))
+    .then((first) => viewCache.setGrid(gKey, libraryGrid(first, viewCache.getGrid(gKey)), epoch))
+    .catch(() => {});
 }
 
 export function prefetchMyListView(): void {

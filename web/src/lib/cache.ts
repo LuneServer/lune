@@ -22,7 +22,9 @@ import type {
   SeriesSummary,
   SeriesTrackPreference,
   SimilarMediaResponse,
+  TitleLetter,
 } from './api';
+import type { TitleSlots } from './libraryWall';
 
 interface CacheEntry<T> {
   value: T;
@@ -45,6 +47,12 @@ export interface MyListData {
   favoriteItems: MediaItemSummary[];
 }
 
+/** Where each first letter starts in a library's series and in its films, when sorted by name. */
+export interface LibraryLetters {
+  series?: TitleLetter[];
+  items?: TitleLetter[];
+}
+
 export interface GridViewData {
   series: SeriesSummary[];
   items: MediaItemSummary[];
@@ -55,6 +63,9 @@ export interface GridViewData {
   itemsTotal?: number;
   /** Raw rows fetched so far (before client-side episode filtering); the next page's `offset`. */
   itemsOffset?: number;
+  /** A library's films by position, loaded a page at a time (`items` is then empty). */
+  slots?: TitleSlots;
+  letters?: LibraryLetters;
 }
 
 export interface CollectionsListData {

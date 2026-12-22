@@ -1007,15 +1007,20 @@ body {
   }
 }
 
+/* The library draws each list row on its own, so every row but the last asks for its rule. */
+.lune-row-rule > :last-child::after {
+  display: block;
+}
+
 /* Library poster wall. */
 .lune-wall {
   display: grid;
-  gap: 1.5rem 0.875rem;
+  gap: 1.125rem 0.875rem;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
 }
 @media (min-width: 640px) {
   .lune-wall {
-    gap: 1.75rem 1rem;
+    gap: 1.25rem 1rem;
     grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   }
 }
@@ -1031,11 +1036,10 @@ body {
     outline-color: transparent;
   }
 }
-/* Beside the preview card the wall runs denser: five columns at 1440. */
+/* Beside the preview card: four columns at 1440, five on a large monitor. */
 @media (min-width: 1280px) {
   .lune-wall {
-    gap: 1.5rem 0.875rem;
-    grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 
   /* On wide screens the poster wall scrolls inside the viewport frame beside the preview card,
@@ -1055,6 +1059,11 @@ body {
   .lune-wall-scroll[data-fade-bottom]:not([data-fade-top]) {
     -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
     mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
+  }
+}
+@media (min-width: 1800px) {
+  .lune-wall {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   }
 }
 
