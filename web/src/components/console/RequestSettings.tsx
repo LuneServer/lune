@@ -3,7 +3,7 @@ import { AlertTriangle, CircleCheck, Loader2, PlugZap, XCircle } from 'lucide-re
 import { api, formatBytes, type ArrInstanceConfig, type ArrTestResponse, type RequestsConfig } from '../../lib/api';
 import { guardLeave } from '../../lib/leaveGuard';
 import { animeSummary, connectionSummary, failureReason, needsApiKey, type ArrSlot } from '../../lib/requestStatus';
-import { ConfirmDialog } from '../ConfirmDialog';
+import { LeaveDialog } from '../LeaveDialog';
 import { LoadError } from '../library/GridPage';
 import { PRIMARY_BUTTON, TEXT_BUTTON, TONAL_BUTTON } from '../requests/parts';
 import { requestErrorText } from '../requests/useRequests';
@@ -268,20 +268,16 @@ export function RequestSettings({
         </ul>
       </section>
 
-      <ConfirmDialog
+      <LeaveDialog
         open={asking !== null}
-        title="Leave without saving?"
         description="Your changes to this connection will be lost."
-        confirmLabel="Leave without saving"
-        cancelLabel="Keep editing"
-        tone="danger"
-        onConfirm={() => {
+        onLeave={() => {
           const to = asking;
           setAsking(null);
           close(to?.next ?? null, editing);
           to?.leave?.();
         }}
-        onClose={() => {
+        onStay={() => {
           setAsking(null);
           asking?.stay?.();
         }}

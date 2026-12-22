@@ -6,7 +6,7 @@ import { joinLabels, keepSummary, keptKeys, lostChanges } from '../lib/keptField
 import { guardLeave } from '../lib/leaveGuard';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { useWarnBeforeUnload } from '../lib/useWarnBeforeUnload';
-import { ConfirmDialog } from './ConfirmDialog';
+import { LeaveDialog } from './LeaveDialog';
 import { FormError } from './FormField';
 
 export type MetadataFieldKind = 'text' | 'textarea' | 'year' | 'rating' | 'date' | 'list' | 'cast';
@@ -558,15 +558,11 @@ export function MetadataEditorModal<K extends string>({
       </form>
 
       <div onClick={(e) => e.stopPropagation()}>
-        <ConfirmDialog
+        <LeaveDialog
           open={leaving !== null}
-          title="Leave without saving?"
           description={lostChanges(touched.map((f) => f.label))}
-          confirmLabel="Keep editing"
-          cancelLabel="Leave"
-          onConfirm={keepEditing}
-          onClose={keepEditing}
-          onCancel={() => leaving?.leave()}
+          onStay={keepEditing}
+          onLeave={() => leaving?.leave()}
         />
       </div>
     </div>
