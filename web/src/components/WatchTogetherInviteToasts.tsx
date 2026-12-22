@@ -67,7 +67,7 @@ export function WatchTogetherInviteToasts({
     } catch (e) {
       setErr({
         roomId: inv.room_id,
-        message: formatServerError(e, kind === 'accept' ? 'Couldn’t join. Try again.' : 'That didn’t work. Try again.'),
+        message: formatServerError(e, kind === 'accept' ? 'Couldn’t join. Try again.' : 'Couldn’t decline that. Try again.'),
       });
     } finally {
       setBusy(null);

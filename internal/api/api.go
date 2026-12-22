@@ -484,7 +484,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	registerImportServerRoutes(api, deps.Store)
 	if deps.Stream != nil {
 		registerPlaybackRoutes(r, api, deps.Store, deps.Stream, deps.Events, deps.AirlockSecret)
-		registerPlaybackHistoryRoutes(api, deps.Store)
+		registerPlaybackHistoryRoutes(api, deps.Store, deps.Auth)
 	}
 	registerSubtitleAndTrackRoutes(r, api, deps.Library, deps.Stream, deps.Events)
 	registerTogetherRoutes(r, api, deps.Store, deps.Together, edgeGuard)

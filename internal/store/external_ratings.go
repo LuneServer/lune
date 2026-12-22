@@ -291,6 +291,32 @@ func (s *Store) GetExternalRatingsStats(ctx context.Context) (ExternalRatingsSta
 	return st, err
 }
 
+// GetLastExternalRatingUpdate returns the newest cached rating update timestamp across providers,
+// or nil when no external ratings have been stored yet.
+func (s *Store) GetLastExternalRatingUpdate(ctx context.Context) (*time.Time, error) {
+	var imdbMax, mdbMax sql.NullString
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT MAX(imdb_updated_at), MAX(mdblist_updated_at)
+		FROM external_ratings
+	`).Scan(&imdbMax, &mdbMax)
+	if err != nil {
+		return nil, err
+	}
+	var latest time.Time
+	for _, raw := range []sql.NullString{imdbMax, mdbMax} {
+		if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+			continue
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw.String)); err == nil && ts.After(latest) {
+			latest = ts
+		}
+	}
+	if latest.IsZero() {
+		return nil, nil
+	}
+	return &latest, nil
+}
+
 func scanExternalRating(scanner interface{ Scan(dest ...any) error }) (ExternalRating, error) {
 	var r ExternalRating
 	var imdbRating sql.NullFloat64

@@ -20,7 +20,9 @@ import (
 const (
 	ConfigSettingKey        = "maintenance_config"
 	LastRunSettingKey       = "maintenance_last_run"
+	LastFullRunSettingKey   = "maintenance_last_full_run"
 	LastScheduledSettingKey = "maintenance_last_scheduled_at"
+	TaskRunsSettingKey      = "maintenance_task_runs"
 )
 
 var (
@@ -257,7 +259,145 @@ const (
 	OutcomePartial   = "partial"
 	OutcomeSkipped   = "skipped"
 	OutcomeCanceled  = "canceled"
+	OutcomeFailed    = "failed"
 )
+
+// TaskResult records the most recent outcome of a single housekeeping task so running one
+// task on demand does not overwrite what the other tasks last did.
+type TaskResult struct {
+	FinishedAt    time.Time `json:"finished_at"`
+	Outcome       string    `json:"outcome"` // "completed" | "skipped" | "canceled" | "failed"
+	Reason        string    `json:"reason,omitempty"`
+	Error         string    `json:"error,omitempty"`
+	ItemsRemoved  int       `json:"items_removed,omitempty"`
+	BytesFreed    int64     `json:"bytes_freed,omitempty"`
+	EventsPruned  int64     `json:"events_pruned,omitempty"`
+	Generated     int       `json:"generated,omitempty"`
+	Existing      int       `json:"existing,omitempty"`
+	Total         int       `json:"total,omitempty"`
+	MissingFiles  int       `json:"missing_files,omitempty"`
+	Failed        int       `json:"failed,omitempty"`
+	TotalBytes    int64     `json:"total_bytes,omitempty"`
+	BackupBytes   int64     `json:"backup_bytes,omitempty"`
+	IMDbMatched   int       `json:"imdb_matched,omitempty"`
+	MDBListCount  int       `json:"mdblist_fetched,omitempty"`
+	BackupFile    string    `json:"backup_file,omitempty"`
+	BackupsPruned int       `json:"backups_pruned,omitempty"`
+}
+
+// seedTaskResultsFromReport derives per-task entries from a legacy RunReport when a server
+// upgrades before maintenance_task_runs has been persisted.
+func seedTaskResultsFromReport(rep *RunReport) map[string]TaskResult {
+	out := make(map[string]TaskResult)
+	if rep == nil || rep.FinishedAt.IsZero() {
+		return out
+	}
+	skippedByTask := make(map[string]string, len(rep.Skipped))
+	for _, sk := range rep.Skipped {
+		skippedByTask[sk.Task] = sk.Reason
+	}
+	if rep.SkippedArtworkScanBusy {
+		if _, ok := skippedByTask[TaskArtwork]; !ok {
+			skippedByTask[TaskArtwork] = BusyReasonScan
+		}
+	}
+	if rep.SkippedChaptersBusy {
+		if _, ok := skippedByTask[TaskChapterThumbnails]; !ok {
+			skippedByTask[TaskChapterThumbnails] = "Scan or playback in progress"
+		}
+	}
+	if rep.SkippedTrickplayBusy {
+		if _, ok := skippedByTask[TaskTrickplay]; !ok {
+			skippedByTask[TaskTrickplay] = "Scan or playback in progress"
+		}
+	}
+	for task, reason := range skippedByTask {
+		out[task] = TaskResult{
+			FinishedAt: rep.FinishedAt,
+			Outcome:    OutcomeSkipped,
+			Reason:     reason,
+		}
+	}
+	if rep.Task == "" || rep.Task == TaskArtwork {
+		if _, skipped := out[TaskArtwork]; !skipped && (rep.Task == TaskArtwork || rep.ArtworkFilesRemoved > 0 || rep.ArtworkBytesFreed > 0 || rep.Outcome == OutcomeCompleted) {
+			out[TaskArtwork] = TaskResult{
+				FinishedAt:   rep.FinishedAt,
+				Outcome:      OutcomeCompleted,
+				ItemsRemoved: rep.ArtworkFilesRemoved,
+				BytesFreed:   rep.ArtworkBytesFreed,
+			}
+		}
+	}
+	if rep.Task == "" || rep.Task == TaskTranscodeCache {
+		if _, skipped := out[TaskTranscodeCache]; !skipped && (rep.Task == TaskTranscodeCache || rep.TranscodeItemsRemoved > 0 || rep.TranscodeBytesFreed > 0 || rep.Outcome == OutcomeCompleted) {
+			out[TaskTranscodeCache] = TaskResult{
+				FinishedAt:   rep.FinishedAt,
+				Outcome:      OutcomeCompleted,
+				ItemsRemoved: rep.TranscodeItemsRemoved,
+				BytesFreed:   rep.TranscodeBytesFreed,
+			}
+		}
+	}
+	if rep.Task == "" || rep.Task == TaskAudit {
+		if _, skipped := out[TaskAudit]; !skipped && (rep.Task == TaskAudit || rep.AuditEventsPruned > 0 || rep.Outcome == OutcomeCompleted) {
+			out[TaskAudit] = TaskResult{
+				FinishedAt:   rep.FinishedAt,
+				Outcome:      OutcomeCompleted,
+				EventsPruned: rep.AuditEventsPruned,
+			}
+		}
+	}
+	if rep.Task == "" || rep.Task == TaskChapterThumbnails {
+		if _, skipped := out[TaskChapterThumbnails]; !skipped && (rep.ChapterThumbnailsTotal > 0 || rep.ChapterThumbnailsGenerated > 0) {
+			out[TaskChapterThumbnails] = TaskResult{
+				FinishedAt:   rep.FinishedAt,
+				Outcome:      OutcomeCompleted,
+				Generated:    rep.ChapterThumbnailsGenerated,
+				Existing:     rep.ChapterThumbnailsExisting,
+				Total:        rep.ChapterThumbnailsTotal,
+				MissingFiles: rep.ChapterThumbnailsMissingFiles,
+				Failed:       rep.ChapterThumbnailsFailed,
+			}
+		}
+	}
+	if rep.Task == "" || rep.Task == TaskTrickplay {
+		if _, skipped := out[TaskTrickplay]; !skipped && (rep.TrickplayTotal > 0 || rep.TrickplayGenerated > 0) {
+			out[TaskTrickplay] = TaskResult{
+				FinishedAt: rep.FinishedAt,
+				Outcome:    OutcomeCompleted,
+				Generated:  rep.TrickplayGenerated,
+				Existing:   rep.TrickplayExisting,
+				Total:      rep.TrickplayTotal,
+				Failed:     rep.TrickplayFailed,
+				TotalBytes: rep.TrickplayBytes,
+			}
+		}
+	}
+	if rep.DatabaseOptimized {
+		out[TaskOptimizeDB] = TaskResult{
+			FinishedAt: rep.FinishedAt,
+			Outcome:    OutcomeCompleted,
+		}
+	}
+	if rep.RatingsSynced {
+		out[TaskRatings] = TaskResult{
+			FinishedAt:   rep.FinishedAt,
+			Outcome:      OutcomeCompleted,
+			IMDbMatched:  rep.RatingsIMDbMatched,
+			MDBListCount: rep.RatingsMDBListFetched,
+		}
+	}
+	if rep.DatabaseBackedUp {
+		out[TaskBackup] = TaskResult{
+			FinishedAt:    rep.FinishedAt,
+			Outcome:       OutcomeCompleted,
+			BackupFile:    rep.BackupFile,
+			TotalBytes:    rep.BackupsBytes,
+			BackupsPruned: rep.BackupsPruned,
+		}
+	}
+	return out
+}
 
 // RatingsResult counts what an external ratings refresh updated.
 type RatingsResult struct {
@@ -267,12 +407,14 @@ type RatingsResult struct {
 
 // Status is the full maintenance state exposed to the Admin Console.
 type Status struct {
-	Config         Config       `json:"config"`
-	Running        bool         `json:"running"`
-	Progress       *RunProgress `json:"progress,omitempty"`
-	LastRun        *RunReport   `json:"last_run,omitempty"`
-	NextRunAt      *time.Time   `json:"next_run_at,omitempty"`
-	ServerTimezone string       `json:"server_timezone,omitempty"`
+	Config         Config                `json:"config"`
+	Running        bool                  `json:"running"`
+	Progress       *RunProgress          `json:"progress,omitempty"`
+	LastRun        *RunReport            `json:"last_run,omitempty"`
+	LastFullRun    *RunReport            `json:"last_full_run,omitempty"`
+	TaskResults    map[string]TaskResult `json:"task_results,omitempty"`
+	NextRunAt      *time.Time            `json:"next_run_at,omitempty"`
+	ServerTimezone string                `json:"server_timezone,omitempty"`
 	// ChaptersResumePending is true while chapter still generation is paused for active
 	// scans/playback and will resume automatically once the server has been idle.
 	ChaptersResumePending bool `json:"chapters_resume_pending,omitempty"`
@@ -360,6 +502,8 @@ type Service struct {
 	cancelRun       context.CancelFunc
 	progress        *RunProgress
 	lastRun         *RunReport
+	lastFullRun     *RunReport
+	taskResults     map[string]TaskResult
 	lastScheduledAt time.Time
 	nextRunAt       *time.Time
 	// lastBusyReason is the most recent reason a yielding task found the server busy.
@@ -386,6 +530,7 @@ func NewService(ctx context.Context, s *store.Store, opts Options) *Service {
 		logger:              logger,
 		reconfigCh:          make(chan struct{}, 1),
 		cfg:                 DefaultConfig(),
+		taskResults:         make(map[string]TaskResult),
 		baseCtx:             context.WithoutCancel(ctx),
 		resumePoll:          chapterResumePoll,
 		resumeQuiet:         chapterResumeQuiet,
@@ -415,6 +560,16 @@ func (s *Service) loadPersisted(ctx context.Context) {
 			s.lastRun = &rep
 		}
 	}
+	if raw, err := s.store.GetSetting(ctx, LastFullRunSettingKey); err == nil && strings.TrimSpace(raw) != "" {
+		var rep RunReport
+		if err := json.Unmarshal([]byte(raw), &rep); err == nil && !rep.StartedAt.IsZero() {
+			s.lastFullRun = &rep
+		}
+	}
+	if s.lastFullRun == nil && s.lastRun != nil && s.lastRun.Task == "" {
+		cp := *s.lastRun
+		s.lastFullRun = &cp
+	}
 	if raw, err := s.store.GetSetting(ctx, LastScheduledSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw)); err == nil && !ts.IsZero() {
 			s.lastScheduledAt = ts.UTC()
@@ -424,6 +579,15 @@ func (s *Service) loadPersisted(ctx context.Context) {
 		if s.lastScheduledAt.IsZero() || s.lastRun.FinishedAt.After(s.lastScheduledAt) {
 			s.lastScheduledAt = s.lastRun.FinishedAt.UTC()
 		}
+	}
+	if raw, err := s.store.GetSetting(ctx, TaskRunsSettingKey); err == nil && strings.TrimSpace(raw) != "" {
+		var saved map[string]TaskResult
+		if err := json.Unmarshal([]byte(raw), &saved); err == nil && len(saved) > 0 {
+			s.taskResults = saved
+		}
+	}
+	if len(s.taskResults) == 0 && s.lastRun != nil {
+		s.taskResults = seedTaskResultsFromReport(s.lastRun)
 	}
 }
 
@@ -448,7 +612,26 @@ func (s *Service) Status() Status {
 		if len(s.lastRun.Errors) > 0 {
 			cp.Errors = append([]string(nil), s.lastRun.Errors...)
 		}
+		if len(s.lastRun.Skipped) > 0 {
+			cp.Skipped = append([]SkippedTask(nil), s.lastRun.Skipped...)
+		}
 		out.LastRun = &cp
+	}
+	if s.lastFullRun != nil {
+		cp := *s.lastFullRun
+		if len(s.lastFullRun.Errors) > 0 {
+			cp.Errors = append([]string(nil), s.lastFullRun.Errors...)
+		}
+		if len(s.lastFullRun.Skipped) > 0 {
+			cp.Skipped = append([]SkippedTask(nil), s.lastFullRun.Skipped...)
+		}
+		out.LastFullRun = &cp
+	}
+	if len(s.taskResults) > 0 {
+		out.TaskResults = make(map[string]TaskResult, len(s.taskResults))
+		for k, v := range s.taskResults {
+			out.TaskResults[k] = v
+		}
 	}
 	if s.nextRunAt != nil && s.cfg.Enabled {
 		t := *s.nextRunAt
@@ -742,9 +925,14 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	runRatings := wantRatings && s.syncExternalRatings != nil
 	runBackup := wantBackup && s.dataDir != "" && s.store != nil
 
+	passTasks := make(map[string]TaskResult)
 	var skipped []SkippedTask
 	skip := func(name, reason string) {
 		skipped = append(skipped, SkippedTask{Task: name, Reason: reason})
+		passTasks[name] = TaskResult{
+			Outcome: OutcomeSkipped,
+			Reason:  reason,
+		}
 	}
 	unavailable := func(name string, needsFFmpeg bool) {
 		if needsFFmpeg && s.ffmpegBin == "" {
@@ -875,6 +1063,21 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 			if thumbsRemoved > 0 {
 				s.logger.Info("pruned idle artwork thumbnails", "removed", thumbsRemoved, "bytes_freed", thumbsFreed)
 			}
+			tr := TaskResult{
+				Outcome:      OutcomeCompleted,
+				ItemsRemoved: removed + thumbsRemoved,
+				BytesFreed:   freed + thumbsFreed,
+			}
+			if runCtx.Err() != nil {
+				tr.Outcome = OutcomeCanceled
+			} else if err != nil {
+				tr.Outcome = OutcomeFailed
+				tr.Error = err.Error()
+			} else if thumbErr != nil {
+				tr.Outcome = OutcomeFailed
+				tr.Error = thumbErr.Error()
+			}
+			passTasks[TaskArtwork] = tr
 		}
 		setProgress("artwork", "Cleaning orphaned artwork", "", 1, 1, 1)
 	}
@@ -889,9 +1092,19 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		removed, freed, err := s.cleanTranscodeCache(sessionCutoff, subCutoff)
 		report.TranscodeItemsRemoved = removed
 		report.TranscodeBytesFreed = freed
-		if err != nil && runCtx.Err() == nil {
-			report.Errors = append(report.Errors, "transcode cache cleanup: "+err.Error())
+		tr := TaskResult{
+			Outcome:      OutcomeCompleted,
+			ItemsRemoved: removed,
+			BytesFreed:   freed,
 		}
+		if runCtx.Err() != nil {
+			tr.Outcome = OutcomeCanceled
+		} else if err != nil {
+			report.Errors = append(report.Errors, "transcode cache cleanup: "+err.Error())
+			tr.Outcome = OutcomeFailed
+			tr.Error = err.Error()
+		}
+		passTasks[TaskTranscodeCache] = tr
 		setProgress("transcode_cache", "Cleaning transcode & subtitle cache", "", 1, 1, 1)
 	}
 
@@ -903,9 +1116,18 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		ran++
 		pruned, err := s.store.PruneAuditEventsBefore(runCtx, cutoff)
 		report.AuditEventsPruned = pruned
-		if err != nil && runCtx.Err() == nil {
-			report.Errors = append(report.Errors, "audit log pruning: "+err.Error())
+		tr := TaskResult{
+			Outcome:      OutcomeCompleted,
+			EventsPruned: pruned,
 		}
+		if runCtx.Err() != nil {
+			tr.Outcome = OutcomeCanceled
+		} else if err != nil {
+			report.Errors = append(report.Errors, "audit log pruning: "+err.Error())
+			tr.Outcome = OutcomeFailed
+			tr.Error = err.Error()
+		}
+		passTasks[TaskAudit] = tr
 		setProgress("audit", "Pruning old audit logs", "", 1, 1, 1)
 	}
 
@@ -926,9 +1148,26 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		report.ChapterThumbnailsMissingFiles = res.MissingFiles
 		report.ChapterThumbnailsFailed = res.Unextractable
 		report.SkippedChaptersBusy = res.SkippedBusy && runCtx.Err() == nil
-		if report.SkippedChaptersBusy {
-			skip(TaskChapterThumbnails, busyReason())
+		tr := TaskResult{
+			Outcome:      OutcomeCompleted,
+			Generated:    res.Generated,
+			Existing:     res.Existing,
+			Total:        res.Total,
+			MissingFiles: res.MissingFiles,
+			Failed:       res.Unextractable,
 		}
+		if report.SkippedChaptersBusy {
+			reason := busyReason()
+			skip(TaskChapterThumbnails, reason)
+			tr.Outcome = OutcomeSkipped
+			tr.Reason = reason
+		} else if runCtx.Err() != nil {
+			tr.Outcome = OutcomeCanceled
+		} else if err != nil {
+			tr.Outcome = OutcomeFailed
+			tr.Error = err.Error()
+		}
+		passTasks[TaskChapterThumbnails] = tr
 		if !report.SkippedChaptersBusy || res.Generated > 0 {
 			ran++
 		}
@@ -955,9 +1194,26 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		report.TrickplayFailed = res.Unextractable
 		report.TrickplayBytes = res.Bytes
 		report.SkippedTrickplayBusy = res.SkippedBusy && runCtx.Err() == nil
-		if report.SkippedTrickplayBusy {
-			skip(TaskTrickplay, busyReason())
+		tr := TaskResult{
+			Outcome:    OutcomeCompleted,
+			Generated:  res.Generated,
+			Existing:   res.Existing,
+			Total:      res.Total,
+			Failed:     res.Unextractable,
+			TotalBytes: res.Bytes,
 		}
+		if report.SkippedTrickplayBusy {
+			reason := busyReason()
+			skip(TaskTrickplay, reason)
+			tr.Outcome = OutcomeSkipped
+			tr.Reason = reason
+		} else if runCtx.Err() != nil {
+			tr.Outcome = OutcomeCanceled
+		} else if err != nil {
+			tr.Outcome = OutcomeFailed
+			tr.Error = err.Error()
+		}
+		passTasks[TaskTrickplay] = tr
 		if !report.SkippedTrickplayBusy || res.Generated > 0 {
 			ran++
 		}
@@ -974,15 +1230,29 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		ran++
 		optErr := s.store.Optimize(runCtx)
 		cpErr := s.store.CheckpointPassive(runCtx)
-		if optErr != nil && runCtx.Err() == nil {
-			report.Errors = append(report.Errors, "db optimize: "+optErr.Error())
-		}
-		if cpErr != nil && runCtx.Err() == nil {
-			report.Errors = append(report.Errors, "wal checkpoint: "+cpErr.Error())
+		tr := TaskResult{Outcome: OutcomeCompleted}
+		if runCtx.Err() != nil {
+			tr.Outcome = OutcomeCanceled
+		} else {
+			if optErr != nil {
+				report.Errors = append(report.Errors, "db optimize: "+optErr.Error())
+				tr.Outcome = OutcomeFailed
+				tr.Error = optErr.Error()
+			}
+			if cpErr != nil {
+				report.Errors = append(report.Errors, "wal checkpoint: "+cpErr.Error())
+				tr.Outcome = OutcomeFailed
+				if tr.Error == "" {
+					tr.Error = cpErr.Error()
+				} else {
+					tr.Error += "; " + cpErr.Error()
+				}
+			}
 		}
 		if optErr == nil && cpErr == nil {
 			report.DatabaseOptimized = true
 		}
+		passTasks[TaskOptimizeDB] = tr
 		setProgress("optimize_db", "Optimizing SQLite database", "", 1, 1, 1)
 	}
 
@@ -994,10 +1264,20 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		res, err := s.syncExternalRatings(runCtx)
 		report.RatingsIMDbMatched = res.IMDbMatched
 		report.RatingsMDBListFetched = res.MDBListFetched
-		if err != nil && runCtx.Err() == nil {
+		tr := TaskResult{
+			Outcome:      OutcomeCompleted,
+			IMDbMatched:  res.IMDbMatched,
+			MDBListCount: res.MDBListFetched,
+		}
+		if runCtx.Err() != nil {
+			tr.Outcome = OutcomeCanceled
+		} else if err != nil {
 			report.Errors = append(report.Errors, "external ratings: "+err.Error())
+			tr.Outcome = OutcomeFailed
+			tr.Error = err.Error()
 		}
 		report.RatingsSynced = err == nil && runCtx.Err() == nil
+		passTasks[TaskRatings] = tr
 		setProgress("ratings", "Syncing external ratings", "", 1, 1, 1)
 	}
 
@@ -1007,14 +1287,24 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		setProgress("backup", "Backing up SQLite database", "", 0, 0, 0)
 		ran++
 		created, pruned, totalBytes, err := s.createBackupAndPrune(runCtx, cfg.BackupRetentionCount)
-		if err != nil && runCtx.Err() == nil {
+		tr := TaskResult{Outcome: OutcomeCompleted}
+		if runCtx.Err() != nil {
+			tr.Outcome = OutcomeCanceled
+		} else if err != nil {
 			report.Errors = append(report.Errors, "database backup: "+err.Error())
-		} else if err == nil {
+			tr.Outcome = OutcomeFailed
+			tr.Error = err.Error()
+		} else {
 			report.DatabaseBackedUp = true
 			report.BackupFile = created.Name
 			report.BackupsPruned = pruned
 			report.BackupsBytes = totalBytes
+			tr.BackupFile = created.Name
+			tr.BackupBytes = created.SizeBytes
+			tr.TotalBytes = totalBytes
+			tr.BackupsPruned = pruned
 		}
+		passTasks[TaskBackup] = tr
 		setProgress("backup", "Backing up SQLite database", created.Name, 1, 1, 1)
 	}
 
@@ -1036,11 +1326,29 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	report.FinishedAt = time.Now().UTC()
 	report.DurationMS = report.FinishedAt.Sub(started).Milliseconds()
 
+	var taskSnapshot map[string]TaskResult
 	s.mu.Lock()
 	cp := report
 	s.lastRun = &cp
+	if task == "" {
+		fullCopy := report
+		s.lastFullRun = &fullCopy
+	}
 	if trigger == TriggerScheduled {
 		s.lastScheduledAt = report.FinishedAt
+	}
+	if len(passTasks) > 0 {
+		if s.taskResults == nil {
+			s.taskResults = make(map[string]TaskResult, len(passTasks))
+		}
+		for k, v := range passTasks {
+			v.FinishedAt = report.FinishedAt
+			s.taskResults[k] = v
+		}
+		taskSnapshot = make(map[string]TaskResult, len(s.taskResults))
+		for k, v := range s.taskResults {
+			taskSnapshot[k] = v
+		}
 	}
 	s.mu.Unlock()
 
@@ -1054,6 +1362,18 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		if b, err := json.Marshal(report); err == nil {
 			if err := s.store.SetSetting(persistCtx, LastRunSettingKey, string(b)); err != nil {
 				s.logger.Warn("failed to persist maintenance run report", "error", err)
+			}
+			if task == "" {
+				if err := s.store.SetSetting(persistCtx, LastFullRunSettingKey, string(b)); err != nil {
+					s.logger.Warn("failed to persist maintenance last full run report", "error", err)
+				}
+			}
+		}
+		if len(taskSnapshot) > 0 {
+			if b, err := json.Marshal(taskSnapshot); err == nil {
+				if err := s.store.SetSetting(persistCtx, TaskRunsSettingKey, string(b)); err != nil {
+					s.logger.Warn("failed to persist maintenance task results", "error", err)
+				}
 			}
 		}
 		if trigger == TriggerScheduled {

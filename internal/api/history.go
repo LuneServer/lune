@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -45,6 +47,9 @@ type PlaybackHistoryEntryDTO struct {
 	DurationMS    int64     `json:"duration_ms"`
 	Completed     bool      `json:"completed"`
 	Status        string    `json:"status" enum:"watched,engaged,abandoned"`
+
+	Item     *MediaItemSummaryDTO `json:"item,omitempty" doc:"With item_state: the title as it is in the library now; absent when it was removed or the user can no longer see it"`
+	Progress *ProgressDTO         `json:"progress,omitempty" doc:"With item_state: where the user has got to in the title since, across all sessions"`
 }
 
 // HistoryQuery holds the filters shared by every history and statistics endpoint.
@@ -72,6 +77,11 @@ type PlaybackHistoryInput struct {
 	Order     string `query:"order" default:"desc" enum:"asc,desc"`
 	PlaysOnly bool   `query:"plays_only" doc:"Hide sessions too short to count as a play (under 30s and unfinished)"`
 	AsOf      string `query:"as_of" doc:"RFC 3339 time from the first page's response: later pages ignore sessions started after it, so paging stays stable while new sessions arrive"`
+}
+
+type UserPlaybackHistoryInput struct {
+	PlaybackHistoryInput
+	ItemState bool `query:"item_state" doc:"Also return each entry's title as it is now (item) and the user's current progress on it (progress)"`
 }
 
 type AdminPlaybackHistoryInput struct {
@@ -352,7 +362,52 @@ func userHistoryScope(ctx context.Context, st *store.Store, user store.User, f s
 	return f, nil
 }
 
-func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
+// attachItemState adds what has become of each entry's title since: the title itself, when the user
+// can still see it, and how far they have got. A history row alone can't tell either.
+func attachItemState(ctx context.Context, st *store.Store, authSvc *auth.Service, user store.User, f store.HistoryFilter, entries []PlaybackHistoryEntryDTO) error {
+	var ids []string
+	seen := make(map[string]bool)
+	for _, e := range entries {
+		if !seen[e.ItemID] {
+			seen[e.ItemID] = true
+			ids = append(ids, e.ItemID)
+		}
+	}
+	items, err := st.GetMediaItemsByIDs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	progress, err := st.ListPlaybackProgress(ctx, user.ID, ids)
+	if err != nil {
+		return err
+	}
+	visible := make(map[string]*MediaItemSummaryDTO, len(items))
+	for _, item := range items {
+		// The entry's library was checked; the title may have moved to another since.
+		if f.RestrictLibraries && !slices.Contains(f.LibraryIDs, item.LibraryID) {
+			continue
+		}
+		if canAccessItemRating(ctx, authSvc, user, item) {
+			dto := toMediaSummaryDTO(item)
+			visible[item.ID] = &dto
+		}
+	}
+	for i := range entries {
+		e := &entries[i]
+		if e.Item = visible[e.ItemID]; e.Item == nil {
+			continue
+		}
+		if p, ok := progress[e.ItemID]; ok {
+			e.Progress = &ProgressDTO{
+				ItemID: p.ItemID, PositionMS: p.PositionMS, DurationMS: p.DurationMS,
+				Completed: p.Completed, PlayCount: p.PlayCount, LastPlayedAt: p.LastPlayedAt,
+			}
+		}
+	}
+	return nil
+}
+
+func registerPlaybackHistoryRoutes(api huma.API, st *store.Store, authSvc *auth.Service) {
 	requireUser := func(ctx context.Context) (store.User, error) {
 		user, _, ok := currentPrincipal(ctx)
 		if !ok {
@@ -403,7 +458,7 @@ func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
 		Path:        "/api/v1/playback/history",
 		Summary:     "List the current user's playback history (filterable, searchable, sortable)",
 		Tags:        []string{"Playback"},
-	}, func(ctx context.Context, in *PlaybackHistoryInput) (*PlaybackHistoryResponse, error) {
+	}, func(ctx context.Context, in *UserPlaybackHistoryInput) (*PlaybackHistoryResponse, error) {
 		user, err := requireUser(ctx)
 		if err != nil {
 			return nil, err
@@ -415,7 +470,14 @@ func registerPlaybackHistoryRoutes(api huma.API, st *store.Store) {
 		if f, err = userHistoryScope(ctx, st, user, f); err != nil {
 			return nil, huma.Error500InternalServerError("failed to load playback history", err)
 		}
-		return listHistory(ctx, f, *in)
+		out, err := listHistory(ctx, f, in.PlaybackHistoryInput)
+		if err != nil || !in.ItemState {
+			return out, err
+		}
+		if err := attachItemState(ctx, st, authSvc, user, f, out.Body.Entries); err != nil {
+			return nil, huma.Error500InternalServerError("failed to load playback history", err)
+		}
+		return out, nil
 	})
 
 	huma.Register(api, huma.Operation{

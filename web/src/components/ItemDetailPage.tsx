@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Play,
   RotateCcw,
   Check,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  ApiError,
   formatDuration,
   formatTimeLeft,
   formatResolution,
@@ -45,7 +47,7 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { formatEpisodeCode } from '../lib/episodeFormat';
-import { formatServerError } from '../lib/errorMessage';
+import { formatServerError, watchedErrorMessage } from '../lib/errorMessage';
 import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
@@ -70,14 +72,18 @@ const SubtitleManagerModal = lazy(() =>
 import { MetaLine } from './MetaLine';
 import { Ambient } from './detail/Ambient';
 import {
+  ACTION_LABEL,
+  ACTION_PILL,
+  ACTION_ROW,
   DetailHero,
   DetailHeroSkeleton,
   GLASS_CHIP,
-  GLASS_PILL_LABELLED,
   HeroSynopsis,
   MetaBox,
+  PHONE_HIDDEN_META,
   PRIMARY_PILL,
   PillProgress,
+  TitleUnavailable,
   heroTitleClass,
 } from './detail/DetailHero';
 import { DetailMenu, MenuGroup, MenuItem } from './detail/DetailMenu';
@@ -92,16 +98,17 @@ import {
   SOFT_CHIP,
   SimilarPanel,
 } from './detail/DetailPanels';
+import { LoadError } from './library/GridPage';
 
 const ITEM_EDITOR_FIELDS: MetadataFieldDef<ItemEditableField>[] = [
   { key: 'title', label: 'Title', kind: 'text' },
-  { key: 'sort_title', label: 'Sort title', kind: 'text', placeholder: 'Derived from the title' },
+  { key: 'sort_title', label: 'Title for sorting', kind: 'text', placeholder: 'Worked out from the title' },
   { key: 'original_title', label: 'Original title', kind: 'text' },
-  { key: 'edition', label: 'Edition', kind: 'text', placeholder: "e.g. Director's Cut, Extended, IMAX" },
+  { key: 'edition', label: 'Edition', kind: 'text', placeholder: 'Such as Director’s Cut or IMAX' },
   { key: 'year', label: 'Year', kind: 'year' },
-  { key: 'release_date', label: 'Release date', kind: 'date', placeholder: 'YYYY-MM-DD' },
-  { key: 'content_rating', label: 'Content rating', kind: 'text', placeholder: 'e.g. PG-13' },
-  { key: 'rating', label: 'Rating (0–10)', kind: 'rating' },
+  { key: 'release_date', label: 'Release date', kind: 'date', placeholder: 'Such as 2017-10-04' },
+  { key: 'content_rating', label: 'Age rating', kind: 'text', placeholder: 'Such as 15' },
+  { key: 'rating', label: 'Score out of 10', kind: 'rating' },
   { key: 'tagline', label: 'Tagline', kind: 'text' },
   { key: 'overview', label: 'Overview', kind: 'textarea' },
   { key: 'genres', label: 'Genres', kind: 'list' },
@@ -304,6 +311,48 @@ function ChapterCard({
   );
 }
 
+/** Previous / Next episode: in the hero's top row, or on phones beside the season's name. */
+function EpisodeStepper({
+  prev,
+  next,
+  onSelect,
+  className = '',
+}: {
+  prev: MediaItemSummary | null;
+  next: MediaItemSummary | null;
+  onSelect: (item: MediaItemSummary) => void;
+  className?: string;
+}) {
+  return (
+    <div className={`flex items-center gap-2 ${className}`}>
+      {prev && (
+        <button
+          type="button"
+          onClick={() => onSelect(prev)}
+          title={`Previous: ${prev.title}`}
+          aria-label={`Previous episode: ${prev.title}`}
+          className={GLASS_CHIP}
+        >
+          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          <span className="hidden md:inline">Previous</span>
+        </button>
+      )}
+      {next && (
+        <button
+          type="button"
+          onClick={() => onSelect(next)}
+          title={`Next: ${next.title}`}
+          aria-label={`Next episode: ${next.title}`}
+          className={GLASS_CHIP}
+        >
+          <span className="hidden md:inline">Next</span>
+          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ItemDetailPage({
   itemId,
   initialItem,
@@ -334,6 +383,12 @@ export function ItemDetailPage({
   );
   const [loading, setLoading] = useState(!cachedDetail && !initialItem);
   const [error, setError] = useState('');
+  // Why the title couldn't be fetched: the server says it is gone (or off limits), or anything else, worth a retry.
+  const [loadFailure, setLoadFailure] = useState<'missing' | 'failed' | null>(null);
+  const [missingMessage, setMissingMessage] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  // Settled either way, so an episode's hero knows whether its series has wide artwork to offer.
+  const [seriesSettled, setSeriesSettled] = useState(false);
 
   // Pre-play track selections
   const [selectedAudioIdx, setSelectedAudioIdx] = useState<number | undefined>(
@@ -400,6 +455,7 @@ export function ItemDetailPage({
     let active = true;
     const force = refreshKey > 0;
     const epoch = getCacheEpoch();
+    setLoadFailure(null);
 
     if (!force && viewCache.isItemDetailFresh(itemId)) {
       setLoading(false);
@@ -418,14 +474,10 @@ export function ItemDetailPage({
           );
         })
         .catch((err) => {
-          if (active && !controller.signal.aborted) {
-            setError(
-              formatServerError(
-                err,
-                'It may have been removed from the library, or you no longer have access to it.',
-              ),
-            );
-          }
+          if (!active || controller.signal.aborted) return;
+          const missing = err instanceof ApiError && (err.status === 404 || err.status === 403);
+          setLoadFailure(missing ? 'missing' : 'failed');
+          if (missing) setMissingMessage(formatServerError(err, ''));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -449,7 +501,7 @@ export function ItemDetailPage({
       active = false;
       controller.abort();
     };
-  }, [itemId, refreshKey]);
+  }, [itemId, refreshKey, attempt]);
 
   // For episode pages, fetch sibling episodes in the same season for Prev/Next & "More from Season X"
   const activeSeriesTitle = detail?.series_title || initialItem?.series_title || '';
@@ -476,12 +528,15 @@ export function ItemDetailPage({
         viewCache.setSeriesDetail(activeLibraryId, activeSeriesTitle, sd, epoch);
         setSeriesDetail(sd);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSeriesSettled(true);
+      });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [activeLibraryId, activeSeriesTitle, refreshKey]);
+  }, [activeLibraryId, activeSeriesTitle, refreshKey, attempt]);
 
   const { currentSeason, prevEpisode, nextEpisode } = useMemo(() => {
     if (!seriesDetail) {
@@ -507,7 +562,7 @@ export function ItemDetailPage({
       setArtBust(Date.now());
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to refresh metadata');
+      setError(formatServerError(err, 'Couldn’t refresh the details. Try again.'));
     } finally {
       setRefreshing(false);
     }
@@ -571,7 +626,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watchlist');
+      setError(formatServerError(err, 'Couldn’t update your watchlist. Try again.'));
     } finally {
       setTogglingMark(null);
     }
@@ -588,7 +643,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update favourite');
+      setError(formatServerError(err, 'Couldn’t update your favourites. Try again.'));
     } finally {
       setTogglingMark(null);
     }
@@ -598,8 +653,9 @@ export function ItemDetailPage({
     if (!detail || togglingMark) return;
     setTogglingMark('watched');
     setShowMoreMenu(false);
+    setError('');
+    const currentlyWatched = Boolean(detail.progress?.completed);
     try {
-      const currentlyWatched = Boolean(detail.progress?.completed);
       let next: MediaItemDetail;
       if (currentlyWatched) {
         await api.clearProgress(detail.id);
@@ -611,8 +667,8 @@ export function ItemDetailPage({
       viewCache.setItemDetail(detail.id, next);
       setDetail(next);
       onMetadataUpdated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watched state');
+    } catch {
+      setError(watchedErrorMessage('this', !currentlyWatched));
     } finally {
       setTogglingMark(null);
     }
@@ -628,7 +684,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to clear resume position');
+      setError(formatServerError(err, 'Couldn’t clear where you were. Try again.'));
     }
   }
 
@@ -645,7 +701,7 @@ export function ItemDetailPage({
       a.click();
       a.remove();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start download');
+      setError(formatServerError(err, 'Couldn’t start the download. Try again.'));
     } finally {
       setBusyAction(null);
     }
@@ -664,7 +720,7 @@ export function ItemDetailPage({
         setShowMoreMenu(false);
       }, 1200);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to copy stream URL');
+      setError(formatServerError(err, 'Couldn’t copy the link. Try again.'));
     } finally {
       setBusyAction(null);
     }
@@ -712,21 +768,25 @@ export function ItemDetailPage({
     return <DetailHeroSkeleton backLabel={backLabel} onBack={onBack} />;
   }
 
+  if (loadFailure === 'missing' || (!activeItem && loadFailure !== 'failed')) {
+    return <TitleUnavailable backLabel={backLabel} onBack={onBack} message={missingMessage} onGoHome={onGoHome} />;
+  }
+
   if (!activeItem) {
     return (
-      <DetailHero backLabel={backLabel} onBack={onBack}>
-        <h1 className="text-3xl sm:text-5xl font-bold tracking-[-0.035em]">This title isn’t available</h1>
-        <p role="alert" className="text-[15px] text-white/80 max-w-[560px]">
-          {error || 'It may have been removed from the library, or you no longer have access to it.'}
-        </p>
-        {onGoHome && (
-          <div className="pt-2">
-            <button type="button" onClick={onGoHome} className={PRIMARY_PILL}>
-              Go home
-            </button>
-          </div>
-        )}
-      </DetailHero>
+      <div className="px-4 sm:px-6 lg:px-12 py-6">
+        <button type="button" onClick={onBack} className={`${BAR_PILL} max-md:hidden`}>
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          {backLabel}
+        </button>
+        <LoadError
+          title="Couldn’t load this title"
+          onRetry={() => {
+            setLoading(true);
+            setAttempt((n) => n + 1);
+          }}
+        />
+      </div>
     );
   }
 
@@ -790,8 +850,8 @@ export function ItemDetailPage({
 
   const tabs: DetailTab[] = [];
   if (isEpisode && seasonEpisodes.length > 1) tabs.push({ id: 'episodes', label: 'Episodes' });
-  if (cast.length > 0 || directors.length > 0 || writers.length > 0) tabs.push({ id: 'cast', label: 'Cast & crew' });
-  if (hasSimilar) tabs.push({ id: 'similar', label: 'More like this' });
+  if (cast.length > 0 || directors.length > 0 || writers.length > 0) tabs.push({ id: 'cast', label: 'Cast & crew', shortLabel: 'Cast' });
+  if (hasSimilar) tabs.push({ id: 'similar', label: 'More like this', shortLabel: 'Similar' });
   if (chapters.length > 0) tabs.push({ id: 'chapters', label: 'Chapters', count: chapters.length });
   tabs.push({ id: 'details', label: 'Details' });
   const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
@@ -802,6 +862,22 @@ export function ItemDetailPage({
     setShowMoreMenu(false);
     fn();
   };
+
+  const seasonLink = activeTab === 'episodes' && seriesDetail && (
+    <button
+      type="button"
+      onClick={() => onSelectSeries(seriesDetail.library_id, seriesDetail.title)}
+      className={BAR_PILL}
+    >
+      {seasonName}
+      <span className="text-ink-muted font-medium">· All seasons</span>
+      <ChevronRight className="w-4 h-4 text-ink-muted" aria-hidden="true" />
+    </button>
+  );
+  // A season of one has no Episodes tab, so there the arrows show on every tab.
+  const phoneStepper = (activeTab === 'episodes' || tabs[0].id !== 'episodes') && (prevEpisode || nextEpisode) && (
+    <EpisodeStepper className="md:hidden ml-auto" prev={prevEpisode} next={nextEpisode} onSelect={onSelectItem} />
+  );
 
   const hasTrackChoice = Boolean(detail && ((detail.versions?.length ?? 0) > 1 || audioTracks.length > 1 || subtitleTracks.length > 0));
   const trackSelectClass =
@@ -823,40 +899,18 @@ export function ItemDetailPage({
         art={[
           backdropSrc,
           isEpisode ? seriesDetail?.backdrop_url : undefined,
-          posterSrc,
-          isEpisode ? seriesDetail?.poster_url : undefined,
         ]}
+        posters={
+          (detail || loadFailure) && (!isEpisode || !activeSeriesTitle || seriesDetail || seriesSettled)
+            ? [posterSrc, isEpisode ? seriesDetail?.poster_url : undefined]
+            : undefined
+        }
         backLabel={backLabel}
         onBack={onBack}
         onArtChange={setHeroArt}
         topRight={
           (prevEpisode || nextEpisode) && (
-            <div className="flex items-center gap-2">
-              {prevEpisode && (
-                <button
-                  type="button"
-                  onClick={() => onSelectItem(prevEpisode)}
-                  title={`Previous: ${prevEpisode.title}`}
-                  aria-label={`Previous episode: ${prevEpisode.title}`}
-                  className={GLASS_CHIP}
-                >
-                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">Previous</span>
-                </button>
-              )}
-              {nextEpisode && (
-                <button
-                  type="button"
-                  onClick={() => onSelectItem(nextEpisode)}
-                  title={`Next: ${nextEpisode.title}`}
-                  aria-label={`Next episode: ${nextEpisode.title}`}
-                  className={GLASS_CHIP}
-                >
-                  <span className="hidden sm:inline">Next</span>
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              )}
-            </div>
+            <EpisodeStepper prev={prevEpisode} next={nextEpisode} onSelect={onSelectItem} />
           )
         }
       >
@@ -893,7 +947,11 @@ export function ItemDetailPage({
               />
             ),
             !isEpisode && activeItem.year && <span>{activeItem.year}</span>,
-            !isEpisode && genres.length > 0 && <DiscoverLinks names={genres.slice(0, 2)} kind="genre" onDiscover={onDiscover} />,
+            !isEpisode && genres.length > 0 && (
+              <span className={PHONE_HIDDEN_META}>
+                <DiscoverLinks names={genres.slice(0, 2)} kind="genre" onDiscover={onDiscover} />
+              </span>
+            ),
             activeItem.duration_ms > 0 && <span>{formatDuration(activeItem.duration_ms)}</span>,
             endsAt && <span>Ends at {endsAt}</span>,
             detail?.content_rating && <MetaBox>{detail.content_rating}</MetaBox>,
@@ -903,15 +961,13 @@ export function ItemDetailPage({
 
         <HeroSynopsis text={activeItem.overview} />
 
-        {/* Phones: Play, tracks and More on one line; Watch Together and Watchlist share the next. */}
-        <div className="flex flex-wrap items-center gap-2.5 mt-1 sm:mt-2">
-          <span aria-hidden="true" className="hidden max-sm:block max-sm:order-5 basis-full h-0 -my-[5px]" />
+        <div className={ACTION_ROW}>
           <button
             type="button"
             onPointerEnter={() => prefetchPlayer()}
             onFocus={() => prefetchPlayer()}
             onClick={() => launchPlayback()}
-            className={`${PRIMARY_PILL} max-sm:order-1 max-sm:flex-1 max-sm:justify-center`}
+            className={PRIMARY_PILL}
           >
             <Play className="w-[17px] h-[17px] fill-current shrink-0" aria-hidden="true" />
             <span className="truncate">
@@ -927,14 +983,14 @@ export function ItemDetailPage({
               disabled={togetherBusy}
               onClick={() => void launchTogether(hasResume && progress ? progress.position_ms : 0)}
               title="Watch in sync with other people on this server"
-              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+              className={ACTION_PILL}
             >
               {togetherBusy ? (
                 <Loader2 className="w-[18px] h-[18px] animate-spin" aria-hidden="true" />
               ) : (
                 <Users className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              Watch Together
+              <span className={ACTION_LABEL}>Watch Together</span>
             </button>
           )}
 
@@ -944,14 +1000,15 @@ export function ItemDetailPage({
               disabled={togglingMark === 'watchlist'}
               onClick={toggleWatchlist}
               aria-pressed={detail.in_watchlist}
-              className={`${GLASS_PILL_LABELLED} max-sm:order-6 max-sm:flex-1`}
+              title={detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
+              className={ACTION_PILL}
             >
               {detail.in_watchlist ? (
                 <BookmarkCheck className="w-[18px] h-[18px]" aria-hidden="true" />
               ) : (
                 <Bookmark className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
-              {detail.in_watchlist ? 'In watchlist' : 'Watchlist'}
+              <span className={ACTION_LABEL}>{detail.in_watchlist ? 'In watchlist' : 'Watchlist'}</span>
             </button>
           )}
 
@@ -962,7 +1019,6 @@ export function ItemDetailPage({
               popup="dialog"
               label="Audio and subtitles"
               icon={<Subtitles className="w-[18px] h-[18px]" aria-hidden="true" />}
-              className="max-sm:order-3"
             >
               <div className="p-2.5 space-y-3.5">
                 {detail.versions && detail.versions.length > 1 && (
@@ -1110,7 +1166,7 @@ export function ItemDetailPage({
 
 
           {detail && (
-            <DetailMenu open={showMoreMenu} onOpenChange={setShowMoreMenu} busy={refreshing} className="max-sm:order-4">
+            <DetailMenu open={showMoreMenu} onOpenChange={setShowMoreMenu} busy={refreshing}>
               {hasResume && (
                 <MenuGroup>
                   <MenuItem icon={<RotateCcw />} onSelect={closeMenuThen(() => launchPlayback(0))}>
@@ -1160,18 +1216,18 @@ export function ItemDetailPage({
                     Refresh metadata
                   </MenuItem>
                   <MenuItem icon={<Search />} onSelect={closeMenuThen(() => setShowRematch(true))}>
-                    Re-match metadata
+                    Fix match
                   </MenuItem>
                   <MenuItem
                     icon={<Pencil />}
-                    trailing={lockedMeta > 0 ? `${lockedMeta} locked` : undefined}
+                    trailing={lockedMeta > 0 ? `${lockedMeta} kept` : undefined}
                     onSelect={closeMenuThen(() => setShowEditor(true))}
                   >
-                    Edit metadata
+                    Edit details
                   </MenuItem>
                   <MenuItem
                     icon={<ImageIcon />}
-                    trailing={lockedImages > 0 ? `${lockedImages} locked` : undefined}
+                    trailing={lockedImages > 0 ? `${lockedImages} kept` : undefined}
                     onSelect={closeMenuThen(() => setShowImages(true))}
                   >
                     Edit images
@@ -1196,23 +1252,20 @@ export function ItemDetailPage({
         )}
       </DetailHero>
 
-      <div className="relative px-4 sm:px-6 lg:px-12 pt-2 [:root[data-theme='light']_&]:pt-7 pb-16">
+      <div className="relative px-4 sm:px-6 lg:px-12 sm:pt-2 [:root[data-theme='light']_&]:pt-5 sm:[:root[data-theme='light']_&]:pt-7 pb-16">
+        {!detail && loadFailure === 'failed' ? (
+          <LoadError title="Couldn’t load this title" onRetry={() => setAttempt((n) => n + 1)} />
+        ) : (
         <DetailTabs
           tabs={tabs}
           active={activeTab}
           onChange={setTab}
           right={
-            activeTab === 'episodes' &&
-            seriesDetail && (
-              <button
-                type="button"
-                onClick={() => onSelectSeries(seriesDetail.library_id, seriesDetail.title)}
-                className={BAR_PILL}
-              >
-                {seasonName}
-                <span className="text-ink-muted font-medium">· All seasons</span>
-                <ChevronRight className="w-4 h-4 text-ink-muted" aria-hidden="true" />
-              </button>
+            (seasonLink || phoneStepper) && (
+              <>
+                {seasonLink}
+                {phoneStepper}
+              </>
             )
           }
         >
@@ -1305,7 +1358,7 @@ export function ItemDetailPage({
                     },
                     {
                       label: 'Genres',
-                      value: (isEpisode ? genres.length > 0 : genres.length > 2) && (
+                      value: genres.length > 0 && (
                         <DiscoverLinks names={genres} kind="genre" onDiscover={onDiscover} />
                       ),
                     },
@@ -1370,6 +1423,7 @@ export function ItemDetailPage({
             </div>
           )}
         </DetailTabs>
+        )}
       </div>
 
       <ChunkErrorBoundary resetKey={`${itemId}:${showMediaInfo}:${showRematch}:${showImages}:${showSubtitles}`} compact>
@@ -1382,13 +1436,9 @@ export function ItemDetailPage({
           <IdentifyModal
             kind={activeItem.kind === 'episode' ? 'tv' : 'movie'}
             heading={activeItem.series_title || activeItem.title}
-            subtitle={
-              activeItem.kind === 'episode'
-                ? 'Choose the exact TV or Anime series from TMDB to re-match this episode.'
-                : 'Choose the exact movie from TMDB to update metadata and artwork.'
-            }
+            question={activeItem.kind === 'episode' ? 'Which series is this episode from?' : 'Which film is this file?'}
+            fileName={detail?.file_path?.split(/[\\/]/).pop()}
             initialQuery={activeItem.series_title || activeItem.title}
-            initialYear={activeItem.year}
             currentTMDBID={detail?.tmdb_id}
             lockedFields={detail?.locked_fields}
             onSelectCandidate={handleSelectIdentifyCandidate}
@@ -1436,9 +1486,9 @@ export function ItemDetailPage({
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal
-          eyebrow="Edit metadata"
           heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
-          subtitle="Edited fields are locked so library scans and TMDB refreshes keep your values."
+          noun={detail.kind === 'episode' ? 'episode' : detail.kind === 'movie' ? 'film' : 'title'}
+          moreHint="Genres, cast, people, dates, other titles"
           fields={ITEM_EDITOR_FIELDS}
           initial={itemEditorValues(detail)}
           initialLocked={(detail.locked_fields ?? []).filter((f): f is ItemEditableField => !isImageLock(f))}

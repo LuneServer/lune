@@ -154,10 +154,10 @@ interface CardContent {
   progress: number;
 }
 
-// Rendered width of the picture. The stage is the viewport minus the sidebar rail (0px < md, 88px md, 256px lg) and
+// Rendered width of the picture. The stage is the viewport minus the sidebar rail (0px < md, 88px md, 208px lg, 256px xl) and
 // the card's --W follows index.css. On phones the picture is taller than the card is wide, so it is cropped at the sides.
 const STAGE_ART_SIZES =
-  '(max-width: 640px) calc(181vw - 108px), (max-width: 767px) max(560px, 78vw), (max-width: 1023px) max(560px, calc(78vw - 69px)), min(1080px, calc(78vw - 200px))';
+  '(max-width: 640px) calc(181vw - 108px), (max-width: 767px) max(560px, 78vw), (max-width: 1023px) max(560px, calc(78vw - 69px)), (max-width: 1279px) max(560px, calc(78vw - 162px)), min(1080px, calc(78vw - 200px))';
 
 /** How long a card has to stay in front before its sharper picture is fetched; longer than a step takes. */
 const SHARPEN_AFTER_MS = 900;

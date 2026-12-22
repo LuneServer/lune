@@ -61,6 +61,7 @@ type RatingsStatus struct {
 	Running          bool                       `json:"running"`
 	Stats            store.ExternalRatingsStats `json:"stats"`
 	LastSync         *RatingsSyncReport         `json:"last_sync,omitempty"`
+	LastSuccessfulAt *time.Time                 `json:"last_successful_at,omitempty"`
 }
 
 // Service manages syncing external ratings from IMDb's non-commercial dataset and optional MDBList.
@@ -127,12 +128,26 @@ func (s *Service) Status(ctx context.Context) RatingsStatus {
 	running := s.running
 	s.mu.Unlock()
 
+	lastSync := s.loadLastSync(ctx)
+	lastSuccess := s.loadLastSuccessAt(ctx)
+	if lastSuccess == nil && lastSync != nil && lastSync.Err() == nil && !lastSync.FinishedAt.IsZero() {
+		t := lastSync.FinishedAt.UTC()
+		lastSuccess = &t
+	}
+	if lastSuccess == nil && s.store != nil {
+		if ts, err := s.store.GetLastExternalRatingUpdate(ctx); err == nil && ts != nil {
+			t := ts.UTC()
+			lastSuccess = &t
+		}
+	}
+
 	return RatingsStatus{
 		Config:           cfg.Masked(),
 		AvailableSources: cfg.AvailableSources(),
 		Running:          running,
 		Stats:            stats,
-		LastSync:         s.loadLastSync(ctx),
+		LastSync:         lastSync,
+		LastSuccessfulAt: lastSuccess,
 	}
 }
 
@@ -211,6 +226,9 @@ func (s *Service) Sync(ctx context.Context, force bool) (RatingsSyncReport, erro
 	rep.FinishedAt = time.Now().UTC()
 	rep.DurationMS = rep.FinishedAt.Sub(started).Milliseconds()
 	s.saveLastSync(ctx, rep)
+	if rep.Err() == nil && (cfg.IMDbEnabled || strings.TrimSpace(cfg.MDBListAPIKey) != "") {
+		s.saveLastSuccessAt(ctx, rep.FinishedAt)
+	}
 
 	if s.logger != nil {
 		s.logger.Info("ratings.sync_finished",

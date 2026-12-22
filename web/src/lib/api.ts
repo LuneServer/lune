@@ -92,6 +92,7 @@ export interface RatingsStatus {
   running: boolean;
   stats: RatingsStats;
   last_sync?: RatingsSyncReport;
+  last_successful_at?: string;
 }
 
 export interface MDBListTestResult {
@@ -192,6 +193,8 @@ export interface TOTPSetupResponse {
   otpauth_url: string;
   issuer: string;
   account: string;
+  /** An earlier key that was never confirmed has just stopped working. */
+  replaces_previous: boolean;
 }
 
 export interface TOTPEnableResponse {
@@ -357,11 +360,36 @@ export interface CreateBackupResponse extends BackupList {
   backup: BackupEntry;
 }
 
+export interface MaintenanceTaskResult {
+  finished_at: string;
+  outcome: 'completed' | 'skipped' | 'canceled' | 'failed' | string;
+  reason?: string;
+  error?: string;
+  items_removed?: number;
+  bytes_freed?: number;
+  events_pruned?: number;
+  generated?: number;
+  existing?: number;
+  total?: number;
+  missing_files?: number;
+  failed?: number;
+  total_bytes?: number;
+  backup_bytes?: number;
+  imdb_matched?: number;
+  mdblist_fetched?: number;
+  backup_file?: string;
+  backups_pruned?: number;
+}
+
 export interface MaintenanceStatus {
   config: MaintenanceConfig;
   running: boolean;
   progress?: MaintenanceProgress;
   last_run?: MaintenanceRunReport;
+  /** Most recent full housekeeping pass (excludes single-task manual runs). */
+  last_full_run?: MaintenanceRunReport;
+  /** Most recent outcome per task, preserved across single-task runs. */
+  task_results?: Partial<Record<MaintenanceTask, MaintenanceTaskResult>>;
   next_run_at?: string;
   server_timezone?: string;
   /** True while chapter still generation is paused and will resume once playback/scans end. */
@@ -1167,6 +1195,16 @@ export interface LibraryFilters {
   hdr?: boolean;
   dual_audio?: boolean;
   watched?: 'watched' | 'unwatched';
+  /** Only titles among the user's favourites. */
+  favorite?: boolean;
+}
+
+/** Where titles with one first letter start in a list sorted by name. */
+export interface TitleLetter {
+  /** "A" to "Z", "#" for digits and symbols (sorted before A), "other" for accents and other scripts (after Z). */
+  letter: string;
+  offset: number;
+  count: number;
 }
 
 /** `relevance` (best match first) only applies with a search query, where it is the server's default. */
@@ -1195,6 +1233,8 @@ export interface SubtitleStream {
   requires_burn_in?: boolean;
   stream_index?: number;
   url: string;
+  /** A sidecar's file name, without its folder. Only item details for admins have it. */
+  file_name?: string;
 }
 
 export interface SeriesTrackPreference {
@@ -1405,6 +1445,10 @@ export interface PlaybackHistoryEntry {
   duration_ms: number;
   completed: boolean;
   status: HistoryStatus;
+  /** With `item_state`: the title as it is now; absent when it was removed or is no longer visible. */
+  item?: MediaItemSummary;
+  /** With `item_state`: where the user has got to since, across all sessions. */
+  progress?: PlaybackProgress;
 }
 
 /** Filters shared by the history list and the statistics (stats always reflect the same filters). */
@@ -1459,6 +1503,8 @@ export interface HistoryPageParams {
   /** Hide sessions under 30s that weren't finished. */
   plays_only?: boolean;
   as_of?: string;
+  /** Adds `item` and `progress` to each entry (personal history only). */
+  item_state?: boolean;
 }
 
 export interface PlaybackSummary {
@@ -1551,6 +1597,7 @@ function historyPageQuery(f: HistoryFilters, page: HistoryPageParams): string {
     order: page.order,
     plays_only: page.plays_only ? 'true' : undefined,
     as_of: page.as_of,
+    item_state: page.item_state ? 'true' : undefined,
   });
 }
 
@@ -1597,6 +1644,13 @@ export interface ActiveStream {
   limited_by?: PlaybackLimitReason;
 }
 
+/** An account that still exists, named in the audit log. */
+export interface AuditPerson {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
 export interface AuditEvent {
   id: number;
   event_type: string;
@@ -1604,6 +1658,19 @@ export interface AuditEvent {
   client_ip: string;
   detail: string;
   created_at: string;
+  /** Who did it. Absent when nobody was signed in, or when the account is gone. */
+  actor?: AuditPerson;
+  /** The account it was done to. */
+  target?: AuditPerson;
+  /** The library item it is about, while it is still in the library. */
+  item?: {
+    id: string;
+    title: string;
+    series_title?: string;
+    season_number?: number;
+    episode_number?: number;
+    absolute_episode_number?: number;
+  };
 }
 
 export interface SeriesSummary {
@@ -2189,6 +2256,10 @@ export const api = {
       sort?: SortOption;
       limit?: number;
       offset?: number;
+      /** Leaves out episodes, which `listSeries` lists by series. */
+      standalone?: boolean;
+      /** Also returns `letters` for the whole list, when it is sorted by title. */
+      letters?: boolean;
     },
     signal?: AbortSignal,
   ) => {
@@ -2207,11 +2278,14 @@ export const api = {
     if (params?.hdr) qs.set('hdr', 'true');
     if (params?.dual_audio) qs.set('dual_audio', 'true');
     if (params?.watched) qs.set('watched', params.watched);
+    if (params?.favorite) qs.set('favorite', 'true');
     if (params?.sort) qs.set('sort', params.sort);
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.offset) qs.set('offset', String(params.offset));
+    if (params?.standalone) qs.set('standalone', 'true');
+    if (params?.letters) qs.set('letters', 'true');
     const qStr = qs.toString();
-    return request<{ items: MediaItemSummary[]; total: number; limit?: number; offset?: number }>(
+    return request<{ items: MediaItemSummary[]; total: number; limit?: number; offset?: number; letters?: TitleLetter[] }>(
       `/api/v1/items${qStr ? `?${qStr}` : ''}`,
       signal ? { signal } : undefined,
     );
@@ -2272,10 +2346,12 @@ export const api = {
       headers: { 'Content-Type': 'application/octet-stream' },
     });
   },
-  deleteItemSubtitle: (id: string, index: number) =>
-    request<ItemSubtitlesMutation>(`/api/v1/items/${encodeURIComponent(id)}/subtitles/${index}`, {
-      method: 'DELETE',
-    }),
+  /** With `fileName`, the server refuses if a different file is at that index now. */
+  deleteItemSubtitle: (id: string, index: number, fileName?: string) =>
+    request<ItemSubtitlesMutation>(
+      `/api/v1/items/${encodeURIComponent(id)}/subtitles/${index}${fileName ? `?file_name=${encodeURIComponent(fileName)}` : ''}`,
+      { method: 'DELETE' },
+    ),
   getSeriesTrackPreference: (libraryId: string, title: string, signal?: AbortSignal) => {
     const q = new URLSearchParams({ library_id: libraryId, title });
     return request<SeriesTrackPreference>(
@@ -2325,6 +2401,8 @@ export const api = {
       person?: string;
       studio?: string;
       sort?: SortOption;
+      /** Also returns `letters`, when the list is sorted by title. */
+      letters?: boolean;
     },
     signal?: AbortSignal,
   ) => {
@@ -2342,9 +2420,11 @@ export const api = {
     if (params?.hdr) qs.set('hdr', 'true');
     if (params?.dual_audio) qs.set('dual_audio', 'true');
     if (params?.watched) qs.set('watched', params.watched);
+    if (params?.favorite) qs.set('favorite', 'true');
     if (params?.sort) qs.set('sort', params.sort);
+    if (params?.letters) qs.set('letters', 'true');
     const qStr = qs.toString();
-    return request<{ series: SeriesSummary[] }>(
+    return request<{ series: SeriesSummary[]; letters?: TitleLetter[] }>(
       `/api/v1/series${qStr ? `?${qStr}` : ''}`,
       signal ? { signal } : undefined,
     );
