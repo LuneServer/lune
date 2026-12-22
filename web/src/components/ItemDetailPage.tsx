@@ -769,6 +769,8 @@ export function ItemDetailPage({
       await onWatchTogether(activeItem, launchOptions(startMS));
     } catch (e) {
       setError(actionErrorMessage('Couldn’t start Watch Together.', e));
+    } finally {
+      // Still here if they chose to stay with something unsaved.
       setTogetherBusy(false);
     }
   }
