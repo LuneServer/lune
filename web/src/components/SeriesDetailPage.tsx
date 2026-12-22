@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
   CheckCheck,
@@ -37,7 +37,7 @@ import {
 } from '../lib/api';
 import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
 import { formatEpisodeCode } from '../lib/episodeFormat';
-import { formatServerError } from '../lib/errorMessage';
+import { formatServerError, watchedErrorMessage } from '../lib/errorMessage';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
@@ -180,7 +180,11 @@ export function SeriesDetailPage({
   );
   const [selectedSeason, setSelectedSeason] = useState<number | null>(() => initialSeriesSeason(cachedSeries));
   const [loading, setLoading] = useState(!cachedSeries);
-  const [togglingId, setTogglingId] = useState('');
+  // Episodes whose watched mark is being saved, and the ones where saving it failed.
+  const [togglingIds, setTogglingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [episodeErrors, setEpisodeErrors] = useState<Record<string, string>>({});
+  const [seasonError, setSeasonError] = useState<{ season: number; message: string } | null>(null);
+  const loadSeq = useRef(0);
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'series-watched' | 'season-watched' | null>(null);
   const [togetherBusy, setTogetherBusy] = useState(false);
   const [togetherErr, setTogetherErr] = useState('');
@@ -254,9 +258,12 @@ export function SeriesDetailPage({
     async (signal?: AbortSignal, force = false) => {
       const epoch = getCacheEpoch();
       const key = `series:${seriesCacheKey(libraryId, title)}`;
+      const seq = ++loadSeq.current;
       const d = force
         ? await api.getSeriesDetail(libraryId, title, signal)
         : await dedupeInFlight(key, () => api.getSeriesDetail(libraryId, title));
+      // Several marks can be saving at once; an answer overtaken by a newer request is already out of date.
+      if (seq !== loadSeq.current) return d;
       viewCache.setSeriesDetail(libraryId, title, d, epoch);
       setDetail(d);
       setSelectedSeason((cur) => {
@@ -332,14 +339,21 @@ export function SeriesDetailPage({
   }, [libraryId, title, loadSeries, attempt]);
 
   async function handleToggleWatched(ep: MediaItemSummary, progress?: PlaybackProgress) {
-    setTogglingId(ep.id);
+    const nextCompleted = !progress?.completed;
+    setTogglingIds((ids) => new Set(ids).add(ep.id));
+    setEpisodeErrors(({ [ep.id]: _cleared, ...rest }) => rest);
     try {
-      const nextCompleted = !progress?.completed;
       await api.updateProgress(ep.id, nextCompleted ? ep.duration_ms || 1 : 0, nextCompleted);
       await loadSeries(undefined, true);
       onMetadataUpdated();
+    } catch {
+      setEpisodeErrors((errors) => ({ ...errors, [ep.id]: watchedErrorMessage('this', nextCompleted) }));
     } finally {
-      setTogglingId('');
+      setTogglingIds((ids) => {
+        const next = new Set(ids);
+        next.delete(ep.id);
+        return next;
+      });
     }
   }
 
@@ -380,6 +394,8 @@ export function SeriesDetailPage({
     if (!detail || togglingMark) return;
     setTogglingMark(seasonNumber === undefined ? 'series-watched' : 'season-watched');
     setError('');
+    setSeasonError(null);
+    setEpisodeErrors({});
     try {
       await api.setSeriesWatched({
         library_id: detail.library_id,
@@ -389,8 +405,10 @@ export function SeriesDetailPage({
       });
       await loadSeries(undefined, true);
       onMetadataUpdated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watched state');
+    } catch {
+      // The season button is down by the episodes, so its message goes there; the series one is in the menu above.
+      if (seasonNumber === undefined) setError(watchedErrorMessage('the series', completed));
+      else setSeasonError({ season: seasonNumber, message: watchedErrorMessage('the season', completed) });
     } finally {
       setTogglingMark(null);
     }
@@ -760,12 +778,11 @@ export function SeriesDetailPage({
                 )}
                 <button
                   type="button"
-                  disabled={togglingMark === 'season-watched'}
+                  aria-disabled={togglingMark === 'season-watched' || undefined}
                   onClick={() => handleBulkWatched(!activeSeasonAllWatched, activeSeason.season_number)}
                   aria-label={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
                   title={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
-                  aria-pressed={activeSeasonAllWatched}
-                  className={`${BAR_PILL} max-sm:order-2 max-sm:w-10 max-sm:px-0 max-sm:justify-center ${seasonWatched > 0 ? '' : 'max-sm:ml-auto'}`}
+                  className={`${BAR_PILL} aria-disabled:opacity-50 max-sm:order-2 max-sm:w-10 max-sm:px-0 max-sm:justify-center ${seasonWatched > 0 ? '' : 'max-sm:ml-auto'}`}
                 >
                   <CheckCheck className="w-4 h-4" aria-hidden="true" />
                   <span className="hidden sm:inline">{activeSeasonAllWatched ? 'Season watched' : 'Mark season watched'}</span>
@@ -782,6 +799,12 @@ export function SeriesDetailPage({
                 ))}
               </div>
             ) : (
+              <>
+              {seasonError && seasonError.season === activeSeason?.season_number && (
+                <p role="alert" className="mb-4 max-sm:mb-5 text-sm font-medium text-danger">
+                  {seasonError.message}
+                </p>
+              )}
               <div className={EPISODE_GRID}>
                 {activeSeason?.episodes.map(({ item: ep, progress }) => {
                   const isNext = detail.next_up?.id === ep.id;
@@ -795,11 +818,13 @@ export function SeriesDetailPage({
                       onPlay={() => onPlayEpisode(ep)}
                       onOpen={() => onSelectEpisode(ep)}
                       onToggleWatched={() => void handleToggleWatched(ep, progress)}
-                      toggling={togglingId === ep.id}
+                      toggling={togglingIds.has(ep.id)}
+                      error={episodeErrors[ep.id]}
                     />
                   );
                 })}
               </div>
+              </>
             ))}
 
           {activeTab === 'cast' && <CastPanel cast={cast} onDiscover={onDiscover} />}
