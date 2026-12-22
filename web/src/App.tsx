@@ -69,7 +69,7 @@ import {
   warmChunk,
 } from './lib/prefetch';
 import { mergeByScore } from './lib/searchMerge';
-import { libraryOrHome } from './lib/titleBack';
+import { isLibraryGone, libraryOrHome } from './lib/titleBack';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
 import {
@@ -490,6 +490,8 @@ export function App() {
   const [librariesLoaded, setLibrariesLoaded] = useState<boolean>(() => Boolean(viewCache.getLibraries()));
   const librariesRef = useRef<Library[]>(libraries);
   librariesRef.current = libraries;
+  // The last try at the list failed, so what it lacks may just not have arrived.
+  const [librariesFailed, setLibrariesFailed] = useState(false);
 
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortOption>('title');
@@ -635,14 +637,22 @@ export function App() {
   }, []);
 
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
-  const navigateTo = useCallback((nextView: View) => {
+  const navigateTo = useCallback((nextView: View, { replace = false }: { replace?: boolean } = {}) => {
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
     const nextPath = viewToPath(nextView);
     const currentPath = window.location.pathname;
     scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
-    if (currentPath !== nextPath) {
+    if (currentPath !== nextPath && replace) {
+      // A dead link is swapped for where it leads, so Back doesn't return to it.
+      const state = window.history.state as LuneHistoryState | null;
+      window.history.replaceState(
+        { lune: true, entryId: currentEntryIdRef.current, prevPath: state?.prevPath } satisfies LuneHistoryState,
+        '',
+        nextPath,
+      );
+    } else if (currentPath !== nextPath) {
       const nextEntryId = nextEntryIdRef.current++;
       window.history.pushState(
         { lune: true, entryId: nextEntryId, prevPath: currentPath } satisfies LuneHistoryState,
@@ -1105,10 +1115,20 @@ export function App() {
 
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
       let libs = librariesRef.current;
+      const libraryId = view.kind === 'library' || view.kind === 'recent' ? view.libraryId : undefined;
+      // A library the held list lacks may be new: ask again before calling it gone.
+      const unlisted = libraryId !== undefined && !libs.some((l) => l.id === libraryId);
       const needsBlockingLibs =
-        (force || libs.length === 0) &&
-        (view.kind === 'home' || view.kind === 'library' || view.kind === 'recent' || view.kind === 'console');
+        unlisted ||
+        ((force || libs.length === 0) &&
+          (view.kind === 'home' || view.kind === 'library' || view.kind === 'recent' || view.kind === 'console'));
+      const leaveIfGone = (fetched: Library[] | null) => {
+        if (libraryId === undefined || !isLibraryGone(libraryId, fetched)) return false;
+        navigateTo({ kind: 'home' }, { replace: true });
+        return true;
+      };
       if (needsBlockingLibs) {
+        setLibrariesFailed(false);
         const fetchedLibs = await (force
           ? api.listLibraries(signal).then((r) => r.libraries)
           : fetchLibrariesDedupe()
@@ -1120,6 +1140,8 @@ export function App() {
           setLibraries(libs);
         }
         setLibrariesLoaded(true);
+        setLibrariesFailed(!fetchedLibs);
+        if (leaveIfGone(fetchedLibs) || (unlisted && !fetchedLibs)) return;
       } else if (force || !viewCache.isLibrariesFresh() || libs.length === 0) {
         (force ? api.listLibraries(signal).then((r) => r.libraries) : fetchLibrariesDedupe())
           .then((fetchedLibs) => {
@@ -1127,19 +1149,14 @@ export function App() {
             viewCache.setLibraries(fetchedLibs, epoch);
             setLibraries(fetchedLibs);
             setLibrariesLoaded(true);
+            setLibrariesFailed(false);
+            leaveIfGone(fetchedLibs);
           })
           .catch(() => {
-            if (!isStale()) setLibrariesLoaded(true);
+            if (isStale()) return;
+            setLibrariesLoaded(true);
+            setLibrariesFailed(true);
           });
-      }
-
-      if (
-        (view.kind === 'library' || view.kind === 'recent') &&
-        libs.length > 0 &&
-        !libs.some((l) => l.id === view.libraryId)
-      ) {
-        navigateTo({ kind: 'home' });
-        return;
       }
 
       // Detail, watch, requests & pairing views fetch their own data; don't run unnecessary catalog fetches here.
@@ -1783,6 +1800,12 @@ export function App() {
   const gridReady = Boolean(activeGridKey && (gridState.key === activeGridKey || cachedGrid));
   const gridFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
   const retryGrid = () => void loadData({ force: true });
+  // A library page whose library isn't in hand: the list is still coming, or it failed to load.
+  const awaitingLibrary = librariesFailed ? (
+    <LoadError title="Couldn’t load this library" onRetry={retryGrid} />
+  ) : (
+    <LibraryPageSkeleton />
+  );
   // When changing filters or sort inside the same library, keep the previous wall visible (dimmed)
   // while the new query loads instead of flashing a skeleton or empty state. Not once it has failed:
   // the old titles would pass for the new result.
@@ -2039,7 +2062,7 @@ export function App() {
     view.kind === 'item'
       ? { kind: 'home' }
       : view.kind === 'series'
-        ? libraryOrHome(view.libraryId, libraries, librariesLoaded)
+        ? libraryOrHome(view.libraryId, libraries, librariesLoaded && !librariesFailed)
         : view.kind === 'collection'
           ? { kind: 'collections' }
           : null;
@@ -2740,7 +2763,7 @@ export function App() {
             );
           })()}
 
-          {view.kind === 'recent' && !recentLibrary && !librariesLoaded && <LibraryPageSkeleton />}
+          {view.kind === 'recent' && !recentLibrary && awaitingLibrary}
 
           {view.kind === 'recent' && recentLibrary && (
             <div className="relative">
@@ -2857,9 +2880,7 @@ export function App() {
             );
           })()}
 
-          {view.kind === 'library' && !activeLibrary && !isSearching && !librariesLoaded && (
-            <LibraryPageSkeleton />
-          )}
+          {view.kind === 'library' && !activeLibrary && !isSearching && awaitingLibrary}
 
           {view.kind === 'library' && activeLibrary && !isSearching && (() => {
             const favIdSet = favoritesOnly ? new Set(favoriteItems.map((f) => f.id)) : null;
