@@ -188,7 +188,7 @@ export function CollectionDetailPage({
   if (!detail) {
     return (
       <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12 space-y-6">
-        <button type="button" onClick={onBack} className={BAR_PILL}>
+        <button type="button" onClick={onBack} className={`${BAR_PILL} max-md:hidden`}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {backLabel}
         </button>

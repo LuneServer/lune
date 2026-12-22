@@ -2033,6 +2033,19 @@ export function App() {
     }
   };
 
+  // Title pages: where Back goes when there is no earlier page.
+  const titleFallback: View | null =
+    view.kind === 'item'
+      ? { kind: 'home' }
+      : view.kind === 'series'
+        ? { kind: 'library', libraryId: view.libraryId }
+        : view.kind === 'collection'
+          ? { kind: 'collections' }
+          : null;
+  const titleBack = titleFallback
+    ? { label: backLabelFor(titleFallback), onBack: () => goBack(titleFallback) }
+    : undefined;
+
   const shellNav: ShellNavProps = {
     user,
     libraries,
@@ -2204,7 +2217,7 @@ export function App() {
       {!isWatchView && <AppSidebar {...shellNav} />}
 
       <div className={`flex-1 min-w-0 flex flex-col ${isWatchView ? '' : MOBILE_TAB_BAR_PADDING}`}>
-      {!isWatchView && <MobileTopBar {...shellNav} />}
+      {!isWatchView && <MobileTopBar {...shellNav} back={titleBack} />}
 
       {/* Full-Bleed Detail Pages (Item / Series) */}
       {isFullBleedPage ? (
@@ -2295,6 +2308,7 @@ export function App() {
                 isAdmin={user.role === 'admin'}
                 backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
                 onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                onGoHome={() => navigateTo({ kind: 'home' })}
                 onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
                 onPlayEpisode={(ep) => startPlayback(ep)}
                 onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
