@@ -166,7 +166,8 @@ export function EpisodeCard({
         watched && (
           <span
             title="Watched"
-            className="grid place-items-center shrink-0 w-11 h-11 max-sm:-mr-1.5 sm:absolute sm:right-3 sm:top-3 sm:w-8 sm:h-8"
+            // Over the picture's corner from `sm` up, where clicks belong to Play.
+            className="grid place-items-center shrink-0 w-11 h-11 max-sm:-mr-1.5 sm:pointer-events-none sm:absolute sm:right-3 sm:top-3 sm:w-8 sm:h-8"
           >
             <WatchedMark watched />
             <span className="sr-only">Watched</span>
