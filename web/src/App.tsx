@@ -2160,7 +2160,7 @@ export function App() {
       : []),
     {
       id: 'switch-profile',
-      label: 'Switch Profile',
+      label: 'Switch profile',
       detail: 'Change household profile',
       keywords: 'profile user account kids household pin',
       icon: <Users className={iconClass} />,
