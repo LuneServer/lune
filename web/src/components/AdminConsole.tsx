@@ -487,7 +487,6 @@ export function AdminConsole({
             {section === 'insights' &&
               (insight ? (
                 <InsightsDetail
-                  scope="admin"
                   subject={insight}
                   backLabel="All insights"
                   onBack={() => onOpenInsight(undefined)}
@@ -497,7 +496,6 @@ export function AdminConsole({
                 />
               ) : (
                 <WatchInsights
-                  scope="admin"
                   onOpenUser={(userId) => onOpenInsight({ kind: 'user', userId })}
                   onOpenTitle={onOpenInsight}
                 />

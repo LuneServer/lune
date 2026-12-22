@@ -38,6 +38,7 @@ export const chunkLoaders = {
   collectionsPage: () => import('../components/CollectionsPage'),
   collectionDetail: () => import('../components/CollectionDetailPage'),
   requestsPage: () => import('../components/RequestsPage'),
+  historyPage: () => import('../components/history/HistoryPage'),
   watchInsights: () => import('../components/WatchInsights'),
   insightsDetail: () => import('../components/InsightsDetail'),
   devicePair: () => import('../components/DevicePair'),

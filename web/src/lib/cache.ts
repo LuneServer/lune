@@ -15,6 +15,7 @@ import type {
   MediaItemSummary,
   MediaRequest,
   NextUpItem,
+  PlaybackHistoryEntry,
   PlaybackStats,
   RatingSource,
   RecentlyAddedEntry,
@@ -24,6 +25,7 @@ import type {
   SimilarMediaResponse,
   TitleLetter,
 } from './api';
+import type { HistoryControlsState } from '../components/insights/useHistoryQuery';
 import type { TitleSlots } from './libraryWall';
 
 interface CacheEntry<T> {
@@ -104,6 +106,17 @@ export interface RequestsViewState {
   ratingSource: RatingSource;
   requests: MediaRequest[];
   pendingCount: number;
+}
+
+/** A History page as it was left, so Back returns to the same day. */
+export interface HistoryViewState {
+  controls: HistoryControlsState;
+  showShort: boolean;
+  insightsOpen: boolean;
+  entries: PlaybackHistoryEntry[];
+  total: number;
+  asOf?: string;
+  stats: PlaybackStats | null;
 }
 
 const DEFAULT_FRESH_MS = 30_000;
@@ -254,6 +267,7 @@ export function getCollectionsVersion(): number {
 function acceptCollectionsVersion(expected?: number): boolean {
   return expected === undefined || expected === collectionsVersion;
 }
+const historyStates = new Map<string, HistoryViewState>();
 const libraryFacetsCache = new Map<string, CacheEntry<LibraryFacets>>();
 const gridCache = new Map<string, CacheEntry<GridViewData>>();
 const itemDetailCache = new Map<string, CacheEntry<MediaItemDetail>>();
@@ -292,6 +306,7 @@ export function clearAllCaches(): void {
   adminWeekStatsCache = undefined;
   collectionsListCache.clear();
   collectionDetailCache.clear();
+  historyStates.clear();
   libraryFacetsCache.clear();
   gridCache.clear();
   itemDetailCache.clear();
@@ -576,6 +591,16 @@ export const viewCache = {
     if (!acceptEpoch(expectedEpoch)) return false;
     adminWeekStatsCache = { value: stats, fetchedAt: Date.now(), epoch: catalogEpoch };
     return true;
+  },
+
+  getHistoryState(key: string): HistoryViewState | undefined {
+    return historyStates.get(key);
+  },
+  /** Keeps the few pages Back is likely to reach; a long history is a lot of rows. */
+  setHistoryState(key: string, state: HistoryViewState): void {
+    historyStates.delete(key);
+    historyStates.set(key, state);
+    if (historyStates.size > 5) historyStates.delete(historyStates.keys().next().value!);
   },
 
   getRequestsState(): RequestsViewState | undefined {

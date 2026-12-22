@@ -1413,6 +1413,10 @@ export interface PlaybackHistoryEntry {
   duration_ms: number;
   completed: boolean;
   status: HistoryStatus;
+  /** With `item_state`: the title as it is now; absent when it was removed or is no longer visible. */
+  item?: MediaItemSummary;
+  /** With `item_state`: where the user has got to since, across all sessions. */
+  progress?: PlaybackProgress;
 }
 
 /** Filters shared by the history list and the statistics (stats always reflect the same filters). */
@@ -1467,6 +1471,8 @@ export interface HistoryPageParams {
   /** Hide sessions under 30s that weren't finished. */
   plays_only?: boolean;
   as_of?: string;
+  /** Adds `item` and `progress` to each entry (personal history only). */
+  item_state?: boolean;
 }
 
 export interface PlaybackSummary {
@@ -1559,6 +1565,7 @@ function historyPageQuery(f: HistoryFilters, page: HistoryPageParams): string {
     order: page.order,
     plays_only: page.plays_only ? 'true' : undefined,
     as_of: page.as_of,
+    item_state: page.item_state ? 'true' : undefined,
   });
 }
 

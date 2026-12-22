@@ -114,8 +114,7 @@ const CollectionDetailPage = lazy(() =>
   chunkLoaders.collectionDetail().then((m) => ({ default: m.CollectionDetailPage })),
 );
 const RequestsPage = lazy(() => chunkLoaders.requestsPage().then((m) => ({ default: m.RequestsPage })));
-const WatchInsights = lazy(() => chunkLoaders.watchInsights().then((m) => ({ default: m.WatchInsights })));
-const InsightsDetail = lazy(() => chunkLoaders.insightsDetail().then((m) => ({ default: m.InsightsDetail })));
+const HistoryPage = lazy(() => chunkLoaders.historyPage().then((m) => ({ default: m.HistoryPage })));
 const DevicePair = lazy(() => chunkLoaders.devicePair().then((m) => ({ default: m.DevicePair })));
 const WatchTogetherJoin = lazy(() =>
   chunkLoaders.watchTogetherJoin().then((m) => ({ default: m.WatchTogetherJoin })),
@@ -180,7 +179,7 @@ function preloadRouteChunk(v: View): void {
       warmChunk(chunkLoaders.requestsPage);
       break;
     case 'history':
-      warmChunk(v.insight ? chunkLoaders.insightsDetail : chunkLoaders.watchInsights);
+      warmChunk(chunkLoaders.historyPage);
       break;
     case 'pair':
       warmChunk(chunkLoaders.devicePair);
@@ -1926,7 +1925,7 @@ export function App() {
         prefetchCollectionsView();
         break;
       case 'history':
-        warmChunk(chunkLoaders.watchInsights);
+        warmChunk(chunkLoaders.historyPage);
         break;
       case 'requests':
         warmChunk(chunkLoaders.requestsPage);
@@ -2349,34 +2348,15 @@ export function App() {
             )
           )}
 
-          {view.kind === 'history' && !view.insight && (
+          {view.kind === 'history' && (
             <Suspense fallback={<RouteFallback />}>
-              <WatchInsights
-                scope="me"
-                header={
-                  <header className="min-w-0">
-                    <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
-                      History
-                    </h1>
-                    <p className="mt-2 text-[15px] text-ink-secondary">
-                      What you’ve watched on this profile, and how much.
-                    </p>
-                  </header>
-                }
-                onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
-              />
-            </Suspense>
-          )}
-
-          {view.kind === 'history' && view.insight && (
-            <Suspense fallback={<RouteFallback />}>
-              <InsightsDetail
-                scope="me"
-                subject={view.insight}
-                backLabel="History"
+              <HistoryPage
+                subject={view.insight?.kind === 'user' ? undefined : view.insight}
                 onBack={() => goToTargetOrBack({ kind: 'history' })}
                 onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
+                onOpen={(e) => navigateTo({ kind: 'item', itemId: e.item_id, initialItem: e.item })}
                 onOpenInLibrary={openInsightInLibrary}
+                onResume={(e, fromMS) => e.item && startPlayback(e.item, fromMS ? { startPositionMS: fromMS } : undefined)}
               />
             </Suspense>
           )}
