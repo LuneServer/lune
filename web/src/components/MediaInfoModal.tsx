@@ -208,7 +208,7 @@ export function MediaInfoModal({ detail, onClose }: Props) {
                     <div className="text-sm font-medium text-ink flex items-center gap-2 flex-wrap">
                       <span>{sub.label}</span>
                       <span className="px-2 py-0.5 rounded-full bg-tone/[0.08] text-[11px] font-medium text-ink-secondary">
-                        Sidecar{sub.format ? ` · ${sub.format.toUpperCase()}` : ''}
+                        Subtitle file{sub.format ? ` · ${sub.format.toUpperCase()}` : ''}
                       </span>
                       {sub.forced && (
                         <span className="px-2 py-0.5 rounded-full bg-tone/12 text-[11px] font-medium text-ink">
