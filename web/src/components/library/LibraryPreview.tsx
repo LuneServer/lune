@@ -9,6 +9,7 @@ import {
   type SeriesDetail,
   type SeriesSummary,
 } from '../../lib/api';
+import { formatServerError } from '../../lib/errorMessage';
 import { viewCache } from '../../lib/cache';
 import { formatEpisodeCode } from '../../lib/episodeFormat';
 import {
@@ -173,7 +174,7 @@ export function LibraryPreview({
         setSeriesDetail(next);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Couldn’t update your watchlist');
+      setError(formatServerError(err, 'Couldn’t update your watchlist. Try again.'));
     } finally {
       setToggling(false);
     }

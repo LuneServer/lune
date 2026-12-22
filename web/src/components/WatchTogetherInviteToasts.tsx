@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Users, X } from 'lucide-react';
-import { api, ApiError, type MediaItemSummary, type TogetherInvite } from '../lib/api';
+import { api, type MediaItemSummary, type TogetherInvite } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { formatEpisodeCode } from '../lib/episodeFormat';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -66,7 +67,7 @@ export function WatchTogetherInviteToasts({
     } catch (e) {
       setErr({
         roomId: inv.room_id,
-        message: e instanceof ApiError ? e.message : kind === 'accept' ? 'Couldn’t join. Try again.' : 'Try again.',
+        message: formatServerError(e, kind === 'accept' ? 'Couldn’t join. Try again.' : 'Couldn’t decline that. Try again.'),
       });
     } finally {
       setBusy(null);
