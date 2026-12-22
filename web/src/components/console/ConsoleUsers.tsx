@@ -573,12 +573,12 @@ export function ConsoleUsers({
                           {u.totp_enabled && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium text-healthy">
                               <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                              2FA
+                              Two-step sign-in
                             </span>
                           )}
                           {u.totp_required && !u.totp_enabled && (
                             <span className="px-2 py-0.5 rounded-full bg-warning/15 text-xs font-medium text-warning">
-                              2FA required
+                              Two-step sign-in required
                             </span>
                           )}
                           {u.disabled && (
@@ -713,7 +713,7 @@ export function ConsoleUsers({
                                 void handleResetTOTP(u);
                               }}
                             >
-                              Reset two-factor sign-in
+                              Reset two-step sign-in
                             </MenuItem>
                           )}
                         </MenuGroup>
@@ -1027,7 +1027,7 @@ export function ConsoleUsers({
                         {u.id !== currentUserId && (
                           <p className="text-xs text-ink-secondary leading-relaxed">
                             <span className="font-medium text-warning">Note:</span> Pair TV / app creates a one-time
-                            code that lets the device in and signs it in as @{u.username} without a password or 2FA
+                            code that lets the device in and signs it in as @{u.username} without a password or two-step sign-in
                             (logged and @{u.username} is notified). Browser links only let the browser through Airlock.
                           </p>
                         )}

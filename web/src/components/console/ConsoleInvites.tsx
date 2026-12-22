@@ -317,7 +317,7 @@ export function ConsoleInvites({
                           </span>
                           {inv.require_totp && (
                             <span className="px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium text-healthy">
-                              2FA required
+                              Two-step sign-in required
                             </span>
                           )}
                         </div>
@@ -465,7 +465,7 @@ export function ConsoleInvites({
 
           <div className="divide-y divide-tone/[0.06] border-t border-tone/[0.06]">
             <SwitchRow
-              label="Require two-factor sign-in"
+              label="Require two-step sign-in"
               description="They set up an authenticator app when they create their account."
               checked={requireTOTP}
               onChange={setRequireTOTP}
