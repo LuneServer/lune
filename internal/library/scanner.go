@@ -2115,14 +2115,7 @@ func (s *Service) markRequestsAvailableForItems(ctx context.Context, items []sto
 			fulfilled = append(fulfilled, reqs...)
 		}
 	}
-	if len(fulfilled) > 0 {
-		s.mu.Lock()
-		hook := s.onRequestsAvailable
-		s.mu.Unlock()
-		if hook != nil {
-			hook(fulfilled)
-		}
-	}
+	s.requestsAvailable(fulfilled)
 }
 
 func filterFingerprintsForSubtree(all map[string]store.MediaFileFingerprint, target string) map[string]store.MediaFileFingerprint {
