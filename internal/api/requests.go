@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -34,13 +35,20 @@ type MediaRequestDTO struct {
 	ExternalService string     `json:"external_service,omitempty"`
 	ExternalID      int        `json:"external_id,omitempty"`
 	ReviewedBy      string     `json:"reviewed_by,omitempty"`
+	ReviewedByName  string     `json:"reviewed_by_name,omitempty" doc:"Name of whoever approved or declined the request"`
 	ReviewedAt      *time.Time `json:"reviewed_at,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+	// Set when the title is in a library the caller can open, named as on Discover results.
+	LibraryItemID      string `json:"library_item_id,omitempty"`
+	LibraryID          string `json:"library_id,omitempty"`
+	LibrarySeriesTitle string `json:"library_series_title,omitempty"`
+
+	Sending bool `json:"sending,omitempty" doc:"The request is on its way to Radarr or Sonarr this moment; its status is still the one from before"`
 }
 
 type DiscoverInput struct {
-	Tab       string  `query:"tab" default:"trending" enum:"trending,movies,tv,anime"`
+	Tab       string  `query:"tab" default:"trending" enum:"trending,movies,tv,anime,mixed" doc:"trending answers with movies only once a filter or sort is set; mixed is the same list but keeps movies and TV together then"`
 	Query     string  `query:"q"`
 	Page      int     `query:"page" default:"1" minimum:"1" maximum:"500"`
 	Sort      string  `query:"sort"`
@@ -59,13 +67,17 @@ type DiscoverResponse struct {
 type ListRequestsInput struct {
 	Scope  string `query:"scope"`
 	Status string `query:"status"`
+	Group  string `query:"group" enum:"open,added,declined" doc:"open is everything still to be fulfilled, including requests that failed to send, with failed then pending ones first"`
 	Limit  int    `query:"limit" default:"100" minimum:"1" maximum:"200"`
+	Offset int    `query:"offset" minimum:"0"`
 }
 
 type ListRequestsResponse struct {
 	Body struct {
 		Requests     []MediaRequestDTO `json:"requests"`
 		PendingCount int               `json:"pending_count"`
+		Counts       map[string]int    `json:"counts,omitempty" doc:"Requests in scope by stored status, whatever the group or status filter"`
+		HasMore      bool              `json:"has_more,omitempty"`
 	}
 }
 
@@ -166,17 +178,25 @@ func registerRequestRoutes(api huma.API, reqSvc *requests.Service, ratingsSvc *r
 			out.Body.Requests = []MediaRequestDTO{}
 			return out, nil
 		}
-		items, pendingCount, err := reqSvc.ListRequests(ctx, user, in.Scope, in.Status, in.Limit)
+		res, err := reqSvc.ListRequests(ctx, user, requests.ListFilter{
+			Scope:  in.Scope,
+			Status: in.Status,
+			Group:  in.Group,
+			Limit:  in.Limit,
+			Offset: in.Offset,
+		})
 		if err != nil {
 			return nil, mapRequestError(err)
 		}
 		out := &ListRequestsResponse{}
-		out.Body.Requests = make([]MediaRequestDTO, 0, len(items))
+		out.Body.Requests = make([]MediaRequestDTO, 0, len(res.Requests))
 		isAdmin := user.Role == "admin"
-		for _, r := range items {
+		for _, r := range res.Requests {
 			out.Body.Requests = append(out.Body.Requests, toMediaRequestDTO(r, isAdmin))
 		}
-		out.Body.PendingCount = pendingCount
+		out.Body.PendingCount = res.PendingCount
+		out.Body.Counts = res.Counts
+		out.Body.HasMore = res.HasMore
 		return out, nil
 	})
 
@@ -199,7 +219,7 @@ func registerRequestRoutes(api huma.API, reqSvc *requests.Service, ratingsSvc *r
 		if err != nil {
 			return nil, mapRequestError(err)
 		}
-		return &MediaRequestResponse{Body: toMediaRequestDTO(created, user.Role == "admin")}, nil
+		return &MediaRequestResponse{Body: toMediaRequestDTO(reqSvc.WithLibrary(ctx, user, created), user.Role == "admin")}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -244,7 +264,7 @@ func registerRequestRoutes(api huma.API, reqSvc *requests.Service, ratingsSvc *r
 		if err != nil {
 			return nil, mapRequestError(err)
 		}
-		return &MediaRequestResponse{Body: toMediaRequestDTO(updated, true)}, nil
+		return &MediaRequestResponse{Body: toMediaRequestDTO(reqSvc.WithLibrary(ctx, actor, updated), true)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -268,7 +288,7 @@ func registerRequestRoutes(api huma.API, reqSvc *requests.Service, ratingsSvc *r
 		if err != nil {
 			return nil, mapRequestError(err)
 		}
-		return &MediaRequestResponse{Body: toMediaRequestDTO(updated, true)}, nil
+		return &MediaRequestResponse{Body: toMediaRequestDTO(reqSvc.WithLibrary(ctx, actor, updated), true)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -341,15 +361,22 @@ func registerRequestRoutes(api huma.API, reqSvc *requests.Service, ratingsSvc *r
 	})
 }
 
-func toMediaRequestDTO(r store.MediaRequestWithUser, isAdmin bool) MediaRequestDTO {
+// toMediaRequestDTO leaves out what only admins may see: which Radarr or Sonarr a request went to,
+// and their raw errors. Everyone else gets a note only on a declined request (the admin's reason)
+// or, in plain words, a failed one.
+func toMediaRequestDTO(r requests.ListedRequest, isAdmin bool) MediaRequestDTO {
 	statusNote := r.StatusNote
 	externalService := r.ExternalService
 	externalID := r.ExternalID
 	if !isAdmin {
 		externalService = ""
 		externalID = 0
-		if r.Status == store.RequestStatusFailed {
+		switch r.Status {
+		case store.RequestStatusDeclined:
+		case store.RequestStatusFailed:
 			statusNote = "Unable to process request — please contact your server administrator"
+		default:
+			statusNote = ""
 		}
 	}
 	return MediaRequestDTO{
@@ -372,9 +399,16 @@ func toMediaRequestDTO(r store.MediaRequestWithUser, isAdmin bool) MediaRequestD
 		ExternalService: externalService,
 		ExternalID:      externalID,
 		ReviewedBy:      r.ReviewedBy,
+		ReviewedByName:  r.ReviewerName,
 		ReviewedAt:      r.ReviewedAt,
 		CreatedAt:       r.CreatedAt,
 		UpdatedAt:       r.UpdatedAt,
+
+		LibraryItemID:      r.Library.ItemID,
+		LibraryID:          r.Library.LibraryID,
+		LibrarySeriesTitle: r.Library.SeriesTitle,
+
+		Sending: r.Sending,
 	}
 }
 
@@ -388,11 +422,14 @@ func mapRequestError(err error) error {
 		return huma.Error404NotFound(err.Error())
 	case errors.Is(err, requests.ErrAlreadyInLibrary),
 		errors.Is(err, requests.ErrAlreadyRequested),
-		errors.Is(err, requests.ErrConflict):
+		errors.Is(err, requests.ErrConflict),
+		errors.Is(err, requests.ErrSending):
 		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, requests.ErrValidation):
 		return huma.Error422UnprocessableEntity(err.Error())
 	default:
-		return huma.Error500InternalServerError("media request operation failed", err)
+		// Not passed on: these are TMDB or database errors, and every signed-in person can cause one.
+		slog.Warn("media request operation failed", "error", err)
+		return huma.Error500InternalServerError("media request operation failed")
 	}
 }

@@ -144,7 +144,14 @@ type transcodeSession struct {
 	cancel           context.CancelFunc
 	cmd              *exec.Cmd
 	stderr           *limitedBuffer
+	exit             *processExit // how cmd ended; only read once done is closed
 	done             chan struct{}
+	replacing        bool                   // a restart is stopping cmd: its exit says nothing about the file
+	extent           *mediaExtent           // see sessionExtent
+	failed           map[string]failedStart // by file name; see StartAgain
+	failedAt         time.Time              // when FFmpeg last produced nothing, or was given another go
+	room             bool                   // see hasRoom
+	roomAt           time.Time
 	startSeg         int
 	lastReqSeg       int
 	paused           bool
@@ -152,6 +159,20 @@ type transcodeSession struct {
 	remuxOriginSec   float64
 	remuxOriginSet   bool
 }
+
+// failedStart counts how often in a row FFmpeg produced nothing for one file.
+type failedStart struct {
+	count int
+	err   *ffmpegExitError
+}
+
+const (
+	// maxFailedStarts is how often in a row the web player can have FFmpeg started for the same file
+	// straight away. After that the session starts it once per failedStartRest, and repeats the last
+	// answer in between. The player's tries are mostly further apart, so they reach a drive that is back.
+	maxFailedStarts = 2
+	failedStartRest = 2 * time.Second
+)
 
 type subFlight struct {
 	done chan struct{}
@@ -533,6 +554,9 @@ func (t *Transcoder) HWAccel() HWAccel {
 
 // TranscodeOptions configures on-demand FFmpeg remux/transcode output.
 type TranscodeOptions struct {
+	// StartAgain is set for the web player, which asks for it: a file FFmpeg failed to produce is
+	// tried again when it is asked for again. Other players keep getting the first answer.
+	StartAgain            bool
 	Mode                  string
 	VideoCodec            string
 	TargetVideoCodec      string // output codec when Mode == "transcode": "" / "h264" | "hevc" | "av1"
@@ -789,7 +813,7 @@ func buildMasterPlaylist(opts TranscodeOptions) string {
 // and waits briefly for the requested playlist/segment file to appear on disk.
 // If libplacebo (Vulkan), VA-API hardware decode/tone-mapping, or hardware encoding
 // fails immediately at startup, it automatically retries through safe fallbacks.
-func (t *Transcoder) EnsureSession(ctx context.Context, sessionID, userID, inputPath string, opts TranscodeOptions, fileName string) (string, error) {
+func (t *Transcoder) EnsureSession(ctx context.Context, sessionID, userID, inputPath string, opts TranscodeOptions, fileName string) (target string, err error) {
 	if !t.Available() {
 		return "", ErrFFmpegUnavailable
 	}
@@ -801,6 +825,15 @@ func (t *Transcoder) EnsureSession(ctx context.Context, sessionID, userID, input
 	}
 	if !filepath.IsAbs(inputPath) {
 		return "", fmt.Errorf("ffmpeg requires an absolute input path")
+	}
+
+	if opts.StartAgain {
+		failed, last := t.failedStarts(sessionID, fileName)
+		if last != nil {
+			return "", last
+		}
+		// The fallbacks below replace the session, so the count is put back afterwards.
+		defer func() { t.noteStart(sessionID, failed, fileName, target, err) }()
 	}
 
 	target, hwFailed, err := t.ensureSessionOnce(ctx, sessionID, userID, inputPath, opts, fileName)
@@ -868,6 +901,9 @@ func (t *Transcoder) launchFFmpegLocked(sess *transcodeSession, opts TranscodeOp
 	}
 
 	doneCh := make(chan struct{})
+	exit := &processExit{}
+	sess.exit = exit
+	sess.replacing = false
 	sess.hwAccel = effectiveHW
 	sess.targetVideoCodec = t.effectiveTargetCodec(opts)
 	sess.preserveHDR = t.effectivePreserveHDR(opts)
@@ -900,6 +936,7 @@ func (t *Transcoder) launchFFmpegLocked(sess *transcodeSession, opts TranscodeOp
 			_, _ = io.Copy(io.Discard, out)
 			_ = out.Close()
 			waitErr := c.Wait()
+			exit.segErr, exit.waitErr = segErr, waitErr
 			if pCtx.Err() == nil {
 				if segErr != nil {
 					t.logger.Warn("ffmpeg remux fmp4 segmenter exited with error",
@@ -921,7 +958,9 @@ func (t *Transcoder) launchFFmpegLocked(sess *transcodeSession, opts TranscodeOp
 	} else {
 		go func(s *transcodeSession, c *exec.Cmd, buf *limitedBuffer, hw HWAccel, done chan struct{}, pCtx context.Context) {
 			defer close(done)
-			if waitErr := c.Wait(); waitErr != nil && pCtx.Err() == nil {
+			waitErr := c.Wait()
+			exit.waitErr = waitErr
+			if waitErr != nil && pCtx.Err() == nil {
 				msg := buf.String()
 				if msg != "" {
 					t.logger.Warn("ffmpeg hls session exited with error", "session_id", s.id, "hw_accel", hw, "error", waitErr, "stderr", msg)
@@ -1027,12 +1066,25 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 	doneCh := sess.done
 	sessHW := sess.hwAccel
 	stderrBuf := sess.stderr
+	exit := sess.exit
+	failedBefore := sess.failed[fileName].count > 0
 	t.mu.Unlock()
+
+	// An empty segment that was already explained stays on disk, because another request may be about to
+	// send it. FFmpeg starts again and puts a new one in its place.
+	var stale os.FileInfo
+	if opts.StartAgain && failedBefore && isEmptySegment(filepath.Join(dir, fileName), fileName) {
+		stale, _ = os.Stat(filepath.Join(dir, fileName))
+	}
+	written := func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Size() > 0 && (stale == nil || !os.SameFile(stale, info))
+	}
 
 	// Fast path: if a requested segment is already on disk, return it immediately and wake FFmpeg if needed.
 	if isSeg {
 		segTarget := filepath.Join(dir, fileName)
-		if info, err := os.Stat(segTarget); err == nil && info.Size() > 0 {
+		if written(segTarget) {
 			t.mu.Lock()
 			if sess.paused {
 				highest := highestWrittenSegment(dir, sess.startSeg)
@@ -1050,7 +1102,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 		// transparently restart FFmpeg at the requested segment index.
 		if vodMode {
 			sess.opMu.Lock()
-			if info, err := os.Stat(segTarget); err == nil && info.Size() > 0 {
+			if written(segTarget) {
 				sess.opMu.Unlock()
 				return segTarget, false, nil
 			}
@@ -1076,7 +1128,8 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 			default:
 			}
 
-			needRestart := segIdx < curStart || segIdx > refHead+hlsSeekRestartAheadSegs || procExited
+			needRestart := segIdx < curStart || segIdx > refHead+hlsSeekRestartAheadSegs || procExited ||
+				(stale != nil && curStart != segIdx) // a run that began here is about to replace it
 			if needRestart {
 				seekOpts := baseOpts
 				var seekMS int64
@@ -1097,6 +1150,9 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 					seekOpts.StartSegment = segIdx
 				}
 
+				t.mu.Lock()
+				sess.replacing = true
+				t.mu.Unlock()
 				if curCmd != nil {
 					resumeProcess(curCmd)
 				}
@@ -1123,6 +1179,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 				doneCh = sess.done
 				sessHW = sess.hwAccel
 				stderrBuf = sess.stderr
+				exit = sess.exit
 				t.mu.Unlock()
 
 				t.logger.Info("restarted hls transcode session for VOD segment seek",
@@ -1140,6 +1197,18 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 				t.mu.Unlock()
 			}
 			sess.opMu.Unlock()
+		}
+	}
+
+	if !isSeg && exists && opts.StartAgain {
+		restarted, err := t.restartFailedStart(sess, opts)
+		if err != nil {
+			return "", false, err
+		}
+		if restarted {
+			t.mu.Lock()
+			doneCh, sessHW, stderrBuf, exit = sess.done, sess.hwAccel, sess.stderr, sess.exit
+			t.mu.Unlock()
 		}
 	}
 
@@ -1187,7 +1256,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 	}
 
 	for {
-		if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+		if written(target) {
 			return finishTarget()
 		}
 		select {
@@ -1196,20 +1265,106 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 		case <-deadline.C:
 			return "", false, fmt.Errorf("timed out waiting for HLS file %s", fileName)
 		case <-doneCh:
-			if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+			if written(target) {
 				return finishTarget()
 			}
-			detail := ""
+			t.mu.Lock()
+			superseded := t.sessions[sessionID] != sess || sess.done != doneCh || sess.replacing
+			t.mu.Unlock()
+			if superseded {
+				// Stopped, or restarted at another segment by a seek: says nothing about the file.
+				return "", sessHW != HWAccelNone, fmt.Errorf("transcode process was replaced before producing %s", fileName)
+			}
+			failure := &ffmpegExitError{fileName: fileName, exit: exit}
 			if stderrBuf != nil {
-				detail = stderrBuf.String()
+				failure.stderr = stderrBuf.String()
 			}
-			if detail != "" {
-				return "", sessHW != HWAccelNone, fmt.Errorf("transcode process exited before producing %s: %s", fileName, detail)
-			}
-			return "", sessHW != HWAccelNone, fmt.Errorf("transcode process exited before producing %s", fileName)
+			return "", sessHW != HWAccelNone, failure
 		case <-ticker.C:
 		}
 	}
+}
+
+// restartFailedStart starts FFmpeg again for a session whose last one ended before writing anything.
+// It begins with the options of the request, so a graphics card that failed once is tried again.
+func (t *Transcoder) restartFailedStart(sess *transcodeSession, opts TranscodeOptions) (bool, error) {
+	sess.opMu.Lock()
+	defer sess.opMu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	select {
+	case <-sess.done:
+	default:
+		return false, nil // still running, or another request has just started it
+	}
+	if hasFirstFile(sess.dir) {
+		return false, nil
+	}
+	if t.sessions[sess.id] != sess {
+		return false, errors.New("transcode session stopped")
+	}
+	sess.baseOpts = opts
+	if err := t.launchFFmpegLocked(sess, opts); err != nil {
+		return false, err
+	}
+	t.logger.Info("started hls transcode session again after a failed start", "session_id", sess.id)
+	return true, nil
+}
+
+// failedStarts returns a session's failure counts, and the last failure when fileName has been tried
+// too often to try again yet.
+func (t *Transcoder) failedStarts(sessionID, fileName string) (map[string]failedStart, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sess := t.sessions[sessionID]
+	if sess == nil {
+		return nil, nil
+	}
+	f := sess.failed[fileName]
+	if f.count < maxFailedStarts {
+		return sess.failed, nil
+	}
+	if time.Since(sess.failedAt) >= failedStartRest {
+		sess.failedAt = time.Now() // this request's turn: others asking meanwhile don't start it too
+		return sess.failed, nil
+	}
+	path := filepath.Join(sess.dir, fileName)
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 && !isEmptySegment(path, fileName) {
+		return sess.failed, nil
+	}
+	return sess.failed, f.err
+}
+
+// noteStart counts a failure for fileName, or forgets the earlier ones when it came out.
+func (t *Transcoder) noteStart(sessionID string, failed map[string]failedStart, fileName, target string, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sess := t.sessions[sessionID]
+	if sess == nil {
+		return
+	}
+	if failed == nil {
+		failed = make(map[string]failedStart)
+	}
+	sess.failed = failed
+	var exit *ffmpegExitError
+	switch {
+	case errors.As(err, &exit):
+		failed[fileName] = failedStart{count: failed[fileName].count + 1, err: exit}
+		sess.failedAt = time.Now()
+	case err == nil && !isEmptySegment(target, fileName):
+		delete(failed, fileName)
+	}
+}
+
+// hasFirstFile reports whether FFmpeg has got as far as writing a playlist or the first segment.
+func hasFirstFile(dir string) bool {
+	for _, name := range []string{"ffmpeg.m3u8", "index.m3u8", "seg_00000.m4s"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Stop terminates a running transcode session and removes its temporary segments.

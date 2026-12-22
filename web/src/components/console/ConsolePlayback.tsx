@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, Info, Loader2, Save } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, Loader2, Save } from 'lucide-react';
 import { api, ApiError, type StreamingConfig, type TranscoderStatus } from '../../lib/api';
 import { QUALITY_LADDER, formatMbps } from '../../lib/autoQuality';
+import { formatServerError } from '../../lib/errorMessage';
 import { Switch } from '../Switch';
+import { LearnMore } from './LearnMore';
 import { PANEL, PanelHeader, StatusDot } from './ui';
 
 function formatHWAccelBackend(hw?: string): string {
@@ -164,7 +166,11 @@ export function ConsolePlayback() {
       })
       .catch((error) => {
         if (!cancelled) {
-          setErr(error instanceof ApiError ? error.message : 'Failed to load playback settings');
+          setErr(
+            error instanceof ApiError
+              ? formatServerError(error.message, 'Couldn’t load playback settings.')
+              : 'Couldn’t load playback settings.',
+          );
         }
       })
       .finally(() => {
@@ -241,7 +247,11 @@ export function ConsolePlayback() {
       }
       setSavedLive(true);
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to save playback settings');
+      setErr(
+        error instanceof ApiError
+          ? formatServerError(error.message, 'Couldn’t save playback settings.')
+          : 'Couldn’t save playback settings.',
+      );
     } finally {
       setSaving(false);
     }
@@ -270,6 +280,7 @@ export function ConsolePlayback() {
           <PanelHeader
             title="Transcoding engine"
             detail="Detected FFmpeg encoders and HDR tone-mapping on this server."
+            stackOnMobile
             actions={
               <span className="inline-flex items-center gap-2 text-sm font-medium text-ink">
                 <StatusDot
@@ -349,25 +360,29 @@ export function ConsolePlayback() {
       )}
 
       {/* Transcoding Limits Card */}
-      <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-5">
+      <div className={`${PANEL} p-5 sm:p-6 space-y-5`}>
         <div>
-          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Transcoding limits</h2>
+          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Transcoding & playback</h2>
           <p className="text-sm text-ink-secondary mt-0.5">
-            Control transcoding, remote quality and idle cleanup. Direct Play streams are unaffected.
+            Direct Play streams are never affected by these limits.
           </p>
         </div>
 
         <div className="divide-y divide-tone/[0.08]">
           {/* Server-wide transcoding switch */}
-          <div className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+          <div className="py-4 first:pt-1 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Transcoding</div>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Re-encode video when a device can&apos;t play the original, or when a quality limit needs a
-                smaller stream. When off, the server only uses Direct Play and Direct Stream (audio can still
-                be converted). Quality choices, picture subtitle burn-in and remote limits are unavailable, and
-                files a device can&apos;t decode won&apos;t play there.
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Convert video on the fly when a device can’t play the original or needs a smaller stream.
               </p>
+              <LearnMore>
+                <p>
+                  When off, Lune only uses Direct Play and Direct Stream (audio can still be converted). Quality
+                  choices, picture subtitle burn-in, and remote limits are unavailable, and files a device can’t
+                  decode won’t play there.
+                </p>
+              </LearnMore>
             </div>
             <Switch
               checked={transcodingEnabled}
@@ -382,19 +397,23 @@ export function ConsolePlayback() {
 
           {/* Remote upload budget */}
           <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+            <div className="min-w-0 flex-1 max-w-lg">
               <label htmlFor="lune-playback-remote-budget" className="block text-sm font-medium text-ink">
                 Remote upload budget
               </label>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Total upload for everyone watching from outside your home network at once. Each new remote
-                stream gets what&apos;s left, never less than {REMOTE_FLOOR}: a full budget lowers quality, it never
-                stops playback. About 80% of your upload speed works well. Home network playback is never
-                limited. Default: off.
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Share a total upload cap across everyone watching away from home.
               </p>
-              <p className="text-[13px] leading-relaxed text-ink-muted">
-                Only applies to streams when transcoding is on and a transcode slot is free; downloads are not limited.
-              </p>
+              <LearnMore>
+                <p>
+                  Each new remote stream gets what’s left, never less than {REMOTE_FLOOR}: a full budget lowers
+                  quality rather than stopping playback. Around 80% of your upload speed works well, and home
+                  network playback is never limited. Default: off.
+                </p>
+                <p>
+                  Applies only when transcoding is on and a transcode slot is free; downloads are not limited.
+                </p>
+              </LearnMore>
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
@@ -457,17 +476,19 @@ export function ConsolePlayback() {
 
           {/* Server-Wide Concurrent Transcodes */}
           <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+            <div className="min-w-0 flex-1 max-w-lg">
               <label
                 htmlFor="lune-playback-global-limit"
                 className="block text-sm font-medium text-ink"
               >
-                Server-wide concurrent transcodes
+                Server-wide transcode limit
               </label>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Default: Unlimited (0). Set a cap to protect server CPU/GPU under heavy multi-user
-                load.
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Maximum video conversions running across the whole server at once.
               </p>
+              <LearnMore>
+                <p>Default: unlimited. Set a cap to protect server CPU and GPU under heavy multi-user load.</p>
+              </LearnMore>
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
@@ -532,15 +553,15 @@ export function ConsolePlayback() {
 
           {/* Per-User Concurrent Transcodes */}
           <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+            <div className="min-w-0 flex-1 max-w-lg">
               <label
                 htmlFor="lune-playback-user-limit"
                 className="block text-sm font-medium text-ink"
               >
-                Per-user concurrent transcodes
+                Per-user transcode limit
               </label>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Limits how many simultaneous transcodes a single account can run at once.
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Maximum video conversions one account can run at the same time.
               </p>
             </div>
 
@@ -606,16 +627,15 @@ export function ConsolePlayback() {
 
           {/* Idle Transcode Timeout */}
           <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+            <div className="min-w-0 flex-1 max-w-lg">
               <label
                 htmlFor="lune-playback-idle-timeout"
                 className="block text-sm font-medium text-ink"
               >
-                Idle transcode timeout (minutes)
+                Idle transcode timeout
               </label>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Automatically stops abandoned transcode sessions and frees scratch disk space after
-                this many minutes of inactivity.
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Stop abandoned conversions and free temporary space after inactivity.
               </p>
             </div>
 
@@ -640,14 +660,18 @@ export function ConsolePlayback() {
           </div>
 
           {/* Hardware HEVC & 10-bit HDR Encoding */}
-          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
-              <div className="text-sm font-medium text-ink">Hardware HEVC and 10-bit HDR transcoding</div>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Encode transcoded streams with hardware HEVC for clients that can play it, and
-                preserve 10-bit HDR without tone-mapping when transcoding is triggered only by
-                bitrate limits or subtitle burn-in. Other clients get H.264.
+          <div className="py-4 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 max-w-lg">
+              <div className="text-sm font-medium text-ink">Hardware HEVC and 10-bit HDR</div>
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Use hardware HEVC for compatible devices and keep 10-bit HDR when possible.
               </p>
+              <LearnMore>
+                <p>
+                  Preserves 10-bit HDR without tone-mapping when transcoding is triggered only by bitrate limits or
+                  subtitle burn-in. Other devices fall back to H.264.
+                </p>
+              </LearnMore>
               {hevcUnavailable && <EncoderUnavailable reason={hevcUnavailable} />}
             </div>
             <Switch
@@ -658,18 +682,20 @@ export function ConsolePlayback() {
                 setAllowHEVCEncode(v);
                 clearFeedback();
               }}
-              label="Hardware HEVC and 10-bit HDR transcoding"
+              label="Hardware HEVC and 10-bit HDR"
             />
           </div>
 
           {/* Hardware AV1 Encoding */}
-          <div className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
-              <div className="text-sm font-medium text-ink">Hardware AV1 transcoding</div>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Prefer hardware AV1 for clients that can play it. Other clients get HEVC when it is
-                on and they support it, otherwise H.264.
+          <div className="py-4 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 max-w-lg">
+              <div className="text-sm font-medium text-ink">Hardware AV1</div>
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Prefer hardware AV1 for devices that support it.
               </p>
+              <LearnMore>
+                <p>Other devices get HEVC when enabled and supported, otherwise H.264.</p>
+              </LearnMore>
               {av1Unavailable && <EncoderUnavailable reason={av1Unavailable} />}
             </div>
             <Switch
@@ -680,20 +706,24 @@ export function ConsolePlayback() {
                 setAllowAV1Encode(v);
                 clearFeedback();
               }}
-              label="Hardware AV1 transcoding"
+              label="Hardware AV1"
             />
           </div>
 
           {/* Community skip segments (TheIntroDB + IntroDB) */}
-          <div className="py-4 last:pb-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="space-y-1 max-w-lg">
+          <div className="py-4 last:pb-1 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 max-w-lg">
               <div className="text-sm font-medium text-ink">Community skip timestamps</div>
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Looks up intro, recap, credits and preview timestamps on TheIntroDB (theintrodb.org) and
-                IntroDB (introdb.app) for anything the file&apos;s own chapter markers don&apos;t cover. Only the
-                title&apos;s TMDB or IMDb ID, season/episode numbers and runtime are sent; results are cached.
-                Chapter markers in the file always work.
+              <p className="text-[13px] leading-relaxed text-ink-secondary mt-0.5">
+                Look up intro, recap, credits, and preview times when a file has no chapter markers.
               </p>
+              <LearnMore>
+                <p>
+                  Uses TheIntroDB (theintrodb.org) and IntroDB (introdb.app). Only the title’s TMDB or IMDb ID,
+                  season and episode numbers, and runtime are sent; results are cached. Chapter markers inside your
+                  files always work.
+                </p>
+              </LearnMore>
             </div>
             <Switch
               checked={introDBEnabled}

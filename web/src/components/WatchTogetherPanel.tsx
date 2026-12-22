@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Check, Clock, Copy, Crown, LogOut, UserMinus } from 'lucide-react';
-import { ApiError, type TogetherMember, type TogetherRoom } from '../lib/api';
+import type { TogetherMember, TogetherRoom } from '../lib/api';
 import { copyText } from '../lib/clipboard';
+import { formatServerError } from '../lib/errorMessage';
 import {
   formatTogetherCode,
   togetherJoinUrl,
@@ -12,9 +13,12 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { Switch } from './Switch';
 import { WatchTogetherInvite } from './WatchTogetherInvite';
 
+const HEADING = 'px-3 pt-5 pb-1.5 text-[13px] font-semibold text-white/70';
+
 /**
- * Body of the player's Watch Together side panel: share the room, invite people, see who's here
- * and, as host, set who controls playback.
+ * Body of the player's Watch Together side panel: see who's here, share the room, invite people
+ * and, as host, set who controls playback. Over the lobby, which already shows the people, the
+ * code and Leave, inviting comes first and those are left out.
  */
 export function WatchTogetherPanel({
   session,
@@ -45,54 +49,21 @@ function RoomDetails({
   const [copied, setCopied] = useState(false);
   const [err, setErr] = useState('');
   const isHost = session.isHost;
+  const lobby = room.state === 'lobby';
+  const canInvite = !room.locked || isHost;
 
   const run = async (fn: () => Promise<void>) => {
     setErr('');
     try {
       await fn();
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
+      setErr(formatServerError(e, 'Something went wrong. Try again.'));
     }
   };
 
-  return (
-    <div className="flex-1 overflow-y-auto px-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1">
-      {/* Invite */}
-      <div className="mx-2.5 rounded-2xl bg-white/[0.06] px-4 py-4">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">Room code</div>
-        <div className="mt-1 flex items-center justify-between gap-3">
-          <span className="text-[28px] font-semibold tracking-[0.12em] tabular-nums select-all">
-            {formatTogetherCode(room.code)}
-          </span>
-          <button
-            type="button"
-            onClick={async () => {
-              if (await copyText(togetherJoinUrl(room.code, publicUrl))) {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 2000);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-white/[0.12] hover:bg-white/[0.18] text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-          >
-            {copied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
-            {copied ? 'Copied' : 'Copy link'}
-          </button>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed text-white/75">
-          {room.locked
-            ? 'The room is locked: only people the host invites can join.'
-            : 'Anyone with an account on this server can join with the link, or by entering the code under Join Watch Together.'}
-        </p>
-      </div>
-
-      {/* Invite people */}
-      <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">
-        Invite people
-      </div>
-      <WatchTogetherInvite session={session} room={room} />
-
-      {/* People */}
-      <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">
+  const people = (
+    <>
+      <div className={HEADING}>
         Watching · {room.members.length} of {room.max_participants}
       </div>
       <ul>
@@ -100,13 +71,14 @@ function RoomDetails({
           <MemberRow
             key={m.id}
             member={m}
-            lobby={room.state === 'lobby'}
+            lobby={lobby}
             isMe={m.id === session.memberId}
             canRemove={isHost && m.id !== session.memberId}
             onRemove={() => run(() => session.removeMember(m.id))}
           />
         ))}
-        {room.invited.map((inv) => (
+        {/* Listed under People with an "Invited" tick, unless this viewer can't invite and sees no such list. */}
+        {!canInvite && room.invited.map((inv) => (
           <li key={inv.user_id} className="flex items-center gap-3 min-h-12 px-3 py-1.5 rounded-xl">
             <span className="opacity-65 shrink-0">
               <ProfileAvatar
@@ -127,13 +99,64 @@ function RoomDetails({
           </li>
         ))}
       </ul>
+    </>
+  );
+
+  const roomCode = (
+    <div className="mx-2.5 mt-4 rounded-2xl bg-white/[0.06] px-4 py-4">
+      <div className="text-[13px] font-semibold text-white/70">Room code</div>
+      <div className="mt-1 flex items-center justify-between gap-3">
+        <span className="whitespace-nowrap text-[28px] short:text-[22px] font-semibold tracking-[0.12em] tabular-nums select-all">
+          {formatTogetherCode(room.code)}
+        </span>
+        <button
+          type="button"
+          onClick={async () => {
+            if (await copyText(togetherJoinUrl(room.code, publicUrl))) {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 2000);
+            }
+          }}
+          className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-white/[0.12] hover:bg-white/[0.18] text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        >
+          {copied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+          {copied ? 'Copied' : 'Copy link'}
+        </button>
+      </div>
+      <p className="mt-2 text-xs leading-relaxed text-white/75">
+        {room.locked
+          ? 'The room is locked: only people the host invites can join.'
+          : 'Anyone with an account on this server can join with the link, or by entering the code on the Watch Together page.'}
+      </p>
+    </div>
+  );
+
+  const invite = (
+    <>
+      {!lobby && <div className={HEADING}>Invite people</div>}
+      <WatchTogetherInvite session={session} room={room} />
+    </>
+  );
+
+  return (
+    <div className="flex-1 overflow-y-auto px-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1">
+      {lobby ? (
+        <>
+          {invite}
+          {people}
+        </>
+      ) : (
+        <>
+          {people}
+          {roomCode}
+          {invite}
+        </>
+      )}
 
       {/* Host settings */}
       {isHost ? (
         <>
-          <div className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">
-            Room settings
-          </div>
+          <div className={HEADING}>Room settings</div>
           <SettingRow
             title="Everyone can control"
             detail="Off: only you can play, pause, seek or change episodes."
@@ -142,7 +165,7 @@ function RoomDetails({
           />
           <SettingRow
             title="Wait for everyone"
-            detail="Pause for anyone who's buffering. Off: slow connections catch up on their own."
+            detail="Pause for anyone who’s buffering. Off: slow connections catch up on their own."
             checked={room.wait_for_all}
             onChange={(v) => run(() => session.updateSettings({ wait_for_all: v }))}
           />
@@ -161,23 +184,26 @@ function RoomDetails({
 
       {err && <p className="px-3 pt-3 text-sm text-danger">{err}</p>}
 
-      <div className="px-2.5 pt-5">
-        <button
-          type="button"
-          onClick={onLeave}
-          className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-        >
-          <LogOut className="w-4 h-4" aria-hidden="true" />
-          Leave room
-        </button>
-      </div>
+      {!lobby && (
+        <div className="px-2.5 pt-5">
+          <button
+            type="button"
+            onClick={onLeave}
+            className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+          >
+            <LogOut className="w-4 h-4" aria-hidden="true" />
+            Leave room
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
 function statusLabel(m: TogetherMember, lobby: boolean): string {
   if (!m.can_watch) return 'Can’t watch this title';
-  if (lobby && m.status !== 'away') return m.start_ready ? 'Ready to start' : 'Not ready yet';
+  if (m.playback_failed && m.status !== 'away') return 'The video won’t play for them';
+  if (lobby && m.status !== 'away') return m.start_ready ? 'Ready' : 'Not ready yet';
   switch (m.status) {
     case 'ready':
       return 'Ready';
@@ -204,7 +230,7 @@ function MemberRow({
   onRemove: () => void;
 }) {
   const dot =
-    !member.can_watch || member.status === 'away'
+    !member.can_watch || member.status === 'away' || member.playback_failed
       ? 'bg-white/30'
       : (lobby ? member.start_ready : member.status === 'ready')
         ? 'bg-healthy'

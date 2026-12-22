@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -14,7 +14,6 @@ import {
   Sparkles,
   Trash2,
   Webhook,
-  X,
 } from 'lucide-react';
 import {
   api,
@@ -25,7 +24,13 @@ import {
   type NotificationProvider,
   type NotificationTestResult,
 } from '../../lib/api';
+import { formatServerError } from '../../lib/errorMessage';
+import { TechnicalDetails } from '../TechnicalDetails';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { Switch } from '../Switch';
+import { FormDialog } from './FormDialog';
+import { LearnMore } from './LearnMore';
+import { PANEL } from './ui';
 
 const PROVIDER_META: Record<
   NotificationProvider,
@@ -33,30 +38,46 @@ const PROVIDER_META: Record<
 > = {
   discord: {
     label: 'Discord',
-    description: 'Rich embeds via Discord Incoming Webhooks.',
+    description: 'Posts in one of your Discord channels.',
     icon: MessageSquare,
   },
   ntfy: {
     label: 'ntfy',
-    description: 'Instant push notifications via ntfy.sh or self-hosted ntfy.',
+    description: 'Alerts on your phone or computer, through ntfy.sh or your own ntfy server.',
     icon: Bell,
   },
   pushover: {
     label: 'Pushover',
-    description: 'Mobile and desktop push alerts through the Pushover API.',
+    description: 'Alerts on your phone or computer, through the Pushover app.',
     icon: Smartphone,
   },
   smtp: {
-    label: 'SMTP / email',
-    description: 'Send email alerts via STARTTLS, implicit TLS, or LAN mail relay.',
+    label: 'Email',
+    description: 'Sends an email through your own mail server.',
     icon: Mail,
   },
   webhook: {
-    label: 'Signed Webhook',
-    description: 'Generic HTTP JSON webhook with optional HMAC-SHA256 signatures.',
+    label: 'Webhook',
+    description: 'Sends the details to a web address, for your own tools. You can sign them with a secret.',
     icon: Webhook,
   },
 };
+
+/** The server's events in plain words. One it adds later keeps the server's own. */
+const EVENT_TEXT: Record<string, { label: string; description: string }> = {
+  'request.submitted': { label: 'Someone asks for a title', description: 'A film or show is waiting for a decision.' },
+  'request.approved': { label: 'A request is approved', description: 'By an admin, or automatically.' },
+  'request.declined': { label: 'A request is declined', description: 'An admin said no.' },
+  'request.available': { label: 'A requested title is ready', description: 'It’s in the library and can be watched.' },
+  'media.added': { label: 'New titles are added', description: 'A scan found new films or episodes.' },
+  'scan.error': { label: 'A scan has problems', description: 'Some files or folders couldn’t be read.' },
+  'security.ip_banned': { label: 'An IP address is blocked', description: 'By Lune, after too many failed tries, or by an admin.' },
+  'security.airlock_device': { label: 'A new device asks to connect', description: 'Airlock let it in, is waiting for you, or kept it out.' },
+};
+
+function inPlainWords(ev: NotificationEventDefinition): NotificationEventDefinition {
+  return { ...ev, ...EVENT_TEXT[ev.type] };
+}
 
 const PROVIDERS: NotificationProvider[] = ['discord', 'ntfy', 'pushover', 'smtp', 'webhook'];
 
@@ -131,22 +152,34 @@ export function ConsoleNotifications() {
   const [err, setErr] = useState('');
 
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [editorSnapshot, setEditorSnapshot] = useState('');
   const [saving, setSaving] = useState(false);
+  const [nameErr, setNameErr] = useState('');
   const [formErr, setFormErr] = useState('');
 
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, NotificationTestResult>>({});
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<NotificationChannel | null>(null);
+  const [deleteErr, setDeleteErr] = useState('');
+
+  /** The button that opened the editor, which gets the focus back. */
+  const editorTriggerRef = useRef<HTMLButtonElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   async function loadChannels() {
     setErr('');
     try {
       const res = await api.adminListNotificationChannels();
       setChannels(res.channels ?? []);
-      setAvailableEvents(res.available_events ?? []);
+      setAvailableEvents((res.available_events ?? []).map(inPlainWords));
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to load notification channels');
+      setErr(
+        error instanceof ApiError
+          ? formatServerError(error.message, 'Couldn’t load notification channels.')
+          : 'Couldn’t load notification channels.',
+      );
     } finally {
       setLoading(false);
     }
@@ -156,14 +189,29 @@ export function ConsoleNotifications() {
     void loadChannels();
   }, []);
 
-  function openNewChannel() {
+  function openNewChannel(trigger: HTMLButtonElement) {
+    editorTriggerRef.current = trigger;
     setFormErr('');
-    setEditor(defaultEditorState(availableEvents));
+    setNameErr('');
+    const next = defaultEditorState(availableEvents);
+    setEditor(next);
+    setEditorSnapshot(JSON.stringify(next));
   }
 
-  function openEditChannel(ch: NotificationChannel) {
+  function openEditChannel(ch: NotificationChannel, trigger: HTMLButtonElement) {
+    editorTriggerRef.current = trigger;
     setFormErr('');
-    setEditor(editorFromChannel(ch));
+    setNameErr('');
+    const next = editorFromChannel(ch);
+    setEditor(next);
+    setEditorSnapshot(JSON.stringify(next));
+  }
+
+  function closeEditor() {
+    setEditor(null);
+    setEditorSnapshot('');
+    setNameErr('');
+    setFormErr('');
   }
 
   function updateEditorConfig(patch: Partial<NotificationChannelConfig>) {
@@ -185,6 +233,12 @@ export function ConsoleNotifications() {
     e.preventDefault();
     if (!editor || saving) return;
     setFormErr('');
+    setNameErr('');
+
+    if (!editor.name.trim()) {
+      setNameErr('Enter a name for this channel.');
+      return;
+    }
 
     const cfg: NotificationChannelConfig = { ...editor.config };
     if (editor.provider === 'webhook') {
@@ -215,10 +269,14 @@ export function ConsoleNotifications() {
           config: cfg,
         });
       }
-      setEditor(null);
+      closeEditor();
       await loadChannels();
     } catch (error) {
-      setFormErr(error instanceof ApiError ? error.message : 'Failed to save notification channel');
+      setFormErr(
+        error instanceof ApiError
+          ? formatServerError(error.message, 'Couldn’t save that notification channel.')
+          : 'Couldn’t save that notification channel.',
+      );
     } finally {
       setSaving(false);
     }
@@ -232,7 +290,11 @@ export function ConsoleNotifications() {
       const updated = await api.adminUpdateNotificationChannel(ch.id, { enabled: !ch.enabled });
       setChannels((prev) => prev.map((c) => (c.id === ch.id ? updated : c)));
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to update channel');
+      setErr(
+        error instanceof ApiError
+          ? formatServerError(error.message, 'Couldn’t update that channel.')
+          : 'Couldn’t update that channel.',
+      );
     } finally {
       setTogglingId(null);
     }
@@ -252,7 +314,10 @@ export function ConsoleNotifications() {
         [ch.id]: {
           ok: false,
           latency_ms: 0,
-          error: error instanceof ApiError ? error.message : 'Test request failed',
+          error:
+            error instanceof ApiError
+              ? formatServerError(error.message, '')
+              : '',
         },
       }));
     } finally {
@@ -263,13 +328,18 @@ export function ConsoleNotifications() {
   async function handleDelete(ch: NotificationChannel) {
     if (deletingId) return;
     setDeletingId(ch.id);
-    setErr('');
+    setDeleteErr('');
     try {
       await api.adminDeleteNotificationChannel(ch.id);
-      if (editor?.id === ch.id) setEditor(null);
+      if (editor?.id === ch.id) closeEditor();
+      setConfirmDelete(null);
       await loadChannels();
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to delete channel');
+      setDeleteErr(
+        error instanceof ApiError
+          ? formatServerError(error.message, 'Couldn’t remove that channel.')
+          : 'Couldn’t remove that channel.',
+      );
     } finally {
       setDeletingId(null);
     }
@@ -279,12 +349,12 @@ export function ConsoleNotifications() {
   const groupedEvents: { category: string; title: string; items: NotificationEventDefinition[] }[] = [
     {
       category: 'requests',
-      title: 'Media requests',
+      title: 'Requests',
       items: availableEvents.filter((e) => e.category === 'requests'),
     },
     {
       category: 'library',
-      title: 'Library & scans',
+      title: 'Library',
       items: availableEvents.filter((e) => e.category === 'library'),
     },
     {
@@ -294,123 +364,319 @@ export function ConsoleNotifications() {
     },
   ].filter((g) => g.items.length > 0);
 
+  const editorDirty = Boolean(editor && JSON.stringify(editor) !== editorSnapshot);
+
   return (
-    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Outbound notification channels</h2>
+    <div className={`${PANEL} p-5 sm:p-6 space-y-5`}>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Notification channels</h2>
           <p className="text-sm text-ink-secondary mt-0.5">
-            Deliver alerts for media requests, newly added media, scan errors, and EdgeGuard IP bans.
+            Send alerts when someone requests a title, new media arrives, or a scan has a problem.
           </p>
+          <LearnMore>
+            <p>
+              Works with Discord, ntfy, Pushover, email (SMTP), or a signed webhook. Also covers security alerts
+              when EdgeGuard blocks an IP address.
+            </p>
+          </LearnMore>
         </div>
 
-        {!editor && (
-          <button
-            type="button"
-            onClick={openNewChannel}
-            className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-11 px-3.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-          >
-            <Plus className="w-4 h-4" />
-            Add channel
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={(e) => openNewChannel(e.currentTarget)}
+          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-11 px-4 transition-colors cursor-pointer self-start sm:self-auto shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          Add channel
+        </button>
       </div>
 
       {err && (
-        <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
+        <div role="alert" className="rounded-2xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{err}</span>
         </div>
       )}
 
-      {editor && (
-        <form
-          onSubmit={handleSave}
-          className="rounded-xl bg-canvas/70 border border-tone/[0.12] p-4 sm:p-5 space-y-5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-ink">
-              {editor.id ? 'Edit notification channel' : 'New notification channel'}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setEditor(null)}
-              className="grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink-secondary hover:text-ink hover:bg-elevated transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-              aria-label="Cancel"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      {/* Existing channels first */}
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-ink-secondary py-6">
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+          Loading notification channels…
+        </div>
+      ) : channels.length === 0 ? (
+        <p className="text-sm text-ink-secondary border-t border-tone/[0.08] pt-4">
+          No notification channels yet. Add one to hear about requests, new media, or scan problems.
+        </p>
+      ) : (
+        <div className="divide-y divide-tone/[0.08] border-t border-tone/[0.08]">
+          {channels.map((ch) => {
+            const meta = PROVIDER_META[ch.provider] ?? PROVIDER_META.webhook;
+            const Icon = meta.icon;
+            const testRes = testResults[ch.id];
+            const isTesting = testingId === ch.id;
+            return (
+              <div key={ch.id} className="py-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                  <div className="min-w-0 flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-elevated border border-tone/[0.08] flex items-center justify-center shrink-0">
+                      <Icon className="w-4 h-4 text-ink" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[15px] font-semibold text-ink truncate">{ch.name}</span>
+                        <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-tone/[0.08] text-ink-secondary">
+                          {meta.label}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                            ch.enabled
+                              ? 'bg-healthy/15 text-healthy'
+                              : 'bg-tone/10 text-ink-secondary'
+                          }`}
+                        >
+                          {ch.enabled ? 'Enabled' : 'Paused'}
+                        </span>
+                      </div>
+                      <div className="text-[13px] text-ink-secondary mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        {ch.provider === 'discord' && ch.config.webhook_url_hint && (
+                          <span className="font-mono text-xs">{ch.config.webhook_url_hint}</span>
+                        )}
+                        {ch.provider === 'ntfy' && ch.config.topic && (
+                          <span className="font-mono text-xs">
+                            {(ch.config.server_url || 'https://ntfy.sh')}/{ch.config.topic}
+                          </span>
+                        )}
+                        {ch.provider === 'smtp' && ch.config.host && (
+                          <span className="font-mono text-xs">
+                            {ch.config.host}:{ch.config.port || 587} → {ch.config.to}
+                          </span>
+                        )}
+                        {ch.provider === 'webhook' && ch.config.url && (
+                          <span className="font-mono text-xs truncate max-w-sm">
+                            {ch.config.url}
+                            {ch.config.has_secret ? ' (HMAC-SHA256)' : ''}
+                          </span>
+                        )}
+                        <span>
+                          Last sent: {formatRelativeTime(ch.last_sent_at)}
+                          {ch.last_event ? ` (${eventLabelMap.get(ch.last_event) ?? ch.last_event})` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-          {/* Provider selector (locked when editing an existing channel) */}
-          {!editor.id && (
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-ink-secondary">Provider</div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {PROVIDERS.map((p) => {
-                  const meta = PROVIDER_META[p];
-                  const Icon = meta.icon;
-                  const active = editor.provider === p;
-                  return (
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
-                      key={p}
                       type="button"
-                      onClick={() =>
-                        setEditor((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                provider: p,
-                                config:
-                                  p === 'ntfy'
-                                    ? { server_url: 'https://ntfy.sh' }
-                                    : p === 'smtp'
-                                      ? { port: 587, tls_mode: 'starttls' }
-                                      : {},
-                                headerRows: [],
-                              }
-                            : prev,
-                        )
-                      }
-                      className={`flex items-center gap-2 rounded-2xl border px-3.5 py-3 text-left text-sm font-medium transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-elevated border-tone/40 text-ink'
-                          : 'bg-surface/60 border-tone/[0.08] text-ink-secondary hover:text-ink hover:border-tone/20'
-                      }`}
+                      disabled={isTesting}
+                      onClick={() => void handleTest(ch)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{meta.label}</span>
+                      {isTesting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      Test
                     </button>
-                  );
-                })}
-              </div>
-              <p className="text-xs text-ink-secondary">{PROVIDER_META[editor.provider].description}</p>
-            </div>
-          )}
-
-          {/* Common fields */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <label className="sm:col-span-8 space-y-1">
-              <span className="text-xs font-medium text-ink-secondary">Channel name</span>
-              <input
-                type="text"
-                required
-                maxLength={80}
-                placeholder={`e.g. ${PROVIDER_META[editor.provider].label} Alerts`}
-                value={editor.name}
-                onChange={(e) => setEditor((prev) => (prev ? { ...prev, name: e.target.value } : prev))}
-                className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-              />
-            </label>
-            <div className="sm:col-span-4 flex items-end">
-              <div className="flex items-start justify-between gap-6 text-sm">
-                <div className="min-w-0">
-                  <span>Enabled</span>
+                    <button
+                      type="button"
+                      disabled={togglingId === ch.id}
+                      onClick={() => void handleToggleEnabled(ch)}
+                      className="inline-flex items-center rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                    >
+                      {ch.enabled ? 'Pause' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => openEditChannel(ch, e.currentTarget)}
+                      className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === ch.id}
+                      onClick={() => {
+                        setDeleteErr('');
+                        setConfirmDelete(ch);
+                      }}
+                      className="inline-flex items-center justify-center rounded-full bg-tone/[0.08] hover:bg-danger/15 h-11 w-11 text-ink-secondary hover:text-danger transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                      aria-label={`Remove ${ch.name}`}
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-                <Switch checked={editor.enabled} onChange={(v) => setEditor((prev) => (prev ? { ...prev, enabled: v } : prev))} label="Enabled" />
+
+                {/* Subscribed event pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {ch.events.length === 0 ? (
+                    <span className="text-xs text-ink-secondary">No events selected</span>
+                  ) : (
+                    ch.events.map((ev) => (
+                      <span
+                        key={ev}
+                        className="px-2 py-0.5 rounded-md bg-canvas border border-tone/[0.08] text-xs text-ink-secondary"
+                      >
+                        {eventLabelMap.get(ev) ?? ev}
+                      </span>
+                    ))
+                  )}
+                </div>
+
+                {/* Inline test result or persisted last error */}
+                {testRes && (
+                  <div
+                    role="status"
+                    className={`rounded-2xl px-3.5 py-2.5 text-xs flex items-center gap-2 ${
+                      testRes.ok
+                        ? 'bg-healthy/10 border border-healthy/30 text-healthy'
+                        : 'bg-danger/10 border border-danger/30 text-danger'
+                    }`}
+                  >
+                    {testRes.ok ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          Test message delivered in {testRes.latency_ms}ms
+                          {testRes.status_code ? ` (HTTP ${testRes.status_code})` : ''}.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <div className="min-w-0">
+                          The test message couldn’t be sent.
+                          <TechnicalDetails text={testRes.error} />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {!testRes && ch.last_error && (
+                  <div className="rounded-2xl bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      The last alert couldn’t be sent.
+                      <TechnicalDetails text={ch.last_error} />
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add / Edit Channel Modal */}
+      <FormDialog
+        open={Boolean(editor)}
+        title={editor?.id ? 'Edit notification channel' : 'Add notification channel'}
+        description={
+          editor
+            ? PROVIDER_META[editor.provider].description
+            : 'Choose a service and pick which events send alerts.'
+        }
+        dirty={editorDirty}
+        busy={saving}
+        maxWidthClass="max-w-2xl"
+        initialFocusRef={nameInputRef}
+        returnFocusRef={editorTriggerRef}
+        onClose={closeEditor}
+        onDiscard={closeEditor}
+      >
+        {({ requestClose }) =>
+          editor && (
+            <form onSubmit={handleSave} noValidate className="space-y-5">
+              {/* Provider selector (locked when editing an existing channel) */}
+              {!editor.id && (
+                <div className="space-y-2">
+                  <div className="text-[13px] font-medium text-ink">Service</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {PROVIDERS.map((p) => {
+                      const meta = PROVIDER_META[p];
+                      const Icon = meta.icon;
+                      const active = editor.provider === p;
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() =>
+                            setEditor((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    provider: p,
+                                    config:
+                                      p === 'ntfy'
+                                        ? { server_url: 'https://ntfy.sh' }
+                                        : p === 'smtp'
+                                          ? { port: 587, tls_mode: 'starttls' }
+                                          : {},
+                                    headerRows: [],
+                                  }
+                                : prev,
+                            )
+                          }
+                          className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-left text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                            active
+                              ? 'bg-elevated border-tone/40 text-ink'
+                              : 'bg-canvas border-tone/[0.08] text-ink-secondary hover:text-ink hover:border-tone/20'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{meta.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Common fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-8 space-y-1.5">
+                  <label htmlFor="notif-channel-name" className="block text-[13px] font-medium text-ink">
+                    Channel name
+                  </label>
+                  <input
+                    ref={nameInputRef}
+                    id="notif-channel-name"
+                    type="text"
+                    required
+                    maxLength={80}
+                    aria-invalid={Boolean(nameErr)}
+                    aria-describedby={nameErr ? 'notif-channel-name-err' : undefined}
+                    placeholder={`e.g. ${PROVIDER_META[editor.provider].label} alerts`}
+                    value={editor.name}
+                    onChange={(e) => {
+                      setEditor((prev) => (prev ? { ...prev, name: e.target.value } : prev));
+                      if (nameErr) setNameErr('');
+                    }}
+                    className="w-full rounded-xl bg-canvas border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                  />
+                  {nameErr && (
+                    <p id="notif-channel-name-err" className="text-xs text-danger">
+                      {nameErr}
+                    </p>
+                  )}
+                </div>
+                <div className="sm:col-span-4 flex items-end pb-1">
+                  <div className="flex items-center justify-between gap-4 w-full text-sm">
+                    <span className="text-ink font-medium">Enabled</span>
+                    <Switch
+                      checked={editor.enabled}
+                      onChange={(v) => setEditor((prev) => (prev ? { ...prev, enabled: v } : prev))}
+                      label="Enabled"
+                    />
+                  </div>
+                </div>
+              </div>
 
           {/* Provider-specific fields */}
           {editor.provider === 'discord' && (
@@ -723,7 +989,7 @@ export function ConsoleNotifications() {
                 </label>
                 <div className="sm:col-span-12 space-y-1">
                   <span className="text-xs font-medium text-ink-secondary">
-                    HMAC-SHA256 Signing Secret (optional{editor.config.has_secret ? ' — saved' : ''})
+                    Signing secret, HMAC-SHA256 (optional{editor.config.has_secret ? ', saved' : ''})
                   </span>
                   <div className="flex gap-2">
                     <input
@@ -818,7 +1084,7 @@ export function ConsoleNotifications() {
           {/* Event Triggers */}
           <div className="space-y-3">
             <div className="text-xs font-medium text-ink-secondary">
-              Subscribed events
+              Tell me when
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {groupedEvents.map((group) => (
@@ -849,199 +1115,54 @@ export function ConsoleNotifications() {
             </div>
           </div>
 
-          {formErr && (
-            <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
-              {formErr}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setEditor(null)}
-              className="rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-3.5 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-11 px-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-            >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {editor.id ? 'Save changes' : 'Create channel'}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Channel List */}
-      {loading ? (
-        <div className="flex items-center gap-2 text-sm text-ink-secondary py-6">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          Loading notification channels…
-        </div>
-      ) : channels.length === 0 ? (
-        <p className="text-sm text-ink-secondary border-t border-tone/[0.06] pt-4">
-          No channels yet. Add Discord, ntfy, Pushover, email or a signed webhook to hear when someone
-          requests a title, new media lands, a scan fails, or EdgeGuard bans an IP.
-        </p>
-      ) : (
-        <div className="space-y-3">
-          {channels.map((ch) => {
-            const meta = PROVIDER_META[ch.provider] ?? PROVIDER_META.webhook;
-            const Icon = meta.icon;
-            const testRes = testResults[ch.id];
-            const isTesting = testingId === ch.id;
-            return (
-              <div
-                key={ch.id}
-                className="rounded-xl bg-canvas/60 border border-tone/[0.08] p-4 space-y-3"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex items-start gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-elevated border border-tone/[0.08] flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4 text-ink" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-ink truncate">{ch.name}</span>
-                        <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-tone/[0.08] text-ink-secondary">
-                          {meta.label}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                            ch.enabled
-                              ? 'bg-success/15 text-success'
-                              : 'bg-tone/10 text-ink-secondary'
-                          }`}
-                        >
-                          {ch.enabled ? 'Enabled' : 'Paused'}
-                        </span>
-                      </div>
-                      <div className="text-xs text-ink-secondary mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        {ch.provider === 'discord' && ch.config.webhook_url_hint && (
-                          <span className="font-mono">{ch.config.webhook_url_hint}</span>
-                        )}
-                        {ch.provider === 'ntfy' && ch.config.topic && (
-                          <span className="font-mono">
-                            {(ch.config.server_url || 'https://ntfy.sh')}/{ch.config.topic}
-                          </span>
-                        )}
-                        {ch.provider === 'smtp' && ch.config.host && (
-                          <span className="font-mono">
-                            {ch.config.host}:{ch.config.port || 587} → {ch.config.to}
-                          </span>
-                        )}
-                        {ch.provider === 'webhook' && ch.config.url && (
-                          <span className="font-mono truncate max-w-sm">
-                            {ch.config.url}
-                            {ch.config.has_secret ? ' (HMAC-SHA256)' : ''}
-                          </span>
-                        )}
-                        <span>
-                          Last delivery: {formatRelativeTime(ch.last_sent_at)}
-                          {ch.last_event ? ` (${ch.last_event})` : ''}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={isTesting}
-                      onClick={() => void handleTest(ch)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                    >
-                      {isTesting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Send className="w-3.5 h-3.5" />
-                      )}
-                      Test
-                    </button>
-                    <button
-                      type="button"
-                      disabled={togglingId === ch.id}
-                      onClick={() => void handleToggleEnabled(ch)}
-                      className="inline-flex items-center rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                    >
-                      {ch.enabled ? 'Pause' : 'Enable'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditChannel(ch)}
-                      className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingId === ch.id}
-                      onClick={() => void handleDelete(ch)}
-                      className="inline-flex items-center rounded-full bg-tone/[0.08] hover:bg-danger/15 h-11 px-3.5 text-ink-secondary hover:text-danger transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                      aria-label={`Delete ${ch.name}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+              {formErr && (
+                <div role="alert" className="rounded-2xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
+                  {formErr}
                 </div>
+              )}
 
-                {/* Subscribed event pills */}
-                <div className="flex flex-wrap gap-1.5">
-                  {ch.events.length === 0 ? (
-                    <span className="text-xs text-ink-secondary">No events subscribed</span>
-                  ) : (
-                    ch.events.map((ev) => (
-                      <span
-                        key={ev}
-                        className="px-2 py-0.5 rounded-md bg-surface border border-tone/[0.08] text-xs text-ink-secondary"
-                      >
-                        {eventLabelMap.get(ev) ?? ev}
-                      </span>
-                    ))
-                  )}
-                </div>
-
-                {/* Inline test result or persisted last error */}
-                {testRes && (
-                  <div
-                    className={`rounded-2xl px-3.5 py-2.5 text-xs flex items-center gap-2 ${
-                      testRes.ok
-                        ? 'bg-success/10 border border-success/30 text-success'
-                        : 'bg-danger/10 border border-danger/30 text-danger'
-                    }`}
-                  >
-                    {testRes.ok ? (
-                      <>
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          Test delivered successfully in {testRes.latency_ms}ms
-                          {testRes.status_code ? ` (HTTP ${testRes.status_code})` : ''}.
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>{testRes.error || 'Test delivery failed'}</span>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {!testRes && ch.last_error && (
-                  <div className="rounded-2xl bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning flex items-center gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Last error: {ch.last_error}</span>
-                  </div>
-                )}
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-tone/[0.08]">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={requestClose}
+                  className="rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-11 px-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                >
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Check className="w-4 h-4" aria-hidden="true" />}
+                  {editor.id ? 'Save changes' : 'Create channel'}
+                </button>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </form>
+          )
+        }
+      </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        title={confirmDelete ? `Remove “${confirmDelete.name}”?` : 'Remove channel?'}
+        description="Lune will stop sending alerts to this channel."
+        tone="danger"
+        confirmLabel="Remove channel"
+        cancelLabel="Cancel"
+        busy={Boolean(deletingId)}
+        error={deleteErr}
+        onConfirm={() => {
+          if (confirmDelete) void handleDelete(confirmDelete);
+        }}
+        onClose={() => {
+          if (!deletingId) {
+            setDeleteErr('');
+            setConfirmDelete(null);
+          }
+        }}
+      />
     </div>
   );
 }

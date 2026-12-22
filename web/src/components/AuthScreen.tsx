@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type InviteInspect, type SystemInfo, type User } from '../lib/api';
-import { LuneMark } from './LuneMark';
-import { ThemeSwitcher } from './ThemeSwitcher';
+import { formatServerError } from '../lib/errorMessage';
+import { AuthLayout } from './AuthLayout';
+import { FORM_LINK, FORM_PRIMARY, FormError, PasswordField, TextField } from './FormField';
 
 interface Props {
   systemInfo: SystemInfo;
@@ -10,13 +11,25 @@ interface Props {
   onAuthenticated: (user: User) => void;
 }
 
+/** The server knows this invitation is used up, withdrawn, out of date or mistyped (rather than, say, being offline). */
+function inviteIsDead(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 404 || err.status === 410);
+}
+
+const LOGIN_CODE_ERROR = {
+  'invalid two-factor authentication code':
+    'That code didn’t work. Try the newest code in your app, or a recovery code you haven’t used.',
+};
+
+/** First set-up, signing in, and accepting an invitation. */
 export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthenticated }: Props) {
   const isSetup = systemInfo.setup_required;
   const isInvite = !isSetup && Boolean(inviteToken);
 
   const [inviteInfo, setInviteInfo] = useState<InviteInspect | null>(null);
-  const [inviteLoading, setInviteLoading] = useState(isInvite);
+  const [inviteDead, setInviteDead] = useState(false);
   const [inviteErr, setInviteErr] = useState('');
+  const [inviteTry, setInviteTry] = useState(0);
 
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -31,35 +44,29 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!isInvite || !inviteToken) {
-      setInviteInfo(null);
-      setInviteLoading(false);
-      setInviteErr('');
-      return;
-    }
-    let cancelled = false;
-    setInviteLoading(true);
+    setInviteInfo(null);
+    setInviteDead(false);
     setInviteErr('');
+    if (!isInvite || !inviteToken) return;
+    let cancelled = false;
     api
       .inspectInvite(inviteToken)
       .then((info) => {
         if (!cancelled) setInviteInfo(info);
       })
       .catch((err) => {
-        if (!cancelled) {
-          setInviteErr(err instanceof ApiError ? err.message : 'This invitation link is invalid or expired.');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setInviteLoading(false);
+        if (cancelled) return;
+        if (inviteIsDead(err)) setInviteDead(true);
+        else setInviteErr(formatServerError(err, 'Something went wrong. Try again in a moment.'));
       });
     return () => {
       cancelled = true;
     };
-  }, [isInvite, inviteToken]);
+  }, [isInvite, inviteToken, inviteTry]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     setError('');
     setSubmitting(true);
     try {
@@ -86,207 +93,171 @@ export function AuthScreen({ systemInfo, inviteToken, onClearInvite, onAuthentic
     } catch (err) {
       if (err instanceof ApiError && err.totpRequired) {
         setTotpRequired(true);
-        setError('');
       } else if (isSetup && err instanceof ApiError && err.setupTokenRequired && !setupCodeRequired) {
         setSetupCodeRequired(true);
-        setError('');
+        setError('This server also needs its setup code, because you’re not on its home network.');
+      } else if (isInvite && inviteIsDead(err)) {
+        setInviteDead(true);
       } else {
-        setError(err instanceof ApiError ? err.message : 'Unable to reach Lune Server');
+        setError(
+          formatServerError(
+            err,
+            isSetup || isInvite ? 'Couldn’t make your account. Try again.' : 'Couldn’t sign you in. Try again.',
+            LOGIN_CODE_ERROR,
+          ),
+        );
       }
     } finally {
       setSubmitting(false);
     }
   }
 
-  const fieldClass =
-    'w-full h-11 rounded-xl bg-canvas border border-tone/12 px-4 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 transition-colors';
+  if (inviteDead) {
+    return (
+      <AuthLayout
+        title="This invitation doesn’t work any more"
+        intro="It may have expired, been used already, or been copied without its last few letters. Ask the person who sent it for a new one."
+      >
+        <button type="button" onClick={onClearInvite} className={`${FORM_PRIMARY} mt-[22px]`}>
+          Go to sign in
+        </button>
+      </AuthLayout>
+    );
+  }
+  if (inviteErr) {
+    return (
+      <AuthLayout title="Couldn’t check your invitation" intro={inviteErr}>
+        <button type="button" onClick={() => setInviteTry((n) => n + 1)} className={`${FORM_PRIMARY} mt-[22px]`}>
+          Try again
+        </button>
+      </AuthLayout>
+    );
+  }
+  if (isInvite && !inviteInfo) {
+    return (
+      <AuthLayout title="You’re invited">
+        <p role="status" className="mt-1.5 text-base text-ink-secondary">
+          Checking your invitation…
+        </p>
+      </AuthLayout>
+    );
+  }
 
+  const newAccount = isSetup || isInvite;
   return (
-    <div className="lune-backdrop min-h-dvh flex flex-col p-4 sm:p-6">
-      <div className="flex justify-end mb-4">
-        <ThemeSwitcher variant="labeled" />
-      </div>
-
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-full max-w-[420px] rounded-[28px] bg-surface border border-tone/10 p-6 sm:p-8 shadow-[var(--lune-shadow-card)]">
-          <div className="flex flex-col items-center text-center mb-7">
-            <div className="w-14 h-14 rounded-2xl bg-elevated border border-tone/10 grid place-items-center mb-4">
-              <LuneMark alt="Lune" className="w-9 h-9" />
-            </div>
-            <h1 className="text-[32px] font-bold tracking-[-0.03em] leading-tight text-ink">Lune</h1>
-            <p className="text-sm text-ink-secondary mt-1">{systemInfo.tagline}</p>
-          </div>
-
-          {isInvite && inviteLoading ? (
-            <div className="py-10 text-center text-sm text-ink-secondary">Validating invitation…</div>
-          ) : isInvite && inviteErr ? (
-            <div className="space-y-4">
-              <div className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
-                {inviteErr}
-              </div>
-              {onClearInvite && (
-                <button
-                  type="button"
-                  onClick={onClearInvite}
-                  className="w-full h-12 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-ink font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                >
-                  Back to sign in
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="mb-6">
-                <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-                  {isSetup ? 'Initialize your server' : isInvite ? 'Accept invitation' : 'Sign in'}
-                </h2>
-                <p className="text-sm text-ink-secondary mt-1 leading-relaxed">
-                  {isSetup
-                    ? 'Create the primary administrator account for this Lune node.'
-                    : isInvite
-                      ? `Create your ${inviteInfo?.role ?? 'member'} account${inviteInfo?.label ? ` (${inviteInfo.label})` : ''} to join this Lune server.`
-                      : 'Sign in to browse and stream your personal library.'}
-                </p>
-              </div>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label htmlFor="auth-username" className="block text-xs font-medium text-ink-secondary mb-1.5">
-                    Username
-                  </label>
-                  <input
-                    id="auth-username"
-                    type="text"
-                    required
-                    autoFocus
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="username"
-                    className={fieldClass}
-                  />
-                </div>
-
-                {(isSetup || isInvite) && (
-                  <div>
-                    <label htmlFor="auth-display-name" className="block text-xs font-medium text-ink-secondary mb-1.5">
-                      Display name
-                    </label>
-                    <input
-                      id="auth-display-name"
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Optional"
-                      className={fieldClass}
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label htmlFor="auth-password" className="block text-xs font-medium text-ink-secondary mb-1.5">
-                    Password
-                  </label>
-                  <input
-                    id="auth-password"
-                    type="password"
-                    required
-                    minLength={isSetup || isInvite ? 8 : 1}
-                    autoComplete={isSetup || isInvite ? 'new-password' : 'current-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={isSetup || isInvite ? 'Minimum 8 characters' : 'Password'}
-                    className={fieldClass}
-                  />
-                </div>
-
-                {isSetup && setupCodeRequired && (
-                  <div>
-                    <label htmlFor="auth-setup-code" className="block text-xs font-medium text-ink-secondary mb-1.5">
-                      Setup code
-                    </label>
-                    <input
-                      id="auth-setup-code"
-                      type="text"
-                      required
-                      autoComplete="off"
-                      autoCapitalize="characters"
-                      spellCheck={false}
-                      value={setupCode}
-                      onChange={(e) => setSetupCode(e.target.value)}
-                      placeholder="XXXX-XXXX-XXXX"
-                      className={`${fieldClass} font-mono tracking-wider`}
-                    />
-                    <p className="text-xs text-ink-secondary mt-1.5 leading-relaxed">
-                      Printed in the server log at startup (<span className="font-mono">setup_code</span>), or{' '}
-                      <span className="font-mono">LUNE_SETUP_TOKEN</span>.
-                    </p>
-                  </div>
-                )}
-
-                {totpRequired && !isSetup && !isInvite && (
-                  <div>
-                    <label htmlFor="auth-totp-code" className="block text-xs font-medium text-ink-secondary mb-1.5">
-                      Authenticator or recovery code
-                    </label>
-                    <input
-                      id="auth-totp-code"
-                      type="text"
-                      required
-                      autoFocus
-                      autoComplete="one-time-code"
-                      inputMode="text"
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
-                      placeholder="123456 or XXXX-XXXX"
-                      className={`${fieldClass} font-mono tracking-wider`}
-                    />
-                    <p className="text-xs text-ink-secondary mt-1.5 leading-relaxed">
-                      Enter the 6-digit code from your authenticator app or a one-time recovery code.
-                    </p>
-                  </div>
-                )}
-
-                {error && (
-                  <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
-                    {error}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full h-12 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-[15px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-                >
-                  {submitting
-                    ? 'Authenticating…'
-                    : isSetup
-                      ? 'Create Administrator'
-                      : isInvite
-                        ? 'Create Account'
-                        : 'Sign in'}
-                </button>
-
-                {isInvite && onClearInvite && (
-                  <button
-                    type="button"
-                    onClick={onClearInvite}
-                    className="w-full min-h-11 text-center text-sm text-ink-secondary hover:text-ink transition-colors cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                  >
-                    Already have an account? Sign in
-                  </button>
-                )}
-              </form>
-            </>
-          )}
-
-          {systemInfo.version && (
-            <div className="mt-6 pt-4 border-t border-tone/[0.08] text-center text-xs tabular-nums text-ink-secondary">
-              Lune {systemInfo.version}
-            </div>
-          )}
+    <AuthLayout
+      title={isSetup ? 'Welcome to Lune' : isInvite ? 'You’re invited' : 'Sign in'}
+      intro={
+        isSetup
+          ? 'First, make your own account. You’ll use it to run this server.'
+          : isInvite
+            ? inviteInfo?.role === 'admin'
+              ? 'Make an account to start watching. You’ll also be able to run this server.'
+              : 'Make an account to start watching.'
+            : undefined
+      }
+    >
+      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        <TextField
+          label="Username"
+          type="text"
+          name="username"
+          required
+          autoFocus
+          minLength={newAccount ? 2 : undefined}
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        {newAccount && (
+          <TextField
+            label="Your name"
+            type="text"
+            name="name"
+            autoComplete="name"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            hint="What other people see. You can leave this empty."
+          />
+        )}
+        <PasswordField
+          label="Password"
+          name="password"
+          required
+          minLength={newAccount ? 8 : undefined}
+          autoComplete={newAccount ? 'new-password' : 'current-password'}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          hint={newAccount ? 'At least 8 characters' : undefined}
+        />
+        {isSetup && setupCodeRequired && (
+          <TextField
+            label="Setup code"
+            type="text"
+            name="setup-code"
+            required
+            autoComplete="off"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            value={setupCode}
+            onChange={(e) => setSetupCode(e.target.value)}
+            placeholder="XXXX-XXXX-XXXX"
+            className="font-mono tracking-wider"
+            hint={
+              <>
+                It’s in the server’s log from when it started, after <code className="font-mono">setup_code</code>. If you
+                chose your own with <code className="font-mono">LUNE_SETUP_TOKEN</code>, use that.
+              </>
+            }
+          />
+        )}
+        {totpRequired && !newAccount && (
+          <TextField
+            label="Code"
+            type="text"
+            name="code"
+            required
+            autoFocus
+            autoComplete="one-time-code"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            value={totpCode}
+            onChange={(e) => setTotpCode(e.target.value)}
+            className="font-mono tracking-wider"
+            hint="The 6 digits in your authenticator app, or one of your recovery codes."
+          />
+        )}
+        <FormError>{error}</FormError>
+        <div className="pt-1.5">
+          <button type="submit" aria-disabled={submitting || undefined} className={FORM_PRIMARY}>
+            {newAccount
+              ? submitting
+                ? 'Creating your account…'
+                : 'Create account'
+              : submitting
+                ? 'Signing in…'
+                : 'Sign in'}
+          </button>
         </div>
-      </div>
-    </div>
+      </form>
+      {isSetup && (
+        <p className="mt-3.5 text-center text-[13px] text-ink-secondary">Next: choose where your films and shows are.</p>
+      )}
+      {isInvite && onClearInvite && (
+        <div className="mt-2 text-center">
+          <button type="button" onClick={onClearInvite} className={FORM_LINK}>
+            I already have an account
+          </button>
+        </div>
+      )}
+      {systemInfo.version && (
+        <p className="mt-10 text-center text-xs tabular-nums text-ink-muted">Lune {systemInfo.version}</p>
+      )}
+    </AuthLayout>
   );
 }

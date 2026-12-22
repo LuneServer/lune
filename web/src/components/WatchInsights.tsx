@@ -5,27 +5,19 @@ import {
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
-  CalendarDays,
   Clock,
   Globe,
   Home,
   Loader2,
   Search,
-  SlidersHorizontal,
-  X,
 } from 'lucide-react';
 import {
   api,
   ApiError,
-  subjectFilters,
-  type HistoryFilters,
-  type HistoryOptions,
   type HistorySortField,
   type HistoryStatus,
   type InsightSubject,
   type PlaybackHistoryEntry,
-  type PlaybackStats,
-  type PlaybackTitleStat,
 } from '../lib/api';
 import {
   MODE_LABEL,
@@ -39,30 +31,28 @@ import {
   playbackMix,
   videoSummary,
 } from '../lib/playbackFormat';
-import { Ambient } from './detail/Ambient';
-import { DetailMenu } from './detail/DetailMenu';
-import { BAR_PILL } from './detail/DetailTabs';
+import { CANVAS_PILL, CustomDates, FiltersMenu, RangeSwitch, STATUS_LABEL, filterChip } from './insights/HistoryControls';
+import {
+  Bars,
+  PANEL_CLASS,
+  Panel,
+  WatchTimeChart,
+  change,
+  changePts,
+  pctLabel,
+  plural,
+  rate,
+  sameSubject,
+  titleRow,
+  titleStatSubject,
+} from './insights/InsightPanels';
+import { useHistoryControls, useHistoryOptions, useHistoryStats } from './insights/useHistoryQuery';
 import { MetaLine } from './MetaLine';
 import { Poster } from './Poster';
 import { ProfileAvatar } from './ProfileAvatar';
 
 const PAGE = 25;
 
-const RANGES = [
-  { id: '7', label: '7d', days: 7, prior: 'prior 7 days' },
-  { id: '30', label: '30d', days: 30, prior: 'prior 30 days' },
-  { id: '365', label: '1y', days: 365, prior: 'prior year' },
-  { id: 'all', label: 'All', days: 0, prior: '' },
-  { id: 'custom', label: 'Custom', days: 0, prior: 'prior period' },
-] as const;
-type RangeId = (typeof RANGES)[number]['id'];
-
-/** Outcome labels: the API's status values, worded for people rather than analytics. */
-const STATUS_LABEL: Record<HistoryStatus, string> = {
-  watched: 'Finished',
-  engaged: 'In progress',
-  abandoned: 'Stopped early',
-};
 const STATUS_DOT: Record<HistoryStatus, string> = {
   watched: 'bg-healthy',
   engaged: 'bg-ink-secondary',
@@ -71,47 +61,6 @@ const STATUS_DOT: Record<HistoryStatus, string> = {
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const SEGMENT_COLORS = ['bg-ink/75', 'bg-ink/45', 'bg-ink/25', 'bg-healthy', 'bg-warning'];
-
-const PANEL_CLASS = 'rounded-[24px] bg-surface border border-tone/[0.08]';
-/** Non-glass pill for controls on opaque panels or flat canvas (Console, empty state, inside Sessions). */
-const CANVAS_PILL =
-  'relative inline-flex items-center gap-2 h-10 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] border border-tone/[0.1] text-sm font-semibold text-ink disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
-const FILTER_CHIP =
-  'inline-flex items-center gap-1.5 h-8 px-3.5 shrink-0 rounded-full border text-sm whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
-const FILTER_CHIP_OFF = 'bg-tone/[0.07] border-tone/[0.08] text-ink/80 font-medium hover:bg-tone/[0.13] hover:text-ink';
-const FILTER_CHIP_ON = 'bg-ink border-transparent text-canvas font-semibold';
-
-function filterChip(on: boolean) {
-  return `${FILTER_CHIP} ${on ? FILTER_CHIP_ON : FILTER_CHIP_OFF}`;
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** "4 Dec 2026" from a YYYY-MM-DD day, read as a local calendar date. */
-function dayDate(day: string): Date {
-  const [y, m, d] = day.split('-').map(Number);
-  return new Date(y, (m ?? 1) - 1, d ?? 1);
-}
-
-/** Change against the previous range: "+18%", "−4%", "new", or undefined when there's nothing to compare. */
-function change(cur: number, prev: number | undefined): { text: string; up: boolean | null } | undefined {
-  if (prev === undefined) return undefined;
-  if (prev === 0) return cur > 0 ? { text: 'new', up: true } : undefined;
-  const pct = Math.round(((cur - prev) / prev) * 100);
-  if (pct === 0) return { text: 'no change', up: null };
-  return { text: `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`, up: pct > 0 };
-}
-
-/** Change in a rate, in percentage points. */
-function changePts(cur: number, prev: number | undefined): { text: string; up: boolean | null } | undefined {
-  if (prev === undefined) return undefined;
-  const pts = Math.round(cur - prev);
-  if (pts === 0) return { text: 'no change', up: null };
-  return { text: `${pts > 0 ? '+' : '−'}${Math.abs(pts)} pts`, up: pts > 0 };
-}
-
-const rate = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0);
-const pctLabel = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 100)}%` : '–');
 
 interface MetricSpec {
   label: string;
@@ -134,76 +83,6 @@ function Metric({ label, value, delta, prior }: MetricSpec & { prior: string }) 
         </div>
       )}
     </div>
-  );
-}
-
-function Panel({
-  title,
-  aside,
-  children,
-  className = '',
-}: {
-  title: string;
-  aside?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={`${PANEL_CLASS} p-5 sm:p-6 space-y-4 min-w-0 ${className}`}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-[16px] font-semibold tracking-[-0.02em] text-ink">{title}</h3>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-interface BarRow {
-  key: string;
-  label: string;
-  sub?: string;
-  value: number;
-  detail: string;
-  lead?: ReactNode;
-  onSelect?: () => void;
-  selectHint?: string;
-}
-
-/** Ranked rows with a thin neutral bar; an optional poster or avatar leads each row. */
-function Bars({ rows, columns = 1 }: { rows: BarRow[]; columns?: 1 | 2 }) {
-  const max = Math.max(1, ...rows.map((r) => r.value));
-  return (
-    <ul className={columns === 2 ? 'grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4' : 'space-y-3.5'}>
-      {rows.map((r) => (
-        <li key={r.key} className="flex items-center gap-3">
-          {r.lead}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <div className="min-w-0">
-                {r.onSelect ? (
-                  <button
-                    type="button"
-                    onClick={r.onSelect}
-                    title={r.selectHint}
-                    className="block max-w-full font-medium text-ink truncate text-left hover:underline underline-offset-4 cursor-pointer"
-                  >
-                    {r.label}
-                  </button>
-                ) : (
-                  <span className="block font-medium text-ink truncate">{r.label}</span>
-                )}
-                {r.sub && <span className="block text-xs text-ink-secondary truncate">{r.sub}</span>}
-              </div>
-              <span className="text-xs text-ink-secondary tabular-nums shrink-0">{r.detail}</span>
-            </div>
-            <div className="h-1 rounded-full bg-tone/[0.08] mt-2 overflow-hidden">
-              <div className="h-full rounded-full bg-ink/55" style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} />
-            </div>
-          </div>
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -246,74 +125,6 @@ function Stacked({
   );
 }
 
-type Bucket = { key: string; label: string; plays: number; watched_ms: number };
-type BucketUnit = 'day' | 'week' | 'month';
-
-/** Long ranges read better as weeks or months than as hundreds of one-pixel days. */
-function bucketDaily(daily: PlaybackStats['daily']): { unit: BucketUnit; buckets: Bucket[] } {
-  const unit: BucketUnit = daily.length <= 92 ? 'day' : daily.length <= 730 ? 'week' : 'month';
-  const fmtDay = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  const out: Bucket[] = [];
-  for (const d of daily) {
-    const date = dayDate(d.day);
-    let key = d.day;
-    let label = date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-    if (unit === 'week') {
-      // Weeks start on Monday.
-      const start = new Date(date);
-      start.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-      key = `${start.getFullYear()}-${start.getMonth()}-${start.getDate()}`;
-      label = `Week of ${fmtDay(start)} ${start.getFullYear()}`;
-    } else if (unit === 'month') {
-      key = `${date.getFullYear()}-${date.getMonth()}`;
-      label = date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    }
-    const last = out[out.length - 1];
-    if (last && last.key === key) {
-      last.plays += d.plays;
-      last.watched_ms += d.watched_ms;
-    } else {
-      out.push({ key, label, plays: d.plays, watched_ms: d.watched_ms });
-    }
-  }
-  return { unit, buckets: out };
-}
-
-function WatchTimeChart({ daily }: { daily: PlaybackStats['daily'] }) {
-  const { unit, buckets } = useMemo(() => bucketDaily(daily), [daily]);
-  const max = Math.max(1, ...buckets.map((b) => b.watched_ms));
-  const peak = buckets.reduce((best, b) => (b.watched_ms > best.watched_ms ? b : best), buckets[0]);
-  const edge = (day: string) =>
-    dayDate(day).toLocaleDateString(undefined, unit === 'month' ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
-  return (
-    <Panel
-      title={`Watch time per ${unit}`}
-      aside={<span className="text-xs text-ink-secondary tabular-nums">Peak {formatWatched(peak?.watched_ms ?? 0)}</span>}
-    >
-      <div
-        className="flex items-end gap-[3px] h-32 border-b border-tone/[0.08]"
-        role="img"
-        aria-label={`Watch time per ${unit}, peaking at ${formatWatched(peak?.watched_ms ?? 0)} (${peak?.label ?? ''})`}
-      >
-        {buckets.map((b) => (
-          <div
-            key={b.key}
-            title={`${b.label}: ${formatWatched(b.watched_ms)} · ${plural(b.plays, 'play')}`}
-            className={`flex-1 min-w-[2px] rounded-t-sm transition-colors ${
-              b.watched_ms > 0 ? 'bg-ink/35 hover:bg-ink/85' : 'bg-transparent'
-            }`}
-            style={{ height: b.watched_ms > 0 ? `${Math.max(4, (b.watched_ms / max) * 100)}%` : 0 }}
-          />
-        ))}
-      </div>
-      <div className="flex justify-between text-xs text-ink-secondary tabular-nums">
-        <span>{daily[0] && edge(daily[0].day)}</span>
-        <span>{daily.length > 0 && edge(daily[daily.length - 1].day)}</span>
-      </div>
-    </Panel>
-  );
-}
-
 function Heatmap({ grid }: { grid: number[][] }) {
   const max = Math.max(1, ...grid.flat());
   return (
@@ -342,189 +153,6 @@ function Heatmap({ grid }: { grid: number[][] }) {
         </div>
       </div>
     </div>
-  );
-}
-
-interface FilterState {
-  user_id: string;
-  mode: string;
-  kind: string;
-  status: string;
-  client: string;
-}
-const NO_FILTERS: FilterState = { user_id: '', mode: '', kind: '', status: '', client: '' };
-
-function FilterGroup({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={label}>
-      <div className="px-1 pb-2 text-[13px] font-medium text-ink-secondary">{label}</div>
-      <div className="flex flex-wrap gap-1.5">{children}</div>
-    </div>
-  );
-}
-
-function FiltersMenu({
-  value,
-  onChange,
-  options,
-  showUser,
-  showKind,
-  overWash,
-}: {
-  value: FilterState;
-  onChange: (v: FilterState) => void;
-  options: HistoryOptions | null;
-  showUser: boolean;
-  showKind: boolean;
-  overWash: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const active = Object.values(value).filter(Boolean).length;
-  const set = (patch: Partial<FilterState>) => onChange({ ...value, ...patch });
-
-  return (
-    <DetailMenu
-      open={open}
-      onOpenChange={setOpen}
-      popup="dialog"
-      label="History filters"
-      align="end"
-      panelClassName="sm:w-[340px]"
-      trigger={
-        <>
-          <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-          Filters
-          {active > 0 && (
-            <span className="min-w-5 h-5 px-1.5 -mr-1 rounded-full bg-ink text-canvas text-[11px] font-bold tabular-nums grid place-items-center">
-              {active}
-            </span>
-          )}
-        </>
-      }
-      triggerClassName={`${overWash ? BAR_PILL : CANVAS_PILL} ${open ? 'bg-tone/12' : ''}`}
-    >
-      <div className="p-2.5 flex flex-col gap-4">
-        {showUser && options?.users && options.users.length > 0 && (
-          <FilterGroup label="User">
-            <button
-              type="button"
-              aria-pressed={!value.user_id}
-              onClick={() => set({ user_id: '' })}
-              className={filterChip(!value.user_id)}
-            >
-              All
-            </button>
-            {options.users.map((u) => {
-              const name = u.display_name || u.username || 'Deleted user';
-              return (
-                <button
-                  key={u.user_id}
-                  type="button"
-                  aria-pressed={value.user_id === u.user_id}
-                  onClick={() => set({ user_id: value.user_id === u.user_id ? '' : u.user_id })}
-                  className={filterChip(value.user_id === u.user_id)}
-                >
-                  {name}
-                </button>
-              );
-            })}
-          </FilterGroup>
-        )}
-
-        {showKind && (
-          <FilterGroup label="Content">
-            {([
-              ['', 'Anything'],
-              ['movie', 'Movies'],
-              ['episode', 'Episodes'],
-            ] as const).map(([v, label]) => (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={value.kind === v}
-                onClick={() => set({ kind: v })}
-                className={filterChip(value.kind === v)}
-              >
-                {label}
-              </button>
-            ))}
-          </FilterGroup>
-        )}
-
-        <FilterGroup label="Outcome">
-          {([
-            ['', 'Any'],
-            ['watched', STATUS_LABEL.watched],
-            ['engaged', STATUS_LABEL.engaged],
-            ['abandoned', STATUS_LABEL.abandoned],
-          ] as const).map(([v, label]) => (
-            <button
-              key={label}
-              type="button"
-              aria-pressed={value.status === v}
-              onClick={() => set({ status: v })}
-              className={filterChip(value.status === v)}
-            >
-              {label}
-            </button>
-          ))}
-        </FilterGroup>
-
-        <FilterGroup label="Playback">
-          {([
-            ['', 'Any'],
-            ['direct', 'Direct Play'],
-            ['remux', 'Direct Stream'],
-            ['transcode', 'Transcode'],
-          ] as const).map(([v, label]) => (
-            <button
-              key={label}
-              type="button"
-              aria-pressed={value.mode === v}
-              onClick={() => set({ mode: v })}
-              className={filterChip(value.mode === v)}
-            >
-              {label}
-            </button>
-          ))}
-        </FilterGroup>
-
-        {options && options.clients.length > 0 && (
-          <FilterGroup label="Device">
-            <button
-              type="button"
-              aria-pressed={!value.client}
-              onClick={() => set({ client: '' })}
-              className={filterChip(!value.client)}
-            >
-              Any
-            </button>
-            {options.clients.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-pressed={value.client === c}
-                onClick={() => set({ client: value.client === c ? '' : c })}
-                className={filterChip(value.client === c)}
-              >
-                {c}
-              </button>
-            ))}
-          </FilterGroup>
-        )}
-
-        {active > 0 && (
-          <button
-            type="button"
-            onClick={() => onChange(NO_FILTERS)}
-            className="self-start inline-flex items-center gap-1.5 h-8 px-3 -ml-1 rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-            Clear all filters
-          </button>
-        )}
-      </div>
-    </DetailMenu>
   );
 }
 
@@ -565,21 +193,6 @@ function formatDate(iso: string): { day: string; time: string } {
   };
 }
 
-function sameSubject(a?: InsightSubject, b?: InsightSubject): boolean {
-  if (!a || !b || a.kind !== b.kind) return false;
-  if (a.kind === 'user' && b.kind === 'user') return a.userId === b.userId;
-  if (a.kind === 'item' && b.kind === 'item') return a.itemId === b.itemId;
-  if (a.kind === 'series' && b.kind === 'series') return a.libraryId === b.libraryId && a.title === b.title;
-  return false;
-}
-
-/** The drill-down a "most watched" row leads to. */
-function titleStatSubject(t: PlaybackTitleStat): InsightSubject {
-  return t.kind === 'series'
-    ? { kind: 'series', libraryId: t.library_id, title: t.title }
-    : { kind: 'item', itemId: t.item_id };
-}
-
 /** The drill-down a history row's title leads to: its series, or within a series page the episode. */
 function entrySubject(e: PlaybackHistoryEntry, current?: InsightSubject): InsightSubject {
   if (e.kind === 'episode' && e.series_title && current?.kind !== 'series') {
@@ -590,14 +203,12 @@ function entrySubject(e: PlaybackHistoryEntry, current?: InsightSubject): Insigh
 
 function HistoryRow({
   e,
-  admin,
   showUser,
   subject,
   onOpenTitle,
   onOpenUser,
 }: {
   e: PlaybackHistoryEntry;
-  admin: boolean;
   showUser: boolean;
   subject?: InsightSubject;
   onOpenTitle?: (s: InsightSubject) => void;
@@ -676,9 +287,7 @@ function HistoryRow({
       <td className="py-3.5 px-4 align-middle whitespace-nowrap">
         {e.mode ? (
           <span
-            className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${
-              !admin && e.mode === 'remux' ? 'bg-tone/[0.08] text-ink-secondary' : modeBadgeClass(e.mode)
-            }`}
+            className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${modeBadgeClass(e.mode)}`}
           >
             {MODE_LABEL[e.mode] ?? e.mode}
           </span>
@@ -702,112 +311,47 @@ function HistoryRow({
   );
 }
 
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = window.setTimeout(() => setV(value), ms);
-    return () => window.clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
-
-function titleRow(t: PlaybackTitleStat, inSeries: boolean): { label: string; sub: string } {
-  if (t.kind === 'series') return { label: t.title, sub: 'Series' };
-  if (t.kind === 'episode') {
-    const ep = episodeLabel(t.season_number, t.episode_number);
-    return inSeries ? { label: t.title, sub: ep } : { label: t.series_title || t.title, sub: [ep, t.title].filter(Boolean).join(' · ') };
-  }
-  return { label: t.title, sub: t.year ? String(t.year) : '' };
-}
-
 interface Props {
-  /** `admin` reads server-wide data; `me` reads the signed-in profile only. */
-  scope: 'admin' | 'me';
-  /** Optional page heading rendered inline beside the time-range switch on desktop. */
-  header?: ReactNode;
   /** Pins the view to one user or title (the drill-down pages). */
   subject?: InsightSubject;
-  /** Opens a user's insights page (admin). */
+  /** Opens a user's insights page. */
   onOpenUser?: (userId: string) => void;
   /** Opens a title's insights page. */
   onOpenTitle?: (subject: InsightSubject) => void;
 }
 
 /**
- * Playback history and statistics, filterable and searchable. Shared by Console › Insights, the
- * personal History page and their per-user and per-title drill-downs.
+ * Console › Insights: playback history and statistics for the whole server, with every session's
+ * device, stream and progress in one table. Also shown pinned to one user or title. Members see their
+ * own plays on `history/HistoryPage`, which shares the controls, panels and queries in `insights/`.
  */
-export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle }: Props) {
-  const admin = scope === 'admin';
+export function WatchInsights({ subject, onOpenUser, onOpenTitle }: Props) {
   const userPage = subject?.kind === 'user';
   const titlePage = subject?.kind === 'item' || subject?.kind === 'series';
-  const serverWide = admin && !subject;
-  const showUsers = admin && !userPage;
+  const serverWide = !subject;
+  const showUsers = !userPage;
 
-  const [range, setRange] = useState<RangeId>('30');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [searchInput, setSearchInput] = useState('');
-  const q = useDebounced(searchInput, 300);
-  const [filter, setFilter] = useState<FilterState>(NO_FILTERS);
+  const controls = useHistoryControls(subject);
+  const { filters, prior } = controls;
+  const { range, filter } = controls.state;
+  const { stats, loading: statsLoading, error: statsErr } = useHistoryStats(true, filters);
+  const options = useHistoryOptions(true);
   const [sort, setSort] = useState<{ field: HistorySortField; order: 'asc' | 'desc' }>({ field: 'date', order: 'desc' });
   const [showShort, setShowShort] = useState(false);
-  const [options, setOptions] = useState<HistoryOptions | null>(null);
-
-  const [stats, setStats] = useState<PlaybackStats | null>(null);
   const [entries, setEntries] = useState<PlaybackHistoryEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [asOf, setAsOf] = useState<string | undefined>();
-  const [statsLoading, setStatsLoading] = useState(true);
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [statsErr, setStatsErr] = useState('');
   const [listErr, setListErr] = useState('');
   // Bumped whenever the list restarts, so a "Show more" still in flight can't append a stale page.
   const listGen = useRef(0);
-
-  const rangeInfo = RANGES.find((r) => r.id === range) ?? RANGES[1];
-  const filters: HistoryFilters = useMemo(
-    () => ({
-      days: rangeInfo.days,
-      ...(range === 'custom' ? { from, to } : {}),
-      q,
-      mode: filter.mode,
-      kind: titlePage ? '' : filter.kind,
-      status: filter.status,
-      client: filter.client,
-      ...(showUsers ? { user_id: filter.user_id } : {}),
-      ...subjectFilters(subject),
-    }),
-    [rangeInfo.days, range, from, to, q, filter, titlePage, showUsers, subject],
-  );
-
-  useEffect(() => {
-    const load = admin ? api.adminGetPlaybackHistoryOptions : api.getPlaybackHistoryOptions;
-    load()
-      .then(setOptions)
-      .catch(() => {});
-  }, [admin]);
-
-  // Statistics follow the filters (never the sort or the short-session toggle).
-  useEffect(() => {
-    let cancelled = false;
-    setStatsLoading(true);
-    setStatsErr('');
-    (admin ? api.adminGetPlaybackStats : api.getPlaybackStats)(filters)
-      .then((s) => !cancelled && setStats(s))
-      .catch((e) => !cancelled && setStatsErr(e instanceof ApiError ? e.message : 'Failed to load statistics'))
-      .finally(() => !cancelled && setStatsLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [filters, admin]);
 
   useEffect(() => {
     const gen = ++listGen.current;
     setListLoading(true);
     setListErr('');
-    (admin ? api.adminListPlaybackHistory : api.listPlaybackHistory)(filters, {
+    api.adminListPlaybackHistory(filters, {
       limit: PAGE,
       sort: sort.field,
       order: sort.order,
@@ -821,13 +365,13 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
       })
       .catch((e) => gen === listGen.current && setListErr(e instanceof ApiError ? e.message : 'Failed to load watch history'))
       .finally(() => gen === listGen.current && setListLoading(false));
-  }, [filters, sort, showShort, admin]);
+  }, [filters, sort, showShort]);
 
   const loadMore = useCallback(async () => {
     const gen = listGen.current;
     setLoadingMore(true);
     try {
-      const h = await (admin ? api.adminListPlaybackHistory : api.listPlaybackHistory)(filters, {
+      const h = await api.adminListPlaybackHistory(filters, {
         limit: PAGE,
         offset: entries.length,
         sort: sort.field,
@@ -847,7 +391,7 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
     } finally {
       setLoadingMore(false);
     }
-  }, [admin, filters, entries.length, sort, showShort, asOf]);
+  }, [filters, entries.length, sort, showShort, asOf]);
 
   function toggleSort(field: HistorySortField) {
     setSort((s) =>
@@ -856,7 +400,6 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
   }
 
   const prev = stats?.previous;
-  const prior = range === 'custom' && !(from && to) ? '' : rangeInfo.prior;
   const finishedRate = stats ? rate(stats.completed_plays, stats.plays) : 0;
   const prevFinishedRate = prev ? rate(prev.completed_plays, prev.plays) : undefined;
 
@@ -887,78 +430,21 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
       value: pctLabel(stats.completed_plays, stats.plays),
       delta: stats.plays > 0 && prev && prev.plays > 0 ? changePts(finishedRate, prevFinishedRate) : undefined,
     };
-    const avg: MetricSpec = {
-      label: 'Avg. play',
-      value: formatWatched(stats.avg_session_ms),
-      delta: change(stats.avg_session_ms, prev?.avg_session_ms),
-    };
     if (serverWide) return [plays, watched, people, titles];
-    if (subject?.kind === 'item') return [plays, watched, admin ? people : avg, finished];
-    if (subject?.kind === 'series') return [plays, watched, admin ? people : titles, finished];
+    if (subject?.kind === 'item') return [plays, watched, people, finished];
+    if (subject?.kind === 'series') return [plays, watched, people, finished];
     return [plays, watched, titles, finished];
-  }, [stats, prev, subject, titlePage, serverWide, admin, finishedRate, prevFinishedRate]);
+  }, [stats, prev, subject, titlePage, serverWide, finishedRate, prevFinishedRate]);
 
   // Plays with no recorded playback type are left out of the mix percentages and counted separately.
   const mix = playbackMix(stats?.by_mode ?? []);
   const untypedPlays =
     (stats?.by_mode.reduce((n, m) => n + m.plays, 0) ?? 0) - (mix?.reduce((n, p) => n + p.plays, 0) ?? 0);
-  const hasFilters = Boolean(q.trim()) || Object.values(filter).some(Boolean);
+  const hasFilters = controls.active;
   const empty = stats !== null && stats.plays === 0 && total === 0 && !listLoading && !showShort;
   const busy = statsLoading || listLoading;
   const err = statsErr || listErr;
   const inSeries = subject?.kind === 'series';
-
-  // On the personal History page (not Console or a detail drill-down which paints its own tint),
-  // tint the room gently with the top-watched or most recent poster.
-  const leadItemId = !admin && !subject ? (stats?.top_titles[0]?.item_id || entries[0]?.item_id) : undefined;
-  const ambientSrc = leadItemId ? `/api/v1/items/${encodeURIComponent(leadItemId)}/artwork/poster` : undefined;
-  // Glass controls only float where an ambient artwork wash sits behind them (not on flat canvas or Console).
-  const overWash = !admin && Boolean(ambientSrc || subject);
-
-  const rangeSwitcher = (
-    <div
-      className={`${overWash ? 'lune-glass' : 'bg-tone/[0.07] border border-tone/[0.08]'} inline-flex items-center gap-0.5 p-1 rounded-full`}
-      role="group"
-      aria-label="Time range"
-    >
-      {RANGES.map((r) => (
-        <button
-          key={r.id}
-          type="button"
-          onClick={() => setRange(r.id)}
-          aria-pressed={range === r.id}
-          className={`h-8 px-3.5 text-sm rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
-            range === r.id ? 'bg-ink text-canvas font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
-          }`}
-        >
-          {r.id === 'custom' && <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />}
-          {r.label}
-        </button>
-      ))}
-    </div>
-  );
-
-  const customDates = range === 'custom' && (
-    <div className="inline-flex items-center gap-2 text-sm text-ink-secondary">
-      <input
-        type="date"
-        value={from}
-        max={to || undefined}
-        onChange={(e) => setFrom(e.target.value)}
-        aria-label="From date"
-        className="date-field h-10 rounded-full bg-tone/[0.07] border border-tone/[0.12] px-3.5 text-sm text-ink focus:outline-none focus:border-tone/40"
-      />
-      <span aria-hidden="true">–</span>
-      <input
-        type="date"
-        value={to}
-        min={from || undefined}
-        onChange={(e) => setTo(e.target.value)}
-        aria-label="To date"
-        className="date-field h-10 rounded-full bg-tone/[0.07] border border-tone/[0.12] px-3.5 text-sm text-ink focus:outline-none focus:border-tone/40"
-      />
-    </div>
-  );
 
   const searchAndFilters = (
     <div className="flex flex-wrap items-center gap-2.5 flex-1 sm:flex-initial justify-end">
@@ -966,14 +452,21 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
         <Search className="w-4 h-4 text-ink-secondary pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
         <input
           type="search"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
+          value={controls.state.search}
+          onChange={(e) => controls.set({ search: e.target.value })}
           placeholder={showUsers ? 'Search titles, users, devices…' : 'Search titles, devices…'}
           aria-label="Search history"
           className="w-full h-10 rounded-full bg-tone/[0.07] border border-tone/[0.12] focus:border-tone/40 pl-10 pr-4 text-sm text-ink placeholder:text-ink-secondary focus:outline-none transition-colors"
         />
       </div>
-      <FiltersMenu value={filter} onChange={setFilter} options={options} showUser={showUsers} showKind={!titlePage} overWash={overWash} />
+      <FiltersMenu
+        value={filter}
+        onChange={(next) => controls.set({ filter: next })}
+        options={options}
+        showUser={showUsers}
+        showKind={!titlePage}
+        glass={false}
+      />
       {busy && <Loader2 className="w-4 h-4 animate-spin text-ink-secondary shrink-0" aria-label="Loading" />}
     </div>
   );
@@ -995,11 +488,9 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
             Peak concurrent <span className="text-ink font-medium">{stats.peak_concurrent}</span>
           </span>
         ) : null,
-        admin ? (
-          <span key="rem" title="Plays from outside the local network (Tailscale counts as local)">
-            Remote <span className="text-ink font-medium">{pctLabel(stats.remote_plays, stats.local_plays + stats.remote_plays)}</span>
-          </span>
-        ) : null,
+        <span key="rem" title="Plays from outside the local network (Tailscale counts as local)">
+          Remote <span className="text-ink font-medium">{pctLabel(stats.remote_plays, stats.local_plays + stats.remote_plays)}</span>
+        </span>,
         stats.last_played_at ? (
           <span key="last">
             Last played{' '}
@@ -1013,30 +504,20 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
 
   return (
     <div className="relative space-y-7">
-      {ambientSrc && <Ambient src={ambientSrc} />}
-
-      {header ? (
-        <div className="relative z-20 space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-            {header}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {rangeSwitcher}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {customDates ? <div>{customDates}</div> : <span className="hidden sm:block" />}
-            {searchAndFilters}
-          </div>
+      <div className="relative z-20 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <RangeSwitch range={range} onChange={(next) => controls.set({ range: next })} glass={false} />
+          {range === 'custom' && (
+            <CustomDates
+              from={controls.state.from}
+              to={controls.state.to}
+              onFrom={(from) => controls.set({ from })}
+              onTo={(to) => controls.set({ to })}
+            />
+          )}
         </div>
-      ) : (
-        <div className="relative z-20 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            {rangeSwitcher}
-            {customDates}
-          </div>
-          {searchAndFilters}
-        </div>
-      )}
+        {searchAndFilters}
+      </div>
 
       {err && (
         <div className="relative rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger" role="alert">
@@ -1044,34 +525,44 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
         </div>
       )}
 
-      {empty ? (
-        <div className="relative py-20 flex flex-col items-center text-center">
-          <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
-            <Clock className="w-5 h-5" aria-hidden="true" />
+      {empty ? (() => {
+        const rangeEmptyTitle =
+          range === '7'
+            ? 'Nothing watched in the last 7 days'
+            : range === '30'
+              ? 'Nothing watched in the last 30 days'
+              : range === '365'
+                ? 'Nothing watched in the last year'
+                : range === 'custom'
+                  ? 'Nothing watched in this period'
+                  : 'Nothing watched yet';
+        return (
+          <div className="relative py-20 flex flex-col items-center text-center">
+            <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
+              <Clock className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
+              {hasFilters ? 'No plays match' : rangeEmptyTitle}
+            </h2>
+            <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
+              {hasFilters
+                ? 'Try a wider time range or clear your filters.'
+                : range !== 'all'
+                  ? 'Your watch history appears here once you play something, or you can view all history.'
+                  : 'Your watch history and personal insights appear here once you play something.'}
+            </p>
+            {(hasFilters || range !== 'all') && (
+              <button
+                type="button"
+                onClick={controls.showEverything}
+                className={`${CANVAS_PILL} mt-6`}
+              >
+                {hasFilters ? 'Clear filters' : 'Show all history'}
+              </button>
+            )}
           </div>
-          <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-            {hasFilters || range !== 'all' ? 'No plays match' : 'Nothing watched yet'}
-          </h2>
-          <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
-            {hasFilters || range !== 'all'
-              ? 'Try a wider time range or clear your filters.'
-              : 'Your watch history and personal insights appear here once you play something.'}
-          </p>
-          {(hasFilters || range !== 'all') && (
-            <button
-              type="button"
-              onClick={() => {
-                setRange('all');
-                setSearchInput('');
-                setFilter(NO_FILTERS);
-              }}
-              className={`${CANVAS_PILL} mt-6`}
-            >
-              Show all history
-            </button>
-          )}
-        </div>
-      ) : (
+        );
+      })() : (
         <>
           {/* Headline figures: calm editorial strip, no boxed icon-tile grid */}
           {stats ? (
@@ -1101,10 +592,7 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
             const showHeatmap = stats.heatmap.some((r) => r.some((n) => n > 0));
             const showTopTitles = subject?.kind !== 'item' && stats.top_titles.length > 0;
             const showTopUsers = showUsers && Boolean(stats.by_user && stats.by_user.length > 0);
-            const showDevices = admin && stats.by_client.length > 0;
-            const showStreamMix = admin;
-            const panelCount = [showDaily, showHeatmap, showTopTitles, showTopUsers, showDevices, showStreamMix].filter(Boolean).length;
-            const wideTopTitles = showTopTitles && panelCount % 2 === 1 && !showTopUsers && !showDevices && !showStreamMix;
+            const showDevices = stats.by_client.length > 0;
             return (
             <div className={`relative grid grid-cols-1 gap-4 lg:grid-cols-2 transition-opacity ${statsLoading ? 'opacity-60' : ''}`}>
               {showDaily && <WatchTimeChart daily={stats.daily} />}
@@ -1114,12 +602,8 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
                 </Panel>
               )}
               {showTopTitles && (
-                <Panel
-                  title={inSeries ? 'Most watched episodes' : 'Most watched'}
-                  className={wideTopTitles ? 'lg:col-span-2' : ''}
-                >
+                <Panel title={inSeries ? 'Most watched episodes' : 'Most watched'}>
                   <Bars
-                    columns={wideTopTitles ? 2 : 1}
                     rows={stats.top_titles.map((t) => {
                       const target = titleStatSubject(t);
                       const { label, sub } = titleRow(t, inSeries);
@@ -1169,34 +653,32 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
                   />
                 </Panel>
               )}
-              {showStreamMix && (
-                <Panel title="Stream mix">
-                  <div className="space-y-4">
-                    {mix && (
-                      <Stacked
-                        title="Playback type"
-                        parts={mix.map((p) => ({ label: p.label, value: p.plays, color: p.color, pct: p.pct }))}
-                      />
-                    )}
-                    <Stacked title="Video quality" parts={stats.quality.map((x) => ({ label: x.label, value: x.plays }))} />
+              <Panel title="Stream mix">
+                <div className="space-y-4">
+                  {mix && (
                     <Stacked
-                      title="Network"
-                      parts={[
-                        { label: 'Local', value: stats.local_plays, color: 'bg-ink/75' },
-                        { label: 'Remote', value: stats.remote_plays, color: 'bg-ink/30' },
-                      ]}
+                      title="Playback type"
+                      parts={mix.map((p) => ({ label: p.label, value: p.plays, color: p.color, pct: p.pct }))}
                     />
-                    {(mix || untypedPlays > 0) && (
-                      <p className="text-xs text-ink-muted tabular-nums">
-                        {mix && `${noVideoTranscodePct(mix)}% of plays needed no video transcoding.`}
-                        {mix && untypedPlays > 0 && ' '}
-                        {untypedPlays > 0 &&
-                          `${plural(untypedPlays, 'play')} with no recorded playback type ${untypedPlays === 1 ? 'is' : 'are'} not counted.`}
-                      </p>
-                    )}
-                  </div>
-                </Panel>
-              )}
+                  )}
+                  <Stacked title="Video quality" parts={stats.quality.map((x) => ({ label: x.label, value: x.plays }))} />
+                  <Stacked
+                    title="Network"
+                    parts={[
+                      { label: 'Local', value: stats.local_plays, color: 'bg-ink/75' },
+                      { label: 'Remote', value: stats.remote_plays, color: 'bg-ink/30' },
+                    ]}
+                  />
+                  {(mix || untypedPlays > 0) && (
+                    <p className="text-xs text-ink-muted tabular-nums">
+                      {mix && `${noVideoTranscodePct(mix)}% of plays needed no video transcoding.`}
+                      {mix && untypedPlays > 0 && ' '}
+                      {untypedPlays > 0 &&
+                        `${plural(untypedPlays, 'play')} with no recorded playback type ${untypedPlays === 1 ? 'is' : 'are'} not counted.`}
+                    </p>
+                  )}
+                </div>
+              </Panel>
             </div>
             );
           })()}
@@ -1235,7 +717,6 @@ export function WatchInsights({ scope, header, subject, onOpenUser, onOpenTitle 
                     <HistoryRow
                       key={e.id}
                       e={e}
-                      admin={admin}
                       showUser={showUsers}
                       subject={subject}
                       onOpenTitle={onOpenTitle}

@@ -28,7 +28,9 @@ interface Props {
   onPreview?: (item: MediaItemSummary) => void;
   /** Library wall: this card is the one in the preview. */
   selected?: boolean;
-  /** Recently Added: an episode reads "S01E05 · Title" under its poster. */
+  /** Library wall: the title may take two lines. */
+  wall?: boolean;
+  /** Recently Added: an episode reads "S1 E5 · Title" under its poster. */
   recent?: boolean;
 }
 
@@ -42,6 +44,7 @@ export function MediaCard({
   removeLabel = 'Remove',
   onPreview,
   selected,
+  wall,
   recent,
 }: Props) {
   const badges = usePosterBadges(posterBadges);
@@ -142,9 +145,7 @@ export function MediaCard({
         </div>
 
         <div className="pt-2.5 px-0.5 min-w-0">
-          <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
-            {item.series_title ? item.series_title : item.title}
-          </div>
+          <div className={wall ? WALL_TITLE : CARD_TITLE}>{item.series_title ? item.series_title : item.title}</div>
           <PosterCaption meta={meta} />
         </div>
       </AppLink>
@@ -158,7 +159,7 @@ export function MediaCard({
             e.stopPropagation();
             onRemove(item);
           }}
-          className="absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-black/65 hover:bg-danger text-white/85 hover:text-white border border-white/20 hover:border-danger backdrop-blur-md flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover/card:opacity-100 sm:focus-visible:opacity-100 transition-all duration-150 cursor-pointer shadow-md"
+          className="lune-hit absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-black/65 hover:bg-danger text-white/85 hover:text-white border border-white/20 hover:border-danger backdrop-blur-md flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover/card:opacity-100 sm:focus-visible:opacity-100 transition-all duration-150 cursor-pointer shadow-md"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -166,6 +167,10 @@ export function MediaCard({
     </div>
   );
 }
+
+/** A card's title: one line, or up to two on the library wall. */
+export const CARD_TITLE = 'text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate';
+export const WALL_TITLE = 'text-sm leading-[1.3] font-semibold tracking-[-0.01em] text-ink line-clamp-2';
 
 /** Small dark pill on a poster (resolution, HDR, dual audio). */
 export const POSTER_PILL =

@@ -22,6 +22,7 @@ import (
 	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 type LibraryDTO struct {
@@ -189,6 +190,9 @@ type ListItemsInput struct {
 	HDR           bool    `query:"hdr"`
 	DualAudio     bool    `query:"dual_audio"`
 	Watched       string  `query:"watched" enum:",watched,unwatched"`
+	Favorite      bool    `query:"favorite" doc:"Only titles among the user's favourites"`
+	Standalone    bool    `query:"standalone" doc:"Leave out episodes, which /series lists by series"`
+	Letters       bool    `query:"letters" doc:"Also return letters, the first-letter index of the whole list. Only for lists sorted by title"`
 	Sort          string  `query:"sort" enum:",relevance,title,recent,year,rating" doc:"relevance (the default with q) ranks search matches best first; without q the default is title"`
 	Limit         int     `query:"limit" default:"50" minimum:"1" maximum:"200"`
 	Offset        int     `query:"offset" default:"0" minimum:"0"`
@@ -208,11 +212,27 @@ type SimilarItemsResponse struct {
 
 type ListItemsResponse struct {
 	Body struct {
-		Items  []MediaItemSummaryDTO `json:"items"`
-		Total  int                   `json:"total"`
-		Limit  int                   `json:"limit"`
-		Offset int                   `json:"offset"`
+		Items   []MediaItemSummaryDTO `json:"items"`
+		Total   int                   `json:"total"`
+		Limit   int                   `json:"limit"`
+		Offset  int                   `json:"offset"`
+		Letters []TitleLetterDTO      `json:"letters,omitempty" doc:"With letters=true and a title sort: where each first letter starts in the whole filtered list, in list order"`
 	}
+}
+
+// TitleLetterDTO is one run of a title-sorted list whose titles share a first letter.
+type TitleLetterDTO struct {
+	Letter string `json:"letter" doc:"A to Z, # for digits and punctuation (sorted before A), or other for accented letters and other scripts (sorted after Z). Follows the sort title, so The Matrix is under M in /items"`
+	Offset int    `json:"offset" doc:"Position of the first such title; usable as offset"`
+	Count  int    `json:"count"`
+}
+
+func toTitleLetterDTOs(in []store.TitleLetter) []TitleLetterDTO {
+	out := make([]TitleLetterDTO, 0, len(in))
+	for _, l := range in {
+		out = append(out, TitleLetterDTO(l))
+	}
+	return out
 }
 
 type ItemIDInput struct {
@@ -325,7 +345,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to resolve library permissions", err)
 		}
-		libs, err := libSvc.ListLibrariesFiltered(ctx, allowedIDs, !unrestricted)
+		libs, err := libSvc.ListLibrariesFiltered(ctx, allowedIDs, !unrestricted, user.EffectiveMaxContentRating())
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list libraries", err)
 		}
@@ -333,7 +353,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		out.Body.Libraries = make([]LibraryDTO, 0, len(libs))
 		isAdmin := user.Role == "admin"
 		for _, l := range libs {
-			out.Body.Libraries = append(out.Body.Libraries, toLibraryDTO(l, libSvc.GetScanStatus(l.ID), isAdmin))
+			out.Body.Libraries = append(out.Body.Libraries, toLibraryDTO(l, scanStatusFor(user, libSvc.GetScanStatus(l.ID)), isAdmin))
 		}
 		return out, nil
 	})
@@ -485,12 +505,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		st := libSvc.GetScanStatus(in.ID)
-		if user.Role != "admin" {
-			st.LastError = ""
-			st.ErrorSamples = nil
-		}
-		return &ScanStatusResponse{Body: st}, nil
+		return &ScanStatusResponse{Body: scanStatusFor(user, libSvc.GetScanStatus(in.ID))}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -514,7 +529,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		facets, err := libSvc.GetLibraryFacets(ctx, in.ID)
+		facets, err := libSvc.GetLibraryFacets(ctx, in.ID, user.EffectiveMaxContentRating())
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to compute library facets", err)
 		}
@@ -609,7 +624,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !unrestricted && in.LibraryID != "" && !containsString(allowedIDs, in.LibraryID) {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		items, total, err := libSvc.ListItems(ctx, store.MediaListFilter{
+		filter := store.MediaListFilter{
 			LibraryID:         in.LibraryID,
 			AllowedLibraryIDs: allowedIDs,
 			RestrictLibraries: !unrestricted,
@@ -629,14 +644,24 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			HDR:               in.HDR,
 			DualAudio:         in.DualAudio,
 			Watched:           in.Watched,
+			Favorite:          in.Favorite,
+			Standalone:        in.Standalone,
 			Sort:              in.Sort,
 			Limit:             in.Limit,
 			Offset:            in.Offset,
-		})
+		}
+		items, total, err := libSvc.ListItems(ctx, filter)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list media items", err)
 		}
 		resp := buildItemsListResponse(items, total, in.Limit, in.Offset)
+		if in.Letters {
+			letters, err := libSvc.ItemLetters(ctx, filter)
+			if err != nil {
+				return nil, huma.Error500InternalServerError("failed to index media items by letter", err)
+			}
+			resp.Body.Letters = toTitleLetterDTOs(letters)
+		}
 		attachItemRatings(ctx, st, items, resp.Body.Items)
 		return resp, nil
 	})
@@ -672,9 +697,14 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if siblings, err := libSvc.ListItemVersions(ctx, item.LibraryID, item.VersionGroupKey); err == nil && len(siblings) > 0 {
 			detail.Versions = make([]MediaVersionSummaryDTO, 0, len(siblings))
 			for _, s := range siblings {
+				if s.ID != item.ID {
+					if visible, err := st.CanUserAccessItemRating(ctx, user, s); err != nil || !visible {
+						continue
+					}
+				}
 				detail.Versions = append(detail.Versions, toMediaVersionSummaryDTO(s))
 			}
-			detail.VersionCount = len(siblings)
+			detail.VersionCount = len(detail.Versions)
 		} else {
 			detail.Versions = []MediaVersionSummaryDTO{toMediaVersionSummaryDTO(item)}
 			detail.VersionCount = 1
@@ -792,7 +822,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			if errors.Is(err, metadata.ErrIDKindMismatch) {
 				return nil, huma.Error422UnprocessableEntity(strings.TrimPrefix(err.Error(), metadata.ErrIDKindMismatch.Error()+": "))
 			}
-			return nil, huma.Error502BadGateway("metadata provider search failed", err)
+			return nil, huma.Error502BadGateway("metadata provider search failed", errors.New(urlredact.Address(err.Error())))
 		}
 		out := &SearchMetadataResponse{}
 		out.Body.Configured = configured
@@ -1020,6 +1050,19 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 	})
 }
 
+// scanStatusFor is the part of a scan's status user may see: file names and errors are for
+// admins, and the file counts would give away hidden titles to someone with a content-rating cap.
+func scanStatusFor(user store.User, scan library.ScanStatus) library.ScanStatus {
+	if user.Role == "admin" {
+		return scan
+	}
+	scan.LastError, scan.ErrorSamples, scan.TargetPath = "", nil, ""
+	if user.EffectiveMaxContentRating() != "" {
+		scan.Scanned, scan.Total, scan.Added, scan.Updated, scan.Removed, scan.Skipped, scan.Errors = 0, 0, 0, 0, 0, 0, 0
+	}
+	return scan
+}
+
 func toLibraryDTO(l store.Library, scan library.ScanStatus, isAdmin bool) LibraryDTO {
 	rootPath := l.RootPath
 	paths := l.AllPaths()
@@ -1034,8 +1077,6 @@ func toLibraryDTO(l store.Library, scan library.ScanStatus, isAdmin bool) Librar
 		rootPath = ""
 		paths = []string{}
 		ignorePatterns = []string{}
-		scan.LastError = ""
-		scan.ErrorSamples = nil
 	}
 	return LibraryDTO{
 		ID:             l.ID,

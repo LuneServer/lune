@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useTheme, type ThemePreference } from '../lib/theme';
+import { DetailMenu, MenuItem } from './detail/DetailMenu';
 
 interface Props {
   /** 'compact' shows icon-only segmented pill on sm+ and a cycle icon on mobile; 'labeled' shows text labels too */
@@ -10,8 +12,8 @@ interface Props {
 
 const OPTIONS: { id: ThemePreference; label: string; title: string; icon: typeof Monitor }[] = [
   { id: 'system', label: 'System', title: 'Match device setting', icon: Monitor },
-  { id: 'light', label: 'Light', title: 'Light Mode', icon: Sun },
-  { id: 'dark', label: 'Dark', title: 'Dark Mode', icon: Moon },
+  { id: 'light', label: 'Light', title: 'Light mode', icon: Sun },
+  { id: 'dark', label: 'Dark', title: 'Dark mode', icon: Moon },
 ];
 
 export function ThemeSwitcher({ variant = 'compact', fullWidth = false }: Props) {
@@ -113,5 +115,45 @@ export function ThemeSwitcher({ variant = 'compact', fullWidth = false }: Props)
         })}
       </div>
     </>
+  );
+}
+
+/** One round button for the pages before Home; it opens the same three choices. */
+export function ThemeButton() {
+  const { theme, resolvedTheme, setTheme } = useTheme();
+  const [open, setOpen] = useState(false);
+  const Icon = resolvedTheme === 'light' ? Sun : Moon;
+  return (
+    <DetailMenu
+      open={open}
+      onOpenChange={setOpen}
+      label="Theme"
+      align="end"
+      panelClassName="sm:w-48"
+      trigger={
+        <>
+          <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
+          <span className="sr-only">Theme</span>
+        </>
+      }
+      triggerClassName="w-11 h-11 rounded-full grid place-items-center bg-tone/[0.08] hover:bg-tone/[0.14] text-ink-secondary hover:text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+    >
+      {OPTIONS.map((opt) => {
+        const OptIcon = opt.icon;
+        return (
+          <MenuItem
+            key={opt.id}
+            icon={<OptIcon />}
+            checked={theme === opt.id}
+            onSelect={() => {
+              setTheme(opt.id);
+              setOpen(false);
+            }}
+          >
+            {opt.label}
+          </MenuItem>
+        );
+      })}
+    </DetailMenu>
   );
 }

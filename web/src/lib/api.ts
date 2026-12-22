@@ -92,6 +92,7 @@ export interface RatingsStatus {
   running: boolean;
   stats: RatingsStats;
   last_sync?: RatingsSyncReport;
+  last_successful_at?: string;
 }
 
 export interface MDBListTestResult {
@@ -192,6 +193,8 @@ export interface TOTPSetupResponse {
   otpauth_url: string;
   issuer: string;
   account: string;
+  /** An earlier key that was never confirmed has just stopped working. */
+  replaces_previous: boolean;
 }
 
 export interface TOTPEnableResponse {
@@ -357,11 +360,36 @@ export interface CreateBackupResponse extends BackupList {
   backup: BackupEntry;
 }
 
+export interface MaintenanceTaskResult {
+  finished_at: string;
+  outcome: 'completed' | 'skipped' | 'canceled' | 'failed' | string;
+  reason?: string;
+  error?: string;
+  items_removed?: number;
+  bytes_freed?: number;
+  events_pruned?: number;
+  generated?: number;
+  existing?: number;
+  total?: number;
+  missing_files?: number;
+  failed?: number;
+  total_bytes?: number;
+  backup_bytes?: number;
+  imdb_matched?: number;
+  mdblist_fetched?: number;
+  backup_file?: string;
+  backups_pruned?: number;
+}
+
 export interface MaintenanceStatus {
   config: MaintenanceConfig;
   running: boolean;
   progress?: MaintenanceProgress;
   last_run?: MaintenanceRunReport;
+  /** Most recent full housekeeping pass (excludes single-task manual runs). */
+  last_full_run?: MaintenanceRunReport;
+  /** Most recent outcome per task, preserved across single-task runs. */
+  task_results?: Partial<Record<MaintenanceTask, MaintenanceTaskResult>>;
   next_run_at?: string;
   server_timezone?: string;
   /** True while chapter still generation is paused and will resume once playback/scans end. */
@@ -983,6 +1011,8 @@ export interface TogetherMember {
   can_watch: boolean;
   /** Voted to start while the room is in its lobby. */
   start_ready: boolean;
+  /** Their player has given up on this item. */
+  playback_failed?: boolean;
   position_ms: number;
   joined_at: string;
 }
@@ -1167,6 +1197,16 @@ export interface LibraryFilters {
   hdr?: boolean;
   dual_audio?: boolean;
   watched?: 'watched' | 'unwatched';
+  /** Only titles among the user's favourites. */
+  favorite?: boolean;
+}
+
+/** Where titles with one first letter start in a list sorted by name. */
+export interface TitleLetter {
+  /** "A" to "Z", "#" for digits and symbols (sorted before A), "other" for accents and other scripts (after Z). */
+  letter: string;
+  offset: number;
+  count: number;
 }
 
 /** `relevance` (best match first) only applies with a search query, where it is the server's default. */
@@ -1190,9 +1230,13 @@ export interface SubtitleStream {
   format?: string;
   source?: 'sidecar' | 'embedded' | 'burn_in';
   forced?: boolean;
+  /** Also describes sounds, for people who are hard of hearing (SDH). */
+  hearing_impaired?: boolean;
   requires_burn_in?: boolean;
   stream_index?: number;
   url: string;
+  /** A sidecar's file name, without its folder. Only item details for admins have it. */
+  file_name?: string;
 }
 
 export interface SeriesTrackPreference {
@@ -1403,6 +1447,10 @@ export interface PlaybackHistoryEntry {
   duration_ms: number;
   completed: boolean;
   status: HistoryStatus;
+  /** With `item_state`: the title as it is now; absent when it was removed or is no longer visible. */
+  item?: MediaItemSummary;
+  /** With `item_state`: where the user has got to since, across all sessions. */
+  progress?: PlaybackProgress;
 }
 
 /** Filters shared by the history list and the statistics (stats always reflect the same filters). */
@@ -1457,6 +1505,8 @@ export interface HistoryPageParams {
   /** Hide sessions under 30s that weren't finished. */
   plays_only?: boolean;
   as_of?: string;
+  /** Adds `item` and `progress` to each entry (personal history only). */
+  item_state?: boolean;
 }
 
 export interface PlaybackSummary {
@@ -1549,6 +1599,7 @@ function historyPageQuery(f: HistoryFilters, page: HistoryPageParams): string {
     order: page.order,
     plays_only: page.plays_only ? 'true' : undefined,
     as_of: page.as_of,
+    item_state: page.item_state ? 'true' : undefined,
   });
 }
 
@@ -1595,6 +1646,13 @@ export interface ActiveStream {
   limited_by?: PlaybackLimitReason;
 }
 
+/** An account that still exists, named in the audit log. */
+export interface AuditPerson {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
 export interface AuditEvent {
   id: number;
   event_type: string;
@@ -1602,6 +1660,19 @@ export interface AuditEvent {
   client_ip: string;
   detail: string;
   created_at: string;
+  /** Who did it. Absent when nobody was signed in, or when the account is gone. */
+  actor?: AuditPerson;
+  /** The account it was done to. */
+  target?: AuditPerson;
+  /** The library item it is about, while it is still in the library. */
+  item?: {
+    id: string;
+    title: string;
+    series_title?: string;
+    season_number?: number;
+    episode_number?: number;
+    absolute_episode_number?: number;
+  };
 }
 
 export interface SeriesSummary {
@@ -1913,16 +1984,26 @@ export interface MediaRequest {
   status: RequestStatus;
   status_note?: string;
   external_service?: string;
-  external_id?: string;
+  external_id?: number;
   reviewed_by?: string;
+  reviewed_by_name?: string;
   reviewed_at?: string;
   created_at: string;
   updated_at: string;
+  /** Set when the title is in a library this person can open, named as on `DiscoverItem`. */
+  library_item_id?: string;
+  library_id?: string;
+  library_series_title?: string;
+  /** On its way to Radarr or Sonarr this moment; `status` is still the one from before. */
+  sending?: boolean;
 }
 
 export interface MediaRequestsResponse {
   requests: MediaRequest[];
   pending_count: number;
+  /** Requests in scope by stored status, whatever the group filter. */
+  counts?: Partial<Record<RequestStatus, number>>;
+  has_more?: boolean;
 }
 
 export interface ArrInstanceConfig {
@@ -2051,6 +2132,8 @@ export const api = {
     display_name?: string;
     avatar_icon?: string;
     preferences?: UserPreferences;
+    /** Refuse (409) unless this is still who is signed in. */
+    for_user_id?: string;
   }) => request<UserProfile>('/api/v1/users/me', { method: 'PATCH', body: JSON.stringify(body) }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ changed: boolean }>('/api/v1/users/me/password', {
@@ -2187,6 +2270,10 @@ export const api = {
       sort?: SortOption;
       limit?: number;
       offset?: number;
+      /** Leaves out episodes, which `listSeries` lists by series. */
+      standalone?: boolean;
+      /** Also returns `letters` for the whole list, when it is sorted by title. */
+      letters?: boolean;
     },
     signal?: AbortSignal,
   ) => {
@@ -2205,11 +2292,14 @@ export const api = {
     if (params?.hdr) qs.set('hdr', 'true');
     if (params?.dual_audio) qs.set('dual_audio', 'true');
     if (params?.watched) qs.set('watched', params.watched);
+    if (params?.favorite) qs.set('favorite', 'true');
     if (params?.sort) qs.set('sort', params.sort);
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.offset) qs.set('offset', String(params.offset));
+    if (params?.standalone) qs.set('standalone', 'true');
+    if (params?.letters) qs.set('letters', 'true');
     const qStr = qs.toString();
-    return request<{ items: MediaItemSummary[]; total: number; limit?: number; offset?: number }>(
+    return request<{ items: MediaItemSummary[]; total: number; limit?: number; offset?: number; letters?: TitleLetter[] }>(
       `/api/v1/items${qStr ? `?${qStr}` : ''}`,
       signal ? { signal } : undefined,
     );
@@ -2270,10 +2360,12 @@ export const api = {
       headers: { 'Content-Type': 'application/octet-stream' },
     });
   },
-  deleteItemSubtitle: (id: string, index: number) =>
-    request<ItemSubtitlesMutation>(`/api/v1/items/${encodeURIComponent(id)}/subtitles/${index}`, {
-      method: 'DELETE',
-    }),
+  /** With `fileName`, the server refuses if a different file is at that index now. */
+  deleteItemSubtitle: (id: string, index: number, fileName?: string) =>
+    request<ItemSubtitlesMutation>(
+      `/api/v1/items/${encodeURIComponent(id)}/subtitles/${index}${fileName ? `?file_name=${encodeURIComponent(fileName)}` : ''}`,
+      { method: 'DELETE' },
+    ),
   getSeriesTrackPreference: (libraryId: string, title: string, signal?: AbortSignal) => {
     const q = new URLSearchParams({ library_id: libraryId, title });
     return request<SeriesTrackPreference>(
@@ -2323,6 +2415,8 @@ export const api = {
       person?: string;
       studio?: string;
       sort?: SortOption;
+      /** Also returns `letters`, when the list is sorted by title. */
+      letters?: boolean;
     },
     signal?: AbortSignal,
   ) => {
@@ -2340,9 +2434,11 @@ export const api = {
     if (params?.hdr) qs.set('hdr', 'true');
     if (params?.dual_audio) qs.set('dual_audio', 'true');
     if (params?.watched) qs.set('watched', params.watched);
+    if (params?.favorite) qs.set('favorite', 'true');
     if (params?.sort) qs.set('sort', params.sort);
+    if (params?.letters) qs.set('letters', 'true');
     const qStr = qs.toString();
-    return request<{ series: SeriesSummary[] }>(
+    return request<{ series: SeriesSummary[]; letters?: TitleLetter[] }>(
       `/api/v1/series${qStr ? `?${qStr}` : ''}`,
       signal ? { signal } : undefined,
     );
@@ -2474,7 +2570,7 @@ export const api = {
     }),
   togetherHeartbeat: (
     roomId: string,
-    body: { status: 'loading' | 'ready' | 'buffering'; position_ms: number; epoch: number },
+    body: { status: 'loading' | 'ready' | 'buffering'; position_ms: number; epoch: number; playback_failed?: boolean },
   ) =>
     request<TogetherHeartbeatAck>(`/api/v1/together/${encodeURIComponent(roomId)}/heartbeat`, {
       method: 'POST',
@@ -2513,8 +2609,11 @@ export const api = {
     }),
   deleteTogetherGroup: (groupId: string) =>
     request<void>(`/api/v1/together/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' }),
-  setTogetherInvitePolicy: (policy: TogetherInvitePolicy) =>
-    request<void>('/api/v1/together/settings', { method: 'PUT', body: JSON.stringify({ invite_policy: policy }) }),
+  setTogetherInvitePolicy: (policy: TogetherInvitePolicy, forUserId?: string) =>
+    request<void>('/api/v1/together/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ invite_policy: policy, for_user_id: forUserId }),
+    }),
   /** Leave with `memberId` "me", or (as host) remove another member. */
   removeTogetherMember: (roomId: string, memberId: string) =>
     request<void>(`/api/v1/together/${encodeURIComponent(roomId)}/members/${encodeURIComponent(memberId)}`, {
@@ -2599,7 +2698,8 @@ export const api = {
 
   discoverRequests: (
     params: DiscoverRequestFilter & {
-      tab?: 'trending' | 'movies' | 'tv' | 'anime';
+      /** `mixed` is `trending` that keeps films and series together once filtered or sorted. */
+      tab?: 'trending' | 'movies' | 'tv' | 'anime' | 'mixed';
       q?: string;
       page?: number;
     },
@@ -2623,13 +2723,22 @@ export const api = {
     );
   },
   listRequests: (
-    params?: { scope?: 'mine' | 'all'; status?: string; limit?: number },
+    params?: {
+      scope?: 'mine' | 'all';
+      status?: string;
+      /** `open` lists failed requests first, then pending ones. */
+      group?: 'open' | 'added' | 'declined';
+      limit?: number;
+      offset?: number;
+    },
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params?.scope) qs.set('scope', params.scope);
     if (params?.status) qs.set('status', params.status);
+    if (params?.group) qs.set('group', params.group);
     if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.offset) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
     return request<MediaRequestsResponse>(
       `/api/v1/requests${qStr ? `?${qStr}` : ''}`,
@@ -3091,22 +3200,11 @@ export function detectBrowserCapabilities() {
   };
 }
 
-export function formatDuration(ms: number): string {
-  if (!ms || ms <= 0) return '';
-  const totalSec = Math.floor(ms / 1000);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s.toString().padStart(2, '0')}s`;
-  return `${s}s`;
-}
-
 /** Compact runtime in whole minutes ("1h 12m", "42m"); clips under a minute show seconds ("45s"), never "0m". */
 export function formatRuntime(ms: number): string {
   if (!ms || ms <= 0) return '';
+  if (ms < 60000) return `${Math.max(1, Math.floor(ms / 1000))}s`;
   const totalMin = Math.round(ms / 60000);
-  if (totalMin < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;

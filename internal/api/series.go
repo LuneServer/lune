@@ -65,12 +65,15 @@ type ListSeriesInput struct {
 	HDR           bool    `query:"hdr"`
 	DualAudio     bool    `query:"dual_audio"`
 	Watched       string  `query:"watched" enum:",watched,unwatched"`
+	Favorite      bool    `query:"favorite" doc:"Only series with an episode among the user's favourites"`
+	Letters       bool    `query:"letters" doc:"Also return letters, the list's first-letter index. Only for lists sorted by title"`
 	Sort          string  `query:"sort" enum:",relevance,title,recent,year,rating" doc:"relevance (the default with q) ranks search matches best first; without q the default is title"`
 }
 
 type ListSeriesResponse struct {
 	Body struct {
-		Series []SeriesSummaryDTO `json:"series"`
+		Series  []SeriesSummaryDTO `json:"series"`
+		Letters []TitleLetterDTO   `json:"letters,omitempty" doc:"With letters=true and a title sort: where each first letter starts in the list, in list order"`
 	}
 }
 
@@ -126,7 +129,7 @@ type UpdateSeriesMetadataInput struct {
 		Genres        *[]string      `json:"genres,omitempty" maxItems:"50"`
 		Studios       *[]string      `json:"studios,omitempty" maxItems:"50"`
 		Cast          *[]CastEditDTO `json:"cast,omitempty" maxItems:"100" doc:"Replaces the series cast in order; members keep their TMDB headshot when the name is unchanged"`
-		LockedFields  *[]string      `json:"locked_fields,omitempty" maxItems:"20" doc:"When given, replaces the series' lock list exactly ([] unlocks everything); when omitted, every field in this request is added to the existing locks"`
+		LockedFields  *[]string      `json:"locked_fields,omitempty" maxItems:"20" doc:"When given, replaces the series' lock list exactly ([] unlocks everything); when omitted, every field in this request is added to the existing locks. A field newly locked without a value keeps the value shown now; send an empty value (or 0) to empty it"`
 	}
 }
 
@@ -285,6 +288,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 			HDR:               in.HDR,
 			DualAudio:         in.DualAudio,
 			Watched:           in.Watched,
+			Favorite:          in.Favorite,
 			Sort:              in.Sort,
 		})
 		if err != nil {
@@ -303,6 +307,13 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 				dto.ExternalRatings = extRatings[seriesExternalRatingKey(ss)]
 			}
 			out.Body.Series = append(out.Body.Series, dto)
+		}
+		if in.Letters && store.SortsByTitle(in.Sort, in.Query) {
+			titles := make([]string, 0, len(list))
+			for _, ss := range list {
+				titles = append(titles, ss.Title)
+			}
+			out.Body.Letters = toTitleLetterDTOs(store.TitleLetters(titles))
 		}
 		return out, nil
 	})
@@ -331,9 +342,18 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		}
 
 		out := &SeriesDetailResponse{}
-		out.Body.Genres = []string{}
-		out.Body.Studios = []string{}
-		out.Body.Cast = []CreditPersonDTO{}
+		shown := libSvc.ShownSeriesFields(ctx, eps)
+		out.Body.OriginalTitle = shown.OriginalTitle
+		out.Body.Year = shown.Year
+		out.Body.Overview = shown.Overview
+		out.Body.Tagline = shown.Tagline
+		out.Body.Rating = shown.Rating
+		out.Body.RatingVotes = shown.RatingVotes
+		out.Body.ContentRating = shown.ContentRating
+		out.Body.Genres = decodeStringList(shown.GenresJSON)
+		out.Body.Studios = decodeStringList(shown.StudiosJSON)
+		out.Body.Cast = decodeCreditPeople(shown.CastJSON)
+		out.Body.TMDBID = shown.TMDBID
 		out.Body.LibraryID = eps[0].Item.LibraryID
 		out.Body.RepresentativeItemID = eps[0].Item.ID
 		if lib, libErr := libSvc.GetLibrary(ctx, eps[0].Item.LibraryID); libErr == nil {
@@ -361,48 +381,11 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		for i, ep := range eps {
 			summary := toMediaSummaryDTO(ep.Item)
 			summary.ExternalRatings = episodeRatings[itemExternalRatingKey(ep.Item)]
-			if out.Body.OriginalTitle == "" && ep.Item.OriginalTitle != "" {
-				out.Body.OriginalTitle = ep.Item.OriginalTitle
-			}
-			if out.Body.Tagline == "" && ep.Item.Tagline != "" {
-				out.Body.Tagline = ep.Item.Tagline
-			}
-			if out.Body.Overview == "" && ep.Item.Overview != "" {
-				out.Body.Overview = ep.Item.Overview
-			}
-			if ep.Item.Rating > out.Body.Rating {
-				out.Body.Rating = ep.Item.Rating
-				out.Body.RatingVotes = ep.Item.RatingVotes
-			}
-			if out.Body.ContentRating == "" && ep.Item.ContentRating != "" {
-				out.Body.ContentRating = ep.Item.ContentRating
-			}
-			if len(out.Body.Genres) == 0 {
-				if g := decodeStringList(ep.Item.GenresJSON); len(g) > 0 {
-					out.Body.Genres = g
-				}
-			}
-			if len(out.Body.Studios) == 0 {
-				if st := decodeStringList(ep.Item.StudiosJSON); len(st) > 0 {
-					out.Body.Studios = st
-				}
-			}
-			if len(out.Body.Cast) == 0 {
-				if c := decodeCreditPeople(ep.Item.CastJSON); len(c) > 0 {
-					out.Body.Cast = c
-				}
-			}
-			if out.Body.TMDBID == "" && ep.Item.TMDBID != "" {
-				out.Body.TMDBID = ep.Item.TMDBID
-			}
 			if out.Body.IMDBID == "" && ep.Item.IMDBID != "" {
 				out.Body.IMDBID = ep.Item.IMDBID
 			}
 			if summary.DualAudio {
 				out.Body.DualAudio = true
-			}
-			if out.Body.Year == nil && ep.Item.Year != nil {
-				out.Body.Year = ep.Item.Year
 			}
 			if out.Body.PosterURL == "" && summary.PosterURL != "" {
 				out.Body.PosterURL = summary.PosterURL
@@ -449,12 +432,6 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 			})
 		}
 
-		if st != nil {
-			if rating, votes, err := st.GetShowRating(ctx, out.Body.TMDBID); err == nil && rating > 0 {
-				out.Body.Rating = rating
-				out.Body.RatingVotes = votes
-			}
-		}
 		out.Body.ExternalRatings = lookupExternalRating(ctx, st, out.Body.IMDBID, out.Body.TMDBID, "show")
 
 		out.Body.SeasonCount = len(out.Body.Seasons)
@@ -474,7 +451,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 		Method:      http.MethodPatch,
 		Path:        "/api/v1/series/metadata",
 		Summary:     "Edit and lock a series' metadata (admin only)",
-		Description: "Series metadata normally comes from the episodes; locked fields are stored on the series and shown instead, so scans and refreshes never change them. Edited fields are locked unless `locked_fields` is sent, which replaces the lock list as is. Renaming (`new_title`) keeps the series together across scans: differently spelled releases still merge, and its old title keeps matching. A rename onto another series' title, or one that only differs from it in case, punctuation, apostrophes or a/an/the, is a 409. Unlocking `title` renames the series back. Lockable fields: " + strings.Join(library.SeriesLockableFields, ", ") + ".",
+		Description: "Series metadata normally comes from the episodes; locked fields are stored on the series and shown instead, so scans and refreshes never change them. Edited fields are locked unless `locked_fields` is sent, which replaces the lock list as is. A field locked without a value keeps the value shown now; an empty value (`\"\"`, `[]` or `0`) empties it. Renaming (`new_title`) keeps the series together across scans: differently spelled releases still merge, and its old title keeps matching. A rename onto another series' title, or one that only differs from it in case, punctuation, apostrophes or a/an/the, is a 409. Unlocking `title` renames the series back. Lockable fields: " + strings.Join(library.SeriesLockableFields, ", ") + ".",
 		Tags:        []string{"Media"},
 	}, func(ctx context.Context, in *UpdateSeriesMetadataInput) (*UpdateSeriesMetadataResponse, error) {
 		user, _, ok := currentPrincipal(ctx)

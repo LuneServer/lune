@@ -27,6 +27,7 @@ var (
 	ErrAlreadyInLibrary = errors.New("title is already in your library")
 	ErrAlreadyRequested = errors.New("title already has an active request")
 	ErrConflict         = errors.New("request cannot be modified in its current state")
+	ErrSending          = errors.New("request is being sent right now")
 )
 
 const tmdbImageBase = "https://image.tmdb.org/t/p"
@@ -102,6 +103,10 @@ type Service struct {
 	ratingsBudget time.Duration // overrides DiscoverRatingsBudget in tests
 	imdbIDs       imdbIDCache
 
+	titlesMu    sync.Mutex
+	titles      map[titleKey]*titleWork
+	sendTimeout time.Duration
+
 	eventHookMu sync.RWMutex
 	onEvent     func(eventType string, req store.MediaRequestWithUser, actor store.User, autoApproved bool)
 }
@@ -140,6 +145,9 @@ func NewService(st *store.Store, envCfg config.Config, tmdb TMDBDiscoverer, logg
 		arr:        NewArrClient(nil),
 		logger:     logger,
 		queueCache: make(map[string]cachedQueue),
+
+		titles:      make(map[titleKey]*titleWork),
+		sendTimeout: defaultSendTimeout,
 	}
 }
 
@@ -394,13 +402,9 @@ func (s *Service) CreateRequest(ctx context.Context, user store.User, mediaType 
 		return store.MediaRequestWithUser{}, ErrAlreadyInLibrary
 	}
 
-	// Check if already actively requested.
-	activeMap, err := s.store.FindActiveRequestsByTMDB(ctx, mt, []int{tmdbID})
-	if err != nil {
-		return store.MediaRequestWithUser{}, err
-	}
-	if _, exists := activeMap[tmdbID]; exists {
-		return store.MediaRequestWithUser{}, ErrAlreadyRequested
+	// Asking again after a failure joins the person's own failed request instead of adding another.
+	if joined, open, err := s.joinOpenRequest(ctx, user, mt, tmdbID, isAnimeOverride, clientIP); open || err != nil {
+		return joined, err
 	}
 
 	// Fetch authoritative TMDB metadata.
@@ -413,17 +417,8 @@ func (s *Service) CreateRequest(ctx context.Context, user store.User, mediaType 
 		isAnime = *isAnimeOverride
 	}
 
-	autoApprove := user.Role == "admin" || user.AutoApproveRequests
-	status := store.RequestStatusPending
-	var reviewedBy string
-	var reviewedAt *time.Time
-	if autoApprove {
-		status = store.RequestStatusApproved
-		reviewedBy = user.ID
-		now := time.Now().UTC()
-		reviewedAt = &now
-	}
-
+	// Someone else may have asked, and even failed, while TMDB answered. Holding the title from this
+	// check until the request is stored (and sent) keeps it to one request.
 	req := store.MediaRequest{
 		ID:            uuid.NewString(),
 		UserID:        user.ID,
@@ -437,10 +432,32 @@ func (s *Service) CreateRequest(ctx context.Context, user store.User, mediaType 
 		Overview:      details.Overview,
 		PosterPath:    details.PosterPath,
 		BackdropPath:  details.BackdropPath,
-		Status:        status,
-		ReviewedBy:    reviewedBy,
-		ReviewedAt:    reviewedAt,
+		// Stored as waiting for approval even when it skips that: should the server stop while
+		// sending it, an admin finds it under "To approve" rather than nobody knowing.
+		Status: store.RequestStatusPending,
 	}
+	skipsApproval := skipsApproval(user)
+	sendingID := ""
+	if skipsApproval {
+		sendingID = req.ID
+	}
+	release, held := s.holdTitle(mt, tmdbID, sendingID)
+	defer release()
+	open, err := s.store.FindActiveRequestsByTMDB(ctx, mt, []int{tmdbID})
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
+	}
+	if _, exists := open[tmdbID]; exists || !held {
+		release()
+		joined, open, err := s.joinOpenRequest(ctx, user, mt, tmdbID, isAnimeOverride, clientIP)
+		if !open && err == nil {
+			err = ErrAlreadyRequested
+		}
+		return joined, err
+	}
+
+	// From here on it finishes even if the person closes the page.
+	ctx = context.WithoutCancel(ctx)
 	if err := s.store.CreateMediaRequest(ctx, req); err != nil {
 		if errors.Is(err, store.ErrAlreadyExists) {
 			return store.MediaRequestWithUser{}, ErrAlreadyRequested
@@ -448,13 +465,19 @@ func (s *Service) CreateRequest(ctx context.Context, user store.User, mediaType 
 		return store.MediaRequestWithUser{}, err
 	}
 
-	if autoApprove {
-		s.dispatchAndUpdate(ctx, req, user.ID, reviewedAt, nil)
-	}
-
-	evType := "request.created"
-	if autoApprove {
-		evType = "request.auto_approved"
+	evType, event := "request.created", "request.submitted"
+	var saved store.MediaRequestWithUser
+	if skipsApproval {
+		res, err := s.send(ctx, req, user.ID, nil)
+		switch {
+		case err != nil:
+			// It couldn't even be tried, so it waits for an admin like anyone else's.
+			s.logger.Warn("media request left for an admin", "request_id", req.ID, "error", err)
+		case res.recorded:
+			evType, event = "request.auto_approved", "request.approved"
+		default:
+			evType, event = "request.auto_approved", "" // answered or added while it was being sent
+		}
 	}
 	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 		EventType: evType,
@@ -463,28 +486,149 @@ func (s *Service) CreateRequest(ctx context.Context, user store.User, mediaType 
 		Detail:    fmt.Sprintf("requested %s %q (tmdb:%d)", mt, details.Title, tmdbID),
 	})
 
-	saved, err := s.store.GetMediaRequest(ctx, req.ID)
+	saved, err = s.getRequest(ctx, req.ID)
 	if err != nil {
 		return store.MediaRequestWithUser{}, err
 	}
-	if autoApprove {
-		s.emitEvent("request.approved", saved, user, true)
-	} else {
-		s.emitEvent("request.submitted", saved, user, false)
+	if event != "" {
+		s.emitEvent(event, saved, user, event == "request.approved")
 	}
 	return saved, nil
 }
 
+func skipsApproval(user store.User) bool {
+	return user.Role == "admin" || user.AutoApproveRequests
+}
+
+func (s *Service) getRequest(ctx context.Context, id string) (store.MediaRequestWithUser, error) {
+	req, err := s.store.GetMediaRequest(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		err = ErrNotFound
+	}
+	return req, err
+}
+
+// joinOpenRequest answers someone asking for a title that has an open request: their own failed one,
+// else ErrAlreadyRequested. open is false when there is none.
+func (s *Service) joinOpenRequest(ctx context.Context, user store.User, mediaType string, tmdbID int, isAnimeOverride *bool, clientIP string) (joined store.MediaRequestWithUser, open bool, err error) {
+	active, err := s.store.FindActiveRequestsByTMDB(ctx, mediaType, []int{tmdbID})
+	if err != nil {
+		return store.MediaRequestWithUser{}, false, err
+	}
+	found, exists := active[tmdbID]
+	if !exists {
+		return store.MediaRequestWithUser{}, false, nil
+	}
+	if found.Status != store.RequestStatusFailed {
+		return store.MediaRequestWithUser{}, true, ErrAlreadyRequested
+	}
+	failed, err := s.store.FindFailedRequest(ctx, user.ID, mediaType, tmdbID)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.MediaRequestWithUser{}, true, ErrAlreadyRequested
+	}
+	if err != nil {
+		return store.MediaRequestWithUser{}, true, err
+	}
+	joined, err = s.rejoinFailedRequest(ctx, user, failed, isAnimeOverride, clientIP)
+	return joined, true, err
+}
+
+// rejoinFailedRequest answers a person asking again for a title their failed request is still open
+// for. The request already has its approval, so for most people nothing changes: an admin has been
+// told and can try again. Someone whose requests skip approval does try again by asking.
+func (s *Service) rejoinFailedRequest(ctx context.Context, user store.User, req store.MediaRequest, isAnimeOverride *bool, clientIP string) (store.MediaRequestWithUser, error) {
+	if !skipsApproval(user) {
+		return s.getRequest(ctx, req.ID)
+	}
+	release, held := s.holdTitle(req.MediaType, req.TMDBID, req.ID)
+	defer release()
+	current, err := s.getRequest(ctx, req.ID)
+	// Being sent already, or answered since: where it is now is the answer.
+	if err != nil || !held || current.Status != store.RequestStatusFailed {
+		return current, err
+	}
+	ctx = context.WithoutCancel(ctx)
+	res, err := s.send(ctx, withAnime(current.MediaRequest, isAnimeOverride), user.ID, isAnimeOverride)
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
+	}
+	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
+		EventType: "request.auto_approved",
+		ActorID:   user.ID,
+		ClientIP:  clientIP,
+		Detail:    fmt.Sprintf("requested %s %q again (tmdb:%d)", req.MediaType, req.Title, req.TMDBID),
+	})
+	if res.recorded {
+		s.emitEvent("request.approved", res.saved, user, true)
+	}
+	return res.saved, nil
+}
+
+func withAnime(req store.MediaRequest, override *bool) store.MediaRequest {
+	if override != nil {
+		req.IsAnime = *override
+	}
+	return req
+}
+
+// Request groups for ListFilter.Group: the questions people open the list with.
+const (
+	GroupOpen     = "open"     // still to be fulfilled, including the ones that failed to send
+	GroupAdded    = "added"    // in the library
+	GroupDeclined = "declined" // turned down
+)
+
+var groupStatuses = map[string][]string{
+	GroupOpen:     {store.RequestStatusPending, store.RequestStatusApproved, store.RequestStatusProcessing, store.RequestStatusFailed},
+	GroupAdded:    {store.RequestStatusAvailable},
+	GroupDeclined: {store.RequestStatusDeclined},
+}
+
+// ListFilter selects a page of requests. Status compares against the live status, after paging;
+// Group is applied before paging and puts what needs attention first when it is GroupOpen.
+type ListFilter struct {
+	Scope  string // "mine" keeps an admin to their own requests
+	Status string
+	Group  string
+	Limit  int
+	Offset int
+}
+
+// ListedRequest is a request plus the library entry it became, when the person listing can open it.
+type ListedRequest struct {
+	store.MediaRequestWithUser
+	Library store.LocalMediaMatch // zero when there is none
+	Sending bool                  // on its way to Radarr or Sonarr this moment
+}
+
+// ListResult is one page of requests. Counts is by stored status over everything in scope.
+type ListResult struct {
+	Requests     []ListedRequest
+	PendingCount int
+	Counts       map[string]int
+	HasMore      bool
+}
+
 // ListRequests lists requests for the current user (or all users for admins unless scope=="mine")
 // along with the pending request count.
-func (s *Service) ListRequests(ctx context.Context, user store.User, scope, statusFilter string, limit int) ([]store.MediaRequestWithUser, int, error) {
+func (s *Service) ListRequests(ctx context.Context, user store.User, f ListFilter) (ListResult, error) {
 	userFilter := user.ID
-	if user.Role == "admin" && !strings.EqualFold(strings.TrimSpace(scope), "mine") {
+	if user.Role == "admin" && !strings.EqualFold(strings.TrimSpace(f.Scope), "mine") {
 		userFilter = ""
 	}
-	reqs, err := s.store.ListMediaRequests(ctx, userFilter, "", limit)
+	reqs, more, err := s.store.ListMediaRequestsPage(ctx, store.MediaRequestFilter{
+		UserID:              userFilter,
+		Statuses:            groupStatuses[f.Group],
+		Limit:               f.Limit,
+		Offset:              f.Offset,
+		NeedsAttentionFirst: f.Group == GroupOpen,
+	})
 	if err != nil {
-		return nil, 0, err
+		return ListResult{}, err
+	}
+	counts, err := s.store.CountMediaRequestsByStatus(ctx, userFilter)
+	if err != nil {
+		return ListResult{}, err
 	}
 	if len(reqs) > 0 {
 		if cfg, cfgErr := loadStoredConfig(ctx, s.store, s.envCfg, s.tmdb != nil); cfgErr == nil {
@@ -493,8 +637,7 @@ func (s *Service) ListRequests(ctx context.Context, user store.User, scope, stat
 			}
 		}
 	}
-	sf := strings.TrimSpace(statusFilter)
-	if sf != "" {
+	if sf := strings.TrimSpace(f.Status); sf != "" {
 		filtered := make([]store.MediaRequestWithUser, 0, len(reqs))
 		for _, r := range reqs {
 			if r.Status == sf {
@@ -503,77 +646,171 @@ func (s *Service) ListRequests(ctx context.Context, user store.User, scope, stat
 		}
 		reqs = filtered
 	}
-	pendingCount := 0
+	res := ListResult{Counts: counts, HasMore: more}
 	if user.Role == "admin" {
 		if n, err := s.store.CountPendingRequests(ctx); err == nil {
-			pendingCount = n
+			res.PendingCount = n
 		}
 	} else {
 		for _, r := range reqs {
 			if r.Status == store.RequestStatusPending {
-				pendingCount++
+				res.PendingCount++
 			}
 		}
 	}
-	return reqs, pendingCount, nil
+	res.Requests, err = s.withLibrary(ctx, user, reqs)
+	return res, err
 }
 
-// ApproveRequest approves a pending/failed/declined request and dispatches it to Radarr/Sonarr if configured.
-func (s *Service) ApproveRequest(ctx context.Context, admin store.User, id string, isAnimeOverride *bool, clientIP string) (store.MediaRequestWithUser, error) {
-	existing, err := s.store.GetMediaRequest(ctx, id)
+// WithLibrary adds the library entry a single request became, when viewer can open it.
+func (s *Service) WithLibrary(ctx context.Context, viewer store.User, req store.MediaRequestWithUser) ListedRequest {
+	out, err := s.withLibrary(ctx, viewer, []store.MediaRequestWithUser{req})
+	if err != nil || len(out) != 1 {
+		return ListedRequest{MediaRequestWithUser: req, Sending: s.isSending(req.MediaRequest)}
+	}
+	return out[0]
+}
+
+func (s *Service) withLibrary(ctx context.Context, viewer store.User, reqs []store.MediaRequestWithUser) ([]ListedRequest, error) {
+	out := make([]ListedRequest, len(reqs))
+	ids := make(map[string][]int, 2)
+	for i, r := range reqs {
+		out[i].MediaRequestWithUser = r
+		out[i].Sending = s.isSending(r.MediaRequest)
+		ids[r.MediaType] = append(ids[r.MediaType], r.TMDBID)
+	}
+	if len(reqs) == 0 {
+		return out, nil
+	}
+	allowed, unrestricted, err := s.store.AccessibleLibraryIDs(ctx, viewer)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return store.MediaRequestWithUser{}, ErrNotFound
+		return nil, err
+	}
+	found := make(map[string]map[int]store.LocalMediaMatch, 2)
+	for mediaType, tmdbIDs := range ids {
+		if found[mediaType], err = s.store.FindLocalMediaByTMDBAndType(ctx, mediaType, tmdbIDs, allowed, !unrestricted); err != nil {
+			return nil, err
 		}
+	}
+	for i, r := range reqs {
+		m, ok := found[r.MediaType][r.TMDBID]
+		if !ok {
+			continue
+		}
+		// A title above the person's content-rating limit isn't theirs to open.
+		if viewer.EffectiveMaxContentRating() != "" {
+			item, err := s.store.GetMediaItem(ctx, m.ItemID)
+			if err != nil {
+				continue
+			}
+			if allowed, err := s.store.CanUserAccessItemRating(ctx, viewer, item); err != nil || !allowed {
+				continue
+			}
+		}
+		out[i].Library = m
+	}
+	return out, nil
+}
+
+// ApproveRequest approves a pending/failed/declined request and sends it to Radarr/Sonarr if
+// configured. One that was approved but never sent (nothing was connected) can be sent this way too.
+func (s *Service) ApproveRequest(ctx context.Context, admin store.User, id string, isAnimeOverride *bool, clientIP string) (store.MediaRequestWithUser, error) {
+	seen, err := s.getRequest(ctx, id)
+	if err != nil {
 		return store.MediaRequestWithUser{}, err
 	}
-	if existing.Status == store.RequestStatusProcessing || existing.Status == store.RequestStatusAvailable {
+	release, held := s.holdTitle(seen.MediaType, seen.TMDBID, id)
+	defer release()
+	if !held {
+		return store.MediaRequestWithUser{}, ErrSending
+	}
+	existing, err := s.getRequest(ctx, id)
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
+	}
+	sent := existing.Status == store.RequestStatusApproved && existing.ExternalID > 0
+	if existing.Status != seen.Status || sent || existing.Status == store.RequestStatusProcessing || existing.Status == store.RequestStatusAvailable {
 		return store.MediaRequestWithUser{}, ErrConflict
 	}
 
-	req := existing.MediaRequest
-	if isAnimeOverride != nil {
-		req.IsAnime = *isAnimeOverride
+	// Only one request per title can be in progress, so sending a failed or declined one again
+	// while another is would reach Radarr or Sonarr and then not be recorded.
+	open, err := s.store.FindActiveRequestsByTMDB(ctx, existing.MediaType, []int{existing.TMDBID})
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
 	}
-	now := time.Now().UTC()
+	if o, ok := open[existing.TMDBID]; ok && o.ID != id && o.Status != store.RequestStatusFailed {
+		return store.MediaRequestWithUser{}, ErrAlreadyRequested
+	}
 
-	s.dispatchAndUpdate(ctx, req, admin.ID, &now, isAnimeOverride)
+	// From here on it finishes even if the admin closes the page.
+	ctx = context.WithoutCancel(ctx)
+	req := withAnime(existing.MediaRequest, isAnimeOverride)
+	if req.Status == store.RequestStatusDeclined {
+		// Open it again first, so declining it once more while it is being sent can be told apart.
+		req.Status = store.RequestStatusPending
+		err := s.store.UpdateMediaRequestStatus(ctx, id, store.MediaRequestStatusUpdate{
+			From:   []string{store.RequestStatusDeclined},
+			Status: req.Status,
+		})
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return store.MediaRequestWithUser{}, ErrAlreadyRequested
+		}
+		if errors.Is(err, store.ErrRequestChanged) {
+			return store.MediaRequestWithUser{}, ErrConflict
+		}
+		if err != nil {
+			return store.MediaRequestWithUser{}, err
+		}
+	}
 
+	res, err := s.send(ctx, req, admin.ID, isAnimeOverride)
+	if err != nil {
+		return store.MediaRequestWithUser{}, err
+	}
 	_ = s.store.InsertAuditEvent(ctx, store.AuditEvent{
 		EventType: "admin.request_approved",
 		ActorID:   admin.ID,
 		ClientIP:  clientIP,
 		Detail:    fmt.Sprintf("approved request %s (%s %q)", id, req.MediaType, req.Title),
 	})
-
-	saved, err := s.store.GetMediaRequest(ctx, id)
-	if err != nil {
-		return store.MediaRequestWithUser{}, err
+	// Approving it again with still nothing to send it to changes nothing for the person who asked.
+	if res.recorded && (res.sent || req.Status != store.RequestStatusApproved) {
+		s.emitEvent("request.approved", res.saved, admin, false)
 	}
-	s.emitEvent("request.approved", saved, admin, false)
-	return saved, nil
+	return res.saved, nil
 }
 
-// DeclineRequest marks a request as declined with an optional note.
+// DeclineRequest marks a request as declined with an optional note. It counts even while the request
+// is being sent: the answer then waits for that to finish, because Radarr or Sonarr may have taken
+// the title anyway. If so the declined request carries its external ID, and it is for the admin to
+// remove it there; Lune never deletes from them.
 func (s *Service) DeclineRequest(ctx context.Context, admin store.User, id, note, clientIP string) (store.MediaRequestWithUser, error) {
-	existing, err := s.store.GetMediaRequest(ctx, id)
+	existing, err := s.getRequest(ctx, id)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return store.MediaRequestWithUser{}, ErrNotFound
-		}
 		return store.MediaRequestWithUser{}, err
 	}
 
+	ctx = context.WithoutCancel(ctx)
 	now := time.Now().UTC()
-	if err := s.store.UpdateMediaRequestStatus(ctx, id, store.MediaRequestStatusUpdate{
+	err = s.store.UpdateMediaRequestStatus(ctx, id, store.MediaRequestStatusUpdate{
+		// Anything but available: a title that has just been added isn't turned down.
+		From: []string{
+			store.RequestStatusPending, store.RequestStatusApproved, store.RequestStatusProcessing,
+			store.RequestStatusFailed, store.RequestStatusDeclined,
+		},
 		Status:     store.RequestStatusDeclined,
 		StatusNote: strings.TrimSpace(note),
 		ReviewedBy: admin.ID,
 		ReviewedAt: &now,
-	}); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return store.MediaRequestWithUser{}, ErrNotFound
+	})
+	if errors.Is(err, store.ErrRequestChanged) {
+		if _, err := s.getRequest(ctx, id); err != nil {
+			return store.MediaRequestWithUser{}, err
 		}
+		return store.MediaRequestWithUser{}, ErrConflict
+	}
+	if err != nil {
 		return store.MediaRequestWithUser{}, err
 	}
 
@@ -583,26 +820,39 @@ func (s *Service) DeclineRequest(ctx context.Context, admin store.User, id, note
 		ClientIP:  clientIP,
 		Detail:    fmt.Sprintf("declined request %s (%s %q)", id, existing.MediaType, existing.Title),
 	})
-
-	saved, err := s.store.GetMediaRequest(ctx, id)
+	saved, err := s.getRequest(ctx, id)
 	if err != nil {
 		return store.MediaRequestWithUser{}, err
 	}
 	s.emitEvent("request.declined", saved, admin, false)
+
+	if s.waitUntilSent(saved.MediaRequest) {
+		return s.getRequest(ctx, id)
+	}
 	return saved, nil
 }
 
 // DeleteRequest removes a request. Admins may delete any request; members may cancel only their own pending requests.
 func (s *Service) DeleteRequest(ctx context.Context, user store.User, id, clientIP string) error {
-	existing, err := s.store.GetMediaRequest(ctx, id)
+	existing, err := s.getRequest(ctx, id)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrNotFound
-		}
 		return err
 	}
+	if user.Role != "admin" && existing.UserID != user.ID {
+		return ErrForbidden
+	}
+	// Deleted while it is being sent, nothing would be left to say that Radarr or Sonarr has it.
+	release, held := s.holdTitle(existing.MediaType, existing.TMDBID, "")
+	defer release()
+	if !held {
+		return ErrSending
+	}
 	if user.Role != "admin" {
-		if existing.UserID != user.ID || existing.Status != store.RequestStatusPending {
+		current, err := s.getRequest(ctx, id)
+		if err != nil {
+			return err
+		}
+		if current.Status != store.RequestStatusPending {
 			return ErrForbidden
 		}
 	}
@@ -620,65 +870,6 @@ func (s *Service) DeleteRequest(ctx context.Context, user store.User, id, client
 		Detail:    fmt.Sprintf("deleted request %s (%s %q)", id, existing.MediaType, existing.Title),
 	})
 	return nil
-}
-
-func (s *Service) dispatchAndUpdate(ctx context.Context, req store.MediaRequest, reviewerID string, reviewedAt *time.Time, isAnimeOverride *bool) {
-	cfg, err := loadStoredConfig(ctx, s.store, s.envCfg, s.tmdb != nil)
-	if err != nil {
-		s.logger.Warn("failed to load requests config during dispatch", "request_id", req.ID, "error", err)
-		return
-	}
-
-	slotName, slotCfg, ok := selectArrSlot(cfg, req.MediaType, req.IsAnime)
-	if !ok {
-		// Local-only mode: leave as 'approved' for manual fulfillment.
-		_ = s.store.UpdateMediaRequestStatus(ctx, req.ID, store.MediaRequestStatusUpdate{
-			Status:     store.RequestStatusApproved,
-			StatusNote: "",
-			ReviewedBy: reviewerID,
-			ReviewedAt: reviewedAt,
-			IsAnime:    isAnimeOverride,
-		})
-		return
-	}
-
-	var (
-		extID   int
-		dispErr error
-	)
-	if req.MediaType == "movie" {
-		extID, dispErr = s.arr.AddMovie(ctx, slotCfg, req.TMDBID, req.Title)
-	} else {
-		extID, dispErr = s.arr.AddSeries(ctx, slotCfg, req.TMDBID, req.TVDBID, req.Title)
-	}
-
-	if dispErr != nil {
-		s.logger.Warn("failed to dispatch media request to arr",
-			"request_id", req.ID,
-			"slot", slotName,
-			"title", req.Title,
-			"error", dispErr,
-		)
-		_ = s.store.UpdateMediaRequestStatus(ctx, req.ID, store.MediaRequestStatusUpdate{
-			Status:          store.RequestStatusFailed,
-			StatusNote:      dispErr.Error(),
-			ExternalService: slotName,
-			ReviewedBy:      reviewerID,
-			ReviewedAt:      reviewedAt,
-			IsAnime:         isAnimeOverride,
-		})
-		return
-	}
-
-	_ = s.store.UpdateMediaRequestStatus(ctx, req.ID, store.MediaRequestStatusUpdate{
-		Status:          store.RequestStatusApproved,
-		StatusNote:      "",
-		ExternalService: slotName,
-		ExternalID:      extID,
-		ReviewedBy:      reviewerID,
-		ReviewedAt:      reviewedAt,
-		IsAnime:         isAnimeOverride,
-	})
 }
 
 // resolveLiveStatus overlays live Radarr/Sonarr queue state onto approved/processing requests:

@@ -4,7 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
-  FileJson,
+  FileText,
   Loader2,
   PlugZap,
   Server,
@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import {
   api,
-  ApiError,
   type ImportSource,
   type MyImportServers,
   type RemoteImportUser,
@@ -22,7 +21,10 @@ import {
   type WatchStateImportRequest,
   type WatchStateImportResult,
 } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { formatServerError } from '../lib/errorMessage';
+import { matchText, readLuneFile, reasonText, sourceName } from '../lib/watchedImport';
+import { useDialogFocus } from '../lib/useDialogFocus';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { Switch } from './Switch';
 
 interface TargetUser {
@@ -42,7 +44,7 @@ const SOURCE_TABS: { id: ImportSource; label: string }[] = [
   { id: 'plex', label: 'Plex' },
   { id: 'jellyfin', label: 'Jellyfin' },
   { id: 'emby', label: 'Emby' },
-  { id: 'json', label: 'JSON' },
+  { id: 'json', label: 'Lune file' },
 ];
 
 const inputClass =
@@ -50,8 +52,23 @@ const inputClass =
 const selectClass =
   'appearance-none w-full h-11 rounded-xl bg-surface border border-tone/12 pl-3.5 pr-10 text-base sm:text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 cursor-pointer';
 
+function statusLabel(status: string, dryRun: boolean): string {
+  switch (status) {
+    case 'all':
+      return 'All';
+    case 'skipped':
+      return 'Left as is';
+    case 'unmatched':
+      return 'Not found';
+    case 'would_apply':
+      return 'Would import';
+    default:
+      return dryRun ? 'Would import' : 'Imported';
+  }
+}
+
 export function WatchStateImportModal({ targetUser, onClose, onImported }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const [importServers, setImportServers] = useState<MyImportServers | null>(
     targetUser ? { any_server: true, servers: [] } : null,
@@ -88,30 +105,20 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
 
   // Import execution state
   const [importing, setImporting] = useState(false);
+  const [runningCheck, setRunningCheck] = useState(false);
   const [importError, setImportError] = useState('');
   const [result, setResult] = useState<WatchStateImportResult | null>(null);
+  const outcomeRef = useRef<HTMLDivElement>(null);
   const [detailFilter, setDetailFilter] = useState<'all' | 'applied' | 'skipped' | 'unmatched'>('all');
 
   // Export state
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !importing) {
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, importing]);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !importing,
+  });
 
   useEffect(() => {
     if (targetUser) return;
@@ -188,7 +195,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
         setRemoteUsers([]);
       }
     } catch (err) {
-      setTestError(err instanceof ApiError ? err.message : 'Connection test failed');
+      setTestError(formatServerError(err, 'Lune couldn’t connect to that server. Check the address and try again.'));
     } finally {
       setTesting(false);
     }
@@ -205,17 +212,14 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
       return;
     }
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as WatchStateExport;
-      if (!parsed || !Array.isArray(parsed.items)) {
-        throw new Error('JSON file must contain an "items" array.');
-      }
+      const data = readLuneFile(await file.text());
       setJsonFileName(file.name);
-      setJsonData(parsed);
-    } catch (err) {
+      setJsonData(data);
+      if (!data) setJsonError(`${file.name} isn’t a file saved from Lune. Choose another one.`);
+    } catch {
       setJsonFileName(file.name);
       setJsonData(null);
-      setJsonError(err instanceof Error ? err.message : 'Invalid JSON file');
+      setJsonError(`Your browser couldn’t open ${file.name}. Try again.`);
     }
   }
 
@@ -229,25 +233,24 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
       const a = document.createElement('a');
       const dateStr = new Date().toISOString().slice(0, 10);
       a.href = url;
-      a.download = `lune-watch-state-${dateStr}.json`;
+      a.download = `lune-watched-${dateStr}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setExportError(err instanceof ApiError ? err.message : 'Failed to export watch state');
+      setExportError(formatServerError(err, 'Couldn’t save the file. Try again.'));
     } finally {
       setExporting(false);
     }
   }
 
-  function buildImportPayload(overrideDryRun?: boolean): WatchStateImportRequest {
-    const effectiveDryRun = overrideDryRun ?? dryRun;
+  function buildImportPayload(dryRunNow: boolean): WatchStateImportRequest {
     if (source === 'json') {
       return {
         source: 'json',
         data: jsonData ?? undefined,
-        dry_run: effectiveDryRun,
+        dry_run: dryRunNow,
         overwrite,
       };
     }
@@ -258,7 +261,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
         ? { token: token.trim() || undefined }
         : { username: username.trim() || undefined, password: password || undefined }),
       ...(source !== 'plex' && remoteUserId ? { remote_user_id: remoteUserId } : {}),
-      dry_run: effectiveDryRun,
+      dry_run: dryRunNow,
       overwrite,
     };
   }
@@ -281,11 +284,13 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
   })();
 
   async function runImport(overrideDryRun?: boolean) {
+    const dryRunNow = overrideDryRun ?? dryRun;
     setImporting(true);
+    setRunningCheck(dryRunNow);
     setImportError('');
     setDetailFilter('all');
     try {
-      const payload = buildImportPayload(overrideDryRun);
+      const payload = buildImportPayload(dryRunNow);
       const res = targetUser
         ? await api.adminImportUserWatchState(targetUser.id, payload)
         : await api.importOwnWatchState(payload);
@@ -294,11 +299,16 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
         onImported?.();
       }
     } catch (err) {
-      setImportError(err instanceof ApiError ? err.message : 'Watch-state import failed');
+      setImportError(formatServerError(err, dryRunNow ? 'Couldn’t check that. Try again.' : 'Couldn’t import that. Try again.'));
     } finally {
       setImporting(false);
     }
   }
+
+  // The outcome appears under the form, below the fold on a phone, so bring it into view.
+  useEffect(() => {
+    if (result || importError) outcomeRef.current?.scrollIntoView({ block: 'start' });
+  }, [result, importError]);
 
   const filteredDetails = (result?.details ?? []).filter((d) => {
     if (detailFilter === 'all') return true;
@@ -307,8 +317,8 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
   });
 
   function formatItemLabel(d: WatchStateImportResult['details'][number]): string {
-    if (d.series_title && d.season_number !== undefined && d.episode_number !== undefined) {
-      const code = `S${String(d.season_number).padStart(2, '0')}E${String(d.episode_number).padStart(2, '0')}`;
+    const code = d.series_title ? formatEpisodeCode(d) : '';
+    if (d.series_title && code) {
       return `${d.series_title} · ${code}${d.title ? ` · ${d.title}` : ''}`;
     }
     return d.year ? `${d.title} (${d.year})` : d.title;
@@ -322,23 +332,24 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="watch-import-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-dvh sm:h-auto sm:max-h-[88dvh] sm:max-w-2xl flex flex-col overflow-hidden sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)]"
+        className="w-full h-dvh sm:h-auto sm:max-h-[88dvh] sm:max-w-2xl flex flex-col overflow-hidden sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] focus:outline-none"
       >
         <header className="shrink-0 flex items-start justify-between gap-4 px-5 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-5 pb-4 border-b border-tone/[0.08]">
           <div className="min-w-0">
             <h2 id="watch-import-title" className="text-lg font-semibold tracking-[-0.02em] text-ink">
               {targetUser
-                ? `Import watch state for ${targetUser.display_name}`
-                : 'Watch state import and export'}
+                ? `What ${targetUser.display_name} has watched`
+                : 'What you’ve watched'}
             </h2>
             <p className="text-sm text-ink-secondary mt-0.5">
               {targetUser
-                ? `Migrate watched progress, favorites, and watchlist into @${targetUser.username}.`
-                : 'Import watch progress from Plex, Jellyfin, Emby, or a Lune JSON backup.'}
+                ? `Bring it in from another server, with favourites and watchlist, for @${targetUser.username}.`
+                : 'Bring it in from another server, with your favourites and watchlist, or save a copy.'}
             </p>
           </div>
           <button
@@ -357,7 +368,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
           <div
             ref={tablistRef}
             role="tablist"
-            aria-label="Import source"
+            aria-label="Where to import from"
             className="flex items-center gap-1 p-1 rounded-full bg-canvas border border-tone/[0.08]"
           >
             {sourceTabs.map((tab, idx) => {
@@ -387,8 +398,8 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
             {importServers && !anyServer && (
               <p className="text-xs text-ink-secondary leading-relaxed">
                 {approvedServers.length > 0
-                  ? 'You can import from the media servers your administrator has approved, signing in with your own account. For anything else, use a Lune JSON export.'
-                  : 'Importing straight from a Plex, Jellyfin or Emby server needs your administrator to approve that server first (Admin Console → Users). Until then, use a Lune JSON export, or ask an admin to import for you.'}
+                  ? 'You can import from the servers your admin has approved, with your own sign-in for that server. For anything else, use a file saved from Lune.'
+                  : 'To import straight from Plex, Jellyfin or Emby, ask your admin to approve that server first, or to import for you. You can always use a file saved from Lune.'}
               </p>
             )}
 
@@ -397,7 +408,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
               <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-4 space-y-4">
                 <div className="space-y-1.5">
                   <label htmlFor="import-server-url" className="block text-xs font-medium text-ink-secondary">
-                    {source === 'plex' ? 'Plex server URL' : source === 'jellyfin' ? 'Jellyfin server URL' : 'Emby server URL'}
+                    {sourceName(source)} server address
                   </label>
                   {anyServer ? (
                     <input
@@ -434,7 +445,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
 
                 {(source === 'jellyfin' || source === 'emby') && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="text-ink-secondary font-medium">Authentication:</span>
+                    <span className="text-ink-secondary font-medium">Sign in with</span>
                     <button
                       type="button"
                       aria-pressed={authMode === 'token'}
@@ -445,7 +456,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                           : 'bg-surface border-tone/10 text-ink-secondary hover:text-ink'
                       }`}
                     >
-                      API Key
+                      API key
                     </button>
                     <button
                       type="button"
@@ -457,7 +468,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                           : 'bg-surface border-tone/10 text-ink-secondary hover:text-ink'
                       }`}
                     >
-                      Username &amp; Password
+                      Username and password
                     </button>
                   </div>
                 )}
@@ -465,17 +476,31 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                 {source === 'plex' || authMode === 'token' ? (
                   <div className="space-y-1.5">
                     <label htmlFor="import-token" className="block text-xs font-medium text-ink-secondary">
-                      {source === 'plex' ? 'X-Plex-Token' : 'API Key'}
+                      {source === 'plex' ? 'Plex token' : 'API key'}
                     </label>
                     <input
                       id="import-token"
                       type="password"
                       value={token}
                       onChange={(e) => setToken(e.target.value)}
-                      placeholder={source === 'plex' ? 'Paste your X-Plex-Token' : 'Paste your server API key'}
+                      aria-describedby="import-token-hint"
                       autoComplete="off"
                       className={inputClass}
                     />
+                    <p id="import-token-hint" className="text-xs text-ink-secondary leading-relaxed">
+                      {source === 'plex' ? (
+                          <a
+                            href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-medium text-ink underline underline-offset-2 decoration-tone/40 hover:decoration-current rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                          >
+                            How to find it
+                          </a>
+                      ) : (
+                        `An admin can make one in ${sourceName(source)}’s dashboard, under API keys.`
+                      )}
+                    </p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -488,7 +513,6 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                         type="text"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        placeholder="Username"
                         autoComplete="off"
                         className={inputClass}
                       />
@@ -502,7 +526,6 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                         type="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Password"
                         autoComplete="off"
                         className={inputClass}
                       />
@@ -522,7 +545,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                     ) : (
                       <PlugZap className="w-4 h-4" aria-hidden="true" />
                     )}
-                    Test connection
+                    Check connection
                   </button>
 
                   {testResult?.ok && (
@@ -530,7 +553,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                       <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>
                         Connected{testResult.server_name ? ` to ${testResult.server_name}` : ''}
-                        {testResult.version ? ` (v${testResult.version})` : ''}
+                        {testResult.version ? ` (version ${testResult.version})` : ''}
                         {testResult.section_count !== undefined
                           ? ` · ${testResult.section_count} ${testResult.section_count === 1 ? 'library' : 'libraries'}`
                           : ''}
@@ -549,14 +572,14 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                 {testResult && !testResult.ok && testResult.message && (
                   <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-xs text-danger flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>{testResult.message}</span>
+                    <span>{formatServerError(testResult.message, 'Lune couldn’t connect to that server.')}</span>
                   </div>
                 )}
 
                 {(source === 'jellyfin' || source === 'emby') && remoteUsers.length > 0 && (
                   <div className="space-y-1.5 pt-3 border-t border-tone/[0.08]">
                     <label htmlFor="import-remote-user" className="block text-xs font-medium text-ink-secondary">
-                      Source User ({remoteUsers.length} found)
+                      Whose {sourceName(source)} account?
                     </label>
                     <div className="relative">
                       <select
@@ -568,7 +591,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                         {remoteUsers.map((u) => (
                           <option key={u.id} value={u.id}>
                             {u.name}
-                            {u.is_admin ? ' (Admin)' : ''}
+                            {u.is_admin ? ' (admin)' : ''}
                           </option>
                         ))}
                       </select>
@@ -582,18 +605,18 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
               </div>
             )}
 
-            {/* JSON Import + Export */}
+            {/* A file saved from Lune, and saving one */}
             {source === 'json' && (
               <div className="space-y-3">
                 <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-4 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <div className="text-sm font-medium text-ink flex items-center gap-2">
-                        <FileJson className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
-                        Import from JSON file
+                        <FileText className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
+                        Import a Lune file
                       </div>
                       <p className="text-xs text-ink-secondary mt-0.5">
-                        Select a watch-state JSON file exported from Lune.
+                        A file saved here or on another Lune server.
                       </p>
                     </div>
                     <input
@@ -609,7 +632,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                       className="shrink-0 inline-flex items-center justify-center gap-2 h-11 px-4 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Upload className="w-4 h-4" aria-hidden="true" />
-                      Choose JSON
+                      Choose file
                     </button>
                   </div>
 
@@ -617,10 +640,10 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                     <div className="rounded-xl bg-surface border border-tone/[0.08] px-3.5 py-2.5 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2 tabular-nums">
                       <span className="text-ink font-medium truncate">{jsonFileName}</span>
                       <span>
-                        {jsonData.items.length} {jsonData.items.length === 1 ? 'item' : 'items'}
+                        {jsonData.items.length} {jsonData.items.length === 1 ? 'title' : 'titles'}
                         {jsonData.username ? ` · @${jsonData.username}` : ''}
                         {jsonData.exported_at
-                          ? ` · exported ${new Date(jsonData.exported_at).toLocaleDateString()}`
+                          ? ` · saved ${new Date(jsonData.exported_at).toLocaleDateString()}`
                           : ''}
                       </span>
                     </div>
@@ -636,9 +659,9 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                 {!targetUser && (
                   <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-medium text-ink">Export watch state</div>
+                      <div className="text-sm font-medium text-ink">Save a copy</div>
                       <p className="text-xs text-ink-secondary mt-0.5">
-                        Download your current watch progress, favorites, and watchlist as portable JSON.
+                        A file of what you’ve watched, your favourites and your watchlist.
                       </p>
                     </div>
                     <button
@@ -652,7 +675,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                       ) : (
                         <Download className="w-4 h-4" aria-hidden="true" />
                       )}
-                      Export JSON
+                      Save file
                     </button>
                   </div>
                 )}
@@ -669,26 +692,26 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
             <div className="rounded-2xl bg-canvas border border-tone/[0.08] divide-y divide-tone/[0.06]">
               <div className="px-4 py-3.5 flex items-center justify-between gap-4">
                 <div className="min-w-0">
-                  <div className="text-sm font-medium text-ink">Dry run</div>
+                  <div className="text-sm font-medium text-ink">Check first, change nothing</div>
                   <div className="text-xs text-ink-secondary mt-0.5 leading-relaxed">
-                    Match items and preview what would change without modifying any watch state.
+                    See what would be imported before anything changes.
                   </div>
                 </div>
-                <Switch checked={dryRun} onChange={setDryRun} label="Dry run" />
+                <Switch checked={dryRun} onChange={setDryRun} label="Check first, change nothing" />
               </div>
               <div className="px-4 py-3.5 flex items-center justify-between gap-4">
                 <div className="min-w-0">
-                  <div className="text-sm font-medium text-ink">Overwrite existing progress</div>
+                  <div className="text-sm font-medium text-ink">Replace what Lune has</div>
                   <div className="text-xs text-ink-secondary mt-0.5 leading-relaxed">
-                    Replace existing Lune progress even if the item is already watched or further along.
+                    Even where Lune has a title as watched, or further along.
                   </div>
                 </div>
-                <Switch checked={overwrite} onChange={setOverwrite} label="Overwrite existing progress" />
+                <Switch checked={overwrite} onChange={setOverwrite} label="Replace what Lune has" />
               </div>
             </div>
 
             {importError && (
-              <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger flex items-start gap-2">
+              <div ref={outcomeRef} role="alert" className="scroll-my-5 rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{importError}</span>
               </div>
@@ -696,15 +719,15 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
 
             {/* Summary Report */}
             {result && (
-              <div className="rounded-2xl bg-canvas border border-tone/12 p-4 space-y-4">
+              <div ref={outcomeRef} className="scroll-mt-5 rounded-2xl bg-canvas border border-tone/12 p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Server className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                     <h3 className="text-sm font-semibold text-ink">
-                      {result.dry_run ? 'Dry run preview' : 'Import summary'}
+                      {result.dry_run ? 'What would be imported' : 'Imported'}
                     </h3>
-                    <span className="px-2.5 py-0.5 rounded-full bg-tone/[0.08] text-xs font-semibold capitalize text-ink-secondary">
-                      {result.source}
+                    <span className="px-2.5 py-0.5 rounded-full bg-tone/[0.08] text-xs font-semibold text-ink-secondary">
+                      {sourceName(result.source)}
                     </span>
                   </div>
                   {result.dry_run && result.applied > 0 && (
@@ -715,39 +738,39 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                       className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-tone/[0.12] hover:bg-tone/[0.18] disabled:opacity-50 text-ink font-semibold text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       {importing && <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />}
-                      Apply {result.applied} {result.applied === 1 ? 'Change' : 'Changes'} Now
+                      Import {result.applied} {result.applied === 1 ? 'title' : 'titles'}
                     </button>
                   )}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
                   <div className="rounded-xl bg-surface border border-tone/[0.08] px-3.5 py-2.5">
-                    <div className="text-xs font-medium text-ink-secondary">Matched</div>
+                    <div className="text-xs font-medium text-ink-secondary">In your libraries</div>
                     <div className="text-lg font-semibold text-ink mt-0.5">
                       {result.matched}
-                      <span className="text-xs font-normal text-ink-secondary"> / {result.total_source_items}</span>
+                      <span className="text-xs font-normal text-ink-secondary"> of {result.total_source_items}</span>
                     </div>
                   </div>
                   <div className="rounded-xl bg-surface border border-tone/[0.08] px-3.5 py-2.5">
                     <div className="text-xs font-medium text-ink-secondary">
-                      {result.dry_run ? 'Would Update' : 'Updated'}
+                      {result.dry_run ? 'Would import' : 'Imported'}
                     </div>
                     <div className="text-lg font-semibold text-healthy mt-0.5">{result.applied}</div>
                   </div>
                   <div className="rounded-xl bg-surface border border-tone/[0.08] px-3.5 py-2.5">
-                    <div className="text-xs font-medium text-ink-secondary">Skipped</div>
+                    <div className="text-xs font-medium text-ink-secondary">Left as they are</div>
                     <div className="text-lg font-semibold text-ink-secondary mt-0.5">{result.skipped}</div>
                   </div>
                   <div className="rounded-xl bg-surface border border-tone/[0.08] px-3.5 py-2.5">
-                    <div className="text-xs font-medium text-ink-secondary">Unmatched</div>
+                    <div className="text-xs font-medium text-ink-secondary">Not found</div>
                     <div className="text-lg font-semibold text-warning mt-0.5">{result.unmatched}</div>
                   </div>
                 </div>
 
                 {(result.progress_updated > 0 || result.favorites_added > 0 || result.watchlist_added > 0) && (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary tabular-nums">
-                    <span>Progress: {result.progress_updated}</span>
-                    <span>Favorites: {result.favorites_added}</span>
+                    <span>Watched or part-watched: {result.progress_updated}</span>
+                    <span>Favourites: {result.favorites_added}</span>
                     <span>Watchlist: {result.watchlist_added}</span>
                   </div>
                 )}
@@ -761,13 +784,13 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                           type="button"
                           aria-pressed={detailFilter === f}
                           onClick={() => setDetailFilter(f)}
-                          className={`h-11 px-3.5 rounded-full border capitalize font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                          className={`h-11 px-3.5 rounded-full border font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
                             detailFilter === f
                               ? 'bg-tone/12 border-tone/35 text-ink'
                               : 'bg-surface border-tone/10 text-ink-secondary hover:text-ink'
                           }`}
                         >
-                          {f === 'applied' && result.dry_run ? 'Would update' : f}
+                          {statusLabel(f, result.dry_run)}
                         </button>
                       ))}
                     </div>
@@ -775,7 +798,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                     <div className="max-h-56 overflow-y-auto rounded-xl bg-surface border border-tone/[0.08] divide-y divide-tone/[0.06]">
                       {filteredDetails.length === 0 ? (
                         <div className="px-4 py-5 text-xs text-ink-secondary text-center">
-                          No items in this category.
+                          Nothing here.
                         </div>
                       ) : (
                         filteredDetails.map((d, idx) => {
@@ -789,10 +812,8 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                               <div className="min-w-0">
                                 <div className="text-ink font-medium truncate">{formatItemLabel(d)}</div>
                                 {(d.matched_by || d.reason) && (
-                                  <div className="text-ink-secondary mt-0.5 truncate">
-                                    {d.matched_by ? `Matched by ${d.matched_by}` : ''}
-                                    {d.matched_by && d.reason ? ' · ' : ''}
-                                    {d.reason ?? ''}
+                                  <div className="text-ink-secondary mt-0.5">
+                                    {[matchText(d.matched_by), reasonText(d.reason)].filter(Boolean).join(' · ')}
                                   </div>
                                 )}
                               </div>
@@ -805,7 +826,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                                       : 'bg-tone/[0.08] text-ink-secondary'
                                 }`}
                               >
-                                {d.status === 'would_apply' ? 'would update' : d.status}
+                                {statusLabel(d.status, result.dry_run)}
                               </span>
                             </div>
                           );
@@ -814,7 +835,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
                     </div>
                     {result.details_truncated && (
                       <p className="text-xs text-ink-secondary">
-                        Showing first {result.details.length} items (report truncated for brevity).
+                        Showing the first {result.details.length} titles.
                       </p>
                     )}
                   </div>
@@ -830,7 +851,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
               type="button"
               disabled={exporting}
               onClick={handleExportWatchState}
-              aria-label="Export watch state"
+              aria-label="Save a copy"
               className="inline-flex items-center justify-center gap-1.5 h-11 min-w-11 px-3 -ml-3 whitespace-nowrap rounded-full text-xs font-semibold text-ink-secondary hover:text-ink hover:bg-tone/[0.08] disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               {exporting ? (
@@ -838,7 +859,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
               ) : (
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span className="hidden sm:inline">Export watch state</span>
+              <span className="hidden sm:inline">Save a copy</span>
             </button>
           ) : (
             <span />
@@ -860,7 +881,7 @@ export function WatchStateImportModal({ targetUser, onClose, onImported }: Props
               className="inline-flex items-center gap-2 h-11 px-6 whitespace-nowrap rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               {importing && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
-              {importing ? 'Importing…' : dryRun ? 'Preview import' : 'Run import'}
+              {importing ? (runningCheck ? 'Checking…' : 'Importing…') : dryRun ? 'Check' : 'Import'}
             </button>
           </div>
         </footer>

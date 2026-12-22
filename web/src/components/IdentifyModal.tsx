@@ -1,93 +1,100 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Loader2, Lock, Search, Star, X } from 'lucide-react';
 import { api, type MetadataSearchResult } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { formatServerError, technicalDetails } from '../lib/errorMessage';
+import { TechnicalDetails } from './TechnicalDetails';
+import { joinLabels } from '../lib/keptFields';
+import { useDialogFocus } from '../lib/useDialogFocus';
+import { FORM_SECONDARY, FormError } from './FormField';
 import { LuneMark } from './LuneMark';
 
 interface Props {
   kind: 'movie' | 'tv';
   heading: string;
-  subtitle?: string;
+  /** What is being asked, such as "Which film is this file?" */
+  question: string;
+  /** The file being matched, so it can be told from another with the same title. */
+  fileName?: string;
   initialQuery: string;
-  initialYear?: number;
   currentTMDBID?: string;
-  /** Fields an admin locked; a re-match keeps their values, so say so. */
+  /** Fields an admin set themselves; a new match leaves them alone, so say so. */
   lockedFields?: readonly string[];
   onSelectCandidate: (candidate: MetadataSearchResult) => Promise<void>;
   onClose: () => void;
 }
 
+const FIELD_NAMES: Record<string, string> = { content_rating: 'age rating', rating: 'score', sort_title: 'title for sorting' };
+
+const PILL_FIELD =
+  'h-12 rounded-full bg-canvas border border-tone/12 text-base text-ink placeholder:text-ink-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55';
+
+/** Fix match: says which film or series on TMDB this really is, and takes its details and artwork. */
 export function IdentifyModal({
   kind,
   heading,
-  subtitle,
+  question,
+  fileName,
   initialQuery,
-  initialYear,
   currentTMDBID,
   lockedFields,
   onSelectCandidate,
   onClose,
 }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const queryInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(initialQuery);
   const [year, setYear] = useState('');
-  const [results, setResults] = useState<MetadataSearchResult[]>([]);
+  const [results, setResults] = useState<MetadataSearchResult[] | null>(null);
   const [configured, setConfigured] = useState(true);
   const [searching, setSearching] = useState(false);
   const [applyingID, setApplyingID] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [hasSearched, setHasSearched] = useState(false);
+  /** The exact error behind `error`, when the server gave one. */
+  const [details, setDetails] = useState('');
+  const latestSearch = useRef(0);
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !applyingID,
+    initialFocusRef: queryInputRef,
+  });
 
   const runSearch = useCallback(
     async (qText: string, yText: string) => {
-      const trimmed = qText.trim();
-      if (!trimmed) return;
+      const q = qText.trim();
+      if (!q) return;
+      const mine = ++latestSearch.current;
       setSearching(true);
       setError('');
       try {
-        const parsedYear = yText.trim() ? Number(yText.trim()) : undefined;
-        const res = await api.searchMetadata({
-          kind,
-          q: trimmed,
-          year: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
-        });
+        const res = await api.searchMetadata({ kind, q, year: Number(yText) || undefined });
+        if (latestSearch.current !== mine) return;
         setConfigured(res.configured);
         setResults(res.results);
-        setHasSearched(true);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Metadata search failed');
+        if (latestSearch.current !== mine) return;
+        // Results from an earlier search would look like the answer to this one.
+        setResults(null);
+        setError(formatServerError(err, 'Couldn’t search. Try again.'));
+        setDetails(technicalDetails(err));
       } finally {
-        setSearching(false);
+        if (latestSearch.current === mine) setSearching(false);
       }
     },
     [kind],
   );
 
-  // Auto-search on open so candidates appear immediately with zero extra click.
+  // Search straight away, so the likely answers are there without another press.
   useEffect(() => {
-    if (initialQuery.trim()) {
-      runSearch(initialQuery, '');
-    }
-  }, [initialQuery, runSearch]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !applyingID) onClose();
+    void runSearch(initialQuery, '');
+    return () => {
+      latestSearch.current += 1;
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [applyingID, onClose]);
+  }, [initialQuery, runSearch]);
 
   function handleSearchSubmit(e: FormEvent) {
     e.preventDefault();
-    runSearch(query, year);
+    if (!applyingID) void runSearch(query, year);
   }
 
   async function handlePick(candidate: MetadataSearchResult) {
@@ -98,207 +105,187 @@ export function IdentifyModal({
       await onSelectCandidate(candidate);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to apply selected match');
+      setError(formatServerError(err, 'Couldn’t change the match. Try again.'));
+      setDetails(technicalDetails(err));
       setApplyingID(null);
     }
   }
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overscroll-contain"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center sm:p-6 overscroll-contain"
       onClick={() => {
         if (!applyingID) onClose();
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="identify-title"
+        aria-describedby="identify-question"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full h-dvh sm:h-[min(760px,90dvh)] sm:max-w-[680px] flex flex-col sm:rounded-[24px] bg-surface sm:border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
-        {/* Header */}
-        <header className="px-5 sm:px-6 pt-5 pb-4 border-b border-tone/[0.08] flex items-start justify-between gap-4 shrink-0">
+        <header className="px-4 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-6 pb-4 flex items-center justify-between gap-4 shrink-0">
           <div className="min-w-0">
-            <h2 id="identify-title" className="text-lg font-semibold tracking-[-0.02em] text-ink">
-              Identify &amp; re-match
+            <h2 id="identify-title" className="text-xl font-semibold tracking-[-0.02em] text-ink">
+              Fix match
             </h2>
-            <p className="text-sm text-ink-secondary truncate mt-0.5">
-              {heading}
+            <p id="identify-question" className="text-[13px] text-ink-secondary mt-0.5">
+              {question}
             </p>
           </div>
           <button
             type="button"
-            disabled={Boolean(applyingID)}
-            onClick={onClose}
-            aria-label="Close Identify dialog"
-            className="w-11 h-11 -mr-2 -mt-1.5 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            aria-disabled={Boolean(applyingID) || undefined}
+            onClick={() => {
+              if (!applyingID) onClose();
+            }}
+            aria-label="Close"
+            className="w-11 h-11 -mr-2.5 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </header>
 
-        {subtitle && (
-          <p className="px-5 sm:px-6 pt-4 -mb-1.5 text-xs text-ink-secondary leading-relaxed">{subtitle}</p>
-        )}
-        {/* Search Bar */}
-        <form
-          onSubmit={handleSearchSubmit}
-          className="px-5 sm:px-6 py-4 border-b border-tone/[0.08] flex flex-col sm:flex-row gap-2.5 shrink-0"
-        >
-          <div className="relative flex-1">
-            <Search
-              className="w-4 h-4 text-ink-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
+        <div className="px-4 sm:px-6 shrink-0">
+          <form role="search" onSubmit={handleSearchSubmit} className="flex gap-2">
+            <div className="relative flex-1 min-w-0">
+              <input
+                ref={queryInputRef}
+                type="text"
+                enterKeyHint="search"
+                autoComplete="off"
+                aria-label={`${kind === 'tv' ? 'Series' : 'Film'} title, or a TMDB or IMDb number or link`}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Title, or a TMDB or IMDb link"
+                className={`${PILL_FIELD} w-full pl-5 pr-12`}
+              />
+              <button
+                type="submit"
+                aria-label="Search"
+                className="absolute right-0.5 top-0.5 w-11 h-11 rounded-full grid place-items-center text-ink-secondary hover:text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              >
+                {searching ? (
+                  <Loader2 className="w-[18px] h-[18px] motion-safe:animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search className="w-[18px] h-[18px]" aria-hidden="true" />
+                )}
+              </button>
+            </div>
             <input
               type="text"
-              autoFocus
-              aria-label={kind === 'tv' ? 'TV or anime title' : 'Movie title'}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={kind === 'tv' ? 'Search TV or anime title…' : 'Search movie title…'}
-              className="w-full h-11 rounded-xl bg-canvas border border-tone/12 pl-10 pr-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              inputMode="numeric"
+              autoComplete="off"
+              aria-label="Year, if you know it"
+              value={year}
+              onChange={(e) => setYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="Year"
+              className={`${PILL_FIELD} w-[84px] shrink-0 px-5 tabular-nums`}
             />
-          </div>
-          <input
-            type="number"
-            aria-label="Release year (optional)"
-            value={year}
-            onChange={(e) => setYear(e.target.value)}
-            placeholder={initialYear ? String(initialYear) : "Year"}
-            className="w-full sm:w-28 h-11 rounded-xl bg-canvas border border-tone/12 px-3.5 text-base sm:text-sm tabular-nums text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-          />
-          <button
-            type="submit"
-            disabled={searching || Boolean(applyingID) || !query.trim()}
-            className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-          >
-            {searching ? (
-              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
-            ) : (
-              <Search className="w-4 h-4" aria-hidden="true" />
-            )}
-            Search
-          </button>
-        </form>
-
-        {/* Results */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-3">
+          </form>
+          <p className="mt-3.5 text-[13px] text-ink-secondary [overflow-wrap:anywhere]">{fileName || heading}</p>
           {lockedFields && lockedFields.length > 0 && (
-            <div className="flex items-start gap-2.5 rounded-2xl bg-canvas border border-tone/[0.08] px-4 py-3 text-xs text-ink-secondary leading-relaxed">
-              <Lock className="w-4 h-4 mt-0.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+            <p className="mt-1.5 flex items-start gap-1.5 text-[13px] text-ink-secondary leading-snug">
+              <Lock className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden="true" />
               <span>
-                Locked fields keep their values when you re-match:{' '}
-                <span className="text-ink font-medium">{lockedFields.map((f) => f.replace(/_/g, ' ')).join(', ')}</span>.
+                Stays as you set it: {joinLabels(lockedFields.map((f) => FIELD_NAMES[f] ?? f.replace(/_/g, ' ')))}.
               </span>
-            </div>
+            </p>
           )}
-          {error && (
-            <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
-              {error}
-            </div>
-          )}
+          <FormError className="mt-3">{error}</FormError>
+          {error && <TechnicalDetails text={details} className="mt-1.5 pl-7" />}
+        </div>
 
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))]"
+          aria-busy={searching}
+        >
           {!configured ? (
-            <div className="py-10 text-center space-y-1.5">
-              <div className="text-sm font-semibold text-ink">TMDB isn&apos;t set up</div>
-              <p className="text-xs text-ink-secondary max-w-md mx-auto leading-relaxed">
-                Set <span className="font-mono text-ink">LUNE_TMDB_API_KEY</span> or{' '}
-                <span className="font-mono text-ink">LUNE_TMDB_BASE_URL</span> to search and identify titles visually.
+            <div className="py-10">
+              <p className="text-[15px] font-semibold text-ink">Lune can’t look titles up yet</p>
+              <p className="mt-1 text-sm text-ink-secondary leading-relaxed">
+                It needs a TMDB key. Set <code className="font-mono text-ink">LUNE_TMDB_API_KEY</code> or{' '}
+                <code className="font-mono text-ink">LUNE_TMDB_BASE_URL</code> on the server and restart it.
               </p>
             </div>
-          ) : searching && results.length === 0 ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-sm text-ink-secondary">
-              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
-              Searching TMDB…
-            </div>
-          ) : hasSearched && results.length === 0 ? (
-            <div className="py-12 text-center text-sm text-ink-secondary">
-              No matching {kind === 'tv' ? 'series' : 'movies'} found on TMDB. Try a shorter or original title.
-            </div>
+          ) : results === null ? (
+            searching && <p className="py-10 text-sm text-ink-secondary">Searching…</p>
+          ) : results.length === 0 ? (
+            <p className="py-10 text-sm text-ink-secondary">
+              No {kind === 'tv' ? 'series' : 'films'} found. Try fewer words, the original title, or a link from TMDB or IMDb.
+            </p>
           ) : (
-            results.map((cand) => {
-              const isCurrent = Boolean(currentTMDBID && cand.tmdb_id === currentTMDBID);
-              const isApplying = applyingID === cand.tmdb_id;
-              return (
-                <button
-                  key={cand.tmdb_id}
-                  type="button"
-                  disabled={Boolean(applyingID)}
-                  onClick={() => handlePick(cand)}
-                  className={`group w-full text-left rounded-2xl p-3.5 border transition-colors flex gap-3.5 items-start cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
-                    isCurrent
-                      ? 'bg-tone/[0.06] border-tone/30 hover:border-tone/45'
-                      : 'bg-canvas hover:bg-tone/[0.04] border-tone/[0.08] hover:border-tone/25'
-                  }`}
-                >
-                  {/* Candidate Poster */}
-                  <div className="w-14 sm:w-16 shrink-0 aspect-[2/3] rounded-xl overflow-hidden bg-surface border border-tone/[0.08] grid place-items-center">
-                    {cand.poster_url ? (
-                      <img
-                        src={cand.poster_url}
-                        alt=""
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <LuneMark alt="" className="w-6 h-6 opacity-30" />
-                    )}
-                  </div>
-
-                  {/* Candidate Details */}
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-ink truncate group-hover:underline">
-                          {cand.title}
-                        </div>
-                        {cand.original_title && (
-                          <div className="text-xs text-ink-secondary truncate">{cand.original_title}</div>
-                        )}
-                      </div>
-
-                      <div className="shrink-0 flex items-center gap-1.5">
-                        {isCurrent && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-tone/12 text-ink text-xs font-semibold">
-                            <Check className="w-3 h-3" aria-hidden="true" />
-                            Current
-                          </span>
-                        )}
-                        {isApplying ? (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent text-on-accent text-xs font-semibold">
-                            <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
-                            Applying…
-                          </span>
-                        ) : (
-                          <span className="px-3 py-1 rounded-full bg-tone/[0.08] group-hover:bg-accent text-ink group-hover:text-on-accent text-xs font-semibold transition-colors">
-                            Select
-                          </span>
-                        )}
-                      </div>
+            <ul className={`divide-y divide-tone/[0.08] transition-opacity ${searching ? 'opacity-50' : ''}`}>
+              {results.map((cand) => {
+                const isCurrent = Boolean(currentTMDBID && cand.tmdb_id === currentTMDBID);
+                const name = cand.year ? `${cand.title} (${cand.year})` : cand.title;
+                return (
+                  <li key={cand.tmdb_id} className="flex items-start gap-3.5 py-3.5">
+                    <div className="w-14 shrink-0 aspect-[2/3] rounded-[9px] overflow-hidden bg-tone/[0.07] grid place-items-center">
+                      {cand.poster_url ? (
+                        <img src={cand.poster_url} alt="" loading="lazy" className="w-full h-full object-cover" />
+                      ) : (
+                        <LuneMark alt="" className="w-6 h-6 opacity-30" />
+                      )}
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-ink-secondary">
-                      {cand.year && <span>{cand.year}</span>}
-                      {cand.rating && cand.rating > 0 ? (
-                        <span className="inline-flex items-center gap-0.5 text-ink">
-                          <Star className="w-3 h-3 fill-current text-warning" aria-hidden="true" />
-                          {cand.rating.toFixed(1)}
-                        </span>
-                      ) : null}
-                      <span>TMDB #{cand.tmdb_id}</span>
-                    </div>
-
-                    {cand.overview && (
-                      <p className="text-xs text-ink-secondary leading-relaxed line-clamp-2 pt-0.5">
-                        {cand.overview}
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-base font-semibold leading-snug text-ink [overflow-wrap:anywhere]">
+                        {cand.title}
+                        {cand.year ? (
+                          <span className="ml-1.5 text-sm font-normal text-ink-secondary tabular-nums">{cand.year}</span>
+                        ) : null}
+                      </h3>
+                      {cand.original_title && cand.original_title !== cand.title && (
+                        <p className="text-[13px] text-ink-secondary [overflow-wrap:anywhere]">{cand.original_title}</p>
+                      )}
+                      {cand.overview && (
+                        <p className="mt-1 text-[13px] text-ink-secondary leading-snug line-clamp-2">{cand.overview}</p>
+                      )}
+                      <p className="mt-1 flex flex-wrap items-center gap-x-3 text-[13px] text-ink-secondary tabular-nums">
+                        {cand.rating && cand.rating > 0 ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Star className="w-3 h-3 fill-current text-warning" aria-hidden="true" />
+                            <span className="sr-only">Score</span>
+                            {cand.rating.toFixed(1)}
+                          </span>
+                        ) : null}
+                        <a
+                          href={`https://www.themoviedb.org/${kind}/${encodeURIComponent(cand.tmdb_id)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`${name} on TMDB, number ${cand.tmdb_id} (opens in a new tab)`}
+                          className="inline-flex items-center min-h-8 pointer-coarse:min-h-11 underline underline-offset-2 decoration-tone/30 hover:text-ink rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        >
+                          TMDB {cand.tmdb_id}
+                        </a>
                       </p>
-                    )}
-                  </div>
-                </button>
-              );
-            })
+                      {isCurrent ? (
+                        <p className="mt-1.5 flex items-center gap-2 text-sm font-medium text-ink">
+                          <Check className="w-4 h-4" aria-hidden="true" />
+                          The match now
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-disabled={Boolean(applyingID) || undefined}
+                          onClick={() => void handlePick(cand)}
+                          aria-label={applyingID === cand.tmdb_id ? undefined : `Use this one: ${name}`}
+                          className={`${FORM_SECONDARY} mt-1.5 aria-disabled:opacity-60`}
+                        >
+                          {applyingID === cand.tmdb_id && (
+                            <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
+                          )}
+                          {applyingID === cand.tmdb_id ? 'Changing…' : 'Use this one'}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
       </div>

@@ -281,6 +281,15 @@ func main() {
 		StartedAt:     time.Now(),
 	})
 
+	// After NewHandler, which sets up how the people who asked are told.
+	go func() {
+		if n, err := libSvc.MarkAddedRequests(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Warn("checking open requests against the library failed", "error", err)
+		} else if n > 0 {
+			logger.Info("marked open requests available", "requests", n)
+		}
+	}()
+
 	srv := edge.NewWithPeers(cfg, handler, logger, edge.PeerHooks{
 		IsTrustedPeer:   ipResolver.IsTrustedPeer,
 		IsPreTLSBlocked: edgeGuard.IsPreTLSBlocked,

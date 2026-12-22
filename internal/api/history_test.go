@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +194,159 @@ func TestPlaybackHistoryEndpoints(t *testing.T) {
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history", nil, nil, "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated history status = %d, want 401", rec.Code)
+	}
+}
+
+// A history row outlives its title and doesn't know what was watched later. item_state adds both,
+// within what the viewer may see, and only when asked.
+func TestPlaybackHistoryItemState(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	mediaRoot := t.TempDir()
+	for _, name := range []string{"Arrival (2016)", "Alien (1979)", "Memento (2000)", "Gone (2001)"} {
+		if err := os.WriteFile(filepath.Join(mediaRoot, name+".mp4"), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewHandler(Dependencies{
+		Config:    config.Config{EdgeMode: config.EdgeModeDev, DataDir: dataDir},
+		Store:     db,
+		Auth:      auth.NewService(db, nil),
+		Library:   library.NewService(db, stubProber{}, nil),
+		StartedAt: time.Now(),
+	})
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/setup", map[string]any{"username": "dan", "password": "orbit-secret-99"}, nil, "")
+	admin := rec.Result().Cookies()[0]
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/libraries", map[string]any{"name": "Movies", "kind": "movies", "root_path": mediaRoot}, admin, "")
+	var lib LibraryDTO
+	_ = json.Unmarshal(rec.Body.Bytes(), &lib)
+	doJSON(t, h, http.MethodPost, "/api/v1/libraries/"+lib.ID+"/scan?sync=true", nil, admin, "")
+
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/users", map[string]any{"username": "alice", "password": "orbit-secret-98", "role": "member"}, admin, "")
+	var alice struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &alice)
+	if alice.ID == "" {
+		t.Fatalf("create user = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{"username": "alice", "password": "orbit-secret-98"}, nil, "")
+	cookie := rec.Result().Cookies()[0]
+
+	items, _, err := db.ListMediaItems(ctx, store.MediaListFilter{})
+	if err != nil || len(items) != 4 {
+		t.Fatalf("items = %d, %v", len(items), err)
+	}
+	start := time.Now().UTC().Add(-2 * time.Hour)
+	ids := map[string]string{}
+	for _, item := range items {
+		ids[item.Title] = item.ID
+		for i, pos := range []int64{0, 600_000} {
+			if err := db.RecordHistoryHeartbeat(ctx, store.HistoryHeartbeat{
+				SessionID: "s-" + item.Title, UserID: alice.ID, Item: item, Mode: "direct",
+				PositionMS: pos, DurationMS: 6_000_000, At: start.Add(time.Duration(i) * 10 * time.Minute),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	done := true
+	if _, err := db.UpsertPlaybackProgress(ctx, alice.ID, ids["Memento"], 6_000_000, 6_000_000, &done); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpsertPlaybackProgress(ctx, alice.ID, ids["Arrival"], 900_000, 6_000_000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteMediaItemsByIDs(ctx, []string{ids["Gone"]}); err != nil {
+		t.Fatal(err)
+	}
+	if rec = doJSON(t, h, http.MethodPatch, "/api/v1/items/"+ids["Alien"]+"/metadata", map[string]any{"content_rating": "R"}, admin, ""); rec.Code != http.StatusOK {
+		t.Fatalf("rate Alien = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodPatch, "/api/v1/items/"+ids["Arrival"]+"/metadata", map[string]any{"content_rating": "PG"}, admin, ""); rec.Code != http.StatusOK {
+		t.Fatalf("rate Arrival = %d: %s", rec.Code, rec.Body.String())
+	}
+	doJSON(t, h, http.MethodPatch, "/api/v1/items/"+ids["Memento"]+"/metadata", map[string]any{"content_rating": "PG"}, admin, "")
+	if rec = doJSON(t, h, http.MethodPatch, "/api/v1/admin/users/"+alice.ID, map[string]any{"max_content_rating": "PG-13"}, admin, ""); rec.Code != http.StatusOK {
+		t.Fatalf("cap alice = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history", nil, cookie, "")
+	if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, `"item":`) || strings.Contains(body, `"progress":`) {
+		t.Fatalf("plain history = %d: %s", rec.Code, body)
+	}
+
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history?item_state=true", nil, cookie, "")
+	var hist PlaybackHistoryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &hist.Body); err != nil || hist.Body.Total != 3 {
+		t.Fatalf("history = %s (%v)", rec.Body.String(), err)
+	}
+	got := map[string]PlaybackHistoryEntryDTO{}
+	for _, e := range hist.Body.Entries {
+		got[e.Title] = e
+	}
+	if e := got["Arrival"]; e.Item == nil || e.Item.ID != e.ItemID || e.Progress == nil || e.Progress.PositionMS != 900_000 || e.Progress.Completed {
+		t.Errorf("Arrival = %+v", e)
+	}
+	if e := got["Memento"]; e.Completed || e.Progress == nil || !e.Progress.Completed {
+		t.Errorf("Memento, finished after this session = %+v", e)
+	}
+	if e := got["Gone"]; e.Title == "" || e.Item != nil || e.Progress != nil {
+		t.Errorf("a removed title = %+v", e)
+	}
+	if e, ok := got["Alien"]; ok {
+		t.Errorf("a title above the viewer's age rating is named: %+v", e)
+	}
+
+	// The same for every way of asking, with nothing to say that something was left out.
+	for _, path := range []string{"history", "history?q=alien", "history?item_id=" + ids["Alien"], "stats", "stats?item_id=" + ids["Alien"]} {
+		rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/"+path, nil, cookie, "")
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "Alien") || strings.Contains(rec.Body.String(), ids["Alien"]) {
+			t.Errorf("%s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/playback/history?q=alien", nil, admin, "")
+	if !strings.Contains(rec.Body.String(), ids["Alien"]) {
+		t.Errorf("Console history lost Alien: %s", rec.Body.String())
+	}
+	doJSON(t, h, http.MethodPatch, "/api/v1/admin/users/"+alice.ID, map[string]any{"max_content_rating": ""}, admin, "")
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history?q=alien", nil, cookie, "")
+	if !strings.Contains(rec.Body.String(), ids["Alien"]) {
+		t.Errorf("Alien didn't come back with access: %s", rec.Body.String())
+	}
+}
+
+// Custom dates cover whole days in the viewer's zone, also when one is 23 or 25 hours long.
+func TestHistoryDatesAcrossClockChanges(t *testing.T) {
+	london, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Skipf("no tzdata: %v", err)
+	}
+	for _, c := range []struct{ from, to, until, prevSince string }{
+		{"2026-10-25", "2026-10-25", "2026-10-26", "2026-10-24"},
+		{"2026-03-29", "2026-03-29", "2026-03-30", "2026-03-28"},
+		{"2026-03-30", "2026-04-01", "2026-04-02", "2026-03-27"},
+		{"2026-06-10", "2026-06-11", "2026-06-12", "2026-06-08"},
+	} {
+		day := func(s string) time.Time {
+			d, err := time.ParseInLocation("2006-01-02", s, london)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}
+		f, err := parseHistoryFilter(HistoryQuery{From: c.from, To: c.to, TZ: "Europe/London"})
+		if err != nil || !f.Since.Equal(day(c.from)) || !f.Until.Equal(day(c.until)) {
+			t.Errorf("%s to %s = %v until %v (%v)", c.from, c.to, f.Since, f.Until, err)
+		}
+		prev, ok := previousHistoryFilter(f)
+		if !ok || !prev.Since.Equal(day(c.prevSince)) || !prev.Until.Equal(f.Since) {
+			t.Errorf("before %s to %s = %v until %v", c.from, c.to, prev.Since, prev.Until)
+		}
 	}
 }

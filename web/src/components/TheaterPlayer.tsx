@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   enterFullscreen,
   exitAnyFullscreen,
@@ -66,7 +66,8 @@ import {
   skipLabel,
   type SkipState,
 } from '../lib/skipSegments';
-import { resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
+import { saveSubtitleStyle } from '../lib/playerPreferences';
+import { changedSubtitleOptions, resolveSubtitleStyle, subtitleBoxClass, subtitleTextStyle } from '../lib/subtitleStyle';
 import { cleanCueText } from '../lib/vttCueText';
 import {
   LONG_STALL_MS,
@@ -85,7 +86,30 @@ import {
   type QualityPreset,
 } from '../lib/autoQuality';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
-import { episodeCode } from './home/BackdropCard';
+import { formatEpisodeCode as episodeCode, isDuplicateEpisodeTitle } from '../lib/episodeFormat';
+import { formatServerError } from '../lib/errorMessage';
+import { converterName, playbackMethod, playbackReason, toneMapName } from '../lib/playbackDetails';
+import { channelsLabel } from '../lib/playbackFormat';
+import {
+  EXPLAIN_AT_HEADER,
+  EXPLAIN_HEADER,
+  STREAM_ENDED_HEADER,
+  STREAM_FAILURE_DETAIL_HEADER,
+  STREAM_FAILURE_HEADER,
+  UNREADABLE_TRIES,
+  describeProblem,
+  isProven,
+  nextStreamStep,
+  problemAfterRetries,
+  problemFromSetup,
+  problemFromVideoError,
+  provenProblem,
+  type PlaybackProblem,
+  type StreamResponse,
+} from '../lib/playbackProblem';
+import { PlaybackPosition, WatchedTo, completedFlag, isNearEnd, isWatchedThrough, staysAtEnd } from '../lib/playbackPosition';
+import { audioTrackLabels, formatName, subtitleTrackLabels } from '../lib/trackLabels';
+import { formatNames } from '../lib/lobbyStatus';
 import { WatchTogetherLobby } from './WatchTogetherLobby';
 import { WatchTogetherPanel } from './WatchTogetherPanel';
 import {
@@ -105,6 +129,8 @@ interface Props {
   userPreferences?: UserPreferences;
   /** Called after the player saves a preference (e.g. subtitle style) to the server. */
   onPreferencesSaved?: (prefs: UserPreferences) => void;
+  /** Whose settings the player saves to. */
+  userId?: string;
   onClose: () => void;
   onSelectItem: (next: MediaItemSummary) => void;
   onProgressUpdated: () => void;
@@ -113,6 +139,8 @@ interface Props {
   /** Server's configured public URL, for Watch Together invite links. */
   publicUrl?: string;
   onLeaveTogether?: () => void;
+  /** Admins can open the technical reason when something won't play. */
+  isAdmin?: boolean;
 }
 
 interface Cue {
@@ -186,12 +214,14 @@ export function TheaterPlayer({
   launchOptions,
   userPreferences,
   onPreferencesSaved,
+  userId,
   onClose,
   onSelectItem,
   onProgressUpdated,
   together = null,
   publicUrl,
   onLeaveTogether,
+  isAdmin = false,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -272,12 +302,12 @@ export function TheaterPlayer({
   );
 
   const togetherError = useCallback(
-    (err: unknown) => showTogetherNotice(err instanceof Error ? err.message : 'Watch Together request failed'),
+    (err: unknown) => showTogetherNotice(formatServerError(err, 'That didn’t work. Try again.')),
     [showTogetherNotice],
   );
 
   /** Asks the room to play or pause; pausing applies locally at once. In the lobby, play and
-   *  pause are this member's Start vote, which anyone may cast. */
+   *  pause are this member's "I'm ready" vote, which anyone may cast. */
   const requestTogetherPlayback = useCallback(
     (t: WatchTogetherSession, play: boolean) => {
       if (t.room.state === 'lobby') {
@@ -306,6 +336,8 @@ export function TheaterPlayer({
 
   const markedCompletedItemRef = useRef<string | null>(null);
   const creditsStartRef = useRef<{ itemId: string; startSec: number } | null>(null);
+  /** The item that has been watched as good as to its end, now or before: a failure never undoes that. */
+  const watchedThroughRef = useRef<string | null>(null);
 
   /** Changes item: in a room, for everyone (the app follows the room); otherwise just here. */
   const selectItem = useCallback(
@@ -355,7 +387,15 @@ export function TheaterPlayer({
   const [plan, setPlan] = useState<PlaybackPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [buffering, setBuffering] = useState(false);
-  const [error, setError] = useState('');
+  const [problem, setProblemState] = useState<PlaybackProblem | null>(null);
+  /** The same, for the room's sync loop, which must not act between a failure and the next render. */
+  const problemRef = useRef<PlaybackProblem | null>(null);
+  const setProblem = useCallback((next: PlaybackProblem | null) => {
+    problemRef.current = next;
+    setProblemState(next);
+  }, []);
+  /** Where this item's picture and sound ended, once playback has got there. */
+  const finishedAtRef = useRef<number | null>(null);
   const [playerEngine, setPlayerEngine] = useState<'native' | 'hls.js' | 'safari-hls'>('native');
   const [decodedResolution, setDecodedResolution] = useState<{ width: number; height: number } | null>(null);
   const [directFallbackReason, setDirectFallbackReason] = useState('');
@@ -396,7 +436,9 @@ export function TheaterPlayer({
   const [subRetryNonce, setSubRetryNonce] = useState(0);
   const [subStyle, setSubStyle] = useState<SubtitleStyle>(() => resolveSubtitleStyle(userPreferences?.subtitle_style));
   const subStyleSaveTimerRef = useRef<number | null>(null);
-  const pendingSubStyleRef = useRef<SubtitleStyle | null>(null);
+  /** Subtitle options changed here and not saved yet. */
+  const pendingSubStyleRef = useRef<Partial<SubtitleStyle>>({});
+  const subStyleSavesRef = useRef<Promise<void>>(Promise.resolve());
   const [subOffsetSec, setSubOffsetSec] = useState(0);
   const subTrackKeyRef = useRef<string>('');
   const subStreamStartRef = useRef<number>(0);
@@ -439,17 +481,21 @@ export function TheaterPlayer({
       window.clearTimeout(subStyleSaveTimerRef.current);
       subStyleSaveTimerRef.current = null;
     }
-    const next = pendingSubStyleRef.current;
-    const base = userPreferencesRef.current;
-    pendingSubStyleRef.current = null;
-    if (!next || !base) return;
-    api
-      .updateUserProfile({ preferences: { ...base, subtitle_style: next } })
-      .then((profile) => onPreferencesSavedRef.current?.(profile.preferences))
-      .catch(() => {
-        // Keep the local choice for this session; the next change retries the save.
-      });
-  }, []);
+    if (!userId || Object.keys(pendingSubStyleRef.current).length === 0) return;
+    // One save at a time: each reads the latest saved settings first, so two at once could undo
+    // each other.
+    subStyleSavesRef.current = subStyleSavesRef.current.then(async () => {
+      const changes = pendingSubStyleRef.current;
+      pendingSubStyleRef.current = {};
+      if (Object.keys(changes).length === 0) return;
+      try {
+        onPreferencesSavedRef.current?.(await saveSubtitleStyle(userId, changes));
+      } catch {
+        // Keep the local choice for this session; the next change sends this one again.
+        pendingSubStyleRef.current = { ...changes, ...pendingSubStyleRef.current };
+      }
+    });
+  }, [userId]);
   // Don't lose a style change made just before closing the player.
   useEffect(() => flushSubStyle, [flushSubStyle]);
 
@@ -512,7 +558,7 @@ export function TheaterPlayer({
       const seq = ++negotiateSeqRef.current;
       renegotiatingRef.current = !isInitial;
       setLoading(true);
-      setError('');
+      setProblem(null);
       try {
         if (!prenegotiated && stepDownPromiseRef.current) {
           // Let an in-flight auto step-down settle first. Its server request replaces this
@@ -556,7 +602,7 @@ export function TheaterPlayer({
       } catch (err) {
         if (mountedRef.current && seq === negotiateSeqRef.current) {
           setBuffering(false);
-          setError(err instanceof Error ? err.message : 'Unable to start stream');
+          setProblem(problemFromSetup(err));
         }
       } finally {
         if (mountedRef.current && seq === negotiateSeqRef.current) {
@@ -565,7 +611,7 @@ export function TheaterPlayer({
         }
       }
     },
-    [itemId, stopActiveSession, teardownActiveStream],
+    [itemId, setProblem, stopActiveSession, teardownActiveStream],
   );
 
   // A manual pick forces a transcode at that rung, unless the source already fits under it (then
@@ -594,6 +640,22 @@ export function TheaterPlayer({
     },
     [qualityId, autoPreset, autoReason, selectedAudioIdx, burnSubStreamIdx, detail?.bitrate, detail?.video_height],
   );
+
+  /** Starts over from a clean slate where playback had got to, trying the original file first again. */
+  const retryPlayback = () => {
+    directFallbackUsedRef.current = false;
+    setDirectFallbackReason('');
+    shouldAutoPlayRef.current = true;
+    const reachedMs = Math.floor(currentTimeRef.current * 1000);
+    const room = activeTogetherRef.current;
+    // In a room, straight to where the others are.
+    const startMs = room ? Math.floor(room.expectedPositionMs()) : reachedMs > 0 ? reachedMs : plan?.resume_position_ms || launchOptions?.startPositionMS;
+    void negotiate(
+      buildCurrentOpts(startMs !== undefined ? { start_position_ms: startMs } : undefined),
+      plan === null,
+      plan === null ? launchOptions?.subtitleIndex : undefined,
+    );
+  };
 
   // Fetch hls.js as soon as the player opens, even for Direct Play: a later switch to a
   // transcode then never first loads it mid-session (after a deploy, an old chunk would 404).
@@ -637,6 +699,7 @@ export function TheaterPlayer({
       .then((d) => {
         if (!active) return;
         setDetail(d);
+        if (d.progress?.completed) watchedThroughRef.current = itemId;
         if (d.kind === 'episode') {
           api
             .getNextEpisode(itemId)
@@ -716,6 +779,22 @@ export function TheaterPlayer({
     let silentAudioChecked = false;
     let pendingResumeSeek = false;
     let lastTimeUpdate = 0;
+    const durationSec = plan.duration_ms / 1000;
+    const watched = new WatchedTo(plan.mode === 'direct' ? plan.resume_position_ms / 1000 : 0, performance.now());
+    /** The question to the server about the end of the stream, until it is answered. */
+    let endQuestion: object | null = null;
+    // What the server last said about having nothing, and how often in a row it blamed the file.
+    let lastFailure = '';
+    let unreadable = 0;
+    /** Playback stopped on something the server is sure of. */
+    let provenFailure = false;
+    /** The server says the picture and sound are over: finish once what has loaded has played out. */
+    let pendingEnd = false;
+    /** Finished that way. The element itself doesn't know, and play starts over as it would after `ended`. */
+    let finishedEarly = false;
+    const position = new PlaybackPosition(offsetSec, plan.resume_position_ms / 1000);
+    // A file that breaks off part-way: shown once what was already loaded has played out.
+    let pendingProblem: PlaybackProblem | null = null;
     // Auto step-down: the timer that checks whether the current stall has run long.
     let longStallTimer: number | null = null;
     stallTrackerRef.current.reset(performance.now());
@@ -742,10 +821,88 @@ export function TheaterPlayer({
     };
 
     setBuffering(true);
-    setError('');
+    setProblem(null);
+    finishedAtRef.current = null;
     setDecodedResolution(null);
 
-    const getAbsoluteTime = () => offsetSec + (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+    /** Where the viewer is in this stream. Browsers jump to the stated length when a file breaks off. */
+    const placeSec = () => (position.started ? watched.place(video.currentTime) : video.currentTime);
+    const getAbsoluteTime = () => position.read(placeSec());
+
+    const saveProgress = (absSec: number, paused?: boolean) =>
+      api.updateProgress(
+        itemId,
+        Math.floor(absSec * 1000),
+        completedFlag(provenFailure, watchedThroughRef.current === itemId),
+        plan.session_id,
+        paused,
+      );
+
+    /** Keeps the position before the stream is taken away, for Try again, Back and the next save. */
+    const holdPosition = () => {
+      const at = position.hold(placeSec());
+      currentTimeRef.current = at;
+      setCurrentTime(at);
+      video.pause();
+    };
+
+    const bufferedAheadSec = () => {
+      const { buffered, currentTime: at } = video;
+      for (let i = 0; i < buffered.length; i++) {
+        if (buffered.start(i) <= at + 0.1 && buffered.end(i) > at) return buffered.end(i) - at;
+      }
+      return 0;
+    };
+
+    /** Whether everything up to the end of the film has loaded, and it is really playing towards it. */
+    const loadedToEnd = () =>
+      position.started &&
+      watched.reached(video.currentTime) &&
+      isNearEnd(offsetSec + video.currentTime + bufferedAheadSec(), durationSec);
+
+    const failPlayback = (next: PlaybackProblem) => {
+      pendingProblem = null;
+      pendingEnd = false;
+      provenFailure = isProven(next);
+      holdPosition();
+      // Taking the stream away drops the pause event that would have saved this.
+      const at = currentTimeRef.current;
+      if (at > 0 && position.started && markedCompletedItemRef.current !== itemId) {
+        saveProgress(at, true)
+          .then(() => onProgressUpdatedRef.current())
+          .catch(() => {});
+      }
+      endQuestion = null;
+      setBuffering(false);
+      setUpNextCountdown(null);
+      setProblem(next);
+      destroyHlsInstance(hls);
+    };
+
+    /** Nothing more is coming: stops now, or once what has already loaded has been watched. */
+    const stopWhenPlayedOut = (next: PlaybackProblem) => {
+      if (bufferedAheadSec() > 0.5) {
+        pendingProblem = next;
+        hls?.stopLoad();
+        return;
+      }
+      failPlayback(next);
+    };
+
+    const finish = () => {
+      pendingEnd = false;
+      pendingProblem = null;
+      finishedEarly = true;
+      onEnded();
+      video.pause();
+    };
+
+    /** The film is over although its stated length runs on. */
+    const finishWhenPlayedOut = () => {
+      hls?.stopLoad();
+      if (bufferedAheadSec() > 0.5) pendingEnd = true;
+      else finish();
+    };
 
     const triggerDirectFallback = (reason: string) => {
       if (plan.mode !== 'direct' || !plan.transcode_enabled || directFallbackUsedRef.current) {
@@ -763,6 +920,27 @@ export function TheaterPlayer({
         }),
         false,
       );
+      return true;
+    };
+
+    const streamAnswer = (networkDetails: unknown, status: number): StreamResponse => {
+      const xhr = networkDetails as Partial<XMLHttpRequest> | null | undefined;
+      return {
+        hls: true,
+        status,
+        ended: Boolean(xhr?.getResponseHeader?.(STREAM_ENDED_HEADER)),
+        failure: xhr?.getResponseHeader?.(STREAM_FAILURE_HEADER),
+        failureDetail: xhr?.getResponseHeader?.(STREAM_FAILURE_DETAIL_HEADER),
+      };
+    };
+    /** Acts on an answer that settles things, instead of letting hls.js keep asking. */
+    const takeStep = (answer: StreamResponse): boolean => {
+      const step = nextStreamStep(answer, unreadable);
+      // The last moments of a rounded length often have nothing in them.
+      if (step.do === 'end' || (answer.failure && loadedToEnd())) finishWhenPlayedOut();
+      else if (step.do === 'retry') return false;
+      else if (step.now) failPlayback(step.problem);
+      else stopWhenPlayedOut(step.problem);
       return true;
     };
 
@@ -797,80 +975,87 @@ export function TheaterPlayer({
           fragLoadingMaxRetryTimeout: 10000,
           manifestLoadingMaxRetryTimeout: 10000,
           startFragPrefetch: true,
+          // hls.js retries inside its loader without saying so; this listener runs before its own.
+          xhrSetup: (xhr, url) => {
+            xhr.open('GET', url, true);
+            xhr.setRequestHeader(EXPLAIN_HEADER, '1');
+            xhr.addEventListener('readystatechange', () => {
+              if (xhr.readyState !== XMLHttpRequest.HEADERS_RECEIVED) return;
+              if (xhr.getResponseHeader(STREAM_ENDED_HEADER)) lastFailure = 'ended';
+              else {
+                const failure = xhr.getResponseHeader(STREAM_FAILURE_HEADER);
+                if (failure) {
+                  unreadable = failure === 'unreadable' ? unreadable + 1 : 0;
+                  lastFailure = failure;
+                }
+              }
+            });
+          },
         });
         const hlsInstance = hls;
+        for (const policy of ['manifestLoadPolicy', 'playlistLoadPolicy', 'fragLoadPolicy'] as const) {
+          const { errorRetry } = hlsInstance.config[policy].default;
+          if (errorRetry) {
+            errorRetry.shouldRetry = (_config, _count, _timedOut, _response, retry) =>
+              retry &&
+              lastFailure !== 'ended' &&
+              !(lastFailure && loadedToEnd()) &&
+              unreadable < UNREADABLE_TRIES;
+          }
+        }
         hlsRef.current = hlsInstance;
 
         hlsInstance.on(HlsCtor.Events.ERROR, (_event, data) => {
           if (isStaleSession() || hlsRef.current !== hlsInstance) return;
-          const httpCode = data.response?.code;
-          // A 401/403 means this session was stopped or replaced (e.g. by a second tab). Stop at the
-          // first one instead of letting hls.js retry against a dead token.
-          if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR && (httpCode === 401 || httpCode === 403)) {
-            setBuffering(false);
-            setError('Stream session expired or was stopped. Click Retry to resume.');
-            destroyHlsInstance(hlsInstance);
-            return;
-          }
+          const answer = streamAnswer(data.networkDetails, data.response?.code ?? 0);
+          if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR && takeStep(answer)) return;
           if (!data.fatal) return;
           if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
-            if (httpCode === 429) {
-              setBuffering(false);
-              setError('Too many concurrent transcode sessions. Please try again shortly.');
-              destroyHlsInstance(hlsInstance);
-              return;
-            }
-            if (httpCode === 501) {
-              setBuffering(false);
-              setError('Server transcoding is unavailable (FFmpeg not configured).');
-              destroyHlsInstance(hlsInstance);
-              return;
-            }
-            if (httpCode === 401 || httpCode === 403) {
-              setBuffering(false);
-              setError('Stream session expired or was stopped. Click Retry to resume.');
-              destroyHlsInstance(hlsInstance);
-              return;
-            }
-            if (httpCode === 404 || httpCode === 410) {
-              setBuffering(false);
-              setError('Stream segment unavailable. Click Retry to restart playback.');
-              destroyHlsInstance(hlsInstance);
-              return;
-            }
-            if (networkRecoveryAttempts < 4) {
+            // hls.js gives up at once when there is no answer at all, so a dropped connection or a
+            // server restart gets its time here; it has already retried anything that did answer.
+            const noAnswer = !data.response?.code;
+            if (networkRecoveryAttempts < (noAnswer ? 6 : 4)) {
               networkRecoveryAttempts += 1;
               if (networkRetryTimer !== null) window.clearTimeout(networkRetryTimer);
               networkRetryTimer = window.setTimeout(() => {
                 networkRetryTimer = null;
-                if (!isStaleSession() && hlsRef.current === hlsInstance) {
-                  hlsInstance.startLoad();
-                }
-              }, 1000);
+                if (isStaleSession() || hlsRef.current !== hlsInstance) return;
+                // startLoad() only resumes levels it already knows about.
+                if (hlsInstance.levels.length > 0) hlsInstance.startLoad();
+                else hlsInstance.loadSource(plan.stream_url);
+              }, noAnswer ? networkRecoveryAttempts * 1000 : 1000);
               return;
             }
-            setBuffering(false);
-            setError(`Network error loading stream (${data.details || httpCode || 'timeout'}). Click Retry to reconnect.`);
-            destroyHlsInstance(hlsInstance);
+            stopWhenPlayedOut(
+              problemAfterRetries(
+                answer,
+                [data.details, data.response?.code ? `HTTP ${data.response.code}` : ''].filter(Boolean).join(' · '),
+              ),
+            );
           } else if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR && mediaRecoveryAttempts < 2) {
             mediaRecoveryAttempts += 1;
             if (mediaRecoveryAttempts === 2) {
               hlsInstance.swapAudioCodec();
             }
+            // Recovery takes the source away for a moment, which reads as a jump to the start.
+            position.hold(video.currentTime);
             hlsInstance.recoverMediaError();
           } else {
-            setBuffering(false);
-            setError(`Stream playback error (${data.details || data.type}). Try retrying or lowering quality.`);
-            destroyHlsInstance(hlsInstance);
+            failPlayback({ kind: 'unknown', detail: data.details || data.type });
           }
         });
 
+        hlsInstance.on(HlsCtor.Events.FRAG_LOADED, () => {
+          if (isStaleSession() || hlsRef.current !== hlsInstance) return;
+          unreadable = 0;
+          lastFailure = '';
+          networkRecoveryAttempts = 0;
+        });
         hlsInstance.loadSource(plan.stream_url);
         hlsInstance.attachMedia(video);
       }).catch(() => {
         if (isStaleSession()) return;
-        setBuffering(false);
-        setError("Couldn't load the player. Reload to try again.");
+        failPlayback({ kind: 'player' });
       });
     } else {
       setPlayerEngine('native');
@@ -924,19 +1109,22 @@ export function TheaterPlayer({
     };
 
     const onSeeked = () => {
-      if (isStaleSession()) return;
+      if (isStaleSession() || problemRef.current) return;
+      position.release();
+      watched.landed(video.currentTime, performance.now());
       const abs = getAbsoluteTime();
       currentTimeRef.current = abs;
       setCurrentTime(abs);
       // A seek moves the position immediately; report it so live views don't wait for the timer.
       if (abs > 0 && markedCompletedItemRef.current !== itemId) {
-        api
-          .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, video.paused)
-          .catch(() => {});
+        saveProgress(abs, video.paused).catch(() => {});
       }
       if (pendingResumeSeek) {
         pendingResumeSeek = false;
-        if (shouldAutoPlayRef.current && !activeTogetherRef.current) {
+        if (video.ended) {
+          // Nothing is there, and playing would start over. `ended` only comes to a film that was playing.
+          void onVideoEnded();
+        } else if (shouldAutoPlayRef.current && !activeTogetherRef.current) {
           video.play().catch(() => {});
         } else {
           setBuffering(false);
@@ -948,7 +1136,7 @@ export function TheaterPlayer({
     const onTime = () => {
       // The torn-down stream still fires a last timeupdate during a renegotiation; it would write
       // the old offset over the new resume position (the 0:00 flash on an auto step-down).
-      if (isStaleSession()) return;
+      if (isStaleSession() || problemRef.current) return;
       // Safety net: the playhead moving forward means playback is not starved, whatever
       // event last turned the spinner on (`playing` does not re-fire if it never stopped).
       const localTime = video.currentTime;
@@ -960,6 +1148,11 @@ export function TheaterPlayer({
         localTime - lastTimeUpdate < 2
       ) {
         setBuffering(false);
+      }
+      watched.note(localTime, performance.now(), video.playbackRate);
+      const credits = creditsStartRef.current;
+      if (isWatchedThrough(offsetSec + watched.sec, durationSec, credits?.itemId === itemId ? credits.startSec : null)) {
+        watchedThroughRef.current = itemId;
       }
       lastTimeUpdate = localTime;
       if (draggingRef.current) return;
@@ -1012,11 +1205,19 @@ export function TheaterPlayer({
     };
 
     const onPlay = () => {
+      dropEndQuestion();
+      if (finishedEarly) {
+        finishedEarly = false;
+        seekToLocalRef.current(0, true);
+      }
       shouldAutoPlayRef.current = true;
       setPlaying(true);
     };
     const onPlaying = () => {
       clearStall();
+      watched.note(video.currentTime, performance.now(), video.playbackRate);
+      if (!problemRef.current) position.release();
+      position.markStarted();
       networkRecoveryAttempts = 0;
       shouldAutoPlayRef.current = true;
       setPlaying(true);
@@ -1025,7 +1226,7 @@ export function TheaterPlayer({
       if (!isStaleSession()) {
         const abs = getAbsoluteTime();
         if (abs > 0 && markedCompletedItemRef.current !== itemId) {
-          api.updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id).catch(() => {});
+          saveProgress(abs).catch(() => {});
         }
       }
     };
@@ -1039,6 +1240,7 @@ export function TheaterPlayer({
         shouldAutoPlayRef.current &&
         !activeTogetherRef.current &&
         video.paused &&
+        !video.ended &&
         !pendingResumeSeek &&
         !isStaleSession()
       ) {
@@ -1050,6 +1252,13 @@ export function TheaterPlayer({
     // idle for ~3s, which Chromium reports on MSE whenever hls.js stops loading because its
     // buffer is full, and on Direct Play when the browser pauses a range download.
     const onWaiting = () => {
+      if ((pendingProblem || pendingEnd) && !isStaleSession()) {
+        // What has loaded is still to be watched when this is only a hiccup.
+        if (bufferedAheadSec() > 0.5) setBuffering(true);
+        else if (pendingEnd) finish();
+        else if (pendingProblem) failPlayback(pendingProblem);
+        return;
+      }
       setBuffering(true);
       if (isStaleSession()) return;
       // A paused video is not starved: the tracker ignores stalls while paused.
@@ -1073,6 +1282,19 @@ export function TheaterPlayer({
     };
     // Seeking rebuffers by design: start the stall count over with a fresh grace period.
     const onSeeking = () => {
+      dropEndQuestion();
+      watched.seek(video.currentTime, performance.now());
+      if (!problemRef.current) finishedAtRef.current = null;
+      if (pendingProblem || pendingEnd || finishedEarly) {
+        // Another part of the file may still be fine.
+        pendingProblem = null;
+        pendingEnd = false;
+        finishedEarly = false;
+        lastFailure = '';
+        unreadable = 0;
+        networkRecoveryAttempts = 0;
+        hls?.startLoad(video.currentTime);
+      }
       clearStall();
       stallTrackerRef.current.reset(performance.now());
     };
@@ -1085,9 +1307,8 @@ export function TheaterPlayer({
       setPlaying(false);
       setOsdVisible(true);
       const abs = getAbsoluteTime();
-      if (abs > 0 && !video.ended && markedCompletedItemRef.current !== itemId) {
-        api
-          .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, true)
+      if (abs > 0 && position.started && !video.ended && markedCompletedItemRef.current !== itemId) {
+        saveProgress(abs, true)
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }
@@ -1103,14 +1324,66 @@ export function TheaterPlayer({
       if (triggerDirectFallback('Browser failed to decode Direct Play stream')) {
         return;
       }
-      setBuffering(false);
-      setError('Unable to decode this media stream in the browser.');
+      void explainVideoError();
     };
 
-    const onEnded = () => {
+    /** Asks the server what the file says about the film stopping here. */
+    const askAbout = async (absSec: number): Promise<StreamResponse> => {
+      const hlsStream = plan.mode !== 'direct';
+      try {
+        const answer = await fetch(plan.stream_url, {
+          headers: { [EXPLAIN_AT_HEADER]: String(Math.max(0, Math.round(absSec * 1000))) },
+          signal: AbortSignal.timeout(5000),
+        });
+        void answer.body?.cancel();
+        return {
+          hls: hlsStream,
+          status: answer.status,
+          ended: answer.headers.has(STREAM_ENDED_HEADER),
+          failure: answer.headers.get(STREAM_FAILURE_HEADER),
+          failureDetail: answer.headers.get(STREAM_FAILURE_DETAIL_HEADER),
+        };
+      } catch {
+        return { hls: hlsStream, status: 0 };
+      }
+    };
+
+    /** The video element only says that it failed, so ask the server about it. */
+    const explainVideoError = async () => {
+      const code = video.error?.code;
+      const detail = video.error?.message || (code ? `MediaError ${code}` : '');
+      const cause = { code, detail, playing: position.started, canConvert: plan.transcode_enabled };
+      const answer = hls ? { status: 200, hls: true } : await askAbout(getAbsoluteTime());
+      if (isStaleSession()) return;
+      failPlayback(problemFromVideoError(cause, answer));
+    };
+
+    /** The browser has played all it was given. That is the end of the film unless the server knows better. */
+    const onVideoEnded = async () => {
+      if (isStaleSession() || problemRef.current) return;
+      const at = getAbsoluteTime();
+      // Set before asking, so that a room doesn't start the film again meanwhile.
+      finishedAtRef.current = at;
+      if (isNearEnd(offsetSec + watched.sec, durationSec)) {
+        onEnded();
+        return;
+      }
       setPlaying(false);
       setBuffering(false);
       setOsdVisible(true);
+      const question = {};
+      endQuestion = question;
+      const answer = await askAbout(at);
+      if (question !== endQuestion) return;
+      const proven = provenProblem(answer);
+      if (isStaleSession()) dropEndQuestion();
+      else if (problemRef.current) endQuestion = null;
+      else if (proven) failPlayback(proven);
+      else onEnded();
+    };
+
+    const markWatched = () => {
+      endQuestion = null;
       markedCompletedItemRef.current = itemId;
       const totalSec = durationRef.current || getAbsoluteTime();
       const finalMs = Math.floor(totalSec * 1000);
@@ -1118,6 +1391,19 @@ export function TheaterPlayer({
         .updateProgress(itemId, finalMs, true)
         .then(() => onProgressUpdatedRef.current())
         .catch(() => {});
+    };
+
+    /** The viewer moved on before the server answered, so nothing says that wasn't the end. */
+    const dropEndQuestion = () => {
+      if (endQuestion) markWatched();
+    };
+
+    const onEnded = () => {
+      setPlaying(false);
+      setBuffering(false);
+      setOsdVisible(true);
+      finishedAtRef.current = getAbsoluteTime();
+      markWatched();
       if (
         nextItemRef.current &&
         !upNextDismissedRef.current &&
@@ -1138,19 +1424,18 @@ export function TheaterPlayer({
     video.addEventListener('seeking', onSeeking);
     video.addEventListener('pause', onPause);
     video.addEventListener('error', onVideoError);
-    video.addEventListener('ended', onEnded);
+    video.addEventListener('ended', onVideoEnded);
 
     const progressTimer = window.setInterval(() => {
       if (!video.paused && !isStaleSession() && markedCompletedItemRef.current !== itemId) {
         const abs = getAbsoluteTime();
         if (abs > 0) {
-          api
-            .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id)
+          saveProgress(abs)
             .then((prog) => {
               if (isStaleSession()) return;
               if (prog.session_stopped) {
+                holdPosition();
                 activeSessionIdRef.current = null;
-                video.pause();
                 if (hls) {
                   destroyHlsInstance(hls);
                 } else {
@@ -1160,7 +1445,7 @@ export function TheaterPlayer({
                 setPlaying(false);
                 setBuffering(false);
                 setOsdVisible(true);
-                setError('Playback was stopped by an administrator.');
+                setProblem({ kind: 'stopped_by_admin' });
               }
             })
             .catch(() => {});
@@ -1184,21 +1469,25 @@ export function TheaterPlayer({
       clearStall();
       video.removeEventListener('pause', onPause);
       video.removeEventListener('error', onVideoError);
-      video.removeEventListener('ended', onEnded);
+      video.removeEventListener('ended', onVideoEnded);
+      dropEndQuestion();
       const abs = getAbsoluteTime();
       if (
         abs > 0 &&
+        position.started &&
         !video.ended &&
         !renegotiatingRef.current &&
         activeSessionIdRef.current === plan.session_id &&
         markedCompletedItemRef.current !== itemId
       ) {
         const credits = creditsStartRef.current;
-        const inClosingCredits = credits !== null && credits.itemId === itemId && abs >= credits.startSec;
+        const completed = completedFlag(provenFailure, watchedThroughRef.current === itemId);
+        const inClosingCredits =
+          completed !== false && credits !== null && credits.itemId === itemId && abs >= credits.startSec;
         const posMs = Math.floor((inClosingCredits ? durationRef.current || abs : abs) * 1000);
         if (inClosingCredits) markedCompletedItemRef.current = itemId;
         api
-          .updateProgress(itemId, posMs, inClosingCredits ? true : undefined)
+          .updateProgress(itemId, posMs, inClosingCredits ? true : completed)
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }
@@ -1411,6 +1700,10 @@ export function TheaterPlayer({
     return () => window.clearTimeout(timer);
   }, [upNextCountdown, nextItem, advanceToNext]);
 
+  // The room's lobby stands in for the player's controls: until playback starts none of them are
+  // drawn, and neither the picture nor the keyboard shortcuts act on the video.
+  const lobbyOpen = Boolean(activeTogether && togetherRoom?.state === 'lobby' && togetherRoom.item_id === itemId);
+
   // Track fullscreen & Picture-in-Picture changes
   useEffect(() => {
     const video = videoRef.current;
@@ -1613,6 +1906,8 @@ export function TheaterPlayer({
         seekToLocal(targetSec, immediate);
         return;
       }
+      // Nothing plays until the lobby is over, so there is nowhere to seek to yet.
+      if (t.room.state === 'lobby') return;
       if (!t.canControl) {
         showTogetherNotice('Only the host can control playback');
         wakeOSD();
@@ -1674,6 +1969,11 @@ export function TheaterPlayer({
         t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current);
         return;
       }
+      if (problemRef.current) {
+        // Nothing to steer until this person tries again. The others are told.
+        t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current, true);
+        return;
+      }
       if (!v || !activePlan || loadingRef.current) {
         t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current);
         return;
@@ -1681,6 +1981,12 @@ export function TheaterPlayer({
       const offsetSec = activePlan.mode !== 'direct' ? activePlan.resume_position_ms / 1000 : 0;
       const abs = offsetSec + (Number.isFinite(v.currentTime) ? v.currentTime : 0);
       const expected = t.expectedPositionMs(serverNow) / 1000;
+      if (staysAtEnd(finishedAtRef.current, expected)) {
+        if (!v.paused) v.pause();
+        syncedEpochRef.current = room.epoch;
+        t.report('ready', expected * 1000, room.epoch);
+        return;
+      }
       const drift = abs - expected;
       const wantPlaying = room.state === 'playing' && serverNow >= room.anchor_server_time_ms;
       const hold = togetherHoldRef.current;
@@ -1768,6 +2074,23 @@ export function TheaterPlayer({
         break;
     }
   }, [lastTogetherAction, activeTogether, showTogetherNotice]);
+
+  // Say once per title when the video stops working for someone else. The lobby shows it beside their name.
+  const failedMembers = (togetherRoom?.members ?? []).filter(
+    (m) => m.playback_failed && m.status !== 'away' && m.id !== activeTogether?.memberId,
+  );
+  const failedMembersRef = useRef(failedMembers);
+  failedMembersRef.current = failedMembers;
+  const failedMemberIds = failedMembers.map((m) => m.id).join(' ');
+  const toldFailedRef = useRef<{ itemId: string; ids: Set<string> }>({ itemId: '', ids: new Set() });
+  useEffect(() => {
+    if (toldFailedRef.current.itemId !== itemId) toldFailedRef.current = { itemId, ids: new Set() };
+    const told = toldFailedRef.current.ids;
+    const news = failedMembersRef.current.filter((m) => !told.has(m.id));
+    if (news.length === 0) return;
+    news.forEach((m) => told.add(m.id));
+    showTogetherNotice(`The video won’t play for ${formatNames(news.map((m) => m.display_name))}`, 6000);
+  }, [failedMemberIds, itemId, showTogetherNotice]);
 
   useEffect(() => {
     if (!togetherClosed) return;
@@ -1996,9 +2319,10 @@ export function TheaterPlayer({
   }, [skipState.segment, evaluateSkip]);
 
   useEffect(() => {
+    if (lobbyOpen) return;
     const state = evaluateSkip();
     if (state.skipNow) performSkip(state);
-  }, [evaluateSkip, performSkip]);
+  }, [lobbyOpen, evaluateSkip, performSkip]);
 
   const skipActiveChapter = useCallback(() => performSkip(skipState), [performSkip, skipState]);
   const activeSkipChapter = skipState.segment;
@@ -2007,6 +2331,15 @@ export function TheaterPlayer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if ((lobbyOpen || problem) && e.key !== 'Escape') return;
+      // Inside an open panel, Space and the arrows belong to the control that has focus.
+      if (
+        (e.key === ' ' || e.key.startsWith('Arrow')) &&
+        e.target instanceof Element &&
+        e.target.closest('[data-player-panel] button')
+      ) {
+        return;
+      }
       switch (e.key) {
         case ' ':
         case 'k':
@@ -2093,6 +2426,8 @@ export function TheaterPlayer({
     toggleMute,
     toggleFullscreen,
     onClose,
+    lobbyOpen,
+    problem,
     openMenu,
     plan,
     activeSkipChapter,
@@ -2338,7 +2673,7 @@ export function TheaterPlayer({
   // devices. Apply locally at once, then save after a short pause so rapid taps make one request.
   function handleSubStyleChange(next: SubtitleStyle) {
     setSubStyle(next);
-    pendingSubStyleRef.current = next;
+    pendingSubStyleRef.current = { ...pendingSubStyleRef.current, ...changedSubtitleOptions(subStyle, next) };
     if (subStyleSaveTimerRef.current !== null) window.clearTimeout(subStyleSaveTimerRef.current);
     subStyleSaveTimerRef.current = window.setTimeout(flushSubStyle, 600);
   }
@@ -2524,14 +2859,18 @@ export function TheaterPlayer({
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
   const bufferAheadSec = Math.max(0, bufferedEnd - currentTime);
 
+  const activeEpisodeCode = activeItem?.series_title ? episodeCode(activeItem) : '';
   const epPrefix =
-    activeItem?.series_title && activeItem.season_number != null && activeItem.episode_number != null
-      ? `${activeItem.series_title} - S${activeItem.season_number}:E${activeItem.episode_number} - `
+    activeItem?.series_title && activeEpisodeCode
+      ? `${activeItem.series_title} · ${activeEpisodeCode} · `
       : '';
+  /** An episode's own name, or nothing when the file only gave it its number. */
+  const episodeName =
+    activeItem && !isDuplicateEpisodeTitle(activeItem.title, activeEpisodeCode) ? activeItem.title : '';
+  const problemTitle = activeEpisodeCode && !episodeName ? [activeItem?.series_title, activeEpisodeCode].filter(Boolean).join(' ') : activeItem?.title ?? '';
   const titleText = activeItem
     ? `${epPrefix}${activeItem.title}${activeItem.year && !activeItem.series_title ? ` (${activeItem.year})` : ''}`
     : 'Loading…';
-
 
   const isEpisode = activeItem?.kind === 'episode' && Boolean(activeItem?.series_title);
   const upNextActive = upNextCountdown !== null && nextItem !== null;
@@ -2554,7 +2893,7 @@ export function TheaterPlayer({
     creditsStartRef.current = creditsStartSec !== null ? { itemId, startSec: creditsStartSec } : null;
   }, [itemId, creditsStartSec]);
   useEffect(() => {
-    if (creditsStartSec === null || !nextItem || upNextDismissed) return;
+    if (creditsStartSec === null || !nextItem || upNextDismissed || problem) return;
     if (userPreferences?.autoplay_next === false) return;
     const inCredits = currentTime >= creditsStartSec && currentTime < duration - 1;
     if (inCredits && upNextCountdown === null) {
@@ -2564,7 +2903,7 @@ export function TheaterPlayer({
       // Seeking back out of the credits puts the episode back full screen.
       setUpNextCountdown(null);
     }
-  }, [creditsStartSec, currentTime, duration, nextItem, upNextDismissed, upNextCountdown, userPreferences?.autoplay_next]);
+  }, [creditsStartSec, currentTime, duration, nextItem, problem, upNextDismissed, upNextCountdown, userPreferences?.autoplay_next]);
 
   // Season episodes for the Episodes panel, fetched the first time it opens on an episode.
   const seasonKey = isEpisode
@@ -2682,10 +3021,10 @@ export function TheaterPlayer({
     !playing &&
     !loading &&
     !buffering &&
-    !error &&
+    !problem &&
     !upNextActive &&
     openMenu === 'none' &&
-    !(activeTogether && togetherRoom?.state === 'lobby') &&
+    !lobbyOpen &&
     !needsGesture &&
     Boolean(activeItem);
 
@@ -2695,15 +3034,57 @@ export function TheaterPlayer({
       ? `Limited to ${formatMbps(plan.limit_bitrate)} by your server`
       : '';
 
-  const modeBadgeLabel = useMemo(() => {
-    if (!plan) return '';
-    if (plan.mode === 'direct') return 'Direct Play';
-    if (plan.mode === 'remux') return plan.audio_copy ? 'Direct Stream' : 'Direct Stream · Audio Transcode';
-    return plan.hw_accel && plan.hw_accel !== 'software'
-      ? `Transcode · ${plan.hw_accel.toUpperCase()}`
-      : 'Transcode';
-  }, [plan]);
-  const activeQualityDetail = [serverLimitNote, modeBadgeLabel].filter(Boolean).join(' · ') || undefined;
+  const sourceAudioCodec = activeAudioTrack?.codec || detail?.audio_codec || initialItem?.audio_codec;
+  const selectedSubLabel = selectedSubIdx !== null ? plan?.subtitles?.find((t) => t.index === selectedSubIdx) : undefined;
+  const playbackDetailRows: [label: string, value: string][] =
+    showStats && plan
+      ? (
+          [
+            [
+              'Video',
+              [
+                formatVideoCodec(detail?.video_codec || initialItem?.video_codec),
+                detail?.video_width ? `${detail.video_width} × ${detail.video_height}` : '',
+                detail?.video_hdr && detail.video_hdr !== 'sdr' ? formatHDRLabel(detail.video_hdr) : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            ],
+            [
+              'Audio',
+              [formatName(sourceAudioCodec), channelsLabel(activeAudioTrack?.channels)].filter(Boolean).join(' · '),
+            ],
+            ['Subtitles', selectedSubLabel ? formatName(selectedSubLabel.format) : ''],
+            ['File', (detail?.container || initialItem?.container || '').toUpperCase()],
+            ['Data rate', detail?.bitrate ? formatMbps(detail.bitrate) : ''],
+            [
+              'Converted video',
+              plan.mode === 'transcode'
+                ? `${formatVideoCodec(plan.target_video_codec || 'h264')}${plan.hdr_preserved ? ' · HDR kept' : ''}`
+                : '',
+            ],
+            ['Converted audio', plan.mode !== 'direct' && !plan.audio_copy ? 'AAC' : ''],
+            ['Converted by', plan.mode === 'transcode' ? converterName(plan.hw_accel) : ''],
+            ['HDR', plan.mode === 'transcode' && !plan.hdr_preserved ? toneMapName(plan.hdr_tonemap) : ''],
+            [
+              'Shown at',
+              decodedResolution && decodedResolution.width !== detail?.video_width
+                ? `${decodedResolution.width} × ${decodedResolution.height}`
+                : '',
+            ],
+            ['Loaded ahead', `${bufferAheadSec.toFixed(1)} s`],
+            ['Dropped frames', String(droppedFrames)],
+            ['Speed', playbackRate !== 1 ? `${playbackRate}×` : ''],
+            ['Subtitle timing', subOffsetSec !== 0 ? `${subOffsetSec > 0 ? '+' : ''}${subOffsetSec.toFixed(2)} s` : ''],
+            [
+              'Player',
+              playerEngine === 'hls.js' ? 'hls.js' : playerEngine === 'safari-hls' ? 'Safari HLS' : 'Browser',
+            ],
+          ] as [string, string][]
+        ).filter(([, value]) => value)
+      : [];
+  const audioLabels = useMemo(() => audioTrackLabels(plan?.audio_tracks ?? []), [plan]);
+  const subtitleLabels = useMemo(() => subtitleTrackLabels(plan?.subtitles ?? [], plan?.transcode_enabled !== false), [plan]);
 
   return (
     <div
@@ -2721,13 +3102,15 @@ export function TheaterPlayer({
         onClick={() => {
           if (openMenu !== 'none') {
             setOpenMenu('none');
+          } else if (lobbyOpen) {
+            return;
           } else if (!osdVisible) {
             wakeOSD();
           } else {
             togglePlay();
           }
         }}
-        onDoubleClick={toggleFullscreen}
+        onDoubleClick={lobbyOpen ? undefined : toggleFullscreen}
       >
         {/* Up Next: the next episode's backdrop fills the stage while this one plays on in a corner card */}
         {upNextActive && nextItem && (
@@ -2764,45 +3147,23 @@ export function TheaterPlayer({
         />
 
         {/* Loading / Buffering / Error State */}
-        {(loading || buffering) && !error && (
+        {(loading || buffering) && !problem && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div className="lune-glass lune-rail rounded-full p-3.5">
               <Loader2 className="w-6 h-6 text-ink motion-safe:animate-spin" aria-hidden="true" />
             </div>
           </div>
         )}
-        {error && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 p-6"
-          >
-            <div className="max-w-md w-full rounded-[24px] bg-surface border border-danger/35 p-6 text-center space-y-4 shadow-2xl">
-              <div className="text-[15px] font-semibold text-danger leading-snug">{error}</div>
-              <div className="flex items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    negotiate(
-                      buildCurrentOpts({
-                        start_position_ms: Math.floor(currentTimeRef.current * 1000),
-                      }),
-                    )
-                  }
-                  className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-                >
-                  <RefreshCw className="w-4 h-4" aria-hidden="true" />
-                  Retry
-                </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="inline-flex items-center h-11 px-5 rounded-full bg-white/10 hover:bg-white/16 text-white font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                >
-                  Back to Library
-                </button>
-              </div>
-            </div>
-          </div>
+        {problem && (
+          <PlaybackProblemScreen
+            key={problem.kind}
+            problem={problem}
+            title={problemTitle}
+            backdropUrl={activeItem?.backdrop_url}
+            isAdmin={isAdmin}
+            onRetry={retryPlayback}
+            onBack={onClose}
+          />
         )}
 
         {/* Soft Screen-Lit Room pause stage: settles in gently on the lower-left when paused */}
@@ -2851,7 +3212,7 @@ export function TheaterPlayer({
                 )}
               </p>
               <h2 className="text-2xl sm:text-[40px] font-bold tracking-[-0.035em] leading-[1.06] pb-[0.16em] line-clamp-2 text-white">
-                {activeItem.title}
+                {(isEpisode && !episodeName && activeItem.series_title) || activeItem.title}
               </h2>
               {activeItem.overview && (
                 <p className="max-sm:hidden text-[15px] leading-relaxed text-white/80 line-clamp-2">
@@ -2893,140 +3254,47 @@ export function TheaterPlayer({
           </div>
         )}
 
-        {/* Playback Telemetry / Stats for Nerds Overlay */}
-        {showStats && plan && (
-          <div
+        {/* Playback details: how this file is being played, and why */}
+        {showStats && plan && !lobbyOpen && (
+          <section
+            aria-label="Playback details"
             onClick={(e) => e.stopPropagation()}
-            className={`lune-glass lune-rail absolute z-30 top-[76px] w-[min(21rem,calc(100vw-2rem))] max-h-[calc(100%-10rem)] overflow-y-auto rounded-[24px] p-4 tabular-nums text-xs text-ink-secondary space-y-1.5 ${
+            onDoubleClick={(e) => e.stopPropagation()}
+            className={`lune-glass lune-rail bg-surface/80! absolute z-30 top-[76px] w-[min(22rem,calc(100vw-2rem))] max-h-[calc(100%-10rem)] short:top-3 short:max-h-[calc(100%-1.5rem)] overflow-y-auto rounded-[24px] px-5 pb-5 pt-3.5 short:pt-2 text-white ${
               openMenu !== 'none' ? 'left-4 sm:left-6' : 'right-4 sm:right-6'
             }`}
           >
-            <div className="flex items-center justify-between text-ink font-semibold pb-2 mb-1 border-b border-white/[0.08]">
-              <span className="text-sm">Playback Telemetry</span>
+            <div className="flex items-center justify-between">
+              <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Playback details</h2>
               <button
                 type="button"
                 onClick={() => setShowStats(false)}
-                aria-label="Close telemetry"
-                className="w-11 h-11 -mr-2 -my-2 rounded-full grid place-items-center text-white/80 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                aria-label="Close playback details"
+                className="w-11 h-11 -mr-2.5 rounded-full grid place-items-center text-white/80 hover:text-white hover:bg-white/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
-            <div>
-              Mode: <span className="text-telemetry">{modeBadgeLabel}</span>
-            </div>
-            <div>
-              Pipeline:{' '}
-              <span className="text-ink">
-                {plan.mode === 'direct' ? (
-                  'Original file, unprocessed'
-                ) : (
-                  <>
-                    Video{' '}
-                    {plan.video_copy
-                      ? 'Original (remuxed)'
-                      : `Transcoded (${(plan.target_video_codec || 'h264').toUpperCase()}${plan.hdr_preserved ? ' 10-bit HDR' : ''})`}
-                    {' · Audio '}
-                    {plan.audio_copy ? 'Original' : 'Transcoded (AAC)'}
-                  </>
-                )}
-              </span>
-            </div>
-            {plan.mode === 'transcode' && (
-              <div>
-                HW Accel:{' '}
-                <span className="text-ink">{formatHWAccelLabel(plan.hw_accel)}</span>
-              </div>
-            )}
-            {plan.mode === 'transcode' && plan.hdr_preserved ? (
-              <div>
-                HDR: <span className="text-ink">Preserved (10-bit passthrough)</span>
-              </div>
-            ) : (
-              plan.mode === 'transcode' &&
-              plan.hdr_tonemap && (
-                <div>
-                  HDR → SDR:{' '}
-                  <span className="text-ink">{formatToneMapLabel(plan.hdr_tonemap)}</span>
-                </div>
-              )
-            )}
-            <div>
-              Reason: <span className="text-ink">{plan.reason}</span>
-            </div>
-            {directFallbackReason && (
-              <div>
-                Fallback: <span className="text-warning">{directFallbackReason}</span>
-              </div>
-            )}
-            <div>
-              Player:{' '}
-              <span className="text-ink">
-                {playerEngine === 'hls.js'
-                  ? 'hls.js (fMP4 MSE)'
-                  : playerEngine === 'safari-hls'
-                    ? 'Safari Native HLS'
-                    : 'Native <video>'}
-              </span>
-            </div>
-            <div>
-              Container: <span className="text-ink">{detail?.container || initialItem?.container || '—'}</span>
-            </div>
-            <div>
-              Source Video:{' '}
-              <span className="text-ink">
-                {(detail?.video_codec || initialItem?.video_codec || '—').toUpperCase()}
-                {detail?.video_width ? ` ${detail.video_width}×${detail.video_height}` : ''}
-                {detail?.video_hdr && detail.video_hdr !== 'sdr' ? ` · ${formatHDRLabel(detail.video_hdr)}` : ''}
-              </span>
-            </div>
-            {decodedResolution && (
-              <div>
-                Output Video:{' '}
-                <span className="text-ink">
-                  {decodedResolution.width}×{decodedResolution.height}
-                </span>
-              </div>
-            )}
-            <div>
-              Source Audio:{' '}
-              <span className="text-ink">
-                {(activeAudioTrack?.codec || detail?.audio_codec || initialItem?.audio_codec || '—').toUpperCase()}
-                {activeAudioTrack?.channels ? ` ${activeAudioTrack.channels}ch` : ''}
-              </span>
-            </div>
-            {plan.burn_subtitle_stream_index !== undefined && (
-              <div>
-                Subtitles: <span className="text-warning">Burn-in (stream #{plan.burn_subtitle_stream_index})</span>
-              </div>
-            )}
-            {detail?.bitrate ? (
-              <div>
-                Source Bitrate: <span className="text-ink">{(detail.bitrate / 1_000_000).toFixed(1)} Mbps</span>
-              </div>
-            ) : null}
-            <div>
-              Buffer Ahead: <span className="text-ink">{bufferAheadSec.toFixed(1)}s</span> · Dropped:{' '}
-              <span className="text-ink">{droppedFrames}</span>
-            </div>
-            <div>
-              Speed: <span className="text-ink">{playbackRate}×</span>
-              {streamOffsetSec > 0 ? ` · Seek Offset: ${formatClock(streamOffsetSec)}` : ''}
-            </div>
-            {selectedSubIdx !== null && (
-              <div>
-                Sub Offset:{' '}
-                <span className="text-ink">
-                  {subOffsetSec >= 0 ? `+${subOffsetSec.toFixed(2)}s` : `${subOffsetSec.toFixed(2)}s`}
-                </span>
-              </div>
-            )}
-          </div>
+            <p className="mt-1 text-sm font-medium">{playbackMethod(plan)}</p>
+            <p className="mt-0.5 text-[13px] leading-snug text-white/70">
+              {[playbackReason(plan, Boolean(directFallbackReason)), serverLimitNote && `${serverLimitNote}.`]
+                .filter(Boolean)
+                .join(' ')}
+            </p>
+            <dl className="mt-3.5 pt-3.5 border-t border-white/[0.1] grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px] leading-snug tabular-nums [&>dt]:text-white/65 [&>dd]:text-right">
+              {playbackDetailRows.map(([label, value]) => (
+                <Fragment key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </section>
         )}
 
         {/* Skip Intro / Recap / Credits pill. During an auto-skip countdown a ring runs down on it and
             "Watch" cancels (so does Esc). Hidden while a popover is open so it never collides with subtitles or menus. */}
-        {activeSkipChapter && !upNextActive && openMenu === 'none' && (
+        {activeSkipChapter && !lobbyOpen && !problem && !upNextActive && openMenu === 'none' && (
           <div
             onClick={(e) => e.stopPropagation()}
             className={`absolute z-20 right-4 sm:right-6 flex items-center gap-2 transition-all duration-200 motion-reduce:transition-none ${
@@ -3085,10 +3353,10 @@ export function TheaterPlayer({
           >
             <p className="text-sm text-white/80 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="font-semibold text-white">Up next</span>
-              {nextItem.season_number != null && nextItem.episode_number != null && (
+              {episodeCode(nextItem) && (
                 <>
                   <span className="text-white/45">·</span>
-                  <span>{`S${String(nextItem.season_number).padStart(2, '0')}E${String(nextItem.episode_number).padStart(2, '0')}`}</span>
+                  <span>{episodeCode(nextItem)}</span>
                 </>
               )}
               {nextItem.duration_ms > 0 && (
@@ -3137,13 +3405,13 @@ export function TheaterPlayer({
           let text: string | null = null;
           let spinner = false;
           if (activeTogether && togetherRoom) {
-            if (activeTogether.me?.can_watch === false) {
+            if (lobbyOpen || problem) {
+              text = null;
+            } else if (activeTogether.me?.can_watch === false) {
               text = 'The room is playing something your profile can’t watch';
             } else if (togetherRoom.item_id !== itemId) {
               text = 'Switching to what the room is watching…';
               spinner = true;
-            } else if (togetherRoom.state === 'lobby') {
-              text = null;
             } else if (togetherRoom.state === 'waiting') {
               const names = waitingOn(togetherRoom)
                 .filter((m) => m.id !== activeTogether.memberId)
@@ -3178,12 +3446,14 @@ export function TheaterPlayer({
           );
         })()}
 
-        {activeTogether && togetherRoom?.state === 'lobby' && togetherRoom.item_id === itemId && (
+        {lobbyOpen && !problem && activeTogether && togetherRoom && (
           <WatchTogetherLobby
             session={activeTogether}
             room={togetherRoom}
-            title={titleText}
-            onInvite={() => setOpenMenu('together')}
+            item={activeItem}
+            publicUrl={publicUrl}
+            inviteOpen={openMenu === 'together'}
+            onInvite={() => setOpenMenu(openMenu === 'together' ? 'none' : 'together')}
             onLeave={() => onLeaveTogether?.()}
           />
         )}
@@ -3207,9 +3477,10 @@ export function TheaterPlayer({
 
         {/* Top OSD Bar */}
         <div
+          hidden={lobbyOpen && !problem}
           onClick={(e) => e.stopPropagation()}
           className={`absolute z-20 top-0 inset-x-0 px-3 sm:px-6 pt-3 sm:pt-5 pb-10 bg-gradient-to-b from-[#06070e]/70 via-[#06070e]/24 to-transparent flex items-center justify-between gap-2 sm:gap-4 transition-opacity duration-300 motion-reduce:transition-none ${
-            osdVisible && !upNextActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            (osdVisible || problem) && !upNextActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -3232,7 +3503,7 @@ export function TheaterPlayer({
                 }`}
               >
                 <span className="text-base sm:text-[18px] font-bold tracking-[-0.02em] text-white truncate tabular-nums">
-                  {[episodeCode(activeItem), activeItem.title].filter(Boolean).join(' · ')}
+                  {[episodeCode(activeItem), episodeName].filter(Boolean).join(' · ')}
                 </span>
                 {(activeChapter?.title || activeItem.series_title) && (
                   <span className="text-xs sm:text-[13px] text-white/70 truncate">
@@ -3261,9 +3532,9 @@ export function TheaterPlayer({
           <button
             type="button"
             onClick={() => setShowStats((v) => !v)}
-            aria-label="Playback telemetry"
+            aria-label="Playback details"
             aria-pressed={showStats}
-            title="Playback Telemetry (I)"
+            title="Playback details (I)"
             className={`lune-glass w-11 h-11 shrink-0 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
               showStats ? 'bg-white/22 text-white' : 'text-white/90 hover:text-white hover:bg-white/20'
             }`}
@@ -3274,6 +3545,7 @@ export function TheaterPlayer({
 
         {/* Bottom OSD: Twin Corner Capsules over Whisper Edge Chapter Scrubber */}
         <div
+          hidden={lobbyOpen || Boolean(problem)}
           onClick={(e) => e.stopPropagation()}
           className={`absolute z-20 bottom-0 inset-x-0 px-2 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5 pt-12 sm:pt-16 bg-gradient-to-t from-[#06070e]/82 via-[#06070e]/34 to-transparent transition-opacity duration-300 motion-reduce:transition-none ${
             osdVisible && !upNextActive
@@ -3417,7 +3689,7 @@ export function TheaterPlayer({
                 onClick={() => setOpenMenu(openMenu === 'playback' ? 'none' : 'playback')}
                 aria-pressed={openMenu === 'playback'}
                 aria-label="Audio and subtitles"
-                title="Audio & Subtitles (C toggles subtitles)"
+                title="Audio and subtitles (C turns subtitles on or off)"
                 className={panelButtonClass(openMenu === 'playback')}
               >
                 <span className="relative">
@@ -3618,14 +3890,14 @@ export function TheaterPlayer({
         </div>
         {/* Watch Together panel */}
         {openMenu === 'together' && activeTogether && (
-          <PlayerPanel title="Watch Together" onClose={() => setOpenMenu('none')}>
+          <PlayerPanel title={lobbyOpen ? 'Invite' : 'Watch Together'} alone={lobbyOpen} onClose={() => setOpenMenu('none')}>
             <WatchTogetherPanel session={activeTogether} publicUrl={publicUrl} onLeave={() => onLeaveTogether?.()} />
           </PlayerPanel>
         )}
 
         {/* Audio & Subtitles panel */}
         {openMenu === 'playback' && (
-          <PlayerPanel title="Audio &amp; Subtitles" onClose={() => setOpenMenu('none')}>
+          <PlayerPanel title="Audio and subtitles" onClose={() => setOpenMenu('none')}>
             <PanelTabs
               idPrefix="player-playback"
               label="Audio and subtitles"
@@ -3647,7 +3919,7 @@ export function TheaterPlayer({
                   {(plan?.audio_tracks ?? []).length > 0 && (
                     <>
                       <PanelHeading>Audio</PanelHeading>
-                      {(plan?.audio_tracks ?? []).map((tr) => {
+                      {(plan?.audio_tracks ?? []).map((tr, i) => {
                         const active =
                           selectedAudioIdx === tr.index || (selectedAudioIdx === undefined && Boolean(tr.default));
                         return (
@@ -3655,14 +3927,8 @@ export function TheaterPlayer({
                             key={tr.index}
                             active={active}
                             onClick={() => handleAudioChange(tr.index)}
-                            label={tr.title || (tr.language || 'Track').toUpperCase()}
-                            detail={[
-                              tr.title ? (tr.language || '').toUpperCase() : '',
-                              tr.codec.toUpperCase(),
-                              tr.channels ? `${tr.channels}ch` : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
+                            label={audioLabels[i].label}
+                            detail={audioLabels[i].detail}
                           />
                         );
                       })}
@@ -3670,23 +3936,14 @@ export function TheaterPlayer({
                   )}
                   <PanelHeading>Subtitles</PanelHeading>
                   <PanelOption active={selectedSubIdx === null} onClick={() => handleSubtitleSelect(null)} label="Off" />
-                  {(plan?.subtitles ?? []).map((sub) => (
+                  {(plan?.subtitles ?? []).map((sub, i) => (
                     <PanelOption
                       key={sub.index}
                       active={selectedSubIdx === sub.index}
                       disabled={Boolean(sub.requires_burn_in && plan && !plan.transcode_enabled)}
                       onClick={() => handleSubtitleSelect(sub)}
-                      label={sub.label}
-                      detail={[
-                        sub.format ? formatSubBadge(sub.format) : '',
-                        sub.requires_burn_in
-                          ? plan && !plan.transcode_enabled
-                            ? 'Needs burn-in · this server doesn’t convert video'
-                            : 'Burned in when picked'
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                      label={subtitleLabels[i].label}
+                      detail={subtitleLabels[i].detail}
                     />
                   ))}
                   {(plan?.subtitles ?? []).length === 0 && (
@@ -3695,7 +3952,7 @@ export function TheaterPlayer({
                   {subStatus === 'loading' && (
                     <div className="mx-3 mt-2 flex items-center gap-2 text-[13px] text-white/75">
                       <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-telemetry shrink-0" aria-hidden="true" />
-                      Extracting subtitles…
+                      Loading subtitles…
                     </div>
                   )}
                   {subStatus === 'error' && (
@@ -3706,7 +3963,7 @@ export function TheaterPlayer({
                         onClick={() => setSubRetryNonce((n) => n + 1)}
                         className="underline hover:text-white shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 rounded"
                       >
-                        Retry
+                        Try again
                       </button>
                     </div>
                   )}
@@ -3714,7 +3971,7 @@ export function TheaterPlayer({
                     <div className="mx-2 mt-4 flex items-center justify-between gap-2 rounded-2xl bg-white/[0.06] px-3.5 py-2">
                       <span className="flex flex-col gap-0.5 min-w-0">
                         <span className="text-[13px] font-semibold text-white">Timing</span>
-                        <span className="text-xs text-white/70">Nudge in 0.25s steps</span>
+                        <span className="text-xs text-white/70">Move by a quarter of a second</span>
                       </span>
                       <span className="inline-flex items-center gap-1 shrink-0">
                         <button
@@ -3769,26 +4026,40 @@ export function TheaterPlayer({
               <PanelOption
                 active={qualityId === 'auto'}
                 onClick={handleAutoQuality}
-                label={
-                  qualityId === 'auto'
-                    ? `Auto (current: ${describeCurrentQuality(plan, detail?.video_height || initialItem?.video_height || 0)})`
-                    : 'Auto'
+                label="Automatic"
+                detail={
+                  qualityId === 'auto' && plan
+                    ? plan.limited_by && plan.limit_bitrate
+                      ? `Playing ${describeCurrentQuality(plan, detail?.video_height || initialItem?.video_height || 0)}`
+                      : plan.mode === 'transcode'
+                        ? 'Converted while you watch'
+                        : 'Playing the original'
+                    : undefined
                 }
-                detail={qualityId === 'auto' ? activeQualityDetail : undefined}
               />
               {availablePresets.map((preset) => {
-                const sameAsOriginal = preset.maxBitrate !== undefined && presetMeansOriginal(preset, detail?.bitrate, detail?.video_height);
+                // A rung at or above the file's own quality plays the original, so it would only
+                // repeat the Original row.
+                if (
+                  preset.maxBitrate &&
+                  qualityId !== preset.id &&
+                  presetMeansOriginal(preset, detail?.bitrate, detail?.video_height)
+                ) {
+                  return null;
+                }
+                const [name, rate] = preset.label.split(' · ');
                 return (
                   <PanelOption
                     key={preset.id}
                     active={qualityId === preset.id}
-                    disabled={Boolean(preset.maxBitrate && !sameAsOriginal && plan && !plan.transcode_enabled)}
+                    disabled={Boolean(preset.maxBitrate && plan && !plan.transcode_enabled)}
                     onClick={() => handleQualityChange(preset)}
-                    label={preset.label}
-                    detail={qualityId === preset.id ? activeQualityDetail : sameAsOriginal ? 'Same as Original' : undefined}
+                    label={name}
+                    detail={preset.maxBitrate ? rate : detail?.bitrate ? formatMbps(detail.bitrate) : undefined}
                   />
                 );
               })}
+              {serverLimitNote && <p className="px-3 pt-2 text-[13px] text-white/70">{serverLimitNote}</p>}
               <PanelHeading>Speed</PanelHeading>
               <div role="group" aria-label="Playback speed" className="mx-3 flex gap-1 p-1 rounded-full bg-white/[0.06]">
                 {SPEEDS.map((spd) => (
@@ -3942,16 +4213,127 @@ function panelButtonClass(active: boolean): string {
   }`;
 }
 
-/** Anchored navigation-glass popover docked above the right capsule on desktop; opaque bottom sheet on phones. */
-function PlayerPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** Stands in for the picture when something can't be played: what happened, and the ways out. */
+function PlaybackProblemScreen({
+  problem,
+  title,
+  backdropUrl,
+  isAdmin,
+  onRetry,
+  onBack,
+}: {
+  problem: PlaybackProblem;
+  title: string;
+  backdropUrl?: string;
+  isAdmin: boolean;
+  onRetry: () => void;
+  onBack: () => void;
+}) {
+  const [showDetail, setShowDetail] = useState(false);
+  const { heading, body } = describeProblem(problem, title, isAdmin);
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      className="absolute inset-0 z-[18] bg-black text-white"
+    >
+      {backdropUrl && (
+        <img
+          src={artworkThumbUrl(backdropUrl, 1280)}
+          srcSet={artworkSrcSet(backdropUrl, [720, 1280, 1920, 2560])}
+          sizes="100vw"
+          alt=""
+          className="absolute inset-0 w-full h-full object-cover brightness-[0.2]"
+        />
+      )}
+      <div className="absolute inset-0 overflow-y-auto">
+        <div className="min-h-full flex flex-col items-center justify-center px-6 py-20 text-center">
+          <div role="alert">
+            <h2 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.15] text-balance">{heading}</h2>
+            <p className="mx-auto mt-2.5 max-w-[440px] text-base leading-relaxed text-[#a1a1a6] text-pretty">{body}</p>
+          </div>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              autoFocus
+              onClick={onRetry}
+              className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+            >
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center h-11 px-5 rounded-full bg-white/[0.12] hover:bg-white/[0.2] text-white font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+              Go back
+            </button>
+          </div>
+          {isAdmin && problem.detail && (
+            <>
+              <button
+                type="button"
+                aria-expanded={showDetail}
+                onClick={() => setShowDetail((v) => !v)}
+                className="mt-3 h-11 px-4 rounded-full text-[13px] text-[#a1a1a6] hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              >
+                {showDetail ? 'Hide details' : 'Show details'}
+              </button>
+              {showDetail && (
+                <p className="max-w-[560px] text-[13px] leading-relaxed text-[#a1a1a6] select-text break-words">{problem.detail}</p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Anchored navigation-glass popover docked above the right capsule on desktop; opaque bottom sheet
+ * on phones, and the full height of the right side on a phone held sideways. Takes focus when it
+ * opens and hands it back to the button that opened it.
+ */
+function PlayerPanel({
+  title,
+  onClose,
+  alone = false,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  /** No control bar under it (the Watch Together lobby), so it reaches the bottom edge. */
+  alone?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const panel = ref.current;
+    const opener = document.activeElement;
+    panel?.focus({ preventScroll: true });
+    return () => {
+      // Only if focus is still in here (or was dropped with it): a press elsewhere keeps its own.
+      const active = document.activeElement;
+      if (opener instanceof HTMLElement && opener.isConnected && (active === document.body || panel?.contains(active))) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   return (
     <aside
+      ref={ref}
+      tabIndex={-1}
+      data-player-panel=""
       aria-label={title}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="lune-glass lune-rail max-sm:bg-surface! max-sm:backdrop-blur-none! max-sm:border-x-0 max-sm:border-b-0 max-sm:border-t max-sm:border-white/[0.12] max-sm:shadow-2xl absolute z-30 inset-x-0 bottom-0 max-h-[78%] sm:inset-x-auto sm:right-6 sm:bottom-[124px] sm:max-h-[min(560px,calc(100%-196px))] sm:w-[376px] flex flex-col overflow-hidden rounded-t-[24px] sm:rounded-[24px] text-white"
+      className={`lune-glass lune-rail bg-surface/80! max-sm:bg-surface! max-sm:backdrop-blur-none! max-sm:border-x-0 max-sm:border-b-0 max-sm:border-t max-sm:border-white/[0.12] max-sm:shadow-2xl absolute z-30 inset-x-0 bottom-0 max-h-[78%] sm:inset-x-auto sm:right-6 sm:w-[376px] flex flex-col overflow-hidden rounded-t-[24px] sm:rounded-[24px] text-white focus:outline-none short:left-auto! short:right-[max(0.75rem,env(safe-area-inset-right))]! short:top-3! short:bottom-3! short:max-h-none! short:w-[340px]! short:rounded-[24px]! ${
+        alone ? 'sm:bottom-6 sm:max-h-[min(640px,calc(100%-112px))]' : 'sm:bottom-[124px] sm:max-h-[min(560px,calc(100%-196px))]'
+      }`}
     >
-      <div className="flex items-center justify-between pl-5 pr-2.5 pt-3.5 pb-2.5">
+      <div className="flex items-center justify-between pl-5 pr-2.5 pt-3.5 pb-2.5 short:pt-2 short:pb-1">
         <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{title}</h2>
         <button
           type="button"
@@ -4021,7 +4403,7 @@ function PanelTabs({
 
 function PanelHeading({ children }: { children: ReactNode }) {
   return (
-    <div className="px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">{children}</div>
+    <div className="px-3 pt-3.5 pb-1.5 text-[13px] font-semibold text-white/70">{children}</div>
   );
 }
 
@@ -4051,9 +4433,9 @@ function PanelOption({
       <span className={`w-5 shrink-0 grid place-items-center ${active ? 'opacity-100' : 'opacity-0'}`} aria-hidden="true">
         <Check className="w-4 h-4" strokeWidth={2.75} />
       </span>
-      <span className="flex flex-col gap-0.5 min-w-0">
-        <span className="text-sm font-medium text-white truncate">{label}</span>
-        {detail && <span className="text-xs text-white/70 tabular-nums truncate">{detail}</span>}
+      <span className="flex-1 min-w-0 flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="text-[15px] font-medium text-white">{label}</span>
+        {detail && <span className="text-[13px] text-white/70 tabular-nums">{detail}</span>}
       </span>
     </button>
   );
@@ -4102,63 +4484,10 @@ function PanelMediaRow({
   );
 }
 
-function formatToneMapLabel(method?: string): string {
-  switch (method) {
-    case 'gpu':
-      return 'Tone-mapped on GPU (VA-API)';
-    case 'libplacebo':
-      return 'Tone-mapped with libplacebo (Vulkan)';
-    case 'cpu':
-      return 'Tone-mapped on CPU (zscale)';
-    case 'basic':
-      return 'Color conversion only (no tone-mapping available)';
-    default:
-      return '';
-  }
-}
-
-function formatHWAccelLabel(hw?: string): string {
-  switch ((hw ?? '').toLowerCase()) {
-    case 'vaapi':
-      return 'VA-API (GPU)';
-    case 'qsv':
-      return 'Intel QSV (GPU)';
-    case 'nvenc':
-      return 'NVIDIA NVENC (GPU)';
-    case 'videotoolbox':
-      return 'Apple VideoToolbox (GPU)';
-    case 'software':
-    case '':
-      return 'Software (CPU · libx264)';
-    default:
-      return hw ?? 'Software';
-  }
-}
-
-function formatSubBadge(format: string): string {
-  switch (format.toLowerCase()) {
-    case 'subrip':
-      return 'SRT';
-    case 'hdmv_pgs_subtitle':
-    case 'pgssub':
-      return 'PGS';
-    case 'dvd_subtitle':
-    case 'vobsub':
-      return 'VOBSUB';
-    case 'dvb_subtitle':
-    case 'dvbsub':
-      return 'DVB';
-    default:
-      return format.toUpperCase();
-  }
-}
-
-/** "Sam", "Sam and Jo", "Sam, Jo and 2 others". */
-function formatNames(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]}`;
-  return `${names[0]}, ${names[1]} and ${names.length - 2} others`;
+function formatVideoCodec(codec: string | undefined): string {
+  const c = (codec ?? '').toLowerCase();
+  if (c === 'h264' || c === 'avc') return 'H.264';
+  return c.toUpperCase();
 }
 
 function formatClock(totalSec: number): string {

@@ -13,9 +13,10 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, withCacheBust, type ProfileSummary, type User } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { clearAllCaches } from '../lib/cache';
 import { DEFAULT_PROFILE_ICON, resolveProfileIcon } from '../lib/profileIcons';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { ProfileAvatar, ProfileIconPicker } from './ProfileAvatar';
 import { Switch } from './Switch';
 
@@ -64,14 +65,7 @@ interface Props {
 }
 
 export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserUpdated }: Props) {
-  useBodyScrollLock(true);
-
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
+  const panelRef = useRef<HTMLDivElement>(null);
   const canManage = !currentUser.is_managed && !currentUser.is_kids;
 
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
@@ -119,7 +113,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof ApiError ? err.message : 'Failed to load household profiles');
+        setError(formatServerError(err, 'Couldn’t load the profiles. Try again.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -129,19 +123,13 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
     };
   }, []);
 
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy) {
-        if (view.kind !== 'grid') {
-          returnToGrid();
-        } else {
-          onClose();
-        }
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, view.kind, busy]);
+  useDialogFocus(panelRef, {
+    onClose: () => {
+      if (view.kind !== 'grid') returnToGrid();
+      else onClose();
+    },
+    closeOnEscape: !busy,
+  });
 
   useEffect(() => {
     if (view.kind === 'pin') {
@@ -199,7 +187,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       clearAllCaches();
       onSwitched(res.user);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to switch profile';
+      const msg = formatServerError(err, 'Couldn’t switch profile. Try again.');
       // The profile list may be out of date: if the server asks for a PIN or the owner's
       // approval we didn't expect, open the matching prompt instead of showing an error.
       const challenge = !secret ? switchAuthModeFromError(err) : null;
@@ -271,7 +259,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       await refreshProfiles();
       returnToGrid();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Failed to create profile');
+      setFormError(formatServerError(err, 'Couldn’t add this profile. Try again.'));
     } finally {
       setFormBusy(false);
     }
@@ -318,7 +306,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       await refreshProfiles();
       returnToGrid();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Failed to update profile');
+      setFormError(formatServerError(err, 'Couldn’t save this profile. Try again.'));
     } finally {
       setFormBusy(false);
     }
@@ -366,7 +354,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         setView({ kind: 'edit', profile: { ...updated, avatar_url: nextUrl } });
       }
     } catch (err) {
-      setPhotoError(err instanceof ApiError ? err.message : 'Failed to upload photo');
+      setPhotoError(formatServerError(err, 'Couldn’t upload this photo. Try again.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -412,7 +400,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         setView({ kind: 'edit', profile: { ...updated, avatar_url: undefined } });
       }
     } catch (err) {
-      setPhotoError(err instanceof ApiError ? err.message : 'Failed to remove photo');
+      setPhotoError(formatServerError(err, 'Couldn’t remove the photo. Try again.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -431,7 +419,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       }
       returnToGrid();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Failed to delete profile');
+      setFormError(formatServerError(err, 'Couldn’t delete this profile. Try again.'));
     } finally {
       setDeleting(false);
     }
@@ -445,12 +433,12 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         ? `Enter PIN for ${view.profile.display_name}`
         : `Switch to ${view.profile.display_name}`
       : view.kind === 'create'
-        ? 'Add Profile'
+        ? 'Add profile'
         : view.kind === 'edit'
           ? `Edit ${view.profile.display_name}`
           : manageMode
-            ? 'Manage Profiles'
-            : 'Switch Profile';
+            ? 'Manage profiles'
+            : 'Switch profile';
 
   const headerSubtitle =
     view.kind === 'grid'
@@ -471,11 +459,12 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-switcher-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full max-w-lg rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <header className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-tone/[0.08]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -588,7 +577,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                   >
                     {switchingId === view.profile.id && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
-                    Unlock &amp; Switch
+                    Unlock and switch
                   </button>
                 </div>
               </div>
@@ -756,7 +745,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                           className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-danger text-on-danger font-semibold text-xs disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           {deleting && <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />}
-                          Delete Profile
+                          Delete profile
                         </button>
                       </div>
                     </div>
@@ -789,7 +778,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                   className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                 >
                   {formBusy && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
-                  {view.kind === 'create' ? 'Create Profile' : 'Save Changes'}
+                  {view.kind === 'create' ? 'Create profile' : 'Save changes'}
                 </button>
               </div>
             </form>

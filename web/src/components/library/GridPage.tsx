@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpDown, Check, ChevronDown, LayoutGrid, List } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, ChevronDown, LayoutGrid, List } from 'lucide-react';
 import type { SortOption } from '../../lib/api';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
-import { BAR_PILL } from '../detail/DetailTabs';
-import { GLASS_CHIP } from '../detail/DetailHero';
+import { BACK_PILL, BAR_PILL } from '../detail/DetailTabs';
 
 /*
  * Shared pieces for the plain title grids (search results, Recently Added, Discover by genre /
@@ -17,7 +16,7 @@ const SEG =
 /** Posters / list switch: a glass pill, the current choice solid silver. */
 export function ViewToggle({ mode, onChange }: { mode: 'poster' | 'list'; onChange: (next: 'poster' | 'list') => void }) {
   return (
-    <div role="group" aria-label="View layout" className="lune-glass inline-flex items-center p-1 rounded-full">
+    <div role="group" aria-label="View layout" className="lune-glass inline-flex items-center gap-1 p-1 rounded-full">
       <button
         type="button"
         aria-pressed={mode === 'poster'}
@@ -57,6 +56,7 @@ export function SortMenu({ sort, onChange }: { sort: SortOption; onChange: (next
     <DetailMenu
       open={open}
       onOpenChange={setOpen}
+      label="Sort"
       align="end"
       trigger={
         <>
@@ -75,7 +75,7 @@ export function SortMenu({ sort, onChange }: { sort: SortOption; onChange: (next
           <MenuItem
             key={s.value}
             icon={null}
-            trailing={sort === s.value ? <Check className="w-4 h-4 text-ink" /> : undefined}
+            checked={sort === s.value}
             onSelect={() => {
               onChange(s.value);
               setOpen(false);
@@ -104,7 +104,7 @@ export function GridHeader({
   return (
     <header className="relative">
       {back && (
-        <button type="button" onClick={back.onBack} className={`${GLASS_CHIP} mb-5`}>
+        <button type="button" onClick={back.onBack} className={`${BACK_PILL} mb-5`}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {back.label}
         </button>
@@ -119,6 +119,24 @@ export function GridHeader({
         {tools && <div className="flex flex-wrap items-center gap-2">{tools}</div>}
       </div>
     </header>
+  );
+}
+
+/** A list that couldn't be fetched, never to be confused with an empty one. */
+export function LoadError({ title, retrying = false, onRetry }: { title: string; retrying?: boolean; onRetry: () => void }) {
+  return (
+    <div role="alert" className="relative mt-10 py-16 flex flex-col items-center gap-3 text-center">
+      <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{title}</h2>
+      <p className="text-[15px] text-ink-secondary max-w-md">Something went wrong. Check your connection and try again.</p>
+      <button
+        type="button"
+        onClick={retrying ? undefined : onRetry}
+        aria-disabled={retrying || undefined}
+        className={`${BAR_PILL} mt-2 aria-disabled:opacity-60`}
+      >
+        {retrying ? 'Trying again…' : 'Try again'}
+      </button>
+    </div>
   );
 }
 

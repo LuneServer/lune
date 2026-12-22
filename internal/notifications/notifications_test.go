@@ -526,3 +526,29 @@ func TestBuildEmailMessageTruncatesAndFoldsSubject(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaAddedEpisodeLabel(t *testing.T) {
+	n := func(v int) *int { return &v }
+	cases := []struct {
+		season, episode *int
+		title, want     string
+	}{
+		{n(1), n(2), "Pilot", "Frieren — S1 E2 (Pilot)"},
+		{n(0), n(1), "Bonus OVA", "Frieren — S0 E1 (Bonus OVA)"},
+		{n(1), n(2), "S01E02", "Frieren — S1 E2"},
+		{n(1), n(2), "s1:e02", "Frieren — S1 E2"},
+		{n(1), n(2), "S1 · E2", "Frieren — S1 E2"},
+		{n(10), n(20), "S10E20", "Frieren — S10 E20"},
+		{n(1), n(2), "S01E20", "Frieren — S1 E2 (S01E20)"},
+		{nil, n(2), "E02", "Frieren — E2"},
+		{n(1), n(2), "", "Frieren — S1 E2"},
+	}
+	for _, tc := range cases {
+		ev := BuildMediaAddedEvent(store.Library{ID: "lib-1", Name: "Anime"}, []store.MediaItem{
+			{ID: "1", Kind: "episode", SeriesTitle: "Frieren", Title: tc.title, SeasonNumber: tc.season, EpisodeNumber: tc.episode},
+		}, 1, "")
+		if want := tc.want + " was added to Anime."; ev.Message != want {
+			t.Errorf("title %q: message = %q, want %q", tc.title, ev.Message, want)
+		}
+	}
+}

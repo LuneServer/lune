@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -62,6 +63,7 @@ type ScanError struct {
 const (
 	maxScanErrorSamples = 10
 	maxLibraryRootPaths = 50
+	libraryLastScansKey = "library_last_scans"
 	// CurrentMetadataVersion is bumped whenever parser, scanner, or enricher logic changes
 	// (e.g. credits, cast, content rating, release date, IMDb IDs, or Sonarr/TV year & group parsing)
 	// so incremental scans and startup backfill automatically upgrade previously indexed items.
@@ -80,8 +82,12 @@ type Service struct {
 	watcher  *Watcher
 	logger   *slog.Logger
 
-	mu          sync.Mutex
-	scans       map[string]*ScanStatus
+	mu    sync.Mutex
+	scans map[string]*ScanStatus
+	// finishedScans keeps each library's last finished scan, also while a new one is running.
+	finishedScans map[string]ScanStatus
+	// persistMu keeps saved scan statuses in order: the newest snapshot is written last.
+	persistMu   sync.Mutex
 	warnedNoFFP bool
 	// onMediaChanged runs after a scan that indexed new or modified media files.
 	onMediaChanged func(itemIDs []string)
@@ -110,11 +116,62 @@ func NewService(s *store.Store, prober metadata.Prober, logger *slog.Logger) *Se
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{
-		store:  s,
-		prober: prober,
-		logger: logger,
-		scans:  make(map[string]*ScanStatus),
+	svc := &Service{
+		store:         s,
+		prober:        prober,
+		logger:        logger,
+		scans:         make(map[string]*ScanStatus),
+		finishedScans: make(map[string]ScanStatus),
+	}
+	svc.loadPersistedScans()
+	return svc
+}
+
+func (s *Service) loadPersistedScans() {
+	if s.store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	raw, err := s.store.GetSetting(ctx, libraryLastScansKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	var saved map[string]ScanStatus
+	if json.Unmarshal([]byte(raw), &saved) != nil || len(saved) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, st := range saved {
+		if id == "" || st.FinishedAt == nil || st.FinishedAt.IsZero() {
+			continue
+		}
+		cp := st
+		cp.LibraryID = id
+		cp.Running = false
+		s.scans[id] = &cp
+		s.finishedScans[id] = cp
+	}
+}
+
+func (s *Service) persistScans(ctx context.Context) {
+	if s.store == nil {
+		return
+	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.mu.Lock()
+	snapshot := maps.Clone(s.finishedScans)
+	s.mu.Unlock()
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return
+	}
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.store.SetSetting(persistCtx, libraryLastScansKey, string(raw)); err != nil && s.logger != nil {
+		s.logger.Warn("failed to persist library scan statuses", "error", err)
 	}
 }
 
@@ -417,8 +474,8 @@ func (s *Service) ListLibraries(ctx context.Context) ([]store.Library, error) {
 	return s.store.ListLibraries(ctx)
 }
 
-func (s *Service) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool) ([]store.Library, error) {
-	return s.store.ListLibrariesFiltered(ctx, allowedIDs, restrict)
+func (s *Service) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool, maxContentRating ...string) ([]store.Library, error) {
+	return s.store.ListLibrariesFiltered(ctx, allowedIDs, restrict, maxContentRating...)
 }
 
 func (s *Service) GetLibrary(ctx context.Context, id string) (store.Library, error) {
@@ -435,11 +492,17 @@ func (s *Service) DeleteLibrary(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	if err == nil {
+		removed := false
 		s.mu.Lock()
 		if st, ok := s.scans[id]; ok && !st.Running {
 			delete(s.scans, id)
+			delete(s.finishedScans, id)
+			removed = true
 		}
 		s.mu.Unlock()
+		if removed {
+			s.persistScans(ctx)
+		}
 	}
 	s.watcher.NotifyLibrariesChanged()
 	return err
@@ -449,8 +512,13 @@ func (s *Service) ListItems(ctx context.Context, f store.MediaListFilter) ([]sto
 	return s.store.ListMediaItems(ctx, f)
 }
 
-func (s *Service) GetLibraryFacets(ctx context.Context, libraryID string) (store.LibraryFacets, error) {
-	return s.store.GetLibraryFacets(ctx, libraryID)
+// ItemLetters indexes the titles ListItems lists for f by first letter; nil unless sorted by title.
+func (s *Service) ItemLetters(ctx context.Context, f store.MediaListFilter) ([]store.TitleLetter, error) {
+	return s.store.MediaItemLetters(ctx, f)
+}
+
+func (s *Service) GetLibraryFacets(ctx context.Context, libraryID string, maxContentRating ...string) (store.LibraryFacets, error) {
+	return s.store.GetLibraryFacets(ctx, libraryID, maxContentRating...)
 }
 
 func (s *Service) GetItem(ctx context.Context, id string) (store.MediaItem, error) {
@@ -742,6 +810,8 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 			st.Running = false
 			st.FinishedAt = &now
 			finalStatus = *st
+			finalStatus.ErrorSamples = slices.Clone(st.ErrorSamples)
+			s.finishedScans[lib.ID] = finalStatus
 			hasStatus = true
 		}
 		hook := s.onMediaChanged
@@ -752,6 +822,16 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 		ids := changedIDs
 		addedSample := addedItems
 		changedMu.Unlock()
+		if hasStatus {
+			// The library may have been deleted while it was being scanned.
+			if _, err := s.store.GetLibrary(context.WithoutCancel(ctx), lib.ID); errors.Is(err, store.ErrNotFound) {
+				s.mu.Lock()
+				delete(s.scans, lib.ID)
+				delete(s.finishedScans, lib.ID)
+				s.mu.Unlock()
+			}
+			s.persistScans(ctx)
+		}
 		if hook != nil && len(ids) > 0 {
 			hook(ids)
 		}
@@ -2042,14 +2122,7 @@ func (s *Service) markRequestsAvailableForItems(ctx context.Context, items []sto
 			fulfilled = append(fulfilled, reqs...)
 		}
 	}
-	if len(fulfilled) > 0 {
-		s.mu.Lock()
-		hook := s.onRequestsAvailable
-		s.mu.Unlock()
-		if hook != nil {
-			hook(fulfilled)
-		}
-	}
+	s.requestsAvailable(fulfilled)
 }
 
 func filterFingerprintsForSubtree(all map[string]store.MediaFileFingerprint, target string) map[string]store.MediaFileFingerprint {

@@ -139,6 +139,8 @@ type TogetherHeartbeatInput struct {
 		Status     string `json:"status" enum:"loading,ready,buffering"`
 		PositionMS int64  `json:"position_ms"`
 		Epoch      uint64 `json:"epoch"`
+		// Optional: apps that don't send it are never marked as failed.
+		PlaybackFailed bool `json:"playback_failed,omitempty" doc:"This player has stopped with an error and is not trying any more"`
 	}
 }
 
@@ -361,9 +363,10 @@ func registerTogetherRoutes(r chi.Router, api huma.API, st *store.Store, mgr *to
 			return nil, err
 		}
 		res, err := mgr.Heartbeat(p.SessionID, in.ID, together.Heartbeat{
-			Status:     in.Body.Status,
-			PositionMS: in.Body.PositionMS,
-			Epoch:      in.Body.Epoch,
+			Status:         in.Body.Status,
+			PositionMS:     in.Body.PositionMS,
+			Epoch:          in.Body.Epoch,
+			PlaybackFailed: in.Body.PlaybackFailed,
 		})
 		if err != nil {
 			return nil, mapTogetherError(err)

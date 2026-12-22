@@ -2,17 +2,20 @@ import { useEffect, useState } from 'react';
 import { Check, ChevronRight, Play, Plus } from 'lucide-react';
 import {
   api,
-  formatDuration,
+  formatRuntime,
   formatTimeLeft,
   type MediaItemDetail,
   type MediaItemSummary,
   type SeriesDetail,
   type SeriesSummary,
 } from '../../lib/api';
+import { formatServerError } from '../../lib/errorMessage';
 import { viewCache } from '../../lib/cache';
+import { formatEpisodeCode } from '../../lib/episodeFormat';
 import {
   artworkSrcSet,
   artworkThumbUrl,
+  loadItemSimilar,
   prefetchItemDetail,
   prefetchPlayer,
   prefetchSeriesDetail,
@@ -41,19 +44,29 @@ export function entryArt(e: LibraryEntry | null): string | undefined {
   return t.poster_url || t.backdrop_url;
 }
 
+/** "1h 50m left · Ends at 22:40", were it resumed now. */
+function timeLeft(ms: number): string {
+  if (ms <= 0) return '';
+  const end = new Date(Date.now() + ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${formatTimeLeft(ms)} · Ends at ${end}`;
+}
+
 /**
  * The big card beside the poster wall: whatever the pointer (or keyboard focus) last rested on,
  * with enough to decide from (artwork, rating, synopsis) and Play right there. The summary the
  * grid already has fills it at once; the title's detail (resume point, watchlist, credits, a
- * series' next episode) arrives a beat later, once the pointer has settled.
+ * series' next episode, similar titles) arrives a beat later, once the pointer has settled.
  */
 export function LibraryPreview({
   entry,
   onOpen,
+  onOpenSimilar,
   onPlay,
 }: {
   entry: LibraryEntry;
   onOpen: (e: LibraryEntry) => void;
+  /** Opens one of the similar titles; this card stays the one to come back to. */
+  onOpenSimilar: (e: LibraryEntry) => void;
   onPlay: (item: MediaItemSummary) => void;
 }) {
   const key = entryKey(entry);
@@ -91,6 +104,27 @@ export function LibraryPreview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  // Similar titles follow the detail, so they too wait for the pointer to settle.
+  const similarId = entry.type === 'item' ? itemDetail?.id : seriesDetail?.representative_item_id;
+  const [similar, setSimilar] = useState<{ id: string; entries: LibraryEntry[] } | null>(null);
+  useEffect(() => {
+    if (!similarId) return;
+    let active = true;
+    void loadItemSimilar(similarId).then((res) => {
+      if (!active || !res) return;
+      const items = res.items.map((item) => ({ type: 'item' as const, item }));
+      const series = res.series.map((x) => ({ type: 'series' as const, series: x }));
+      const all: LibraryEntry[] = entry.type === 'series' ? [...series, ...items] : [...items, ...series];
+      // Posters only: with no artwork and no room for a title, a blank would say nothing.
+      setSimilar({ id: similarId, entries: all.filter((e) => (e.type === 'item' ? e.item : e.series).poster_url).slice(0, 4) });
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [similarId]);
+  const moreLikeThis = similar && similar.id === similarId ? similar.entries : [];
+
   const s = entry.type === 'item' ? entry.item : entry.series;
   const href = entry.type === 'item' ? itemPath(entry.item.id) : seriesPath(entry.series.library_id, entry.series.title);
 
@@ -105,17 +139,18 @@ export function LibraryPreview({
     if (p && p.position_ms > 0 && !p.completed && p.duration_ms > 0) {
       playLabel = 'Resume';
       pct = Math.min(100, Math.round((p.position_ms / p.duration_ms) * 100));
-      left = formatTimeLeft(p.duration_ms - p.position_ms);
+      left = timeLeft(p.duration_ms - p.position_ms);
     }
   } else if (seriesDetail) {
     const { target: next, progress: prog, resuming } = seriesPlayTarget(seriesDetail);
     playItem = next;
     if (resuming && prog && prog.duration_ms > 0) {
       pct = Math.min(100, Math.round((prog.position_ms / prog.duration_ms) * 100));
-      left = formatTimeLeft(Math.max(0, prog.duration_ms - prog.position_ms));
+      left = timeLeft(Math.max(0, prog.duration_ms - prog.position_ms));
     }
-    if (next?.season_number != null && next.episode_number != null) {
-      playLabel = `${resuming ? 'Resume' : 'Play'} S${next.season_number} E${next.episode_number}`;
+    const nextCode = formatEpisodeCode(next);
+    if (nextCode) {
+      playLabel = `${resuming ? 'Resume' : 'Play'} ${nextCode}`;
     }
   }
 
@@ -139,14 +174,14 @@ export function LibraryPreview({
         setSeriesDetail(next);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Couldn’t update your watchlist');
+      setError(formatServerError(err, 'Couldn’t update your watchlist. Try again.'));
     } finally {
       setToggling(false);
     }
   }
 
   const genres = (s.genres ?? []).slice(0, 2).join(', ');
-  const runtime = entry.type === 'item' && entry.item.duration_ms >= 60_000 ? formatDuration(entry.item.duration_ms) : '';
+  const runtime = entry.type === 'item' && entry.item.duration_ms >= 60_000 ? formatRuntime(entry.item.duration_ms) : '';
   const seasons =
     entry.type === 'series' && entry.series.season_count > 0
       ? `${entry.series.season_count} ${entry.series.season_count === 1 ? 'season' : 'seasons'}`
@@ -161,7 +196,7 @@ export function LibraryPreview({
       <AppLink
         href={href}
         onNavigate={() => onOpen(entry)}
-        className="lune-preview-art relative block shrink-0 h-[44%] min-h-[200px] max-h-[420px] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/60"
+        className="lune-preview-art relative block shrink-0 h-[34%] min-h-[180px] max-h-[320px] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink/60"
       >
         <PreviewArt
           backdrop={s.backdrop_url}
@@ -172,8 +207,8 @@ export function LibraryPreview({
           key={key}
           className={`lune-preview-in lune-preview-title absolute left-6 bottom-1.5 text-ink font-bold tracking-[-0.04em] leading-[1.16] [text-wrap:balance] ${
             artKind === 'poster'
-              ? 'right-[calc(var(--poster-w)+2.5rem)] text-[28px] line-clamp-3'
-              : 'right-6 text-[34px] 2xl:text-[40px] line-clamp-2'
+              ? 'right-[calc(var(--poster-w)+2.5rem)] text-[26px] line-clamp-3'
+              : 'right-6 text-[32px] 2xl:text-[36px] line-clamp-2'
           }`}
         >
           {s.title}
@@ -200,7 +235,7 @@ export function LibraryPreview({
             runtime || seasons || null,
           ]}
         />
-        {s.overview && <p className="text-[15px] leading-[1.5] text-ink/85 line-clamp-6">{s.overview}</p>}
+        {s.overview && <p className="text-[15px] leading-[1.5] text-ink/85 line-clamp-3 [@media(min-height:1000px)]:line-clamp-6">{s.overview}</p>}
 
         <div className="flex items-center gap-2 pt-1">
           <button
@@ -225,8 +260,8 @@ export function LibraryPreview({
             onClick={toggleWatchlist}
             disabled={!watchlistId || toggling}
             aria-pressed={Boolean(inWatchlist)}
-            aria-label={inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}
-            title={inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}
+            aria-label={inWatchlist ? 'In watchlist' : 'Add to watchlist'}
+            title={inWatchlist ? 'In watchlist' : 'Add to watchlist'}
             className="lune-glass grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink hover:bg-tone/10 disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
           >
             {inWatchlist ? <Check className="w-[18px] h-[18px]" aria-hidden="true" /> : <Plus className="w-[18px] h-[18px]" aria-hidden="true" />}
@@ -242,13 +277,44 @@ export function LibraryPreview({
             {error}
           </p>
         )}
-        {(credits[0] || credits[1]) && (
-          <p className="mt-auto pt-2 text-[13px] leading-[1.6] text-ink-secondary line-clamp-2">
-            {credits[0] && <span className="text-ink font-medium">{credits[0]}</span>}
-            {credits[0] && credits[1] ? ' · ' : ''}
-            {credits[1]}
-          </p>
-        )}
+        <div className="mt-auto pt-2 flex flex-col gap-4">
+          {(credits[0] || credits[1]) && (
+            <p className="text-[13px] leading-[1.6] text-ink-secondary line-clamp-2">
+              {credits[0] && <span className="text-ink font-medium">{credits[0]}</span>}
+              {credits[0] && credits[1] ? ' · ' : ''}
+              {credits[1]}
+            </p>
+          )}
+          {moreLikeThis.length > 0 && (
+            <div className="lune-preview-in [@media(max-height:799px)]:hidden">
+              <h3 className="mb-2.5 text-[13px] font-semibold text-ink">More like this</h3>
+              <ul className="grid grid-cols-4 gap-2.5">
+                {moreLikeThis.map((e) => {
+                  const t = e.type === 'item' ? e.item : e.series;
+                  return (
+                    <li key={entryKey(e)} className="min-w-0">
+                      <AppLink
+                        href={e.type === 'item' ? itemPath(e.item.id) : seriesPath(e.series.library_id, e.series.title)}
+                        onNavigate={() => onOpenSimilar(e)}
+                        aria-label={t.title}
+                        title={t.title}
+                        className="block aspect-[2/3] rounded-xl overflow-hidden bg-tone/[0.07] outline-2 outline-transparent outline-offset-2 hover:outline-ink/60 focus-visible:outline-ink transition-[outline-color]"
+                      >
+                        <img
+                          src={artworkThumbUrl(t.poster_url!, 160)}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                        />
+                      </AppLink>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
@@ -353,7 +419,7 @@ function PreviewArt({
             <img
               src={artworkThumbUrl(l.src, 1280)}
               srcSet={artworkSrcSet(l.src, [720, 1280])}
-              sizes="(min-width: 1536px) 440px, 400px"
+              sizes="(min-width: 1536px) 380px, 336px"
               alt=""
               fetchPriority="high"
               onLoad={() => ready(l.id)}

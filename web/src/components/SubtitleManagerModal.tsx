@@ -9,8 +9,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api, ApiError, type SubtitleStream } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { api, type SubtitleStream } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
+import { useDialogFocus } from '../lib/useDialogFocus';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Switch } from './Switch';
 
 interface Props {
@@ -99,13 +101,15 @@ export function SubtitleManagerModal({
   onSubtitlesChanged,
   onClose,
 }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const [tab, setTab] = useState<'tracks' | 'upload'>('tracks');
   const [tracks, setTracks] = useState<SubtitleStream[]>(subtitles);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [deleting, setDeleting] = useState<SubtitleStream | null>(null);
+  const [deleteError, setDeleteError] = useState('');
 
   // Upload state
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -115,28 +119,18 @@ export function SubtitleManagerModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const tablistRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !busy,
+  });
 
   useEffect(() => {
     setTracks(subtitles);
   }, [subtitles]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
-
   const TABS = [
     { id: 'tracks' as const, label: `Tracks (${tracks.length})`, icon: Subtitles },
-    { id: 'upload' as const, label: 'Upload sidecar', icon: Upload },
+    { id: 'upload' as const, label: 'Add a file', icon: Upload },
   ];
 
   function handleTabKeyDown(idx: number, e: ReactKeyboardEvent<HTMLButtonElement>) {
@@ -189,27 +183,35 @@ export function SubtitleManagerModal({
       onSubtitlesChanged(res.subtitles);
       setUploadFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      setNotice(`Added sidecar subtitle: ${res.added?.label ?? uploadFile.name}`);
+      setNotice(`Added ${res.added?.label ?? uploadFile.name}`);
       setTab('tracks');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to upload subtitle');
+      setError(formatServerError(err, 'Couldn’t add that file. Try again.'));
     } finally {
       setBusy(null);
     }
   }
 
-  async function handleDelete(sub: SubtitleStream) {
-    if (busy) return;
-    setBusy(`delete-${sub.index}`);
+  function askDelete(sub: SubtitleStream) {
     setError('');
     setNotice('');
+    setDeleteError('');
+    setDeleting(sub);
+  }
+
+  async function handleDelete() {
+    if (busy || !deleting) return;
+    const sub = deleting;
+    setBusy('delete');
+    setDeleteError('');
     try {
-      const res = await api.deleteItemSubtitle(itemId, sub.index);
+      const res = await api.deleteItemSubtitle(itemId, sub.index, sub.file_name);
       setTracks(res.subtitles);
       onSubtitlesChanged(res.subtitles);
-      setNotice(`Deleted ${sub.label}`);
+      setDeleting(null);
+      setNotice(`Deleted ${sub.file_name || sub.label}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to delete subtitle');
+      setDeleteError(formatServerError(err, 'Couldn’t delete that file. Try again.'));
     } finally {
       setBusy(null);
     }
@@ -221,11 +223,12 @@ export function SubtitleManagerModal({
       onClick={() => !busy && onClose()}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="subtitle-manager-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         {/* Header */}
         <header className="shrink-0 flex items-start justify-between gap-4 px-5 sm:px-6 pt-5 pb-4 border-b border-tone/[0.08]">
@@ -315,7 +318,7 @@ export function SubtitleManagerModal({
                     className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   >
                     <Upload className="w-4 h-4" aria-hidden="true" />
-                    Upload sidecar
+                    Add a subtitle file
                   </button>
                 </div>
               ) : (
@@ -332,7 +335,7 @@ export function SubtitleManagerModal({
                           <span>·</span>
                           <span>
                             {sub.source === 'sidecar'
-                              ? 'Sidecar file'
+                              ? 'Subtitle file'
                               : sub.requires_burn_in
                                 ? 'Embedded (burn-in)'
                                 : 'Embedded'}
@@ -344,20 +347,19 @@ export function SubtitleManagerModal({
                             </>
                           )}
                         </div>
+                        {sub.file_name && (
+                          <div className="mt-0.5 text-xs text-ink-secondary [overflow-wrap:anywhere]">{sub.file_name}</div>
+                        )}
                       </div>
                       {sub.source === 'sidecar' && (
                         <button
                           type="button"
                           disabled={Boolean(busy)}
-                          onClick={() => handleDelete(sub)}
-                          aria-label={`Delete ${sub.label}`}
+                          onClick={() => askDelete(sub)}
+                          aria-label={`Delete ${sub.file_name || sub.label}`}
                           className="inline-flex items-center gap-1.5 h-11 px-3.5 rounded-full text-xs font-semibold text-danger hover:bg-danger/10 transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
-                          {busy === `delete-${sub.index}` ? (
-                            <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           Delete
                         </button>
                       )}
@@ -400,7 +402,7 @@ export function SubtitleManagerModal({
                   className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-tone/55"
                 >
                   <Upload className="w-4 h-4" aria-hidden="true" />
-                  {uploadFile ? 'Choose Different File' : 'Select Subtitle File'}
+                  {uploadFile ? 'Choose a different file' : 'Choose a subtitle file'}
                 </label>
               </div>
 
@@ -429,12 +431,12 @@ export function SubtitleManagerModal({
                   </div>
                 </div>
                 <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div className="text-sm font-medium text-ink">Forced / Signs &amp; Songs</div>
-                  <Switch checked={uploadForced} onChange={setUploadForced} label="Forced / Signs and Songs" />
+                  <div className="text-sm font-medium text-ink">Forced / signs and songs</div>
+                  <Switch checked={uploadForced} onChange={setUploadForced} label="Forced / signs and songs" />
                 </div>
                 <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div className="text-sm font-medium text-ink">SDH / Hearing Impaired</div>
-                  <Switch checked={uploadSDH} onChange={setUploadSDH} label="SDH / Hearing Impaired" />
+                  <div className="text-sm font-medium text-ink">SDH / hearing impaired</div>
+                  <Switch checked={uploadSDH} onChange={setUploadSDH} label="SDH / hearing impaired" />
                 </div>
               </div>
 
@@ -456,6 +458,29 @@ export function SubtitleManagerModal({
             </div>
           )}
         </div>
+      </div>
+
+      {/* React sends the portaled dialog's clicks up to the backdrop above, which would close this one. */}
+      <div onClick={(e) => e.stopPropagation()}>
+        <ConfirmDialog
+          open={deleting !== null}
+          title="Delete this subtitle file?"
+          description={
+            deleting && (
+              <>
+                <span className="font-medium text-ink [overflow-wrap:anywhere]">{deleting.file_name || deleting.label}</span>{' '}
+                will be deleted from your server’s disk. You can’t undo this.
+              </>
+            )
+          }
+          confirmLabel="Delete file"
+          tone="danger"
+          busy={busy === 'delete'}
+          busyLabel="Deleting…"
+          error={deleteError}
+          onConfirm={() => void handleDelete()}
+          onClose={() => setDeleting(null)}
+        />
       </div>
     </div>
   );

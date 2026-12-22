@@ -171,3 +171,23 @@ export function MediaShelf({ header, children, itemCount, onLeadingItemChange, s
 }
 
 export const SHELF_CARD_CLASS = 'w-[136px] sm:w-[164px] md:w-[180px] lg:w-[196px] shrink-0 snap-start';
+
+/** Stands in for a shelf that couldn't be loaded, so it doesn't vanish without a word. */
+export function ShelfFailed({ name, retrying, onRetry }: { name: string; retrying: boolean; onRetry: () => void }) {
+  return (
+    <section aria-label={name}>
+      <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">{name}</h2>
+      <p role="status" className="mt-1 text-[15px] text-ink-secondary">
+        Couldn’t load this.{' '}
+        <button
+          type="button"
+          onClick={retrying ? undefined : onRetry}
+          aria-disabled={retrying || undefined}
+          className="lune-hit relative font-medium text-ink underline decoration-tone/30 underline-offset-4 hover:decoration-tone/70 transition-colors cursor-pointer aria-disabled:opacity-60 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+        >
+          {retrying ? 'Trying again…' : 'Try again'}
+        </button>
+      </p>
+    </section>
+  );
+}

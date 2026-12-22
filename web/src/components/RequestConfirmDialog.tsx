@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Loader2, Plus, X } from 'lucide-react';
 import type { DiscoverItem } from '../lib/api';
 import { tmdbSrcSet } from '../lib/artworkUrl';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { LuneMark } from './LuneMark';
 import { MetaLine } from './MetaLine';
 import { RatingBadges } from './RatingBadges';
@@ -11,14 +11,13 @@ import { LibraryIcon } from './shell/nav';
 interface Props {
   item: DiscoverItem;
   typeLabel: string;
+  /** Someone has to approve it first, which the sheet says. */
+  needsApproval: boolean;
   submitting: boolean;
   error: string;
   onClose: () => void;
   onSubmit: () => void;
 }
-
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
  * Request confirmation sheet for a Discover title. Sized to its content: the header (poster, title,
@@ -26,49 +25,18 @@ const FOCUSABLE =
  * does the overview scroll between them. Bottom sheet on phones (safe-area padded), centred dialog
  * from `sm`.
  */
-export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClose, onSubmit }: Props) {
+export function RequestConfirmDialog({ item, typeLabel, needsApproval, submitting, error, onClose, onSubmit }: Props) {
   const titleId = useId();
   const overviewId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
   const [backdropFailed, setBackdropFailed] = useState(false);
 
-  useBodyScrollLock(true);
-
-  // Close via a ref so the key handler always sees the latest `submitting`.
-  const closeRef = useRef(onClose);
-  closeRef.current = submitting ? () => {} : onClose;
-
-  // Initial focus, focus trap, Escape, and focus restore on close.
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    submitRef.current?.focus({ preventScroll: true });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeRef.current();
-        return;
-      }
-      if (e.key !== 'Tab' || !panelRef.current) return;
-      const nodes = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE));
-      if (nodes.length === 0) return;
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || !panelRef.current.contains(active))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (active === last || !panelRef.current.contains(active))) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      previous?.focus?.({ preventScroll: true });
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !submitting,
+    initialFocusRef: submitRef,
+  });
 
   useEffect(() => {
     setBackdropFailed(false);
@@ -80,7 +48,9 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
   return (
     <div
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-6"
-      onClick={() => closeRef.current()}
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
     >
       <div
         ref={panelRef}
@@ -98,10 +68,10 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
 
         <button
           type="button"
-          disabled={submitting}
-          onClick={onClose}
+          aria-disabled={submitting || undefined}
+          onClick={submitting ? undefined : onClose}
           aria-label="Close"
-          className="absolute top-3 right-3 z-10 w-11 h-11 rounded-full bg-surface/80 hover:bg-tone/12 border border-tone/12 text-ink-secondary hover:text-ink grid place-items-center transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+          className="absolute top-3 right-3 z-10 w-11 h-11 rounded-full bg-surface/80 hover:bg-tone/12 border border-tone/12 text-ink-secondary hover:text-ink grid place-items-center transition-colors cursor-pointer aria-disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
         >
           <X className="w-4 h-4" />
         </button>
@@ -172,7 +142,7 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
               {item.overview}
             </p>
           ) : (
-            <p className="text-sm text-ink-secondary">No synopsis available.</p>
+            <p className="text-sm text-ink-secondary">No description available.</p>
           )}
         </div>
 
@@ -183,24 +153,25 @@ export function RequestConfirmDialog({ item, typeLabel, submitting, error, onClo
               {error}
             </div>
           )}
+          {needsApproval && !error && <p className="text-[13px] text-ink-secondary">An admin will be asked to approve it.</p>}
           <div className="flex items-center gap-2.5 sm:justify-end">
             <button
               type="button"
-              disabled={submitting}
-              onClick={onClose}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center rounded-full h-11 px-5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+              aria-disabled={submitting || undefined}
+              onClick={submitting ? undefined : onClose}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center rounded-full h-11 px-5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
             >
               Cancel
             </button>
             <button
               ref={submitRef}
               type="button"
-              disabled={submitting}
-              onClick={onSubmit}
-              className="flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-full h-11 px-6 bg-ink hover:opacity-90 disabled:opacity-50 text-canvas text-[15px] font-semibold transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              aria-disabled={submitting || undefined}
+              onClick={submitting ? undefined : onSubmit}
+              className="flex-[2] sm:flex-none inline-flex items-center justify-center gap-2 rounded-full h-11 px-6 bg-ink hover:opacity-90 aria-disabled:opacity-60 text-canvas text-[15px] font-semibold transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               {submitting ? <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" /> : <Plus className="w-4 h-4" aria-hidden="true" />}
-              {submitting ? 'Requesting…' : `Request ${typeLabel}`}
+              {submitting ? 'Requesting…' : `Request ${typeLabel.toLowerCase()}`}
             </button>
           </div>
         </div>

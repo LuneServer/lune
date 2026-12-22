@@ -93,6 +93,7 @@ type TogetherGroupResponse struct {
 type TogetherSettingsInput struct {
 	Body struct {
 		InvitePolicy string `json:"invite_policy" enum:"everyone,favourites,nobody"`
+		ForUserID    string `json:"for_user_id,omitempty" maxLength:"64" doc:"Who the change is meant for; 409 when a different profile is signed in now"`
 	}
 }
 
@@ -448,6 +449,9 @@ func registerTogetherPeopleRoutes(api huma.API, st *store.Store, mgr *together.M
 	}, func(ctx context.Context, in *TogetherSettingsInput) (*struct{}, error) {
 		p, err := togetherParticipant(ctx)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkForUser(in.Body.ForUserID, p.User.ID); err != nil {
 			return nil, err
 		}
 		if err := st.SetTogetherInvitePolicy(ctx, p.User.ID, in.Body.InvitePolicy); err != nil {

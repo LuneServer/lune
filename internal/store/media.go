@@ -147,6 +147,8 @@ type MediaListFilter struct {
 	HDR               bool
 	DualAudio         bool
 	Watched           string // "" | "watched" | "unwatched"
+	Favorite          bool   // only the user's favourites (UserID)
+	Standalone        bool   // leave out episodes, which ListSeriesFiltered lists by series
 	Sort              string // "title" | "recent" | "year" | "rating"
 	Limit             int
 	Offset            int
@@ -227,18 +229,25 @@ func (s *Store) ListLibraries(ctx context.Context) ([]Library, error) {
 	return s.ListLibrariesFiltered(ctx, nil, false)
 }
 
-func (s *Store) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool) ([]Library, error) {
+// ListLibrariesFiltered lists the libraries the caller may open. With a content-rating cap,
+// ItemCount counts only the items under it, so the number never gives away a hidden title.
+func (s *Store) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool, maxContentRating ...string) ([]Library, error) {
 	if restrict && len(allowedIDs) == 0 {
 		return []Library{}, nil
 	}
-	whereSQL := ""
+	whereSQL, joinFilter := "", ""
 	var args []any
+	if len(maxContentRating) > 0 {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
+			joinFilter = " AND " + clause
+			args = append(args, rArgs...)
+		}
+	}
 	if restrict {
 		placeholders := make([]string, len(allowedIDs))
-		args = make([]any, len(allowedIDs))
 		for i, id := range allowedIDs {
 			placeholders[i] = "?"
-			args[i] = id
+			args = append(args, id)
 		}
 		whereSQL = "WHERE l.id IN (" + strings.Join(placeholders, ",") + ")"
 	}
@@ -246,7 +255,7 @@ func (s *Store) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, 
 		SELECT l.id, l.name, l.kind, l.root_path, l.additional_paths_json, l.ignore_patterns_json,
 		       COUNT(m.id), l.created_at, l.updated_at
 		FROM libraries l
-		LEFT JOIN media_items m ON m.library_id = l.id
+		LEFT JOIN media_items m ON m.library_id = l.id`+joinFilter+`
 		`+whereSQL+`
 		GROUP BY l.id
 		ORDER BY l.name COLLATE NOCASE ASC
@@ -659,16 +668,24 @@ func (s *Store) GetMediaItem(ctx context.Context, id string) (MediaItem, error) 
 	return scanMediaItem(row)
 }
 
-func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaItem, int, error) {
-	if f.Limit <= 0 || f.Limit > 200 {
-		f.Limit = 50
-	}
-	if f.Offset < 0 {
-		f.Offset = 0
-	}
+// mediaListSQL is a MediaListFilter turned into SQL, shared by the list itself and its letter index
+// so both always see the same titles in the same order.
+type mediaListSQL struct {
+	from     string
+	fromArgs []any
+	where    string
+	args     []any
+	rank     string // search rank column, "0" without a text query
+	score    string // external score column, empty for TMDB
+	userID   string
+	order    string
+	scores   map[string]float64
+}
 
+// mediaListSQL builds the filter and order for f; nil means nothing can match.
+func (s *Store) mediaListSQL(ctx context.Context, f MediaListFilter) (*mediaListSQL, error) {
 	if f.RestrictLibraries && len(f.AllowedLibraryIDs) == 0 {
-		return []MediaItem{}, 0, nil
+		return nil, nil
 	}
 
 	var where []string
@@ -684,6 +701,9 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 			args = append(args, id)
 		}
 		where = append(where, "m.library_id IN ("+strings.Join(placeholders, ",")+")")
+	}
+	if f.Standalone {
+		where = append(where, "m.kind != 'episode'")
 	}
 	if f.Kind != "" {
 		where = append(where, "m.kind = ?")
@@ -704,14 +724,14 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 			kind:              f.Kind,
 		})
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if len(ids) == 0 {
-			return []MediaItem{}, 0, nil
+			return nil, nil
 		}
 		idsJSON, err := json.Marshal(ids)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		fromSQL = "json_each(?) AS h CROSS JOIN media_items m"
 		fromArgs = []any{string(idsJSON)}
@@ -811,18 +831,25 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 			args = append(args, f.UserID, f.UserID)
 		}
 	}
+	if f.Favorite {
+		// A favourite in any of its versions counts, as with Watched above.
+		where = append(where, `(
+			m.id IN (SELECT item_id FROM user_media_marks WHERE user_id = ? AND kind = 'favorite')
+			OR (m.version_group_key != '' AND EXISTS (
+				SELECT 1 FROM media_items s
+				CROSS JOIN user_media_marks k
+				WHERE s.library_id = m.library_id
+				  AND s.version_group_key = m.version_group_key
+				  AND s.version_group_key != ''
+				  AND k.user_id = ? AND k.item_id = s.id AND k.kind = 'favorite'
+			))
+		)`)
+		args = append(args, f.UserID, f.UserID)
+	}
 
 	whereSQL := ""
 	if len(where) > 0 {
 		whereSQL = "WHERE " + strings.Join(where, " AND ")
-	}
-
-	var total int
-	countSQL := `
-		SELECT COUNT(DISTINCT CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END)
-		FROM ` + fromSQL + ` ` + whereSQL
-	if err := s.reader.QueryRowContext(ctx, countSQL, append(append([]any{}, fromArgs...), args...)...).Scan(&total); err != nil {
-		return nil, 0, err
 	}
 
 	orderSQL := "ORDER BY sort_title COLLATE NOCASE ASC, season_number ASC, episode_number ASC"
@@ -842,28 +869,37 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		}
 	}
 
-	scoreColumn := scoreSQL
+	return &mediaListSQL{
+		from: fromSQL, fromArgs: fromArgs, where: whereSQL, args: args,
+		rank: rankColumn, score: scoreSQL, userID: f.UserID, order: orderSQL, scores: scores,
+	}, nil
+}
+
+// rankedVersions is the CTE "ranked" holding the given columns of every match, with _rn = 1 on the
+// version that stands for its group. It returns the CTE's arguments with it.
+func (q *mediaListSQL) rankedVersions(columns string) (string, []any) {
+	scoreColumn := q.score
 	if scoreColumn == "" {
 		scoreColumn = "m.rating"
 	}
 
-	queryArgs := append(append([]any{}, fromArgs...), args...)
+	queryArgs := append(append([]any{}, q.fromArgs...), q.args...)
 	userProgressOrder := ""
-	if f.UserID != "" {
+	if q.userID != "" {
 		userProgressOrder = `CASE WHEN EXISTS (
 			SELECT 1 FROM playback_progress p
 			WHERE p.item_id = filtered.id AND p.user_id = ? AND p.completed = 0 AND p.position_ms > 0
 		) THEN 0 ELSE 1 END ASC,`
-		queryArgs = append(queryArgs, f.UserID)
+		queryArgs = append(queryArgs, q.userID)
 	}
 
-	querySQL := `
+	cte := `
 		WITH filtered AS (
-			SELECT ` + mediaItemColumnsM + `,
+			SELECT ` + columns + `,
 			       ` + scoreColumn + ` AS _score,
-			       ` + rankColumn + ` AS _rank,
+			       ` + q.rank + ` AS _rank,
 			       CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END AS _vgroup
-			FROM ` + fromSQL + ` ` + whereSQL + `
+			FROM ` + q.from + ` ` + q.where + `
 		),
 		ranked AS (
 			SELECT *,
@@ -880,11 +916,40 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 			       COUNT(*) OVER (PARTITION BY _vgroup) AS _vcount,
 			       MIN(_rank) OVER (PARTITION BY _vgroup) AS _grank
 			FROM filtered
-		)
+		)`
+	return cte, queryArgs
+}
+
+func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaItem, int, error) {
+	if f.Limit <= 0 || f.Limit > 200 {
+		f.Limit = 50
+	}
+	if f.Offset < 0 {
+		f.Offset = 0
+	}
+
+	list, err := s.mediaListSQL(ctx, f)
+	if err != nil {
+		return nil, 0, err
+	}
+	if list == nil {
+		return []MediaItem{}, 0, nil
+	}
+
+	var total int
+	countSQL := `
+		SELECT COUNT(DISTINCT CASE WHEN m.version_group_key != '' THEN m.library_id || char(0) || m.version_group_key ELSE m.id END)
+		FROM ` + list.from + ` ` + list.where
+	if err := s.reader.QueryRowContext(ctx, countSQL, append(append([]any{}, list.fromArgs...), list.args...)...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	cte, queryArgs := list.rankedVersions(mediaItemColumnsM)
+	querySQL := cte + `
 		SELECT ` + mediaItemColumns + `, _vcount
 		FROM ranked
 		WHERE _rn = 1
-		` + orderSQL + `
+		` + list.order + `
 		LIMIT ? OFFSET ?`
 
 	queryArgs = append(queryArgs, f.Limit, f.Offset)
@@ -900,10 +965,34 @@ func (s *Store) ListMediaItems(ctx context.Context, f MediaListFilter) ([]MediaI
 		if err != nil {
 			return nil, 0, err
 		}
-		item.SearchScore = scores[item.ID]
+		item.SearchScore = list.scores[item.ID]
 		items = append(items, item)
 	}
 	return items, total, rows.Err()
+}
+
+// MediaItemLetters indexes the titles ListMediaItems would return for f by first letter (Limit and
+// Offset are ignored). It is nil when f is not sorted by title.
+func (s *Store) MediaItemLetters(ctx context.Context, f MediaListFilter) ([]TitleLetter, error) {
+	if !SortsByTitle(f.Sort, f.Query) {
+		return nil, nil
+	}
+	list, err := s.mediaListSQL(ctx, f)
+	if err != nil || list == nil {
+		return nil, err
+	}
+	// Only what the version ranking and the order need: the full rows are far heavier.
+	cte, args := list.rankedVersions(`m.id, m.sort_title, m.season_number, m.episode_number,
+			       m.video_width, m.video_height, m.bitrate, m.file_size, m.edition`)
+	titles, err := s.queryStrings(ctx, cte+`
+		SELECT sort_title
+		FROM ranked
+		WHERE _rn = 1
+		`+list.order, args...)
+	if err != nil {
+		return nil, err
+	}
+	return TitleLetters(titles), nil
 }
 
 // ListMediaItemVersions returns all media items sharing the same non-empty version_group_key
@@ -1279,11 +1368,21 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 // GetLibraryFacets inspects indexed items in a library and returns the distinct genres,
 // content ratings, release years, and video/audio capabilities available for filtering. A
 // genre exists while at least one title uses it, so edited genres appear and disappear here.
-func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string) (LibraryFacets, error) {
+// With a content-rating cap only titles under it contribute.
+func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string, maxContentRating ...string) (LibraryFacets, error) {
 	facets := LibraryFacets{
 		Genres:         []string{},
 		ContentRatings: []string{},
 		Years:          []int{},
+	}
+
+	capSQL := ""
+	args := []any{libraryID}
+	if len(maxContentRating) > 0 {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
+			capSQL = " AND " + clause
+			args = append(args, rArgs...)
+		}
 	}
 
 	// Episodes of a series with locked genres, content rating or year contribute the series'
@@ -1293,8 +1392,8 @@ func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string) (Library
 		       `+seriesField("year", "year")+`, m.video_width, m.video_height, m.video_hdr, m.audio_languages
 		FROM media_items m
 		`+seriesOverrideJoin+`
-		WHERE m.library_id = ?
-	`, libraryID)
+		WHERE m.library_id = ?`+capSQL+`
+	`, args...)
 	if err != nil {
 		return facets, err
 	}

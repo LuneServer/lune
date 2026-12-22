@@ -47,6 +47,9 @@ type MediaRequestWithUser struct {
 	MediaRequest
 	Username    string
 	DisplayName string
+	// ReviewerName is the display name (else username) of ReviewedBy; empty when the request has
+	// no reviewer or their account is gone.
+	ReviewerName string
 }
 
 // LocalMediaMatch describes an existing catalog entry matched by TMDB ID.
@@ -63,6 +66,21 @@ const mediaRequestColumnsR = `
 	r.status, r.status_note, r.external_service, r.external_id,
 	r.reviewed_by, r.reviewed_at, r.created_at, r.updated_at
 `
+
+// mediaRequestWithUserSelect reads requests with who asked and who reviewed them, for
+// scanMediaRequestWithUser.
+const mediaRequestWithUserSelect = `
+	SELECT ` + mediaRequestColumnsR + `, u.username, u.display_name,
+	       COALESCE(NULLIF(TRIM(rv.display_name), ''), rv.username, '')
+	FROM media_requests r
+	JOIN users u ON u.id = r.user_id
+	LEFT JOIN users rv ON rv.id = r.reviewed_by
+`
+
+// openRequestStatuses are the statuses a request can still be fulfilled from. A failed one (its
+// title couldn't be sent to Radarr or Sonarr) is open too: it was approved, and an admin can try
+// again. It is left out of the database's one-active-request index, so CreateRequest checks it.
+const openRequestStatuses = `'pending','approved','processing','failed'`
 
 // CreateMediaRequest inserts a new media request, returning ErrAlreadyExists if an active request
 // for the same (media_type, tmdb_id) already exists.
@@ -103,46 +121,62 @@ func (s *Store) CreateMediaRequest(ctx context.Context, req MediaRequest) error 
 
 // GetMediaRequest retrieves a single media request joined with its requesting user.
 func (s *Store) GetMediaRequest(ctx context.Context, id string) (MediaRequestWithUser, error) {
-	row := s.reader.QueryRowContext(ctx, `
-		SELECT `+mediaRequestColumnsR+`, u.username, u.display_name
-		FROM media_requests r
-		JOIN users u ON u.id = r.user_id
-		WHERE r.id = ?
-	`, id)
+	row := s.reader.QueryRowContext(ctx, mediaRequestWithUserSelect+` WHERE r.id = ?`, id)
 	return scanMediaRequestWithUser(row)
+}
+
+// MediaRequestFilter selects a page of media requests.
+type MediaRequestFilter struct {
+	UserID   string   // only this person's requests; empty = everyone's
+	Statuses []string // any of these stored statuses; empty = all
+	Limit    int      // 1-200, else 100
+	Offset   int
+	// NeedsAttentionFirst puts failed requests first, then pending ones, then the rest (newest
+	// first within each).
+	NeedsAttentionFirst bool
 }
 
 // ListMediaRequests lists media requests optionally filtered by user_id and/or status, ordered newest first.
 func (s *Store) ListMediaRequests(ctx context.Context, userIDFilter, statusFilter string, limit int) ([]MediaRequestWithUser, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
+	f := MediaRequestFilter{UserID: userIDFilter, Limit: limit}
+	if statusFilter != "" {
+		f.Statuses = []string{statusFilter}
+	}
+	out, _, err := s.ListMediaRequestsPage(ctx, f)
+	return out, err
+}
+
+// ListMediaRequestsPage lists the requests matching f, and whether more follow this page.
+func (s *Store) ListMediaRequestsPage(ctx context.Context, f MediaRequestFilter) ([]MediaRequestWithUser, bool, error) {
+	if f.Limit <= 0 || f.Limit > 200 {
+		f.Limit = 100
 	}
 	var where []string
 	var args []any
-	if userIDFilter != "" {
+	if f.UserID != "" {
 		where = append(where, "r.user_id = ?")
-		args = append(args, userIDFilter)
+		args = append(args, f.UserID)
 	}
-	if statusFilter != "" {
-		where = append(where, "r.status = ?")
-		args = append(args, statusFilter)
+	if len(f.Statuses) > 0 {
+		where = append(where, "r.status IN (?"+strings.Repeat(",?", len(f.Statuses)-1)+")")
+		for _, st := range f.Statuses {
+			args = append(args, st)
+		}
 	}
-	whereSQL := ""
+	query := mediaRequestWithUserSelect
 	if len(where) > 0 {
-		whereSQL = "WHERE " + strings.Join(where, " AND ")
+		query += " WHERE " + strings.Join(where, " AND ")
 	}
-	args = append(args, limit)
+	query += " ORDER BY "
+	if f.NeedsAttentionFirst {
+		query += "CASE r.status WHEN 'failed' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, "
+	}
+	query += "r.created_at DESC, r.id LIMIT ? OFFSET ?"
+	args = append(args, f.Limit+1, max(f.Offset, 0))
 
-	rows, err := s.reader.QueryContext(ctx, `
-		SELECT `+mediaRequestColumnsR+`, u.username, u.display_name
-		FROM media_requests r
-		JOIN users u ON u.id = r.user_id
-		`+whereSQL+`
-		ORDER BY r.created_at DESC
-		LIMIT ?
-	`, args...)
+	rows, err := s.reader.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 
@@ -150,9 +184,39 @@ func (s *Store) ListMediaRequests(ctx context.Context, userIDFilter, statusFilte
 	for rows.Next() {
 		item, err := scanMediaRequestWithUser(rows)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(out) > f.Limit {
+		return out[:f.Limit], true, nil
+	}
+	return out, false, nil
+}
+
+// CountMediaRequestsByStatus returns how many requests are stored under each status, for one
+// person or (empty userID) everyone. Statuses without any are left out.
+func (s *Store) CountMediaRequestsByStatus(ctx context.Context, userID string) (map[string]int, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT status, COUNT(1) FROM media_requests
+		WHERE ? = '' OR user_id = ?
+		GROUP BY status
+	`, userID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]int)
+	for rows.Next() {
+		var status string
+		var n int
+		if err := rows.Scan(&status, &n); err != nil {
+			return nil, err
+		}
+		out[status] = n
 	}
 	return out, rows.Err()
 }
@@ -166,8 +230,14 @@ func (s *Store) CountPendingRequests(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// ErrRequestChanged means a request no longer has the status an update was meant for.
+var ErrRequestChanged = errors.New("media request status changed")
+
 // MediaRequestStatusUpdate specifies fields to update on a media request.
 type MediaRequestStatusUpdate struct {
+	// From limits the update to a request that still has one of these statuses; otherwise nothing is
+	// written and the answer is ErrRequestChanged. Empty updates it whatever its status.
+	From            []string
 	Status          string
 	StatusNote      string
 	ExternalService string
@@ -212,8 +282,15 @@ func (s *Store) UpdateMediaRequestStatus(ctx context.Context, id string, upd Med
 		args = append(args, v)
 	}
 
+	where := " WHERE id = ?"
 	args = append(args, id)
-	res, err := s.db.ExecContext(ctx, "UPDATE media_requests SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...)
+	if len(upd.From) > 0 {
+		where += " AND status IN (?" + strings.Repeat(",?", len(upd.From)-1) + ")"
+		for _, st := range upd.From {
+			args = append(args, st)
+		}
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE media_requests SET "+strings.Join(sets, ", ")+where, args...)
 	if err != nil {
 		if containsUnique(err.Error()) {
 			return ErrAlreadyExists
@@ -221,9 +298,43 @@ func (s *Store) UpdateMediaRequestStatus(ctx context.Context, id string, upd Med
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		if len(upd.From) > 0 {
+			return ErrRequestChanged
+		}
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetMediaRequestExternal records where a request was sent, leaving its status alone.
+func (s *Store) SetMediaRequestExternal(ctx context.Context, id, service string, externalID int) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE media_requests SET external_service = ?, external_id = ? WHERE id = ?
+	`, service, externalID, id)
+	return err
+}
+
+// ListOpenMediaRequests returns every open request (see openRequestStatuses), oldest first.
+func (s *Store) ListOpenMediaRequests(ctx context.Context) ([]MediaRequest, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT `+mediaRequestColumnsR+`
+		FROM media_requests r
+		WHERE r.status IN (`+openRequestStatuses+`)
+		ORDER BY r.created_at, r.id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaRequest
+	for rows.Next() {
+		req, err := scanMediaRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, req)
+	}
+	return out, rows.Err()
 }
 
 // DeleteMediaRequest permanently removes a media request by ID.
@@ -238,8 +349,9 @@ func (s *Store) DeleteMediaRequest(ctx context.Context, id string) error {
 	return nil
 }
 
-// FindActiveRequestsByTMDB returns active ('pending', 'approved', 'processing') requests keyed by tmdb_id
-// for the given mediaType ('movie' or 'tv').
+// FindActiveRequestsByTMDB returns the open request (see openRequestStatuses) for each tmdb_id of
+// the given mediaType ('movie' or 'tv'). When a title has several, one still in progress wins over
+// a failed one, then the newest.
 func (s *Store) FindActiveRequestsByTMDB(ctx context.Context, mediaType string, tmdbIDs []int) (map[int]MediaRequest, error) {
 	out := make(map[int]MediaRequest)
 	if len(tmdbIDs) == 0 {
@@ -257,8 +369,9 @@ func (s *Store) FindActiveRequestsByTMDB(ctx context.Context, mediaType string, 
 		SELECT `+mediaRequestColumnsR+`
 		FROM media_requests r
 		WHERE r.media_type = ?
-		  AND r.status IN ('pending','approved','processing')
+		  AND r.status IN (`+openRequestStatuses+`)
 		  AND r.tmdb_id IN (`+strings.Join(placeholders, ",")+`)
+		ORDER BY CASE r.status WHEN 'failed' THEN 0 ELSE 1 END, r.created_at
 	`, args...)
 	if err != nil {
 		return nil, err
@@ -273,6 +386,18 @@ func (s *Store) FindActiveRequestsByTMDB(ctx context.Context, mediaType string, 
 		out[req.TMDBID] = req
 	}
 	return out, rows.Err()
+}
+
+// FindFailedRequest returns userID's newest failed request for a title, or ErrNotFound.
+func (s *Store) FindFailedRequest(ctx context.Context, userID, mediaType string, tmdbID int) (MediaRequest, error) {
+	row := s.reader.QueryRowContext(ctx, `
+		SELECT `+mediaRequestColumnsR+`
+		FROM media_requests r
+		WHERE r.user_id = ? AND r.media_type = ? AND r.tmdb_id = ? AND r.status = 'failed'
+		ORDER BY r.created_at DESC
+		LIMIT 1
+	`, userID, mediaType, tmdbID)
+	return scanMediaRequest(row)
 }
 
 // FindLocalMediaByTMDB returns existing local catalog items matching any of tmdbIDs,
@@ -387,16 +512,17 @@ func (s *Store) CatalogIMDbIDsByTMDB(ctx context.Context, mediaType string, tmdb
 	return out, rows.Err()
 }
 
-// MarkRequestsAvailableByTMDB transitions any active ('pending', 'approved', 'processing')
+// MarkRequestsAvailableByTMDB transitions any open (see openRequestStatuses)
 // media requests matching tmdbID (and optional mediaType) to 'available'.
 func (s *Store) MarkRequestsAvailableByTMDB(ctx context.Context, tmdbID int, mediaType ...string) (int64, error) {
 	reqs, err := s.MarkRequestsAvailableByTMDBReturning(ctx, tmdbID, mediaType...)
 	return int64(len(reqs)), err
 }
 
-// MarkRequestsAvailableByTMDBReturning transitions any active ('pending', 'approved', 'processing')
+// MarkRequestsAvailableByTMDBReturning transitions any open (see openRequestStatuses)
 // media requests matching tmdbID (and optional mediaType) to 'available' and returns the
-// transitioned requests with their requesting user's identity.
+// transitioned requests with their requesting user's identity. A failed request's error note is
+// cleared with it.
 func (s *Store) MarkRequestsAvailableByTMDBReturning(ctx context.Context, tmdbID int, mediaType ...string) ([]MediaRequestWithUser, error) {
 	if tmdbID <= 0 {
 		return nil, nil
@@ -407,27 +533,13 @@ func (s *Store) MarkRequestsAvailableByTMDBReturning(ctx context.Context, tmdbID
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var (
-		rows *sql.Rows
-	)
+	where := ` WHERE r.tmdb_id = ? AND r.status IN (` + openRequestStatuses + `)`
+	args := []any{tmdbID}
 	if len(mediaType) > 0 && mediaType[0] != "" {
-		rows, err = tx.QueryContext(ctx, `
-			SELECT `+mediaRequestColumnsR+`, u.username, u.display_name
-			FROM media_requests r
-			JOIN users u ON u.id = r.user_id
-			WHERE r.tmdb_id = ?
-			  AND r.media_type = ?
-			  AND r.status IN ('pending','approved','processing')
-		`, tmdbID, mediaType[0])
-	} else {
-		rows, err = tx.QueryContext(ctx, `
-			SELECT `+mediaRequestColumnsR+`, u.username, u.display_name
-			FROM media_requests r
-			JOIN users u ON u.id = r.user_id
-			WHERE r.tmdb_id = ?
-			  AND r.status IN ('pending','approved','processing')
-		`, tmdbID)
+		where += ` AND r.media_type = ?`
+		args = append(args, mediaType[0])
 	}
+	rows, err := tx.QueryContext(ctx, mediaRequestWithUserSelect+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -451,25 +563,12 @@ func (s *Store) MarkRequestsAvailableByTMDBReturning(ctx context.Context, tmdbID
 		return nil, nil
 	}
 
-	if len(mediaType) > 0 && mediaType[0] != "" {
-		_, err = tx.ExecContext(ctx, `
-			UPDATE media_requests
-			SET status = 'available',
-			    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-			WHERE tmdb_id = ?
-			  AND media_type = ?
-			  AND status IN ('pending','approved','processing')
-		`, tmdbID, mediaType[0])
-	} else {
-		_, err = tx.ExecContext(ctx, `
-			UPDATE media_requests
-			SET status = 'available',
-			    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-			WHERE tmdb_id = ?
-			  AND status IN ('pending','approved','processing')
-		`, tmdbID)
-	}
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE media_requests AS r
+		SET status = 'available',
+		    status_note = '',
+		    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+	`+where, args...); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -479,6 +578,7 @@ func (s *Store) MarkRequestsAvailableByTMDBReturning(ctx context.Context, tmdbID
 	now := time.Now().UTC()
 	for i := range matched {
 		matched[i].Status = RequestStatusAvailable
+		matched[i].StatusNote = ""
 		matched[i].UpdatedAt = now
 	}
 	return matched, nil
@@ -527,7 +627,7 @@ func scanMediaRequestWithUser(row rowScanner) (MediaRequestWithUser, error) {
 		&r.Title, &r.OriginalTitle, &year, &r.Overview, &r.PosterPath, &r.BackdropPath,
 		&r.Status, &r.StatusNote, &r.ExternalService, &r.ExternalID,
 		&reviewedBy, &reviewedAt, &createdStr, &updatedStr,
-		&r.Username, &r.DisplayName,
+		&r.Username, &r.DisplayName, &r.ReviewerName,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return MediaRequestWithUser{}, ErrNotFound

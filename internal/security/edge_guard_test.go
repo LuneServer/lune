@@ -297,3 +297,83 @@ func TestEdgeGuardStaleStreamSessionDoesNotAccrueStrikes(t *testing.T) {
 		t.Fatal("expected forged stream tokens to still trigger auto-ban")
 	}
 }
+
+// Loading the sign-in page spends most of the anonymous allowance. Signing in must give the session
+// its own full allowance at once, or the first page of posters is refused.
+func TestEdgeGuardSignInStartsWithFullSessionAllowance(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	guard := NewEdgeGuardWithClock(func() time.Time { return now })
+	h := EdgeGuardMiddleware(guard, NewClientIPResolver(nil), nil, func(r *http.Request) bool {
+		return r.Header.Get("X-Test-Session") == "valid"
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	// send returns how many of n immediate requests were allowed.
+	send := func(n int, signedIn bool) (allowed int) {
+		for range n {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/items/a/artwork/poster", nil)
+			req.RemoteAddr = "203.0.113.70:12345"
+			if signedIn {
+				req.Header.Set("X-Test-Session", "valid")
+			} else {
+				// Sending credentials that don't resolve to a session earns nothing.
+				req.Header.Set("Authorization", "Bearer made-up")
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code == http.StatusOK {
+				allowed++
+			}
+		}
+		return allowed
+	}
+
+	if got := send(40, false); got != 30 {
+		t.Fatalf("anonymous burst allowed %d requests, want 30", got)
+	}
+	if got := send(200, true); got != 150 {
+		t.Fatalf("signed-in burst after an anonymous one allowed %d requests, want 150", got)
+	}
+	if got := send(5, false); got != 0 {
+		t.Fatalf("signing in handed %d extra requests to anonymous callers, want 0", got)
+	}
+
+	// Each allowance refills at its own rate, and neither spends nor caps the other.
+	now = now.Add(time.Second)
+	if got := send(40, false); got != 15 {
+		t.Fatalf("anonymous refill allowed %d requests after 1s, want 15", got)
+	}
+	if got := send(100, true); got != 60 {
+		t.Fatalf("signed-in refill allowed %d requests after 1s, want 60", got)
+	}
+
+	// Another visitor behind the same address must not shrink the signed-in allowance.
+	now = now.Add(time.Minute)
+	if got := send(1, false); got != 1 {
+		t.Fatalf("anonymous request after a minute was refused")
+	}
+	if got := send(200, true); got != 150 {
+		t.Fatalf("signed-in burst after another visitor's request allowed %d requests, want 150", got)
+	}
+	if got := send(40, false); got != 29 {
+		t.Fatalf("anonymous burst allowed %d more requests, want 29", got)
+	}
+}
+
+// A ban covers the address, whichever allowance the request would have used.
+func TestEdgeGuardBanAppliesToBothAllowances(t *testing.T) {
+	guard := NewEdgeGuard()
+	ip := netip.MustParseAddr("203.0.113.71")
+	if err := guard.BanIP(ip.String(), "test", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	for _, signedIn := range []bool{false, true} {
+		if ok, status, _ := guard.CheckRequest(ip, signedIn, false); ok || status != http.StatusTooManyRequests {
+			t.Fatalf("signedIn=%v: got ok=%v status=%d, want a 429 ban", signedIn, ok, status)
+		}
+	}
+	guard.UnbanIP(ip.String())
+	for _, signedIn := range []bool{false, true} {
+		if ok, _, _ := guard.CheckRequest(ip, signedIn, false); !ok {
+			t.Fatalf("signedIn=%v: refused after the ban was lifted", signedIn)
+		}
+	}
+}

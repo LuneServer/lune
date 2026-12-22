@@ -313,3 +313,113 @@ func TestScanCallsMediaChangedHookOnlyForFileChanges(t *testing.T) {
 		t.Fatalf("modified file: hook calls = %d, want 2", calls)
 	}
 }
+
+func TestScanStatusPersistsAcrossServiceReload(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	root := t.TempDir()
+	_ = os.WriteFile(filepath.Join(root, "Inception (2010).mkv"), []byte("x"), 0o644)
+
+	svc := NewService(db, ctxCheckingProber{}, nil)
+	lib, err := svc.CreateLibrary(ctx, "Movies", "movies", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.ScanSync(ctx, lib.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.FinishedAt == nil || st.FinishedAt.IsZero() {
+		t.Fatalf("expected finished_at after scan, got %+v", st)
+	}
+
+	reloaded := NewService(db, ctxCheckingProber{}, nil)
+	got := reloaded.GetScanStatus(lib.ID)
+	if got.FinishedAt == nil || !got.FinishedAt.Equal(*st.FinishedAt) {
+		t.Fatalf("reloaded finished_at = %v, want %v", got.FinishedAt, st.FinishedAt)
+	}
+	if got.Running {
+		t.Fatalf("reloaded scan must not be marked running: %+v", got)
+	}
+
+	// Deleting a library prunes its persisted scan status.
+	if err := reloaded.DeleteLibrary(ctx, lib.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete := NewService(db, ctxCheckingProber{}, nil)
+	if gotDel := afterDelete.GetScanStatus(lib.ID); gotDel.FinishedAt != nil {
+		t.Fatalf("expected deleted library scan status to be cleared, got %+v", gotDel)
+	}
+}
+
+// blockingProber holds a scan in its probe step until release is closed.
+type blockingProber struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p blockingProber) Probe(context.Context, string) (metadata.ProbeResult, error) {
+	p.started <- struct{}{}
+	<-p.release
+	return metadata.ProbeResult{}, nil
+}
+
+func TestSavedScanStatusDuringAnotherScan(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "lune.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	setup := NewService(db, ctxCheckingProber{}, nil)
+	var libs []store.Library
+	for _, name := range []string{"Films", "Shows"} {
+		root := t.TempDir()
+		_ = os.WriteFile(filepath.Join(root, "Inception (2010).mkv"), []byte("x"), 0o644)
+		lib, err := setup.CreateLibrary(ctx, name, "movies", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := setup.ScanSync(ctx, lib.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		libs = append(libs, lib)
+	}
+	films, shows := libs[0], libs[1]
+	saved := func(id string) *time.Time {
+		return NewService(db, ctxCheckingProber{}, nil).GetScanStatus(id).FinishedAt
+	}
+	before := saved(films.ID)
+
+	p := blockingProber{started: make(chan struct{}, 1), release: make(chan struct{})}
+	svc := NewService(db, p, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = svc.ScanSync(ctx, films.ID, true)
+	}()
+	<-p.started
+
+	// Another library's change is saved without losing the running library's last result.
+	if err := svc.DeleteLibrary(ctx, shows.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := saved(films.ID); before == nil || got == nil || !got.Equal(*before) {
+		t.Fatalf("saved result during scan = %v, want %v", got, before)
+	}
+
+	// A library deleted during its own scan leaves no saved result.
+	if err := svc.DeleteLibrary(ctx, films.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(p.release)
+	<-done
+	if got := saved(films.ID); got != nil {
+		t.Fatalf("deleted library still has a saved result: %v", got)
+	}
+}

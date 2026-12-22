@@ -15,7 +15,8 @@ import {
   scanPercent,
 } from '../../lib/api';
 import type { ConsoleSection } from '../AdminConsole';
-import { formatEventTime, getEventMeta, type ConsoleAlert } from './auditUtils';
+import { ActivityRow } from './ActivityRow';
+import { serverNeedsAttention, type ConsoleAlert } from './auditUtils';
 import { PANEL, PanelHeader, StatusDot, TEXT_LINK } from './ui';
 import { getCacheEpoch, viewCache } from '../../lib/cache';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
@@ -140,6 +141,8 @@ interface Props {
   /** Server-wide Transcoding setting (and FFmpeg); off means every stream plays the original. */
   transcodingEnabled: boolean;
   events: AuditEvent[];
+  /** The log couldn't be read, so an empty list doesn't mean nothing happened. */
+  eventsFailed?: boolean;
   users: AdminUser[];
   invites: Invite[];
   alerts: ConsoleAlert[];
@@ -192,6 +195,7 @@ export function ConsoleOverview({
   streams,
   transcodingEnabled,
   events,
+  eventsFailed = false,
   users,
   invites,
   alerts,
@@ -206,15 +210,22 @@ export function ConsoleOverview({
   const activeInvites = invites.filter((i) => i.status === 'active').length;
 
   const healthy = health?.status === 'ok' && health.database_ok !== false;
-  const serverTone = !health ? 'idle' : healthy ? (alerts.length > 0 ? 'warning' : 'healthy') : 'danger';
-  const serverWord = !health ? 'Checking…' : !healthy ? 'Degraded' : alerts.length > 0 ? 'Needs a look' : 'Healthy';
+  const needsLook = serverNeedsAttention(alerts);
+  const serverTone = !health ? 'idle' : healthy ? (needsLook ? 'warning' : 'healthy') : 'danger';
+  const serverWord = !health ? 'Checking…' : !healthy ? 'Degraded' : needsLook ? 'Needs a look' : 'Healthy';
 
   const visibleAlerts = alerts.slice(0, 6);
   // Consecutive identical events (the same sign-in over and over) read as one row with a count.
   const recentEvents: { ev: AuditEvent; count: number; first: AuditEvent }[] = [];
   for (const ev of events) {
     const last = recentEvents[recentEvents.length - 1];
-    if (last && last.ev.event_type === ev.event_type && last.ev.detail === ev.detail && last.ev.client_ip === ev.client_ip) {
+    if (
+      last &&
+      last.ev.event_type === ev.event_type &&
+      last.ev.actor_id === ev.actor_id &&
+      last.ev.detail === ev.detail &&
+      last.ev.client_ip === ev.client_ip
+    ) {
       last.count += 1;
       last.first = ev;
     } else {
@@ -319,23 +330,31 @@ export function ConsoleOverview({
           />
           <ul className="divide-y divide-tone/[0.06] -my-1">
             {visibleAlerts.map((al) => (
-              <li key={al.id} className="flex items-center gap-3 py-2.5">
-                <StatusDot tone={al.severity === 'error' ? 'danger' : 'warning'} />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-ink">{al.title}</div>
-                  <div className="text-[13px] text-ink-secondary truncate">{al.detail}</div>
+              <li key={al.id} className="flex items-start gap-3 py-3">
+                <span className="pt-1.5">
+                  <StatusDot tone={al.severity === 'error' ? 'danger' : 'warning'} />
+                </span>
+                <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-ink">{al.title}</div>
+                    <div className="text-[13px] text-ink-secondary break-words sm:truncate">{al.detail}</div>
+                  </div>
+                  {al.actionSection && al.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(al.actionSection!)}
+                      className={`${TEXT_LINK} self-start sm:self-auto shrink-0`}
+                    >
+                      {al.actionLabel}
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
-                {al.actionSection && al.actionLabel && (
-                  <button type="button" onClick={() => onNavigate(al.actionSection!)} className={TEXT_LINK}>
-                    {al.actionLabel}
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
                 <button
                   type="button"
                   aria-label={`Dismiss: ${al.title}`}
                   onClick={() => onDismissAlerts([al.id])}
-                  className="grid place-items-center w-11 h-11 -mr-2 shrink-0 rounded-full text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                  className="grid place-items-center w-11 h-11 -mr-2 -mt-1.5 shrink-0 rounded-full text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -393,36 +412,14 @@ export function ConsoleOverview({
           {!telemetryLoaded && recentEvents.length === 0 ? (
             <CompactRowsSkeleton count={4} />
           ) : recentEvents.length === 0 ? (
-            <p className="text-sm text-ink-secondary">Sign-ins, scans and changes will be listed here.</p>
+            <p className="text-sm text-ink-secondary">
+              {eventsFailed ? 'Couldn’t load the activity.' : 'Sign-ins and changes will be listed here.'}
+            </p>
           ) : (
             <ul className="divide-y divide-tone/[0.06] -my-1">
-              {recentEvents.map(({ ev, count, first }) => {
-                const meta = getEventMeta(ev.event_type);
-                const alert = meta.category === 'alert';
-                const latest = formatEventTime(ev.created_at);
-                const earliest = formatEventTime(first.created_at);
-                return (
-                  <li key={ev.id} className="flex items-start gap-3 py-2.5">
-                    {alert && (
-                      <span className="pt-1.5">
-                        <StatusDot tone="warning" />
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm text-ink truncate">
-                        {meta.label}
-                        {count > 1 && <span className="text-ink-secondary tabular-nums"> ×{count}</span>}
-                      </div>
-                      <div className="text-[13px] text-ink-secondary truncate">
-                        {[ev.detail, ev.client_ip || 'local'].filter(Boolean).join(' · ')}
-                      </div>
-                    </div>
-                    <time dateTime={ev.created_at} className="text-[13px] text-ink-secondary tabular-nums whitespace-nowrap pt-0.5">
-                      {count > 1 && earliest !== latest ? `${earliest}–${latest}` : latest}
-                    </time>
-                  </li>
-                );
-              })}
+              {recentEvents.map(({ ev, count, first }) => (
+                <ActivityRow key={ev.id} ev={ev} showDate repeats={{ count, since: first.created_at }} />
+              ))}
             </ul>
           )}
         </section>

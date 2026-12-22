@@ -5,14 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 const (
-	ratingsConfigKey   = "ratings_config"
-	ratingsLastSyncKey = "ratings_last_sync"
-	imdbETagKey        = "imdb_ratings_etag"
-	imdbLastModKey     = "imdb_ratings_last_modified"
-	maskedAPIKeyValue  = "••••••••"
+	ratingsConfigKey      = "ratings_config"
+	ratingsLastSyncKey    = "ratings_last_sync"
+	ratingsLastSuccessKey = "ratings_last_success_at"
+	imdbETagKey           = "imdb_ratings_etag"
+	imdbLastModKey        = "imdb_ratings_last_modified"
+	maskedAPIKeyValue     = "••••••••"
 )
 
 // RatingsConfig controls external ratings providers configured by the server administrator.
@@ -113,6 +115,7 @@ func (s *Service) loadLastSync(ctx context.Context) *RatingsSyncReport {
 	if json.Unmarshal([]byte(raw), &rep) != nil {
 		return nil
 	}
+	hideSavedSecrets(&rep)
 	return &rep
 }
 
@@ -123,4 +126,27 @@ func (s *Service) saveLastSync(ctx context.Context, rep RatingsSyncReport) {
 	if raw, err := json.Marshal(rep); err == nil {
 		_ = s.store.SetSetting(ctx, ratingsLastSyncKey, string(raw))
 	}
+}
+
+func (s *Service) loadLastSuccessAt(ctx context.Context) *time.Time {
+	if s.store == nil {
+		return nil
+	}
+	raw, err := s.store.GetSetting(ctx, ratingsLastSuccessKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw))
+	if err != nil || ts.IsZero() {
+		return nil
+	}
+	t := ts.UTC()
+	return &t
+}
+
+func (s *Service) saveLastSuccessAt(ctx context.Context, ts time.Time) {
+	if s.store == nil || ts.IsZero() {
+		return
+	}
+	_ = s.store.SetSetting(ctx, ratingsLastSuccessKey, ts.UTC().Format(time.RFC3339Nano))
 }

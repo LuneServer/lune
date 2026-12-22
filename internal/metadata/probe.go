@@ -38,6 +38,9 @@ type StreamInfo struct {
 	ChannelLayout  string `json:"channel_layout,omitempty"`
 	Default        bool   `json:"default,omitempty"`
 	Forced         bool   `json:"forced,omitempty"`
+	// HearingImpaired marks subtitles that also describe sounds. Files probed before it was read
+	// leave it false until they are probed again.
+	HearingImpaired bool `json:"hearing_impaired,omitempty"`
 }
 
 // ChapterInfo describes a container chapter marker (commonly used in anime MKVs for OP/ED/Recap).
@@ -181,9 +184,10 @@ type ffprobeOutput struct {
 		Channels       int    `json:"channels"`
 		ChannelLayout  string `json:"channel_layout"`
 		Disposition    struct {
-			Default     int `json:"default"`
-			Forced      int `json:"forced"`
-			AttachedPic int `json:"attached_pic"`
+			Default         int `json:"default"`
+			Forced          int `json:"forced"`
+			HearingImpaired int `json:"hearing_impaired"`
+			AttachedPic     int `json:"attached_pic"`
 		} `json:"disposition"`
 		Tags         map[string]string `json:"tags"`
 		SideDataList []ffprobeSideData `json:"side_data_list"`
@@ -241,6 +245,8 @@ func parseFFProbeJSON(raw []byte, path string) (ProbeResult, error) {
 			ChannelLayout:  st.ChannelLayout,
 			Default:        st.Disposition.Default == 1,
 			Forced:         st.Disposition.Forced == 1,
+
+			HearingImpaired: st.Disposition.HearingImpaired == 1,
 		}
 
 		if st.CodecType == "video" {

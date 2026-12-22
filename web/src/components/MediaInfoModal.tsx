@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Copy, Film, HardDrive, Subtitles, Volume2, X } from 'lucide-react';
-import { formatBytes, formatDuration, type MediaItemDetail } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { formatBytes, formatRuntime, type MediaItemDetail } from '../lib/api';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { copyText } from '../lib/clipboard';
 
 interface Props {
@@ -10,23 +10,9 @@ interface Props {
 }
 
 export function MediaInfoModal({ detail, onClose }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(panelRef, { onClose });
   const [copiedPath, setCopiedPath] = useState(false);
-
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const videoStreams = detail.streams.filter((s) => s.type === 'video');
   const audioStreams = detail.streams.filter((s) => s.type === 'audio');
@@ -47,11 +33,12 @@ export function MediaInfoModal({ detail, onClose }: Props) {
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="media-info-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <header className="shrink-0 flex items-start justify-between gap-4 px-5 sm:px-6 pt-5 pb-4 border-b border-tone/[0.08]">
           <div className="min-w-0">
@@ -63,7 +50,7 @@ export function MediaInfoModal({ detail, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Media Info"
+            aria-label="Close media info"
             className="w-11 h-11 -mr-2 -mt-1.5 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -96,7 +83,7 @@ export function MediaInfoModal({ detail, onClose }: Props) {
             <div className="rounded-2xl bg-canvas border border-tone/[0.08] p-3.5">
               <div className="text-xs font-medium text-ink-secondary">Runtime</div>
               <div className="text-sm font-semibold text-ink tabular-nums mt-1">
-                {detail.duration_ms > 0 ? formatDuration(detail.duration_ms) : '—'}
+                {detail.duration_ms > 0 ? formatRuntime(detail.duration_ms) : '—'}
               </div>
             </div>
             {detail.release_group && (
@@ -221,7 +208,7 @@ export function MediaInfoModal({ detail, onClose }: Props) {
                     <div className="text-sm font-medium text-ink flex items-center gap-2 flex-wrap">
                       <span>{sub.label}</span>
                       <span className="px-2 py-0.5 rounded-full bg-tone/[0.08] text-[11px] font-medium text-ink-secondary">
-                        Sidecar{sub.format ? ` · ${sub.format.toUpperCase()}` : ''}
+                        Subtitle file{sub.format ? ` · ${sub.format.toUpperCase()}` : ''}
                       </span>
                       {sub.forced && (
                         <span className="px-2 py-0.5 rounded-full bg-tone/12 text-[11px] font-medium text-ink">

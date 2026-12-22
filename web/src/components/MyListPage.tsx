@@ -5,6 +5,7 @@ import { Ambient } from './detail/Ambient';
 import { BAR_PILL } from './detail/DetailTabs';
 import { MediaCard } from './MediaCard';
 import { MediaListRow } from './MediaListRow';
+import { LoadError } from './library/GridPage';
 import { ListRowsSkeleton, PosterGridSkeleton } from './LoadingSkeleton';
 
 interface Props {
@@ -20,6 +21,9 @@ interface Props {
   browseLabel?: string;
   onBrowse?: () => void;
   loading?: boolean;
+  /** The list on show couldn't be loaded. */
+  failed?: boolean;
+  onRetry: () => void;
 }
 
 /**
@@ -39,6 +43,8 @@ export function MyListPage({
   browseLabel,
   onBrowse,
   loading = false,
+  failed = false,
+  onRetry,
 }: Props) {
   const items = tab === 'favorites' ? favoriteItems : watchlistItems;
   const [tintItem, setTintItem] = useState<MediaItemSummary | null>(null);
@@ -71,10 +77,12 @@ export function MyListPage({
   const subtitle =
     loading && count === 0
       ? 'Loading…'
+      : failed
+        ? ''
       : tab === 'favorites'
         ? count === 0
-          ? 'No favorites saved yet'
-          : `${count} ${count === 1 ? 'favorite' : 'favorites'}`
+          ? 'No favourites saved yet'
+          : `${count} ${count === 1 ? 'favourite' : 'favourites'}`
         : count === 0
           ? 'Nothing saved to watch yet'
           : `${count} ${count === 1 ? 'title' : 'titles'} saved to watch`;
@@ -86,7 +94,7 @@ export function MyListPage({
   }
 
   const removeHandler = tab === 'favorites' ? onRemoveFavorite : onRemoveWatchlist;
-  const removeLabel = tab === 'favorites' ? 'Remove from Favorites' : 'Remove from Watchlist';
+  const removeLabel = tab === 'favorites' ? 'Remove from favourites' : 'Remove from watchlist';
 
   return (
     <div className="relative space-y-7">
@@ -116,7 +124,7 @@ export function MyListPage({
               aria-controls={`${tabBaseId}-panel`}
               tabIndex={tab === 'watchlist' ? 0 : -1}
               onClick={() => onTabChange('watchlist')}
-              className={`inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+              className={`lune-hit inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                 tab === 'watchlist'
                   ? 'bg-ink text-canvas font-semibold'
                   : 'text-ink-secondary font-medium hover:text-ink'
@@ -136,14 +144,14 @@ export function MyListPage({
               aria-controls={`${tabBaseId}-panel`}
               tabIndex={tab === 'favorites' ? 0 : -1}
               onClick={() => onTabChange('favorites')}
-              className={`inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+              className={`lune-hit inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                 tab === 'favorites'
                   ? 'bg-ink text-canvas font-semibold'
                   : 'text-ink-secondary font-medium hover:text-ink'
               }`}
             >
               <Heart className="w-3.5 h-3.5" aria-hidden="true" />
-              Favorites
+              Favourites
               {favoriteItems.length > 0 && (
                 <span className="tabular-nums opacity-65">{favoriteItems.length}</span>
               )}
@@ -161,7 +169,7 @@ export function MyListPage({
             <div
               role="group"
               aria-label="View layout"
-              className="lune-glass inline-flex items-center p-1 rounded-full"
+              className="lune-glass inline-flex items-center gap-1 p-1 rounded-full"
             >
               <button
                 type="button"
@@ -169,7 +177,7 @@ export function MyListPage({
                 aria-label="Poster grid"
                 title="Poster grid"
                 onClick={() => onViewModeChange('poster')}
-                className={`w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+                className={`lune-hit w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                   viewMode === 'poster'
                     ? 'bg-ink text-canvas'
                     : 'text-ink-secondary hover:text-ink'
@@ -183,7 +191,7 @@ export function MyListPage({
                 aria-label="List view"
                 title="List view"
                 onClick={() => onViewModeChange('list')}
-                className={`w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
+                className={`lune-hit w-8 h-8 rounded-full grid place-items-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 ${
                   viewMode === 'list'
                     ? 'bg-ink text-canvas'
                     : 'text-ink-secondary hover:text-ink'
@@ -205,6 +213,11 @@ export function MyListPage({
       >
         {loading && items.length === 0 ? (
           viewMode === 'list' ? <ListRowsSkeleton count={6} /> : <PosterGridSkeleton count={10} />
+        ) : failed ? (
+          <LoadError
+            title={tab === 'favorites' ? 'Couldn’t load your favourites' : 'Couldn’t load your watchlist'}
+            onRetry={onRetry}
+          />
         ) : items.length === 0 ? (
           <div className="py-20 flex flex-col items-center text-center">
             <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">
@@ -215,11 +228,11 @@ export function MyListPage({
               )}
             </div>
             <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">
-              {tab === 'favorites' ? 'No favorites yet' : 'Your watchlist is empty'}
+              {tab === 'favorites' ? 'No favourites yet' : 'Your watchlist is empty'}
             </h2>
             <p className="mt-1.5 text-[15px] text-ink-secondary max-w-md leading-relaxed">
               {tab === 'favorites'
-                ? 'Mark films, series, or episodes as Favorite from their page to keep them close.'
+                ? 'Mark films, series, or episodes as a favourite from their page to keep them close.'
                 : 'Save anything you want to watch later from a library preview or title page.'}
             </p>
             {onBrowse && browseLabel && (

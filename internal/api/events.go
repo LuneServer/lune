@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/LuneServer/lune/internal/auth"
 	"github.com/LuneServer/lune/internal/events"
+	"github.com/LuneServer/lune/internal/store"
 )
 
 // eventHeartbeatInterval controls how often SSE keepalive comments are written.
@@ -61,7 +63,7 @@ func registerEventRoutes(r chi.Router, hub *events.Hub, authSvc *auth.Service) {
 				}
 				flusher.Flush()
 			case ev := <-sub.Events():
-				out, allow := filterEventForUser(ctx, authSvc, user.ID, user.Role, user.AllLibraries, ev)
+				out, allow := filterEventForUser(ctx, authSvc, user, ev)
 				if !allow {
 					continue
 				}
@@ -78,34 +80,39 @@ func registerEventRoutes(r chi.Router, hub *events.Hub, authSvc *auth.Service) {
 	})
 }
 
-func filterEventForUser(ctx interface {
-	Deadline() (time.Time, bool)
-	Done() <-chan struct{}
-	Err() error
-	Value(any) any
-}, authSvc *auth.Service, userID, role string, allLibraries bool, ev events.Event) (events.Event, bool) {
+// filterEventForUser is the part of ev that user may have, if any. A connection can outlast a change to
+// what they may see, so events about libraries go by their limits now, not when they connected.
+func filterEventForUser(ctx context.Context, authSvc *auth.Service, user store.User, ev events.Event) (events.Event, bool) {
+	switch ev.Type {
+	case events.TypeLibraryUpdated, events.TypeLibraryCreated, events.TypeLibraryDeleted:
+		var err error
+		if user, err = authSvc.ReloadUser(ctx, user); err != nil {
+			return events.Event{}, false
+		}
+	}
+	unrestricted := user.Role == "admin" || user.AllLibraries
 	switch ev.Type {
 	case events.TypeLibraryUpdated, events.TypeLibraryCreated:
-		if ev.LibraryID == "" || role == "admin" || allLibraries {
+		// The numbers would tell someone with a content-rating cap about titles hidden from them.
+		if user.EffectiveMaxContentRating() != "" {
+			ev.Added, ev.Updated, ev.Removed = 0, 0, 0
+		}
+		if ev.LibraryID == "" || unrestricted {
 			return ev, true
 		}
 		// Restricted members only receive events for libraries they can access.
-		u, _, ok := currentPrincipal(ctx)
-		if !ok {
-			return events.Event{}, false
-		}
-		allowed, err := authSvc.CanAccessLibrary(ctx, u, ev.LibraryID)
+		allowed, err := authSvc.CanAccessLibrary(ctx, user, ev.LibraryID)
 		if err != nil || !allowed {
 			return events.Event{}, false
 		}
 		return ev, true
 	case events.TypeLibraryDeleted:
-		if role != "admin" && !allLibraries {
+		if !unrestricted {
 			ev.LibraryID = ""
 		}
 		return ev, true
 	case events.TypeUserStateChanged, events.TypeTogetherInvites, events.TypeUserNotifications:
-		return ev, ev.UserID == userID
+		return ev, ev.UserID == user.ID
 	default:
 		return ev, true
 	}

@@ -7,16 +7,19 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 const (
@@ -440,6 +443,14 @@ func (s *Service) deliverOnce(ctx context.Context, provider string, cfg ChannelC
 
 func toChannelDTO(r store.NotificationChannel, mask bool) Channel {
 	cfg := decodeChannelConfig(r.ConfigJSON)
+	// Errors saved by older versions can hold the webhook's address, which is itself the secret.
+	lastError := r.LastError
+	for _, address := range []string{cfg.WebhookURL, cfg.URL} {
+		if address != "" {
+			lastError = strings.ReplaceAll(lastError, address, "[hidden]")
+		}
+	}
+	lastError = urlredact.Text(lastError)
 	if mask {
 		cfg = cfg.Masked(r.Provider)
 	}
@@ -452,7 +463,7 @@ func toChannelDTO(r store.NotificationChannel, mask bool) Channel {
 		Config:     cfg,
 		LastEvent:  r.LastEvent,
 		LastSentAt: r.LastSentAt,
-		LastError:  r.LastError,
+		LastError:  lastError,
 		CreatedAt:  r.CreatedAt,
 		UpdatedAt:  r.UpdatedAt,
 	}
@@ -521,8 +532,8 @@ func BuildRequestSubmittedEvent(req store.MediaRequestWithUser, publicURL string
 	user := requesterName(req)
 	return Event{
 		Type:     EventRequestSubmitted,
-		Title:    fmt.Sprintf("New Request: %s", title),
-		Message:  fmt.Sprintf("%s requested %s %q.", user, strings.ToLower(kind), title),
+		Title:    fmt.Sprintf("New request: %s", title),
+		Message:  fmt.Sprintf("%s asked for %s.", user, title),
 		Severity: SeverityInfo,
 		URL:      joinPublicURL(publicURL, "/console/requests"),
 		ImageURL: tmdbPoster(req.PosterPath),
@@ -558,7 +569,10 @@ func BuildRequestApprovedEvent(req store.MediaRequestWithUser, reviewer string, 
 	sev := SeveritySuccess
 	if req.Status == store.RequestStatusFailed {
 		sev = SeverityWarning
-		msg = fmt.Sprintf("Request for %q was %s, but dispatch to %s failed: %s", title, verb, req.ExternalService, req.StatusNote)
+		// These channels can be read by anyone the admin shared them with, so Radarr's or Sonarr's own
+		// error stays in the Console.
+		msg = fmt.Sprintf("Request for %s %q (by %s) was %s, but it couldn't be sent to %s. Open Requests in the Console to try again.",
+			strings.ToLower(kind), title, user, verb, downloadApp(req.MediaRequest))
 	}
 	fields := []EventField{
 		{Name: "Title", Value: title},
@@ -666,6 +680,47 @@ func BuildRequestAvailableEvent(req store.MediaRequestWithUser, publicURL string
 	}
 }
 
+// downloadApp names where a request is sent: movies go to Radarr, series to Sonarr.
+func downloadApp(req store.MediaRequest) string {
+	if strings.HasPrefix(req.ExternalService, "radarr") || (req.ExternalService == "" && req.MediaType == "movie") {
+		return "Radarr"
+	}
+	return "Sonarr"
+}
+
+// RequesterMessage is what the person who asked for a title reads in their own inbox about it.
+// The events above are written for admins and outbound channels, and name the requester.
+func RequesterMessage(eventType string, req store.MediaRequestWithUser) (title, body string) {
+	name := requestDisplayTitle(req.MediaRequest)
+	switch eventType {
+	case EventRequestApproved:
+		title = "Request approved: " + name
+		if req.Status == store.RequestStatusFailed {
+			return title, "It couldn't be sent for download yet, and the admin has been told."
+		}
+		return title, "We'll tell you when it's ready to watch."
+	case EventRequestDeclined:
+		title = "Request declined: " + name
+		if note := strings.TrimSpace(req.StatusNote); note != "" {
+			return title, "Reason: " + note
+		}
+		return title, "It won't be added for now."
+	case EventRequestAvailable:
+		return "Ready to watch: " + name, "You asked for this, and it's been added."
+	}
+	return name, ""
+}
+
+// RequestFailedMessage tells admins that an approved request couldn't be sent, and why.
+func RequestFailedMessage(req store.MediaRequestWithUser) (title, body string) {
+	title = fmt.Sprintf("Couldn't send to %s: %s", downloadApp(req.MediaRequest), requestDisplayTitle(req.MediaRequest))
+	body = fmt.Sprintf("%s asked for this. Open Requests to try again.", requesterName(req))
+	if note := strings.TrimSpace(req.StatusNote); note != "" {
+		body += " Details: " + note
+	}
+	return title, body
+}
+
 // BuildMediaAddedEvent builds a batched notification summarizing newly scanned media items.
 func BuildMediaAddedEvent(lib store.Library, items []store.MediaItem, totalAdded int, publicURL string) Event {
 	if totalAdded <= 0 {
@@ -769,12 +824,12 @@ func formatSingleMediaLabel(it store.MediaItem) string {
 	if it.Kind == "episode" && strings.TrimSpace(it.SeriesTitle) != "" {
 		code := ""
 		if it.SeasonNumber != nil && it.EpisodeNumber != nil {
-			code = fmt.Sprintf("S%02dE%02d", *it.SeasonNumber, *it.EpisodeNumber)
+			code = fmt.Sprintf("S%d E%d", *it.SeasonNumber, *it.EpisodeNumber)
 		} else if it.EpisodeNumber != nil {
-			code = fmt.Sprintf("E%02d", *it.EpisodeNumber)
+			code = fmt.Sprintf("E%d", *it.EpisodeNumber)
 		}
 		if code != "" {
-			if strings.TrimSpace(it.Title) != "" && !strings.EqualFold(it.Title, code) {
+			if strings.TrimSpace(it.Title) != "" && !repeatsEpisodeCode(it.Title, code) {
 				return fmt.Sprintf("%s — %s (%s)", it.SeriesTitle, code, it.Title)
 			}
 			return fmt.Sprintf("%s — %s", it.SeriesTitle, code)
@@ -785,6 +840,24 @@ func formatSingleMediaLabel(it store.MediaItem) string {
 		return fmt.Sprintf("%s (%d)", it.Title, *it.Year)
 	}
 	return it.Title
+}
+
+var episodeCodeZeros = regexp.MustCompile(`([SE])0+(\d)`)
+
+// repeatsEpisodeCode reports whether an episode's title only repeats its code, as
+// the placeholder "S01E02" does for "S1 E2". Case, spaces, punctuation and leading
+// zeros are ignored.
+func repeatsEpisodeCode(title, code string) bool {
+	normalize := func(s string) string {
+		s = strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToUpper(r)
+			}
+			return -1
+		}, s)
+		return episodeCodeZeros.ReplaceAllString(s, "$1$2")
+	}
+	return normalize(title) == normalize(code)
 }
 
 // BuildScanErrorEvent builds a notification event when a library scan finishes with errors.

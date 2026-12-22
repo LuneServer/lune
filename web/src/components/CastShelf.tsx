@@ -100,7 +100,7 @@ export function PersonCard({
   );
 }
 
-export function CastShelf({ title = 'Cast & Crew', people, onSelectPerson }: Props) {
+export function CastShelf({ title = 'Cast & crew', people, onSelectPerson }: Props) {
   if (!people || people.length === 0) return null;
 
   return (

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,15 +77,18 @@ type AudioTrackDTO struct {
 // SubtitleStreamDTO describes an available WebVTT subtitle URL (sidecar/embedded)
 // or an embedded bitmap subtitle track (PGS/VobSub/DVB) that can be burned in during transcode.
 type SubtitleStreamDTO struct {
-	Index          int    `json:"index"`
-	Language       string `json:"language"`
-	Label          string `json:"label"`
-	Format         string `json:"format,omitempty"` // "vtt" | "srt" | "ass" | "ssa" | "subrip" | "mov_text" | "hdmv_pgs_subtitle" | "dvd_subtitle"
-	Source         string `json:"source,omitempty"` // "sidecar" | "embedded" | "burn_in"
-	Forced         bool   `json:"forced,omitempty"`
-	RequiresBurnIn bool   `json:"requires_burn_in,omitempty"`
-	StreamIndex    *int   `json:"stream_index,omitempty"` // FFmpeg stream index for embedded/burn-in tracks
-	URL            string `json:"url"`
+	Index           int    `json:"index"`
+	Language        string `json:"language"`
+	Label           string `json:"label"`
+	Format          string `json:"format,omitempty"` // "vtt" | "srt" | "ass" | "ssa" | "subrip" | "mov_text" | "hdmv_pgs_subtitle" | "dvd_subtitle"
+	Source          string `json:"source,omitempty"` // "sidecar" | "embedded" | "burn_in"
+	Forced          bool   `json:"forced,omitempty"`
+	HearingImpaired bool   `json:"hearing_impaired,omitempty"` // also describes sounds (SDH)
+	RequiresBurnIn  bool   `json:"requires_burn_in,omitempty"`
+	StreamIndex     *int   `json:"stream_index,omitempty"` // FFmpeg stream index for embedded/burn-in tracks
+	URL             string `json:"url"`
+	// FileName is a sidecar's own file name, without its folder. Only item details for admins have it.
+	FileName string `json:"file_name,omitempty" doc:"Sidecar file name, only in item details for admins"`
 }
 
 // PlaybackPlan is returned to clients after capability negotiation.
@@ -933,6 +937,14 @@ func (s *Service) InspectItemTracks(ctx context.Context, user store.User, item s
 
 	ffmpegAvail := s.transcoder != nil && s.transcoder.Available()
 	subDTOs := buildSubtitleCatalog(sidecarTracks, streams, ffmpegAvail, "")
+	if user.Role == "admin" {
+		// buildSubtitleCatalog lists the sidecars first, in order.
+		for i, tr := range sidecarTracks {
+			if tr.Path != "" {
+				subDTOs[i].FileName = filepath.Base(tr.Path)
+			}
+		}
+	}
 	prefs := user.Preferences()
 	selectedAudioIdx, selectedAudioLang := selectPreferredAudioWithSeries(audioTracks, nil, prefs, seriesPref, isAnime, subDTOs)
 	selectedSubIdx := selectPreferredSubtitleWithSeries(subDTOs, selectedAudioLang, prefs, seriesPref, isAnime)
@@ -1119,6 +1131,10 @@ func (s *Service) ServeDirect(w http.ResponseWriter, r *http.Request, token stri
 		return
 	}
 
+	if s.explainAt(w, r, claims, item.FilePath) {
+		return
+	}
+
 	f, err := os.Open(item.FilePath)
 	if err != nil {
 		http.NotFound(w, r)
@@ -1159,7 +1175,8 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		return
 	}
 
-	opts := TranscodeOptions{Mode: claims.Mode}
+	explain := r.Header.Get(ExplainHeader) == "1"
+	opts := TranscodeOptions{Mode: claims.Mode, StartAgain: explain}
 	s.mu.Lock()
 	act, ok := s.active[claims.SessionID]
 	if ok {
@@ -1210,7 +1227,14 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		return
 	}
 
+	if s.explainAt(w, r, claims, item.FilePath) {
+		return
+	}
+
 	filePath, err := s.transcoder.EnsureSession(r.Context(), claims.SessionID, claims.UserID, item.FilePath, opts, fileName)
+	if err == nil && explain && isEmptySegment(filePath, fileName) {
+		err = s.transcoder.emptySegment(r.Context(), claims.SessionID, fileName, filePath)
+	}
 	if err != nil {
 		if errors.Is(err, ErrInvalidSegment) || errors.Is(err, ErrInvalidSession) {
 			http.Error(w, "invalid segment", http.StatusBadRequest)
@@ -1222,6 +1246,10 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		}
 		if errors.Is(err, ErrFFmpegUnavailable) {
 			http.Error(w, "ffmpeg unavailable for transcoding", http.StatusNotImplemented)
+			return
+		}
+		if explain {
+			s.writeStreamFailure(r.Context(), w, claims, item.FilePath, opts, err)
 			return
 		}
 		http.Error(w, "stream unavailable", http.StatusBadGateway)
@@ -1991,6 +2019,9 @@ func isBitmapSubtitleCodec(codec string) bool {
 	}
 }
 
+// reHearingImpairedTitle matches embedded track titles such as "English SDH" or "English [CC]".
+var reHearingImpairedTitle = regexp.MustCompile(`(?i)\b(sdh|cc|hearing[- ]impaired|hard[- ]of[- ]hearing)\b`)
+
 func isSignsOrForcedTitle(title string) bool {
 	lower := strings.ToLower(title)
 	return strings.Contains(lower, "sign") || strings.Contains(lower, "song") || strings.Contains(lower, "forced")
@@ -2037,13 +2068,14 @@ func buildSubtitleCatalog(sidecars []library.SubtitleTrack, streams []metadata.S
 			url = fmt.Sprintf("/stream/sub/%s/%d.vtt", token, tr.Index)
 		}
 		out = append(out, SubtitleStreamDTO{
-			Index:    tr.Index,
-			Language: lang,
-			Label:    tr.Label,
-			Format:   tr.Format,
-			Source:   "sidecar",
-			Forced:   tr.Forced,
-			URL:      url,
+			Index:           tr.Index,
+			Language:        lang,
+			Label:           tr.Label,
+			Format:          tr.Format,
+			Source:          "sidecar",
+			Forced:          tr.Forced,
+			HearingImpaired: tr.SDH,
+			URL:             url,
 		})
 	}
 
@@ -2062,6 +2094,7 @@ func buildSubtitleCatalog(sidecars []library.SubtitleTrack, streams []metadata.S
 				lang = "und"
 			}
 			forced := st.Forced || isSignsOrForcedTitle(st.Title)
+			hearingImpaired := st.HearingImpaired || reHearingImpairedTitle.MatchString(st.Title)
 			stIdx := st.Index
 			if isText {
 				url := ""
@@ -2069,26 +2102,28 @@ func buildSubtitleCatalog(sidecars []library.SubtitleTrack, streams []metadata.S
 					url = fmt.Sprintf("/stream/sub/%s/embedded-%d.vtt", token, st.Index)
 				}
 				out = append(out, SubtitleStreamDTO{
-					Index:       nextIdx,
-					Language:    lang,
-					Label:       formatEmbeddedSubtitleLabel(st, lang, forced),
-					Format:      strings.ToLower(st.Codec),
-					Source:      "embedded",
-					Forced:      forced,
-					StreamIndex: &stIdx,
-					URL:         url,
+					Index:           nextIdx,
+					Language:        lang,
+					Label:           formatEmbeddedSubtitleLabel(st, lang, forced),
+					Format:          strings.ToLower(st.Codec),
+					Source:          "embedded",
+					Forced:          forced,
+					HearingImpaired: hearingImpaired,
+					StreamIndex:     &stIdx,
+					URL:             url,
 				})
 			} else {
 				out = append(out, SubtitleStreamDTO{
-					Index:          nextIdx,
-					Language:       lang,
-					Label:          formatEmbeddedSubtitleLabel(st, lang, forced),
-					Format:         strings.ToLower(st.Codec),
-					Source:         "burn_in",
-					Forced:         forced,
-					RequiresBurnIn: true,
-					StreamIndex:    &stIdx,
-					URL:            "",
+					Index:           nextIdx,
+					Language:        lang,
+					Label:           formatEmbeddedSubtitleLabel(st, lang, forced),
+					Format:          strings.ToLower(st.Codec),
+					Source:          "burn_in",
+					Forced:          forced,
+					HearingImpaired: hearingImpaired,
+					RequiresBurnIn:  true,
+					StreamIndex:     &stIdx,
+					URL:             "",
 				})
 			}
 			nextIdx++

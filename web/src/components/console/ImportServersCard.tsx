@@ -1,6 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Server, Trash2 } from 'lucide-react';
-import { api, ApiError, type ImportServer } from '../../lib/api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Plus, Server, Trash2 } from 'lucide-react';
+import { api, type ImportServer } from '../../lib/api';
+import { formatServerError } from '../../lib/errorMessage';
+import { FormDialog } from './FormDialog';
+import { PANEL, TONAL_PILL } from './ui';
 
 const SOURCE_LABELS: Record<ImportServer['source'], string> = {
   plex: 'Plex',
@@ -21,27 +24,44 @@ export function ImportServersCard() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const [addOpen, setAddOpen] = useState(false);
   const [source, setSource] = useState<ImportServer['source']>('plex');
   const [url, setUrl] = useState('');
   const [label, setLabel] = useState('');
+  const [urlErr, setUrlErr] = useState('');
+  const [formErr, setFormErr] = useState('');
+  const addTriggerRef = useRef<HTMLButtonElement>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     api
       .adminGetImportServers()
       .then((res) => setServers(res.servers))
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Could not load approved servers'))
+      .catch((err) => setError(formatServerError(err, 'Couldn’t load the servers. Reload the page to try again.')))
       .finally(() => setLoading(false));
   }, []);
 
-  async function save(next: ImportServer[]): Promise<boolean> {
+  function resetForm() {
+    setSource('plex');
+    setUrl('');
+    setLabel('');
+    setUrlErr('');
+    setFormErr('');
+  }
+
+  async function save(next: ImportServer[], target: 'list' | 'form'): Promise<boolean> {
     setSaving(true);
-    setError('');
+    if (target === 'form') setFormErr('');
+    else setError('');
     try {
       const res = await api.adminSaveImportServers(next);
       setServers(res.servers);
       return true;
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not save approved servers');
+      const msg = formatServerError(err, 'Couldn’t save that. Try again.');
+      if (target === 'form') setFormErr(msg);
+      else setError(msg);
       return false;
     } finally {
       setSaving(false);
@@ -50,94 +70,199 @@ export function ImportServersCard() {
 
   async function handleAdd(e: FormEvent) {
     e.preventDefault();
-    const ok = await save([...servers, { source, url: url.trim(), label: label.trim() || undefined }]);
+    setUrlErr('');
+    setFormErr('');
+    const trimmedUrl = url.trim();
+    if (!trimmedUrl) {
+      setUrlErr('Enter the server address.');
+      return;
+    }
+    try {
+      const parsed = new URL(trimmedUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        setUrlErr('Address must start with http:// or https://.');
+        return;
+      }
+    } catch {
+      setUrlErr('Enter a valid address, e.g. http://192.168.1.10:32400.');
+      return;
+    }
+    const ok = await save(
+      [...servers, { source, url: trimmedUrl, label: label.trim() || undefined }],
+      'form',
+    );
     if (ok) {
-      setUrl('');
-      setLabel('');
+      resetForm();
+      setAddOpen(false);
     }
   }
 
+  const formDirty = url.trim() !== '' || label.trim() !== '' || source !== 'plex';
+
   return (
-    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
-      <div>
-        <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Approved import servers</h3>
-        <p className="text-sm text-ink-secondary mt-0.5">
-          Members can import their watch history straight from these Plex, Jellyfin or Emby servers, signing in with
-          their own account. Lune connects to them on the member's behalf, so members can't use any other address.
-        </p>
+    <div className={`${PANEL} p-5 sm:p-6 space-y-4`}>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Servers people can import from</h3>
+          <p className="text-sm text-ink-secondary mt-0.5">
+            People can bring in what they’ve watched from these Plex, Jellyfin or Emby servers, with their own sign-in.
+          </p>
+        </div>
+        <button
+          ref={addTriggerRef}
+          type="button"
+          onClick={() => {
+            resetForm();
+            setAddOpen(true);
+          }}
+          className={`${TONAL_PILL} self-start sm:self-auto shrink-0`}
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          Add server
+        </button>
       </div>
 
       {loading ? (
         <p className="text-sm text-ink-secondary">Loading…</p>
       ) : servers.length === 0 ? (
         <p className="text-sm text-ink-secondary">
-          No servers approved. Members can still import a Lune JSON export, and you can import for them from their
-          account below.
+          None yet. People can still import a file saved from Lune, and you can import for them from their account.
         </p>
       ) : (
         <ul className="divide-y divide-tone/[0.08]">
           {servers.map((s, i) => (
-            <li key={`${s.source}-${s.url}`} className="flex items-center gap-3 py-2.5">
-              <Server className="w-4 h-4 text-ink-secondary shrink-0" />
+            <li key={`${s.source}-${s.url}`} className="flex items-center gap-3 py-3">
+              <Server className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <p className="text-sm text-ink truncate">
+                <p className="text-sm font-medium text-ink truncate">
                   {s.label || SOURCE_LABELS[s.source]}{' '}
-                  <span className="text-ink-secondary">· {SOURCE_LABELS[s.source]}</span>
+                  <span className="font-normal text-ink-secondary">· {SOURCE_LABELS[s.source]}</span>
                 </p>
                 <p className="text-xs font-mono text-ink-secondary truncate">{s.url}</p>
               </div>
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => void save(servers.filter((_, j) => j !== i))}
+                onClick={() => void save(servers.filter((_, j) => j !== i), 'list')}
                 className="grid place-items-center w-11 h-11 shrink-0 rounded-full text-ink-secondary hover:text-danger hover:bg-danger/10 disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                aria-label={`Remove ${s.url}`}
+                aria-label={`Remove ${s.label || s.url}`}
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
             </li>
           ))}
         </ul>
       )}
 
-      <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-12 gap-3">
-        <select
-          value={source}
-          onChange={(e) => setSource(e.target.value as ImportServer['source'])}
-          className={`${inputClass} md:col-span-2`}
-        >
-          <option value="plex">Plex</option>
-          <option value="jellyfin">Jellyfin</option>
-          <option value="emby">Emby</option>
-        </select>
-        <input
-          type="url"
-          required
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder={source === 'plex' ? 'http://192.168.1.10:32400' : 'http://192.168.1.10:8096'}
-          className={`${inputClass} md:col-span-5`}
-        />
-        <input
-          type="text"
-          value={label}
-          maxLength={80}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="Label (optional)"
-          className={`${inputClass} md:col-span-3`}
-        />
-        <button
-          type="submit"
-          disabled={saving || loading}
-          className="md:col-span-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm py-2 transition-colors cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-        >
-          Approve
-        </button>
-      </form>
-
       {error && (
-        <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">{error}</div>
+        <div role="alert" className="rounded-2xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
+          {error}
+        </div>
       )}
+
+      <FormDialog
+        open={addOpen}
+        title="Add import server"
+        description="Lune connects to this server on the member’s behalf using their own sign-in, so they can’t reach any other address."
+        dirty={formDirty}
+        busy={saving}
+        initialFocusRef={urlInputRef}
+        returnFocusRef={addTriggerRef}
+        onClose={() => {
+          resetForm();
+          setAddOpen(false);
+        }}
+        onDiscard={() => {
+          resetForm();
+          setAddOpen(false);
+        }}
+      >
+        {({ requestClose }) => (
+          <form onSubmit={handleAdd} noValidate className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-4 space-y-1.5">
+                <label htmlFor="import-server-source" className="block text-[13px] font-medium text-ink">
+                  Server type
+                </label>
+                <select
+                  id="import-server-source"
+                  value={source}
+                  onChange={(e) => setSource(e.target.value as ImportServer['source'])}
+                  className={`${inputClass} h-11`}
+                >
+                  <option value="plex">Plex</option>
+                  <option value="jellyfin">Jellyfin</option>
+                  <option value="emby">Emby</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-8 space-y-1.5">
+                <label htmlFor="import-server-url" className="block text-[13px] font-medium text-ink">
+                  Server address
+                </label>
+                <input
+                  ref={urlInputRef}
+                  id="import-server-url"
+                  type="url"
+                  aria-invalid={Boolean(urlErr)}
+                  aria-describedby={urlErr ? 'import-server-url-err' : undefined}
+                  value={url}
+                  onChange={(e) => {
+                    setUrl(e.target.value);
+                    if (urlErr) setUrlErr('');
+                  }}
+                  placeholder={source === 'plex' ? 'http://192.168.1.10:32400' : 'http://192.168.1.10:8096'}
+                  className={`${inputClass} h-11 font-mono placeholder:font-sans`}
+                />
+                {urlErr && (
+                  <p id="import-server-url-err" className="text-xs text-danger">
+                    {urlErr}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="import-server-label" className="block text-[13px] font-medium text-ink">
+                Name (optional)
+              </label>
+              <input
+                id="import-server-label"
+                type="text"
+                value={label}
+                maxLength={80}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="e.g. Home Plex"
+                className={`${inputClass} h-11`}
+              />
+            </div>
+
+            {formErr && (
+              <div role="alert" className="rounded-2xl bg-danger/10 border border-danger/30 px-3.5 py-2.5 text-sm text-danger">
+                {formErr}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-tone/[0.08]">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={requestClose}
+                className="rounded-full text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 h-11 px-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || loading}
+                className="rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm h-11 px-5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              >
+                {saving ? 'Saving…' : 'Approve server'}
+              </button>
+            </div>
+          </form>
+        )}
+      </FormDialog>
     </div>
   );
 }

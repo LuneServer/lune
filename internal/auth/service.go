@@ -204,6 +204,9 @@ type TOTPSetupResult struct {
 	OTPAuthURL string
 	Issuer     string
 	Account    string
+	// ReplacesPrevious is true when an earlier unconfirmed secret has just stopped working. The old
+	// one is never handed out again: anyone holding a copy of the session could read it.
+	ReplacesPrevious bool
 }
 
 type AuthResult struct {
@@ -495,6 +498,8 @@ func (s *Service) BeginTOTPSetup(ctx context.Context, user store.User) (TOTPSetu
 		OTPAuthURL: BuildTOTPURI(user.Username, secret),
 		Issuer:     totpIssuer,
 		Account:    user.Username,
+
+		ReplacesPrevious: user.TOTPSecret != "",
 	}, nil
 }
 
@@ -631,6 +636,22 @@ func (s *Service) Authenticate(ctx context.Context, rawToken, clientIP string) (
 		_ = s.store.TouchSession(ctx, sess.ID, clientIP)
 	}
 	return user, sess, nil
+}
+
+// ReloadUser reads a signed-in user again, for a connection that stays open while an admin may change
+// what they can see. An admin being treated as a member on this connection stays one.
+func (s *Service) ReloadUser(ctx context.Context, user store.User) (store.User, error) {
+	fresh, err := s.store.GetUserByID(ctx, user.ID)
+	if err != nil {
+		return store.User{}, err
+	}
+	if fresh.Disabled {
+		return store.User{}, ErrAccountDisabled
+	}
+	if user.Role != "admin" {
+		fresh.Role = user.Role
+	}
+	return s.enforceManagedProfileOwner(ctx, fresh)
 }
 
 // enforceManagedProfileOwner verifies that a managed profile's owning account exists and is
@@ -980,6 +1001,16 @@ func (s *Service) clearDevicePollInterval(codeHash string) {
 // ListAuditEvents returns recent security events (admin-only at the API layer).
 func (s *Service) ListAuditEvents(ctx context.Context, limit int) ([]store.AuditEvent, error) {
 	return s.store.ListAuditEvents(ctx, limit)
+}
+
+// AuditPeople names the accounts audit events refer to (admin-only at the API layer).
+func (s *Service) AuditPeople(ctx context.Context, ids, usernames []string) ([]store.AuditPerson, error) {
+	return s.store.AuditPeople(ctx, ids, usernames)
+}
+
+// AuditTitles names the library items audit events refer to (admin-only at the API layer).
+func (s *Service) AuditTitles(ctx context.Context, ids []string) ([]store.AuditTitle, error) {
+	return s.store.AuditTitles(ctx, ids)
 }
 
 // ListUsers returns all user accounts (admin-only).

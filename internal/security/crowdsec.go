@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 const (
@@ -309,6 +311,7 @@ func (b *CrowdSecBouncer) syncOnce(ctx context.Context, cfg CrowdSecConfig, star
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
+		err = urlredact.Query(err)
 		b.recordError(err.Error())
 		return err
 	}
@@ -318,6 +321,7 @@ func (b *CrowdSecBouncer) syncOnce(ctx context.Context, cfg CrowdSecConfig, star
 
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
+		err = urlredact.Query(err)
 		b.recordError(fmt.Sprintf("connection failed: %v", err))
 		return err
 	}
@@ -349,7 +353,7 @@ func (b *CrowdSecBouncer) syncOnce(ctx context.Context, cfg CrowdSecConfig, star
 func (b *CrowdSecBouncer) recordError(msg string) {
 	b.dataMu.Lock()
 	b.connected = false
-	b.lastError = msg
+	b.lastError = urlredact.Address(msg)
 	b.dataMu.Unlock()
 }
 
@@ -444,7 +448,7 @@ func ValidateCrowdSecURL(rawURL string) (string, error) {
 	}
 	u, err := url.Parse(cleaned)
 	if err != nil {
-		return "", fmt.Errorf("invalid crowdsec_url: %w", err)
+		return "", fmt.Errorf("invalid crowdsec_url: %w", urlredact.Query(err))
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -477,17 +481,18 @@ func TestCrowdSecConnection(ctx context.Context, rawURL, apiKey, version string)
 	tryReq := func(method, target string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, method, target, nil)
 		if err != nil {
-			return nil, err
+			return nil, urlredact.Query(err)
 		}
 		req.Header.Set("X-Api-Key", apiKey)
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", ua)
-		return client.Do(req)
+		resp, err := client.Do(req)
+		return resp, urlredact.Query(err)
 	}
 
 	resp, err := tryReq(http.MethodHead, baseURL+"/v1/decisions/stream")
 	if err != nil {
-		return false, fmt.Sprintf("could not reach CrowdSec LAPI: %v", err)
+		return false, urlredact.Address(fmt.Sprintf("could not reach CrowdSec LAPI: %v", err))
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
@@ -496,7 +501,7 @@ func TestCrowdSecConnection(ctx context.Context, rawURL, apiKey, version string)
 	if resp.StatusCode == http.StatusMethodNotAllowed {
 		resp, err = tryReq(http.MethodGet, baseURL+"/v1/decisions?ip=127.0.0.1")
 		if err != nil {
-			return false, fmt.Sprintf("could not reach CrowdSec LAPI: %v", err)
+			return false, urlredact.Address(fmt.Sprintf("could not reach CrowdSec LAPI: %v", err))
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()

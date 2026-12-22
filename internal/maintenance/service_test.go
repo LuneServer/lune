@@ -290,3 +290,64 @@ func TestRollingScheduleTimePersistsAndCanceledRunPersistsReport(t *testing.T) {
 		t.Fatal("expected terminal RunReport to be persisted even when run context was canceled")
 	}
 }
+
+func TestTaskResultsPersistAcrossSingleTaskRunsAndReload(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+
+	svc := NewService(ctx, db, Options{
+		DataDir: dataDir,
+		SyncExternalRatings: func(context.Context) (RatingsResult, error) {
+			return RatingsResult{IMDbMatched: 42}, nil
+		},
+	})
+
+	// Run database optimize, then run ratings alone; both tasks should remain recorded in TaskResults.
+	if _, err := svc.RunTask(ctx, TaskOptimizeDB); err != nil {
+		t.Fatalf("RunTask optimize_db: %v", err)
+	}
+	st, err := svc.RunTask(ctx, TaskRatings)
+	if err != nil {
+		t.Fatalf("RunTask ratings: %v", err)
+	}
+	if st.TaskResults[TaskOptimizeDB].Outcome != OutcomeCompleted {
+		t.Fatalf("expected optimize_db outcome %q to remain after running ratings, got %+v", OutcomeCompleted, st.TaskResults[TaskOptimizeDB])
+	}
+	if st.TaskResults[TaskRatings].Outcome != OutcomeCompleted || st.TaskResults[TaskRatings].IMDbMatched != 42 {
+		t.Fatalf("expected ratings outcome completed with 42 matched, got %+v", st.TaskResults[TaskRatings])
+	}
+
+	// Reload from SQLite and verify TaskResults persisted without a migration.
+	reloaded := NewService(ctx, db, Options{DataDir: dataDir})
+	got := reloaded.Status().TaskResults
+	if got[TaskOptimizeDB].Outcome != OutcomeCompleted {
+		t.Fatalf("reloaded optimize_db outcome = %q, want %q", got[TaskOptimizeDB].Outcome, OutcomeCompleted)
+	}
+	if got[TaskRatings].IMDbMatched != 42 {
+		t.Fatalf("reloaded ratings imdb_matched = %d, want 42", got[TaskRatings].IMDbMatched)
+	}
+	if reloaded.Status().LastFullRun != nil {
+		t.Fatalf("single-task runs must not populate LastFullRun, got %+v", reloaded.Status().LastFullRun)
+	}
+
+	// Running a full pass populates LastFullRun, and a subsequent single-task run leaves it intact.
+	if _, err := svc.RunNow(ctx); err != nil {
+		t.Fatalf("RunNow full pass: %v", err)
+	}
+	fullAt := svc.Status().LastFullRun
+	if fullAt == nil || fullAt.Task != "" {
+		t.Fatalf("expected full pass in LastFullRun, got %+v", fullAt)
+	}
+	if _, err := svc.RunTask(ctx, TaskOptimizeDB); err != nil {
+		t.Fatalf("RunTask after full pass: %v", err)
+	}
+	reloaded2 := NewService(ctx, db, Options{DataDir: dataDir})
+	if reloaded2.Status().LastFullRun == nil || !reloaded2.Status().LastFullRun.FinishedAt.Equal(fullAt.FinishedAt) {
+		t.Fatalf("reloaded LastFullRun = %+v, want FinishedAt %v", reloaded2.Status().LastFullRun, fullAt.FinishedAt)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/metadata"
 	"github.com/LuneServer/lune/internal/store"
 )
@@ -613,6 +614,26 @@ func TestBuildSubtitleCatalog_IncludesBitmapBurnInAndDoesNotAutoSelect(t *testin
 	pgsOnly := []SubtitleStreamDTO{subs[0]}
 	if sel := selectPreferredSubtitle(pgsOnly, "ja", store.UserPreferences{SubtitlesEnabled: true}, true); sel != nil {
 		t.Fatalf("expected burn-in PGS track not to be auto-selected, got %v", *sel)
+	}
+}
+
+func TestBuildSubtitleCatalog_HearingImpaired(t *testing.T) {
+	sidecars := []library.SubtitleTrack{{Index: 0, Language: "en", Label: "English (SDH)", Format: "srt", SDH: true}}
+	streams := []metadata.StreamInfo{
+		{Index: 2, Type: "subtitle", Codec: "mov_text", Language: "eng"},
+		{Index: 3, Type: "subtitle", Codec: "mov_text", Language: "eng", HearingImpaired: true},
+		{Index: 4, Type: "subtitle", Codec: "subrip", Language: "eng", Title: "English [CC]"},
+		{Index: 5, Type: "subtitle", Codec: "subrip", Language: "eng", Title: "Soccer commentary"},
+	}
+	want := []bool{true, false, true, true, false}
+	subs := buildSubtitleCatalog(sidecars, streams, true, "tok")
+	if len(subs) != len(want) {
+		t.Fatalf("expected %d subtitle tracks, got %d", len(want), len(subs))
+	}
+	for i, sub := range subs {
+		if sub.HearingImpaired != want[i] {
+			t.Errorf("track %d (%s): HearingImpaired = %v, want %v", i, sub.Label, sub.HearingImpaired, want[i])
+		}
 	}
 }
 

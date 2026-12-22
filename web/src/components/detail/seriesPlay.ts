@@ -25,3 +25,17 @@ export function seriesPlayTarget(detail: SeriesDetail | null | undefined): {
   const resuming = Boolean(next && progress && progress.position_ms > 0 && !progress.completed);
   return { target, progress, resuming };
 }
+
+/**
+ * The season a series page opens on: follows the exact same rule as `seriesPlayTarget` so an
+ * unwatched show with Specials (season 0) opens on Season 1 instead of Specials.
+ */
+export function initialSeriesSeason(detail: SeriesDetail | null | undefined): number | null {
+  if (!detail || detail.seasons.length === 0) return null;
+  const { target } = seriesPlayTarget(detail);
+  if (target?.season_number != null && detail.seasons.some((s) => s.season_number === target.season_number)) {
+    return target.season_number;
+  }
+  const firstRegular = detail.seasons.find((s) => s.season_number > 0 && s.episodes.length > 0);
+  return firstRegular?.season_number ?? detail.seasons[0].season_number;
+}

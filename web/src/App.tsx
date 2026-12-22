@@ -1,7 +1,6 @@
 import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FolderKanban,
-  FolderOpen,
   Home,
   Smartphone,
   ChevronRight,
@@ -30,6 +29,7 @@ import {
   type LibraryFacets,
   type LibraryFilters,
   type MediaItemSummary,
+  type MediaRequest,
   type NextUpItem,
   type PlaybackLaunchOptions,
   type PlaybackProgress,
@@ -44,7 +44,10 @@ import {
   type UserNotification,
   type InsightSubject,
 } from './lib/api';
+import { formatServerError } from './lib/errorMessage';
+import { askToLeave, holdBack, holdLink, mayLeave } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
+import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
   clearAllCaches,
   dedupeInFlight,
@@ -52,10 +55,16 @@ import {
   getSessionEpoch,
   invalidateCatalogCache,
   viewCache,
+  type GridViewData,
 } from './lib/cache';
+import { fetchLibraryFirstPage, fetchLibraryItems, libraryGrid, libraryGridKey } from './lib/libraryGrid';
+import { HOME_OK, allOfHomeFailed, type HomeFailed } from './lib/homeProblems';
+import { placePage, sortOnReturn } from './lib/libraryWall';
+import { useLibraryPages } from './lib/useLibraryPages';
 import {
   chunkLoaders,
   fetchLibrariesDedupe,
+  fetchMyList,
   prefetchCollectionDetail,
   prefetchCollectionsView,
   prefetchConsoleView,
@@ -68,6 +77,7 @@ import {
   warmChunk,
 } from './lib/prefetch';
 import { mergeByScore } from './lib/searchMerge';
+import { isLibraryGone, libraryOrHome } from './lib/titleBack';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
 import {
@@ -76,12 +86,14 @@ import {
   RatingSourcesContext,
   primaryRatingSource,
 } from './lib/ratingSources';
+import { RequestsUnavailable } from './components/requests/RequestsUnavailable';
 import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
-import { GridEmpty, GridHeader, SortMenu, ViewToggle } from './components/library/GridPage';
+import { GridEmpty, GridHeader, LoadError, SortMenu, ViewToggle } from './components/library/GridPage';
+import { PageMessage } from './components/PageMessage';
 import { BAR_PILL } from './components/detail/DetailTabs';
-import { MediaShelf, SHELF_CARD_CLASS } from './components/MediaShelf';
+import { MediaShelf, SHELF_CARD_CLASS, ShelfFailed } from './components/MediaShelf';
 import { HomeStage, stageTitleKeys } from './components/home/HomeStage';
 import { useHomeDiscovery } from './components/home/HomeDiscovery';
 import { itemTitleKeys, markSeen, recentTitleKeys, seenAny } from './components/home/titleKeys';
@@ -110,8 +122,7 @@ const CollectionDetailPage = lazy(() =>
   chunkLoaders.collectionDetail().then((m) => ({ default: m.CollectionDetailPage })),
 );
 const RequestsPage = lazy(() => chunkLoaders.requestsPage().then((m) => ({ default: m.RequestsPage })));
-const WatchInsights = lazy(() => chunkLoaders.watchInsights().then((m) => ({ default: m.WatchInsights })));
-const InsightsDetail = lazy(() => chunkLoaders.insightsDetail().then((m) => ({ default: m.InsightsDetail })));
+const HistoryPage = lazy(() => chunkLoaders.historyPage().then((m) => ({ default: m.HistoryPage })));
 const DevicePair = lazy(() => chunkLoaders.devicePair().then((m) => ({ default: m.DevicePair })));
 const WatchTogetherJoin = lazy(() =>
   chunkLoaders.watchTogetherJoin().then((m) => ({ default: m.WatchTogetherJoin })),
@@ -125,6 +136,8 @@ const WatchTogetherPendingInvites = lazy(() =>
 const WatchTogetherInviteToasts = lazy(() =>
   import('./components/WatchTogetherInviteToasts').then((m) => ({ default: m.WatchTogetherInviteToasts })),
 );
+const HomeStart = lazy(() => import('./components/home/HomeStart').then((m) => ({ default: m.HomeStart })));
+const HomeFilling = lazy(() => import('./components/home/HomeStart').then((m) => ({ default: m.HomeFilling })));
 const PreferencesModal = lazy(() =>
   chunkLoaders.preferencesModal().then((m) => ({ default: m.PreferencesModal })),
 );
@@ -176,7 +189,7 @@ function preloadRouteChunk(v: View): void {
       warmChunk(chunkLoaders.requestsPage);
       break;
     case 'history':
-      warmChunk(v.insight ? chunkLoaders.insightsDetail : chunkLoaders.watchInsights);
+      warmChunk(chunkLoaders.historyPage);
       break;
     case 'pair':
       warmChunk(chunkLoaders.devicePair);
@@ -202,10 +215,11 @@ type View =
   | { kind: 'discover'; filterKind: DiscoverFilterKind; value: string }
   | { kind: 'pair' }
   | { kind: 'together'; code?: string }
-  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject }
+  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject; settings?: boolean }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
-  | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions };
+  | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions }
+  | { kind: 'not_found'; path: string };
 
 const VALID_DISCOVER_KINDS = new Set<DiscoverFilterKind>(['genre', 'person', 'studio']);
 
@@ -290,7 +304,10 @@ function viewToPath(v: View): string {
       return v.code ? `/together/${encodeURIComponent(v.code)}` : '/together';
     case 'console':
       if (v.section === 'insights' && v.insight) return `/console/insights/${insightPath(v.insight)}`;
+      if (v.section === 'requests' && v.settings) return '/console/requests/settings';
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
+    case 'not_found':
+      return v.path;
   }
 }
 
@@ -312,26 +329,34 @@ function pathToView(pathname: string): View {
   if (parts[0] === 'console') {
     const sec = (parts[1] ?? 'overview') as ConsoleSection;
     if (sec === 'insights') {
-      return { kind: 'console', section: 'insights', insight: parseInsightPath(parts.slice(2)) };
+      const insight = parts.length > 2 ? parseInsightPath(parts.slice(2)) : undefined;
+      if (parts.length > 2 && !insight) return { kind: 'not_found', path: clean };
+      return { kind: 'console', section: 'insights', insight };
     }
-    return {
-      kind: 'console',
-      section: VALID_CONSOLE_SECTIONS.has(sec) ? sec : 'overview',
-    };
+    if (sec === 'requests' && parts[2] === 'settings' && parts.length === 3) {
+      return { kind: 'console', section: 'requests', settings: true };
+    }
+    if (parts.length > 2 || !VALID_CONSOLE_SECTIONS.has(sec)) {
+      return { kind: 'not_found', path: clean };
+    }
+    return { kind: 'console', section: sec };
   }
   if (parts[0] === 'history') {
     const insight = parseInsightPath(parts.slice(1));
+    if (!insight) return { kind: 'not_found', path: clean };
     // Members drill into titles only.
-    return { kind: 'history', insight: insight?.kind === 'user' ? undefined : insight };
+    return { kind: 'history', insight: insight.kind === 'user' ? undefined : insight };
   }
-  if (parts[0] === 'collections' && parts[1]) {
+  if (parts[0] === 'collections' && parts[1] && parts.length === 2) {
     return { kind: 'collection', collectionId: decodeURIComponent(parts[1]) };
   }
   if (parts[0] === 'libraries' && parts[1]) {
-    if (parts[2] === 'recent') {
+    if (parts[2] === 'recent' && parts.length === 3) {
       return { kind: 'recent', libraryId: decodeURIComponent(parts[1]) };
     }
-    return { kind: 'library', libraryId: decodeURIComponent(parts[1]) };
+    if (parts.length === 2) {
+      return { kind: 'library', libraryId: decodeURIComponent(parts[1]) };
+    }
   }
   if (parts[0] === 'discover' && parts[1] && parts[2]) {
     const fk = decodeURIComponent(parts[1]) as DiscoverFilterKind;
@@ -350,33 +375,19 @@ function pathToView(pathname: string): View {
       title: decodeURIComponent(parts.slice(2).join('/')),
     };
   }
-  if (parts[0] === 'items' && parts[1]) {
+  if (parts[0] === 'items' && parts[1] && parts.length === 2) {
     return { kind: 'item', itemId: decodeURIComponent(parts[1]) };
   }
-  if (parts[0] === 'watch' && parts[1]) {
+  if (parts[0] === 'watch' && parts[1] && parts.length === 2) {
     return { kind: 'watch', itemId: decodeURIComponent(parts[1]) };
   }
-  if (parts[0] === 'together' && parts[1]) {
+  if (parts[0] === 'together' && parts[1] && parts.length === 2) {
     return { kind: 'together', code: decodeURIComponent(parts[1]) };
   }
-  return { kind: 'home' };
+  return { kind: 'not_found', path: clean };
 }
 
 type ViewMode = 'poster' | 'list';
-
-function serializeFilters(filters: LibraryFilters): string {
-  const parts: string[] = [];
-  if (filters.genre) parts.push(`g=${filters.genre}`);
-  if (filters.content_rating) parts.push(`cr=${filters.content_rating}`);
-  if (filters.min_rating) parts.push(`mr=${filters.min_rating}`);
-  if (filters.year) parts.push(`y=${filters.year}`);
-  if (filters.decade) parts.push(`d=${filters.decade}`);
-  if (filters.resolution) parts.push(`r=${filters.resolution}`);
-  if (filters.hdr) parts.push('hdr=1');
-  if (filters.dual_audio) parts.push('da=1');
-  if (filters.watched) parts.push(`w=${filters.watched}`);
-  return parts.join('&');
-}
 
 /** Cache key for a grid view. The rating source is part of it: it changes filter and sort results. */
 function gridKeyFor(
@@ -386,20 +397,17 @@ function gridKeyFor(
   filters: LibraryFilters,
   ratingSource: RatingSource,
 ): string | null {
-  const key = baseGridKey(v, search, sort, filters);
+  if (v.kind === 'library' && search.trim() === '') return libraryGridKey(ratingSource, v.libraryId, sort, filters);
+  const key = baseGridKey(v, search, sort);
   return key && `${ratingSource}|${key}`;
 }
 
-function baseGridKey(v: View, search: string, sort: SortOption, filters: LibraryFilters): string | null {
+function baseGridKey(v: View, search: string, sort: SortOption): string | null {
   const q = search.trim();
   if (q !== '' && (v.kind === 'home' || v.kind === 'library')) {
     return `search:${v.kind === 'library' ? v.libraryId : 'all'}:${sort}:${q}`;
   }
   switch (v.kind) {
-    case 'library': {
-      const fk = serializeFilters(filters);
-      return `library:${v.libraryId}:${sort}${fk ? `:${fk}` : ''}`;
-    }
     case 'recent':
       return `recent:${v.libraryId}`;
     case 'discover':
@@ -409,42 +417,21 @@ function baseGridKey(v: View, search: string, sort: SortOption, filters: Library
   }
 }
 
-/** Page size for infinitely scrolled library/discover item grids (server max is 200). */
+/** Page size for infinitely scrolled Discover grids (server max is 200). */
 const GRID_PAGE_SIZE = 120;
 
 type ListItemsParams = NonNullable<Parameters<typeof api.listItems>[0]>;
 
-/**
- * Query behind a paginated item grid (Library or Discover), or null when the view has no
- * paginated `/api/v1/items` grid (e.g. a `shows` library, which lists series only).
- * Anime libraries ask for `kind: 'movie'` so episodes don't consume the page budget.
- */
-function pagedItemsQuery(
-  v: View,
-  filters: LibraryFilters,
-  sort: SortOption,
-  libs: Library[],
-): ListItemsParams | null {
-  if (v.kind === 'discover') {
-    const fp =
-      v.filterKind === 'genre'
-        ? { genre: v.value }
-        : v.filterKind === 'studio'
-          ? { studio: v.value }
-          : { person: v.value };
-    return { ...fp, sort };
-  }
-  if (v.kind === 'library') {
-    const lib = libs.find((l) => l.id === v.libraryId);
-    if (lib?.kind === 'shows') return null;
-    return {
-      library_id: v.libraryId,
-      ...(lib?.kind === 'anime' ? { kind: 'movie' } : {}),
-      ...filters,
-      sort,
-    };
-  }
-  return null;
+/** Query behind Discover's paginated item grid, or null for any other view. */
+function pagedItemsQuery(v: View, sort: SortOption): ListItemsParams | null {
+  if (v.kind !== 'discover') return null;
+  const fp =
+    v.filterKind === 'genre'
+      ? { genre: v.value }
+      : v.filterKind === 'studio'
+        ? { studio: v.value }
+        : { person: v.value };
+  return { ...fp, sort };
 }
 
 /** Appends a fetched page, dropping episodes and any rows already present (offset drift on concurrent scans). */
@@ -480,6 +467,8 @@ export function App() {
   const [librariesLoaded, setLibrariesLoaded] = useState<boolean>(() => Boolean(viewCache.getLibraries()));
   const librariesRef = useRef<Library[]>(libraries);
   librariesRef.current = libraries;
+  // The last try at the list failed, so what it lacks may just not have arrived.
+  const [librariesFailed, setLibrariesFailed] = useState(false);
 
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortOption>('title');
@@ -527,29 +516,25 @@ export function App() {
   const [homeLoaded, setHomeLoaded] = useState<boolean>(() => Boolean(viewCache.getHome()));
   const [myListLoaded, setMyListLoaded] = useState<boolean>(() => Boolean(viewCache.getMyList()));
   const [favoritesLoaded, setFavoritesLoaded] = useState<boolean>(() => Boolean(viewCache.getFavorites()));
+  /** Which of the saved lists couldn't be loaded last time. */
+  const [myListFailed, setMyListFailed] = useState({ watchlist: false, favorites: false });
   const [homeLoading, setHomeLoading] = useState(false);
+  /** What couldn't be loaded last time. */
+  const [homeFailed, setHomeFailed] = useState<HomeFailed>(HOME_OK);
   // Read by loadData without making it re-run whenever a shelf lands.
   const homeShelvesRef = useRef(homeShelves);
   homeShelvesRef.current = homeShelves;
 
   // Per-view keyed grid state so Back/Forward never flashes another view's items
-  const [gridState, setGridState] = useState<{
-    key: string;
-    series: SeriesSummary[];
-    items: MediaItemSummary[];
-    /** Server `total` for the paginated item query; undefined for unpaginated grids. */
-    itemsTotal?: number;
-    /** Raw rows fetched so far, used as the next page's `offset`. */
-    itemsOffset?: number;
-    /** Recently Added cards in server order (the "Recently Added in <Library>" page). */
-    recent?: RecentlyAddedEntry[];
-  }>({ key: '', series: [], items: [] });
+  const [gridState, setGridState] = useState<GridViewData & { key: string }>({ key: '', series: [], items: [] });
+  const gridStateRef = useRef(gridState);
+  gridStateRef.current = gridState;
+  const [gridError, setGridError] = useState<{ key: string; message: string } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const loadMoreInFlightRef = useRef<string | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const [animeFilter, setAnimeFilter] = useState<'all' | 'series' | 'movies'>('all');
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -585,20 +570,28 @@ export function App() {
 
   // Per-history-entry scroll position map for instant Back/Forward restoration
   const scrollPositionsRef = useRef<Map<number, number>>(new Map());
+  // A library's filters and sort per history entry, so Back returns to the list that was being looked at.
+  const entryFiltersRef = useRef(new Map<number, { filters: LibraryFilters; animeFilter: typeof animeFilter; sort: SortOption }>());
+  const libraryFiltersRef = useRef({ filters, animeFilter, sort });
+  libraryFiltersRef.current = { filters, animeFilter, sort };
+  /** The carousel card in front per visit to Home, as title keys (see titleKeys.ts). */
+  const entryStageCardRef = useRef(new Map<number, string[]>());
   const nextEntryIdRef = useRef(2);
   const currentEntryIdRef = useRef(1);
-  // Desktop library wall scrolls inside the viewport frame; keep both state (for the pagination
-  // IntersectionObserver) and a ref (for synchronous history scroll save/restore).
-  const [libraryScrollEl, setLibraryScrollEl] = useState<HTMLDivElement | null>(null);
+  // Desktop library wall scrolls inside the viewport frame.
   const libraryScrollElRef = useRef<HTMLDivElement | null>(null);
   const handleLibraryScrollContainer = useCallback((el: HTMLDivElement | null) => {
     libraryScrollElRef.current = el;
-    setLibraryScrollEl((prev) => (prev === el ? prev : el));
   }, []);
   const readScrollTop = () => (libraryScrollElRef.current ? libraryScrollElRef.current.scrollTop : window.scrollY);
   const writeScrollTop = (y: number) => {
     if (libraryScrollElRef.current) libraryScrollElRef.current.scrollTop = y;
     else window.scrollTo(0, y);
+  };
+  /** Remembers where the page being left was, for Back and Forward. */
+  const saveEntry = () => {
+    scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
+    entryFiltersRef.current.set(currentEntryIdRef.current, libraryFiltersRef.current);
   };
   const pendingScrollTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -623,15 +616,30 @@ export function App() {
     }
   }, []);
 
+  /** Set below, where Watch Together membership lives. */
+  const dropPendingJoinsRef = useRef(() => {});
+
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
-  const navigateTo = useCallback((nextView: View) => {
+  const navigateTo = useCallback((nextView: View, { replace = false }: { replace?: boolean } = {}) => {
+    setPaletteOpen(false);
+    if (holdLink(() => navigateTo(nextView, { replace }))) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
     const nextPath = viewToPath(nextView);
     const currentPath = window.location.pathname;
-    scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
-    if (currentPath !== nextPath) {
+    // Opening the player from another page is a choice to watch that, over any room still being joined.
+    if (nextView.kind === 'watch' && pathToView(currentPath).kind !== 'watch') dropPendingJoinsRef.current();
+    saveEntry();
+    if (currentPath !== nextPath && replace) {
+      // A dead link is swapped for where it leads, so Back doesn't return to it.
+      const state = window.history.state as LuneHistoryState | null;
+      window.history.replaceState(
+        { lune: true, entryId: currentEntryIdRef.current, prevPath: state?.prevPath } satisfies LuneHistoryState,
+        '',
+        nextPath,
+      );
+    } else if (currentPath !== nextPath) {
       const nextEntryId = nextEntryIdRef.current++;
       window.history.pushState(
         { lune: true, entryId: nextEntryId, prevPath: currentPath } satisfies LuneHistoryState,
@@ -641,7 +649,6 @@ export function App() {
       currentEntryIdRef.current = nextEntryId;
       setHistoryDepth((d) => d + 1);
     }
-    setPaletteOpen(false);
     // Kick off the route chunk download, then commit the filter resets, the view and (in a layout
     // effect on `view`) the scroll reset together in one transition: the old view never renders
     // or re-fetches with cleared filters, and nothing jumps while a lazy chunk is still loading.
@@ -650,7 +657,6 @@ export function App() {
     startTransition(() => {
       setSearch('');
       setAnimeFilter('all');
-      setFavoritesOnly(false);
       setFilters({});
       setView(nextView);
     });
@@ -666,7 +672,7 @@ export function App() {
   const goBack = useCallback(
     (fallback: View = { kind: 'home' }) => {
       if (historyDepth > 0) {
-        scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
+        saveEntry();
         window.history.back();
         return;
       }
@@ -684,7 +690,7 @@ export function App() {
       case 'home':
         return 'Home';
       case 'mylist':
-        return target.tab === 'favorites' ? 'Favorites' : 'My List';
+        return target.tab === 'favorites' ? 'Favourites' : 'My List';
       case 'history':
         return 'History';
       case 'collections':
@@ -717,17 +723,40 @@ export function App() {
     [navigateTo],
   );
 
+  const openRequestedTitle = useCallback(
+    (req: MediaRequest) => {
+      if (req.media_type === 'tv' && req.library_id && req.library_series_title) {
+        navigateTo({ kind: 'series', libraryId: req.library_id, title: req.library_series_title });
+      } else if (req.library_item_id) {
+        navigateTo({ kind: 'item', itemId: req.library_item_id });
+      }
+    },
+    [navigateTo],
+  );
+
+  // Requests were turned off, or this account may no longer ask, since the page loaded: read both
+  // again, so Requests leaves the navigation too.
+  const refreshRequestAccess = useCallback(() => {
+    void Promise.all([api.getSystemInfo(), api.getMe()])
+      .then(([info, me]) => {
+        setSystemInfo(info);
+        setUser(me.user);
+      })
+      .catch(() => {});
+  }, []);
+
   // Navigate up to a parent view (e.g. Episode -> Series): pop history when the previous entry
   // is already that parent, otherwise replace the current entry so Back on the parent returns
   // to where the user originally came from (Home, Library, Watchlist) instead of looping back
   // into the episode.
   const goToTargetOrBack = useCallback(
     (target: View) => {
+      if (holdLink(() => goToTargetOrBack(target))) return;
       const normalize = (p: string) => p.replace(/\/+$/, '') || '/';
       const state = window.history.state as LuneHistoryState | null;
       const prevPath = state?.prevPath;
       const targetPath = viewToPath(target);
-      scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
+      saveEntry();
       if (historyDepth > 0 && prevPath && normalize(prevPath) === normalize(targetPath)) {
         window.history.back();
         return;
@@ -742,7 +771,6 @@ export function App() {
       startTransition(() => {
         setSearch('');
         setAnimeFilter('all');
-        setFavoritesOnly(false);
         setFilters({});
         setView(target);
       });
@@ -753,7 +781,8 @@ export function App() {
   // Sync view when user clicks browser Back/Forward or swipes back.
   useEffect(() => {
     const onPopState = (e: PopStateEvent) => {
-      scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
+      if (holdBack()) return;
+      saveEntry();
       const state = (e.state ?? window.history.state) as LuneHistoryState | null;
       let targetEntryId = typeof state?.entryId === 'number' ? state.entryId : undefined;
       if (targetEntryId === undefined) {
@@ -764,12 +793,16 @@ export function App() {
       currentEntryIdRef.current = targetEntryId;
 
       const popView = pathToView(window.location.pathname);
+      if (popView.kind === 'watch') dropPendingJoinsRef.current();
       preloadRouteChunk(popView);
       const savedY = scrollPositionsRef.current.get(targetEntryId) ?? 0;
+      const saved = entryFiltersRef.current.get(targetEntryId);
       pendingScrollTopRef.current = savedY;
       startTransition(() => {
         setSearch('');
-        setFilters({});
+        setFilters(saved?.filters ?? {});
+        setAnimeFilter(saved?.animeFilter ?? 'all');
+        if (saved) setSort((current) => sortOnReturn(popView.kind, saved.sort, current));
         setHistoryDepth((d) => Math.max(0, d - 1));
         setInviteToken(extractInviteToken(window.location.pathname));
         setView(popView);
@@ -781,9 +814,8 @@ export function App() {
 
   // Watch Together membership. It lives here, not in TheaterPlayer, because the player remounts
   // whenever the room moves to another item.
-  const [together, setTogether] = useState<WatchTogetherSession | null>(null);
-  const togetherRef = useRef(together);
-  togetherRef.current = together;
+  const { together, togetherRef, joinTogether, dropPendingJoins, resumeTogether, clearTogether, leaveTogether } =
+    useTogetherMembership<WatchTogetherSession>(view.kind);
   const togetherRoom = useTogetherRoom(together);
   const togetherClosed = useTogetherClosed(together);
   useEffect(() => {
@@ -792,28 +824,36 @@ export function App() {
     return () => together.stop();
   }, [together]);
   useEffect(() => {
-    if (togetherClosed) setTogether(null);
-  }, [togetherClosed]);
+    if (together && togetherClosed) clearTogether(together);
+  }, [together, togetherClosed, clearTogether]);
+  dropPendingJoinsRef.current = dropPendingJoins;
 
-  const leaveTogether = useCallback(async () => {
-    const cur = togetherRef.current;
-    setTogether(null);
-    if (cur) await cur.leave();
-  }, []);
+  /** Joins by code from the Watch Together page, which then follows the room into the player. */
+  const joinTogetherByCode = useCallback(
+    (code: string) => joinTogether(async () => new WatchTogetherSession(await api.joinTogetherRoom(code))),
+    [joinTogether],
+  );
 
-  const joinTogether = useCallback((res: TogetherRoomResponse) => {
-    setTogether(new WatchTogetherSession(res));
-  }, []);
+  // Something may have been changed while the room was being joined. Staying with it gives the room up.
+  const openRoom = useCallback(
+    async (res: TogetherRoomResponse) => {
+      if (!(await mayLeave())) dropPendingJoins();
+      return new WatchTogetherSession(res);
+    },
+    [dropPendingJoins],
+  );
 
   // Watch Together from a detail page: open a room (in its lobby) and go straight to the player,
   // which loads the title behind the lobby so it's ready when everyone presses Start.
   const startTogether = useCallback(
     async (item: MediaItemSummary, opts: PlaybackLaunchOptions) => {
-      const res = await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 });
-      setTogether(new WatchTogetherSession(res));
-      navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts });
+      await joinTogether(
+        async () =>
+          openRoom(await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 })),
+        () => navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
+      );
     },
-    [navigateTo],
+    [joinTogether, navigateTo, openRoom],
   );
 
   // Invites waiting for this user, refreshed by the `together.invites` live event.
@@ -829,16 +869,23 @@ export function App() {
 
   const acceptTogetherInvite = useCallback(
     async (invite: TogetherInvite) => {
-      const res = await api.acceptTogetherInvite(invite.room_id);
-      setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
-      setTogether(new WatchTogetherSession(res));
-      navigateTo({
-        kind: 'watch',
-        itemId: res.room.item_id,
-        launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
-      });
+      // Ask about anything unsaved first: accepting tells everyone in the room.
+      if (!(await mayLeave())) return;
+      await joinTogether(
+        async () => {
+          const res = await api.acceptTogetherInvite(invite.room_id);
+          setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
+          return openRoom(res);
+        },
+        ({ room }) =>
+          navigateTo({
+            kind: 'watch',
+            itemId: room.item_id,
+            launchOptions: { startPositionMS: Math.floor(expectedPositionMs(room, room.server_time_ms)) },
+          }),
+      );
     },
-    [navigateTo],
+    [joinTogether, navigateTo, openRoom],
   );
   const declineTogetherInvite = useCallback(async (invite: TogetherInvite) => {
     await api.declineTogetherInvite(invite.room_id);
@@ -908,16 +955,13 @@ export function App() {
     api.clearUserNotifications(true).catch(() => {});
   }, []);
 
-  // Leaving the player leaves the room.
-  useEffect(() => {
-    if (together && view.kind !== 'watch' && view.kind !== 'together') void leaveTogether();
-  }, [together, view.kind, leaveTogether]);
-
   // Follow the room to its current item (on joining, and when anyone changes episode).
   const togetherItemId = togetherRoom?.item_id;
   const togetherCanWatch = together?.me?.can_watch !== false;
   useEffect(() => {
     if (!together || !togetherItemId || !togetherCanWatch) return;
+    // Already leaving (Back from the player to the Watch Together page): don't pull them back in.
+    if (togetherRef.current !== together) return;
     if (view.kind !== 'watch' && view.kind !== 'together') return;
     if (view.kind === 'watch' && view.itemId === togetherItemId) return;
     const nextView: View = {
@@ -932,7 +976,7 @@ export function App() {
       viewToPath(nextView),
     );
     setView(nextView);
-  }, [together, togetherItemId, togetherCanWatch, view]);
+  }, [together, togetherRef, togetherItemId, togetherCanWatch, view]);
 
   const bootstrap = useCallback(async () => {
     const initialView = pathToView(window.location.pathname);
@@ -979,12 +1023,12 @@ export function App() {
           );
           const knownLib = restoredLibs.find((l) => l.id === initialView.libraryId);
           if (knownLib) {
-            prefetchLibraryView(knownLib, 'title', rSource, GRID_PAGE_SIZE);
+            prefetchLibraryView(knownLib, 'title', rSource);
           } else {
             void libsP.then((fetchedLibs) => {
               if (getSessionEpoch() !== session) return;
               const found = fetchedLibs.find((l) => l.id === initialView.libraryId);
-              if (found) prefetchLibraryView(found, 'title', rSource, GRID_PAGE_SIZE);
+              if (found) prefetchLibraryView(found, 'title', rSource);
             });
           }
         } else if (initialView.kind === 'recent') {
@@ -1038,14 +1082,19 @@ export function App() {
     if (!user || togetherRestoredRef.current) return;
     togetherRestoredRef.current = true;
     if (!window.location.pathname.startsWith('/watch/')) return;
-    api
-      .getTogetherOverview()
-      .then((o) => {
-        const current = o.current;
-        if (current) setTogether((prev) => prev ?? new WatchTogetherSession(current));
-      })
-      .catch(() => {});
-  }, [user]);
+    resumeTogether(async () => {
+      const { current } = await api.getTogetherOverview();
+      return current ? new WatchTogetherSession(current) : null;
+    }).catch(() => {});
+  }, [user, resumeTogether]);
+
+  // The grid on screen. A refresh can answer after the sort, filter or page has changed: its reply is
+  // kept in the cache but must not replace the list being shown now.
+  const gridKeyRef = useRef<string | null>(null);
+  gridKeyRef.current = gridKeyFor(view, search, sort, filters, ratingSource);
+  const showGrid = useCallback((grid: GridViewData & { key: string }) => {
+    if (grid.key === gridKeyRef.current) setGridState(grid);
+  }, []);
 
   const loadData = useCallback(
     async (opts?: { force?: boolean; signal?: AbortSignal }) => {
@@ -1064,9 +1113,9 @@ export function App() {
         view.kind === 'home' && search.trim() === '' && (force || !viewCache.isHomeFresh());
       const personalPromise = homeNeedsFetch
         ? Promise.all([
-            api.getContinueWatching(signal).catch(() => ({ items: [] as ContinueWatchingItem[] })),
-            api.getNextUp(20, signal).catch(() => ({ items: [] as NextUpItem[] })),
-            api.listWatchlist(30, signal).catch(() => ({ items: [] as MediaItemSummary[], total: 0 })),
+            api.getContinueWatching(signal).catch(() => null),
+            api.getNextUp(20, signal).catch(() => null),
+            api.listWatchlist(30, signal).catch(() => null),
           ])
         : null;
       if (homeNeedsFetch) setHomeLoading(true);
@@ -1094,15 +1143,28 @@ export function App() {
           ? (force
               ? api.listRecentlyAdded(view.libraryId, 30, signal)
               : dedupeInFlight(`recent:${view.libraryId}`, () => api.listRecentlyAdded(view.libraryId, 30))
-            ).catch(() => ({ items: [] as RecentlyAddedEntry[] }))
+            )
           : null;
+      // Reported where it is awaited; /libraries is awaited first, so a quick failure isn't unhandled.
+      earlyRecentPromise?.catch(() => {});
 
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
       let libs = librariesRef.current;
+      const libraryId = view.kind === 'library' || view.kind === 'recent' ? view.libraryId : undefined;
+      // A library the held list lacks may be new: ask again before calling it gone.
+      const unlisted = libraryId !== undefined && !libs.some((l) => l.id === libraryId);
       const needsBlockingLibs =
-        (force || libs.length === 0) &&
-        (view.kind === 'home' || view.kind === 'library' || view.kind === 'recent' || view.kind === 'console');
+        unlisted ||
+        ((force || libs.length === 0) &&
+          (view.kind === 'home' || view.kind === 'library' || view.kind === 'recent' || view.kind === 'console'));
+      const leaveIfGone = (fetched: Library[] | null) => {
+        if (libraryId === undefined || !isLibraryGone(libraryId, fetched)) return false;
+        navigateTo({ kind: 'home' }, { replace: true });
+        return true;
+      };
       if (needsBlockingLibs) {
+        // Home keeps saying what failed until the new try has an answer.
+        if (view.kind !== 'home') setLibrariesFailed(false);
         const fetchedLibs = await (force
           ? api.listLibraries(signal).then((r) => r.libraries)
           : fetchLibrariesDedupe()
@@ -1114,6 +1176,8 @@ export function App() {
           setLibraries(libs);
         }
         setLibrariesLoaded(true);
+        setLibrariesFailed(!fetchedLibs);
+        if (leaveIfGone(fetchedLibs) || (unlisted && !fetchedLibs)) return;
       } else if (force || !viewCache.isLibrariesFresh() || libs.length === 0) {
         (force ? api.listLibraries(signal).then((r) => r.libraries) : fetchLibrariesDedupe())
           .then((fetchedLibs) => {
@@ -1121,19 +1185,14 @@ export function App() {
             viewCache.setLibraries(fetchedLibs, epoch);
             setLibraries(fetchedLibs);
             setLibrariesLoaded(true);
+            setLibrariesFailed(false);
+            leaveIfGone(fetchedLibs);
           })
           .catch(() => {
-            if (!isStale()) setLibrariesLoaded(true);
+            if (isStale()) return;
+            setLibrariesLoaded(true);
+            setLibrariesFailed(true);
           });
-      }
-
-      if (
-        (view.kind === 'library' || view.kind === 'recent') &&
-        libs.length > 0 &&
-        !libs.some((l) => l.id === view.libraryId)
-      ) {
-        navigateTo({ kind: 'home' });
-        return;
       }
 
       // Detail, watch, requests & pairing views fetch their own data; don't run unnecessary catalog fetches here.
@@ -1147,7 +1206,8 @@ export function App() {
         view.kind === 'requests' ||
         view.kind === 'collections' ||
         view.kind === 'collection' ||
-        view.kind === 'history'
+        view.kind === 'history' ||
+        view.kind === 'not_found'
       ) {
         return;
       }
@@ -1159,18 +1219,25 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, series: cached.series, items: cached.items });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
         const libFilter = view.kind === 'library' ? view.libraryId : undefined;
-        const [sRes, iRes] = await Promise.all([
-          // Search results have no sort control: always best match first.
-          api.listSeries({ library_id: libFilter, q, sort: 'relevance' }, signal).catch(() => null),
-          api.listItems({ library_id: libFilter, q, sort: 'relevance', limit: 80 }, signal).catch(() => null),
-        ]);
-        if (isStale() || !sRes || !iRes) return;
-        const items = iRes.items.filter((m) => m.kind !== 'episode');
-        viewCache.setGrid(gKey, { series: sRes.series, items }, epoch);
-        setGridState({ key: gKey, series: sRes.series, items });
+        try {
+          const [sRes, iRes] = await Promise.all([
+            // Search results have no sort control: always best match first.
+            api.listSeries({ library_id: libFilter, q, sort: 'relevance' }, signal),
+            api.listItems({ library_id: libFilter, q, sort: 'relevance', limit: 80 }, signal),
+          ]);
+          if (isStale()) return;
+          const items = iRes.items.filter((m) => m.kind !== 'episode');
+          viewCache.setGrid(gKey, { series: sRes.series, items }, epoch);
+          showGrid({ key: gKey, series: sRes.series, items });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: formatServerError(err, '') });
+        }
         return;
       }
 
@@ -1182,6 +1249,7 @@ export function App() {
             setNextUpItems(cached.nextUpItems ?? []);
             setWatchlistItems(cached.watchlistItems);
             setHomeShelves(cached.homeShelves);
+            setHomeFailed(HOME_OK);
             setHomeLoaded(true);
           }
           setHomeLoading(false);
@@ -1192,9 +1260,10 @@ export function App() {
           // Continue Watching / Next Up / Watchlist (and with them the hero) land together.
           const personal = personalPromise.then((res) => {
             if (isStale()) return res;
-            setContinueItems(res[0].items);
-            setNextUpItems(res[1].items);
-            setWatchlistItems(res[2].items);
+            // A part that failed keeps what it last showed.
+            if (res[0]) setContinueItems(res[0].items);
+            if (res[1]) setNextUpItems(res[1].items);
+            if (res[2]) setWatchlistItems(res[2].items);
             return res;
           });
           // Recently Added shelves fill in one by one as each library answers (never before the
@@ -1205,6 +1274,7 @@ export function App() {
             const prev = previous.get(lib.id);
             return prev ? { library: lib, entries: prev.entries } : undefined;
           });
+          const failedShelves: string[] = [];
           const publish = () => setHomeShelves(slots.filter((sh): sh is HomeShelf => sh !== undefined));
           const shelves = await Promise.all(
             libs.map(async (lib, i): Promise<HomeShelf> => {
@@ -1212,7 +1282,10 @@ export function App() {
               const [res] = await Promise.all([
                 api
                   .listRecentlyAdded(lib.id, 15, signal)
-                  .catch(() => ({ items: prev?.entries ?? ([] as RecentlyAddedEntry[]) })),
+                  .catch(() => {
+                    failedShelves.push(lib.id);
+                    return { items: prev?.entries ?? ([] as RecentlyAddedEntry[]) };
+                  }),
                 personal,
               ]);
               const shelf = { library: lib, entries: res.items };
@@ -1225,15 +1298,19 @@ export function App() {
           );
           const [cwRes, nuRes, wlRes] = await personal;
           if (isStale()) return;
-          viewCache.setHome(
-            {
-              continueItems: cwRes.items,
-              nextUpItems: nuRes.items,
-              watchlistItems: wlRes.items,
-              homeShelves: shelves,
-            },
-            epoch,
-          );
+          setHomeFailed({ upNext: !cwRes || !nuRes, watchlist: !wlRes, shelves: failedShelves });
+          // Only a whole Home is kept, so the next visit asks again for what is missing.
+          if (cwRes && nuRes && wlRes && failedShelves.length === 0) {
+            viewCache.setHome(
+              {
+                continueItems: cwRes.items,
+                nextUpItems: nuRes.items,
+                watchlistItems: wlRes.items,
+                homeShelves: shelves,
+              },
+              epoch,
+            );
+          }
           setHomeShelves(shelves);
           setHomeLoaded(true);
         } finally {
@@ -1253,22 +1330,13 @@ export function App() {
           }
           return;
         }
-        const data = await (force
-          ? Promise.all([
-              api.listWatchlist(200, signal).catch(() => ({ items: [], total: 0 })),
-              api.listFavorites(200, signal).catch(() => ({ items: [], total: 0 })),
-            ]).then(([wlRes, favRes]) => ({ watchlistItems: wlRes.items, favoriteItems: favRes.items }))
-          : dedupeInFlight('mylist', async () => {
-              const [wlRes, favRes] = await Promise.all([
-                api.listWatchlist(200).catch(() => ({ items: [], total: 0 })),
-                api.listFavorites(200).catch(() => ({ items: [], total: 0 })),
-              ]);
-              return { watchlistItems: wlRes.items, favoriteItems: favRes.items };
-            }));
+        const { watchlist, favorites } = await (force
+          ? fetchMyList(epoch, signal)
+          : dedupeInFlight('mylist', () => fetchMyList(epoch)));
         if (isStale()) return;
-        viewCache.setMyList(data, epoch);
-        setWatchlistItems(data.watchlistItems);
-        setFavoriteItems(data.favoriteItems);
+        setMyListFailed({ watchlist: !watchlist, favorites: !favorites });
+        if (watchlist) setWatchlistItems(watchlist.items);
+        if (favorites) setFavoriteItems(favorites.items);
         setMyListLoaded(true);
         setFavoritesLoaded(true);
         return;
@@ -1278,13 +1346,19 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, series: [], items: [], recent: cached.recent ?? [] });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
-        const res = await (earlyRecentPromise ??
-          api.listRecentlyAdded(view.libraryId, 30, signal).catch(() => ({ items: [] as RecentlyAddedEntry[] })));
-        if (isStale()) return;
-        viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
-        setGridState({ key: gKey, series: [], items: [], recent: res.items });
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
+        try {
+          const res = await (earlyRecentPromise ?? api.listRecentlyAdded(view.libraryId, 30, signal));
+          if (isStale()) return;
+          viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
+          showGrid({ key: gKey, series: [], items: [], recent: res.items });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: formatServerError(err, '') });
+        }
         return;
       }
 
@@ -1292,145 +1366,59 @@ export function App() {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
           if (cached) setGridState({ key: gKey, ...cached });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
-        const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-        const [sRes, iRes] = await Promise.all([
-          api.listSeries(itemsQuery, signal).catch(() => ({ series: [] })),
-          api
-            .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-            .catch(() => ({ items: [], total: 0 })),
-        ]);
-        if (isStale()) return;
-        const grid = {
-          series: sRes.series,
-          items: appendGridItems([], iRes.items),
-          itemsTotal: iRes.total,
-          itemsOffset: iRes.items.length,
-        };
-        viewCache.setGrid(gKey, grid, epoch);
-        setGridState({ key: gKey, ...grid });
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
+        const itemsQuery = pagedItemsQuery(view, sort)!;
+        try {
+          const [sRes, iRes] = await Promise.all([
+            api.listSeries(itemsQuery, signal),
+            api.listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal),
+          ]);
+          if (isStale()) return;
+          const grid = {
+            series: sRes.series,
+            items: appendGridItems([], iRes.items),
+            itemsTotal: iRes.total,
+            itemsOffset: iRes.items.length,
+          };
+          viewCache.setGrid(gKey, grid, epoch);
+          showGrid({ key: gKey, ...grid });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: formatServerError(err, '') });
+        }
         return;
       }
 
       if (view.kind === 'library' && gKey) {
         if (!force && viewCache.isGridFresh(gKey)) {
           const cached = viewCache.getGrid(gKey);
-          if (cached) {
-            setGridState({
-              key: gKey,
-              series: cached.series,
-              items: cached.items,
-              itemsTotal: cached.itemsTotal,
-              itemsOffset: cached.itemsOffset,
-            });
-          }
+          if (cached) setGridState({ key: gKey, ...cached });
+          setGridError((cur) => (cur?.key === gKey ? null : cur));
           return;
         }
-        const activeLibObj = libs.find((l) => l.id === view.libraryId);
-        const grid = await (force
-          ? (async () => {
-              if (activeLibObj?.kind === 'shows') {
-                const sRes = await api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-                  .catch(() => ({ series: [] }));
-                return { series: sRes.series, items: [] as MediaItemSummary[] };
-              }
-              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-              if (activeLibObj?.kind === 'movies') {
-                const iRes = await api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-                  .catch(() => ({ items: [], total: 0 }));
-                return {
-                  series: [] as SeriesSummary[],
-                  items: appendGridItems([], iRes.items),
-                  itemsTotal: iRes.total,
-                  itemsOffset: iRes.items.length,
-                };
-              }
-              const [sRes, iRes] = await Promise.all([
-                api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort }, signal)
-                  .catch(() => ({ series: [] })),
-                api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE }, signal)
-                  .catch(() => ({ items: [], total: 0 })),
-              ]);
-              return {
-                series: sRes.series,
-                items: appendGridItems([], iRes.items),
-                itemsTotal: iRes.total,
-                itemsOffset: iRes.items.length,
-              };
-            })()
-          : dedupeInFlight(`grid:${gKey}`, async () => {
-              if (activeLibObj?.kind === 'shows') {
-                const sRes = await api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort })
-                  .catch(() => ({ series: [] }));
-                return { series: sRes.series, items: [] as MediaItemSummary[] };
-              }
-              const itemsQuery = pagedItemsQuery(view, filters, sort, libs)!;
-              if (activeLibObj?.kind === 'movies') {
-                const iRes = await api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
-                  .catch(() => ({ items: [], total: 0 }));
-                return {
-                  series: [] as SeriesSummary[],
-                  items: appendGridItems([], iRes.items),
-                  itemsTotal: iRes.total,
-                  itemsOffset: iRes.items.length,
-                };
-              }
-              const [sRes, iRes] = await Promise.all([
-                api
-                  .listSeries({ library_id: view.libraryId, ...filters, sort })
-                  .catch(() => ({ series: [] })),
-                api
-                  .listItems({ ...itemsQuery, limit: GRID_PAGE_SIZE })
-                  .catch(() => ({ items: [], total: 0 })),
-              ]);
-              return {
-                series: sRes.series,
-                items: appendGridItems([], iRes.items),
-                itemsTotal: iRes.total,
-                itemsOffset: iRes.items.length,
-              };
-            }));
-        if (isStale()) return;
-        viewCache.setGrid(gKey, grid, epoch);
-        setGridState({ key: gKey, ...grid });
+        setGridError((cur) => (cur?.key === gKey ? null : cur));
+        const lib = libs.find((l) => l.id === view.libraryId);
+        if (!lib) return;
+        try {
+          const first = await (force
+            ? fetchLibraryFirstPage(lib, sort, filters, signal)
+            : dedupeInFlight(`grid:${gKey}`, () => fetchLibraryFirstPage(lib, sort, filters)));
+          if (isStale()) return;
+          const shown = gridStateRef.current;
+          const grid = libraryGrid(first, shown.key === gKey ? shown : viewCache.getGrid(gKey));
+          viewCache.setGrid(gKey, grid, epoch);
+          showGrid({ key: gKey, ...grid });
+        } catch (err) {
+          if (isStale()) return;
+          setGridError({ key: gKey, message: formatServerError(err, '') });
+        }
       }
     },
-    [user, view, search, sort, filters, ratingSource, navigateTo],
+    [user, view, search, sort, filters, ratingSource, navigateTo, showGrid],
   );
-
-  // Load favorites on demand when the Favorites chip is toggled on inside a library (instead of
-  // fetching them on every library load, sort, or filter change).
-  useEffect(() => {
-    if (!user || !favoritesOnly || view.kind !== 'library') return;
-    const cached = viewCache.getFavorites();
-    if (cached) {
-      setFavoriteItems(cached);
-      setFavoritesLoaded(true);
-      if (viewCache.isFavoritesFresh()) return;
-    }
-    let active = true;
-    const epoch = getCacheEpoch();
-    dedupeInFlight('favorites', () => api.listFavorites(200))
-      .then((res) => {
-        if (!active) return;
-        viewCache.setFavorites(res.items, epoch);
-        setFavoriteItems(res.items);
-        setFavoritesLoaded(true);
-      })
-      .catch(() => {
-        if (active) setFavoritesLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [user, favoritesOnly, view.kind]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1438,7 +1426,34 @@ export function App() {
     return () => controller.abort();
   }, [loadData]);
 
-  // Infinite scroll: fetch the next `/api/v1/items` page for the active Library/Discover grid.
+  // A library's films load a page at a time, wherever the wall is scrolled or jumped to.
+  const wallKey = view.kind === 'library' ? gridKeyFor(view, search, sort, filters, ratingSource) ?? '' : '';
+  const loadLibraryPage = useCallback(
+    async (page: number) => {
+      const lib = view.kind === 'library' ? libraries.find((l) => l.id === view.libraryId) : undefined;
+      if (!lib) return;
+      const epoch = getCacheEpoch();
+      const res = await fetchLibraryItems(lib, sort, filters, page);
+      // The catalogue changed, or someone else is signed in: the wall is being fetched afresh.
+      if (epoch !== getCacheEpoch()) return;
+      const shown = gridStateRef.current;
+      if (shown.key !== wallKey || !shown.slots) return;
+      const { key, ...grid } = { ...shown, slots: placePage(shown.slots, page, res.items, res.total) };
+      gridStateRef.current = { key, ...grid };
+      viewCache.setGrid(key, grid, epoch);
+      setGridState(gridStateRef.current);
+      // The list grew or shrank since its letters were counted.
+      if (res.total !== shown.slots.items.length) void loadData({ force: true });
+    },
+    [view, libraries, sort, filters, wallKey, loadData],
+  );
+  const libraryPages = useLibraryPages(
+    wallKey,
+    wallKey && gridState.key === wallKey ? gridState.slots : undefined,
+    loadLibraryPage,
+  );
+
+  // Infinite scroll: fetch the next `/api/v1/items` page for the active Discover grid.
   const gridHasMore =
     gridState.itemsTotal !== undefined &&
     (gridState.itemsOffset ?? 0) < gridState.itemsTotal &&
@@ -1449,7 +1464,7 @@ export function App() {
     if (!key || key !== gridState.key || loadMoreInFlightRef.current === key) return;
     const offset = gridState.itemsOffset ?? 0;
     if (gridState.itemsTotal === undefined || offset >= gridState.itemsTotal) return;
-    const query = pagedItemsQuery(view, filters, sort, libraries);
+    const query = pagedItemsQuery(view, sort);
     if (!query) return;
     loadMoreInFlightRef.current = key;
     setLoadingMore(true);
@@ -1499,11 +1514,11 @@ export function App() {
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) loadMoreGridItems();
       },
-      { root: libraryScrollEl, rootMargin: '1200px 0px' },
+      { rootMargin: '1200px 0px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [gridHasMore, loadingMore, loadMoreFailed, loadMoreGridItems, libraryScrollEl]);
+  }, [gridHasMore, loadingMore, loadMoreFailed, loadMoreGridItems]);
 
   useEffect(() => {
     setLoadMoreFailed(false);
@@ -1668,6 +1683,7 @@ export function App() {
   }
 
   async function handleLogout() {
+    dropPendingJoins();
     await leaveTogether();
     await api.logout().catch(() => {});
     clearAllCaches();
@@ -1675,6 +1691,8 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeFailed(HOME_OK);
+    setLibrariesFailed(false);
     setMyListLoaded(false);
     setFavoritesLoaded(false);
     setNotificationsLoaded(false);
@@ -1690,12 +1708,15 @@ export function App() {
   }
 
   function handleProfileSwitched(nextUser: User) {
+    dropPendingJoins();
     void leaveTogether();
     clearAllCaches();
     librariesRef.current = [];
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeFailed(HOME_OK);
+    setLibrariesFailed(false);
     setMyListLoaded(false);
     setFavoritesLoaded(false);
     setNotificationsLoaded(false);
@@ -1706,7 +1727,6 @@ export function App() {
     setHomeShelves([]);
     setGridState({ key: '', series: [], items: [] });
     setFacetsState({ libraryId: '', facets: null });
-    setFavoritesOnly(false);
     setSearch('');
     setFilters({});
     setShowProfileSwitcher(false);
@@ -1736,12 +1756,14 @@ export function App() {
           onClearInvite={() => {
             setInviteToken(undefined);
             window.history.replaceState({ lune: true }, '', '/');
+            setView({ kind: 'home' });
           }}
           onAuthenticated={(u) => {
             setUser(u);
             setInviteToken(undefined);
             if (window.location.pathname.startsWith('/invite/')) {
               window.history.replaceState({ lune: true }, '', '/');
+              setView({ kind: 'home' });
             }
             setSystemInfo({ ...systemInfo, setup_required: false });
           }}
@@ -1765,15 +1787,42 @@ export function App() {
   const activeGridKey = gridKeyFor(view, search, sort, filters, ratingSource);
   const cachedGrid = activeGridKey ? viewCache.getGrid(activeGridKey) : undefined;
   const gridReady = Boolean(activeGridKey && (gridState.key === activeGridKey || cachedGrid));
+  const gridFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
+  const retryGrid = () => void loadData({ force: true });
+  const collectionsOff = (
+    <PageMessage
+      page="Collections"
+      title="Collections are turned off"
+      text={
+        user?.role === 'admin'
+          ? 'Turn them on to group films that belong together.'
+          : 'Whoever runs this server can turn them on.'
+      }
+      action={
+        user?.role === 'admin'
+          ? { label: 'Open library settings', onClick: () => navigateTo({ kind: 'console', section: 'libraries' }) }
+          : undefined
+      }
+    />
+  );
+  // A library page whose library isn't in hand: the list is still coming, or it failed to load.
+  const awaitingLibrary = librariesFailed ? (
+    <LoadError title="Couldn’t load this library" onRetry={retryGrid} />
+  ) : (
+    <LibraryPageSkeleton />
+  );
   // When changing filters or sort inside the same library, keep the previous wall visible (dimmed)
-  // while the new query loads instead of flashing a skeleton or empty state.
+  // while the new query loads instead of flashing a skeleton or empty state. Not once it has failed:
+  // the old titles would pass for the new result.
   const sameLibraryPrev =
     !gridReady &&
+    !gridFailed &&
     view.kind === 'library' &&
     gridState.key.includes(`|library:${view.libraryId}:`) &&
-    (gridState.series.length > 0 || gridState.items.length > 0);
+    (gridState.series.length > 0 || (gridState.slots?.items.length ?? 0) > 0);
   const sameSearchPrev =
     !gridReady &&
+    !gridFailed &&
     search.trim() !== '' &&
     gridState.key.includes('|search:') &&
     (gridState.series.length > 0 || gridState.items.length > 0);
@@ -1792,10 +1841,10 @@ export function App() {
   const activeLibrary =
     view.kind === 'library' ? libraries.find((l) => l.id === view.libraryId) ?? null : null;
 
-  // Footer under paginated grids: an IntersectionObserver sentinel, a spinner while fetching,
-  // and a manual retry if a page failed. Hidden on the anime "Series" tab (items aren't shown).
+  // Footer under Discover's grid: an IntersectionObserver sentinel, a spinner while fetching,
+  // and a manual retry if a page failed.
   const gridLoadMoreFooter =
-    gridHasMore && !(activeLibrary?.kind === 'anime' && animeFilter === 'series') ? (
+    gridHasMore ? (
       <div ref={loadMoreSentinelRef} className="flex justify-center py-8 text-xs text-ink-secondary">
         {loadMoreFailed ? (
           <button
@@ -1902,7 +1951,7 @@ export function App() {
   const isFullBleedPage =
     view.kind === 'item' || view.kind === 'series' || view.kind === 'collection' || isWatchView;
   const requestsEnabled = Boolean(systemInfo.requests_enabled);
-  const canAccessRequests = requestsEnabled && (user.role === 'admin' || user.can_request !== false);
+  const canAccessRequests = requestsEnabled && !user.is_kids && (user.role === 'admin' || user.can_request !== false);
   const collectionsEnabled = systemInfo.collections_enabled === true;
   const watchTogetherEnabled = systemInfo.watch_together_enabled !== false;
 
@@ -1933,7 +1982,7 @@ export function App() {
     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser });
   const openItem = (it: MediaItemSummary) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it });
   // A series card for a batch of new episodes, otherwise the single item (an episode added on its own
-  // shows its S01E05 · title line).
+  // shows its S1 E5 · title line).
   const renderRecentCard = (entry: RecentlyAddedEntry) =>
     entry.type === 'series' ? (
       <SeriesCard
@@ -1957,6 +2006,14 @@ export function App() {
     view.kind === 'home' &&
     !isSearching &&
     (upNextEntries.length > 0 || watchlistItems.length > 0 || homeShelves.some((sh) => sh.entries.length > 0));
+
+  const homePartFailed = homeFailed.upNext || homeFailed.watchlist || homeFailed.shelves.length > 0;
+  const homeAllFailed = allOfHomeFailed(homeFailed, {
+    libraries: libraries.length,
+    librariesFailed,
+    shelves: homeShelves.length,
+    hasTitles: showHomeStage,
+  });
 
   // Nothing appears twice on Home: each row leaves out what the carousel and the rows above it already
   // show, matching episodes to their series as well as items by id.
@@ -1982,7 +2039,7 @@ export function App() {
     switch (target.kind) {
       case 'library': {
         const lib = libraries.find((l) => l.id === target.libraryId);
-        if (lib) prefetchLibraryView(lib, sort, ratingSource, GRID_PAGE_SIZE);
+        if (lib) prefetchLibraryView(lib, sort, ratingSource);
         else warmChunk(chunkLoaders.libraryPage);
         break;
       }
@@ -1993,7 +2050,7 @@ export function App() {
         prefetchCollectionsView();
         break;
       case 'history':
-        warmChunk(chunkLoaders.watchInsights);
+        warmChunk(chunkLoaders.historyPage);
         break;
       case 'requests':
         warmChunk(chunkLoaders.requestsPage);
@@ -2012,6 +2069,19 @@ export function App() {
         break;
     }
   };
+
+  // Title pages: where Back goes when there is no earlier page.
+  const titleFallback: View | null =
+    view.kind === 'item'
+      ? { kind: 'home' }
+      : view.kind === 'series'
+        ? libraryOrHome(view.libraryId, libraries, librariesLoaded && !librariesFailed)
+        : view.kind === 'collection'
+          ? { kind: 'collections' }
+          : null;
+  const titleBack = titleFallback
+    ? { label: backLabelFor(titleFallback), onBack: () => goBack(titleFallback) }
+    : undefined;
 
   const shellNav: ShellNavProps = {
     user,
@@ -2047,9 +2117,9 @@ export function App() {
     },
     onOpenProfileSwitcher: () => {
       warmChunk(chunkLoaders.profileSwitcher);
-      setShowProfileSwitcher(true);
+      askToLeave(() => setShowProfileSwitcher(true));
     },
-    onSignOut: handleLogout,
+    onSignOut: () => askToLeave(() => void handleLogout()),
     consoleNav:
       view.kind === 'console' && user.role === 'admin'
         ? { section: view.section, badges: consoleBadges }
@@ -2068,8 +2138,9 @@ export function App() {
     },
     {
       id: 'favorites',
-      label: 'Favorites',
+      label: 'Favourites',
       detail: 'My List',
+      keywords: 'favorites favourites liked hearts saved',
       icon: <Heart className={iconClass} />,
       run: () => navigateTo({ kind: 'mylist', tab: 'favorites' }),
     },
@@ -2109,11 +2180,11 @@ export function App() {
       : []),
     {
       id: 'switch-profile',
-      label: 'Switch Profile',
+      label: 'Switch profile',
       detail: 'Change household profile',
       keywords: 'profile user account kids household pin',
       icon: <Users className={iconClass} />,
-      run: () => setShowProfileSwitcher(true),
+      run: () => askToLeave(() => setShowProfileSwitcher(true)),
     },
     {
       id: 'settings',
@@ -2167,14 +2238,27 @@ export function App() {
       }}
     >
     <div className="lune-backdrop isolate min-h-dvh flex">
+      {!isWatchView && (
+        <a
+          href="#main-content"
+          onClick={(e) => {
+            // Following the hash would fire `popstate`, which the router treats as Back.
+            e.preventDefault();
+            document.getElementById('main-content')?.focus();
+          }}
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:inline-flex focus:items-center focus:h-11 focus:px-5 focus:rounded-full focus:bg-accent focus:text-on-accent focus:text-sm font-semibold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-tone/55"
+        >
+          Skip to content
+        </a>
+      )}
       {!isWatchView && <AppSidebar {...shellNav} />}
 
       <div className={`flex-1 min-w-0 flex flex-col ${isWatchView ? '' : MOBILE_TAB_BAR_PADDING}`}>
-      {!isWatchView && <MobileTopBar {...shellNav} />}
+      {!isWatchView && <MobileTopBar {...shellNav} back={titleBack} />}
 
       {/* Full-Bleed Detail Pages (Item / Series) */}
       {isFullBleedPage ? (
-        <main className="flex-1 w-full">
+        <main id="main-content" tabIndex={-1} className="flex-1 w-full focus:outline-none">
           <ChunkErrorBoundary resetKey={viewToPath(view)}>
           {view.kind === 'item' && (
             <Suspense
@@ -2194,6 +2278,7 @@ export function App() {
                 refreshKey={detailRefreshKey}
                 backLabel={backLabelFor({ kind: 'home' })}
                 onBack={() => goBack({ kind: 'home' })}
+                onGoHome={() => navigateTo({ kind: 'home' })}
                 onPlay={(it, opts) => startPlayback(it, opts)}
                 onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
                 onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
@@ -2226,28 +2311,22 @@ export function App() {
                   isAdmin={user.role === 'admin'}
                   backLabel={backLabelFor({ kind: 'collections' })}
                   onBack={() => goBack({ kind: 'collections' })}
+                  onGoHome={() => navigateTo({ kind: 'home' })}
                   onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
                   onPlay={(it) => startPlayback(it)}
                   onDeleted={() => navigateTo({ kind: 'collections' })}
                 />
               </Suspense>
             ) : (
-              <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12">
-                <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                  <div className="text-sm font-medium text-ink">Collections are disabled</div>
-                  <p className="text-xs text-ink-secondary">
-                    Collections are currently turned off on this server.
-                  </p>
-                </div>
-              </div>
+              <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-5 sm:py-8">{collectionsOff}</div>
             )
           )}
           {view.kind === 'series' && (
             <Suspense
               fallback={
                 <DetailHeroSkeleton
-                  backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
-                  onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                  backLabel={titleBack!.label}
+                  onBack={titleBack!.onBack}
                 />
               }
             >
@@ -2257,8 +2336,9 @@ export function App() {
                 title={view.title}
                 initialSeries={view.initialSeries}
                 isAdmin={user.role === 'admin'}
-                backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
-                onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                backLabel={titleBack!.label}
+                onBack={titleBack!.onBack}
+                onGoHome={() => navigateTo({ kind: 'home' })}
                 onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
                 onPlayEpisode={(ep) => startPlayback(ep)}
                 onWatchTogether={watchTogetherEnabled ? startTogether : undefined}
@@ -2275,7 +2355,11 @@ export function App() {
           </ChunkErrorBoundary>
         </main>
       ) : (
-        <>
+        <div
+          id={showHomeStage ? 'main-content' : undefined}
+          tabIndex={showHomeStage ? -1 : undefined}
+          className="flex-1 min-w-0 flex flex-col focus:outline-none"
+        >
         {showHomeStage && (
           <HomeStage
             upNext={upNextEntries}
@@ -2283,6 +2367,8 @@ export function App() {
             unwatched={homeDiscovery.unwatched}
             discoverySettled={homeDiscovery.unwatchedSettled}
             onRemoveUpNext={handleRemoveContinueWatching}
+            startAt={entryStageCardRef.current.get(currentEntryIdRef.current)}
+            onFront={(keys) => entryStageCardRef.current.set(currentEntryIdRef.current, keys)}
             onPlay={(it) => startPlayback(it)}
             onOpenItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
             onOpenSeries={(ser) =>
@@ -2292,7 +2378,9 @@ export function App() {
         )}
         {/* Standard Padded Container Views */}
         <main
-          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-12 ${
+          id={showHomeStage ? undefined : 'main-content'}
+          tabIndex={showHomeStage ? undefined : -1}
+          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-12 focus:outline-none ${
             // The console is a working surface: let it use the whole window.
             view.kind === 'console' ? '' : 'max-w-[1600px] '
           }${
@@ -2304,6 +2392,32 @@ export function App() {
           }`}
         >
           <ChunkErrorBoundary resetKey={viewToPath(view)}>
+          {view.kind === 'not_found' && (
+            <div className="py-24 flex flex-col items-center text-center">
+              <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+                Page not found
+              </h1>
+              <p className="mt-3 text-[15px] text-ink-secondary max-w-md leading-relaxed">
+                We couldn’t find a page at this address.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateTo({ kind: 'home' })}
+                className="mt-6 inline-flex items-center justify-center h-11 px-6 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              >
+                Go home
+              </button>
+            </div>
+          )}
+
+          {view.kind === 'console' && user.role !== 'admin' && (
+            <PageMessage
+              page="Console"
+              title="The Console is for admins"
+              text="It’s where this server is looked after. Whoever runs it can open it."
+              action={{ label: 'Go home', onClick: () => navigateTo({ kind: 'home' }) }}
+            />
+          )}
           {view.kind === 'console' && user.role === 'admin' && (
             <Suspense fallback={<RouteFallback />}>
               <AdminConsole
@@ -2316,6 +2430,14 @@ export function App() {
                     : goToTargetOrBack({ kind: 'console', section: 'insights' })
                 }
                 onOpenInLibrary={openInsightInLibrary}
+                requestsEnabled={requestsEnabled}
+                requestSettings={view.settings === true}
+                onRequestSettings={(open) =>
+                  open
+                    ? navigateTo({ kind: 'console', section: 'requests', settings: true })
+                    : goToTargetOrBack({ kind: 'console', section: 'requests' })
+                }
+                onOpenRequested={openRequestedTitle}
                 onBadgesChange={setConsoleBadges}
                 currentUserId={user.id}
                 libraries={libraries}
@@ -2367,43 +2489,19 @@ export function App() {
                 />
               </Suspense>
             ) : (
-              <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                <div className="text-sm font-medium text-ink">Collections are disabled</div>
-                <p className="text-xs text-ink-secondary">
-                  Collections are currently turned off on this server.
-                </p>
-              </div>
+              collectionsOff
             )
           )}
 
-          {view.kind === 'history' && !view.insight && (
+          {view.kind === 'history' && (
             <Suspense fallback={<RouteFallback />}>
-              <WatchInsights
-                scope="me"
-                header={
-                  <header className="min-w-0">
-                    <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
-                      History
-                    </h1>
-                    <p className="mt-2 text-[15px] text-ink-secondary">
-                      What you’ve watched on this profile, and how much.
-                    </p>
-                  </header>
-                }
-                onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
-              />
-            </Suspense>
-          )}
-
-          {view.kind === 'history' && view.insight && (
-            <Suspense fallback={<RouteFallback />}>
-              <InsightsDetail
-                scope="me"
-                subject={view.insight}
-                backLabel="History"
+              <HistoryPage
+                subject={view.insight?.kind === 'user' ? undefined : view.insight}
                 onBack={() => goToTargetOrBack({ kind: 'history' })}
                 onOpenTitle={(insight) => navigateTo({ kind: 'history', insight })}
+                onOpen={(e) => navigateTo({ kind: 'item', itemId: e.item_id, initialItem: e.item })}
                 onOpenInLibrary={openInsightInLibrary}
+                onResume={(e, fromMS) => e.item && startPlayback(e.item, fromMS ? { startPositionMS: fromMS } : undefined)}
               />
             </Suspense>
           )}
@@ -2412,21 +2510,19 @@ export function App() {
             canAccessRequests ? (
               <Suspense fallback={<PosterGridSkeleton count={12} />}>
                 <RequestsPage
-                  isAdmin={user.role === 'admin'}
-                  currentUserId={user.id}
+                  user={user}
                   onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })}
-                  onSelectSeries={(libraryId, title) =>
-                    navigateTo({ kind: 'series', libraryId, title })
-                  }
+                  onSelectSeries={(libraryId, title) => navigateTo({ kind: 'series', libraryId, title })}
+                  onOpenConsole={() => navigateTo({ kind: 'console', section: 'requests' })}
+                  onAccessChanged={refreshRequestAccess}
                 />
               </Suspense>
             ) : (
-              <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                <div className="text-sm font-medium text-ink">Requests are not available</div>
-                <p className="text-xs text-ink-secondary">
-                  Media requests are currently disabled on this server or for your account.
-                </p>
-              </div>
+              <RequestsUnavailable
+                serverOff={!requestsEnabled}
+                isAdmin={user.role === 'admin'}
+                onOpenSettings={() => navigateTo({ kind: 'console', section: 'requests', settings: true })}
+              />
             )
           )}
 
@@ -2437,37 +2533,37 @@ export function App() {
           )}
 
           {view.kind === 'together' && (
-            <div className="relative space-y-7">
+            <div className="relative space-y-6">
               <header className="min-w-0">
                 <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
                   Watch Together
                 </h1>
-                <p className="mt-2 text-[15px] text-ink-secondary">
-                  Watch in sync with friends and family, or join a room with a code.
+                <p className="mt-2 text-[15px] text-ink-secondary text-balance">
+                  Press play at the same moment, wherever you both are.
                 </p>
               </header>
               <Suspense fallback={<RouteFallback />}>
                 {systemInfo.watch_together_enabled !== false ? (
                   <WatchTogetherPeople
                     lead={
-                      <>
+                      <div className="space-y-4">
                         <WatchTogetherPendingInvites
                           invites={togetherInvites}
                           onAccept={acceptTogetherInvite}
                           onDecline={declineTogetherInvite}
                         />
-                        <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
-                      </>
+                        <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoin={joinTogetherByCode} />
+                      </div>
                     }
                   />
                 ) : (
-                  <div className="max-w-xl space-y-6">
+                  <div className="max-w-xl space-y-4">
                     <WatchTogetherPendingInvites
                       invites={togetherInvites}
                       onAccept={acceptTogetherInvite}
                       onDecline={declineTogetherInvite}
                     />
-                    <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+                    <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoin={joinTogetherByCode} />
                   </div>
                 )}
               </Suspense>
@@ -2479,7 +2575,7 @@ export function App() {
             const firstPoster = searchEntries
               .map((e) => (e.kind === 'series' ? e.series.poster_url : e.item.poster_url))
               .find(Boolean);
-            const searchLoading = !gridReady;
+            const searchLoading = !gridReady && !gridFailed;
             return (
               <div className="relative">
                 <HoverAmbient fallback={firstPoster} resetKey={search.trim()} />
@@ -2502,7 +2598,9 @@ export function App() {
                     </>
                   }
                 />
-                {searchLoading && count === 0 ? (
+                {gridFailed ? (
+                  <LoadError title="Couldn’t load these results" onRetry={retryGrid} />
+                ) : searchLoading && count === 0 ? (
                   viewMode === 'list' ? (
                     <ListRowsSkeleton count={6} className="relative mt-6" />
                   ) : (
@@ -2551,6 +2649,13 @@ export function App() {
 
           {view.kind === 'home' && !isSearching && (
             <div className="space-y-10">
+              {homeAllFailed && <LoadError title="Couldn’t load Home" retrying={homeLoading} onRetry={retryGrid} />}
+              {!homeAllFailed && homeFailed.upNext && upNextEntries.length === 0 && (
+                <ShelfFailed name="Continue watching" retrying={homeLoading} onRetry={retryGrid} />
+              )}
+              {!homeAllFailed && homeFailed.watchlist && watchlistItems.length === 0 && (
+                <ShelfFailed name="My watchlist" retrying={homeLoading} onRetry={retryGrid} />
+              )}
               {homeRows.watchlist.length > 0 && (
                 <MediaShelf
                   itemCount={homeRows.watchlist.length}
@@ -2560,7 +2665,7 @@ export function App() {
                       onClick={() => navigateTo({ kind: 'mylist', tab: 'watchlist' })}
                       className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
                     >
-                      <span>My Watchlist</span>
+                      <span>My watchlist</span>
                       <ChevronRight className="w-4 h-4 text-ink-secondary group-hover:text-ink group-hover:translate-x-0.5 transition-all" />
                     </button>
                   }
@@ -2574,41 +2679,51 @@ export function App() {
                         }
                         onPreview={tintFrom}
                         onRemove={handleRemoveWatchlist}
-                        removeLabel="Remove from Watchlist"
+                        removeLabel="Remove from watchlist"
                       />
                     </div>
                   ))}
                 </MediaShelf>
               )}
 
-              {libraries.length === 0 ? (
+              {homeAllFailed ? null : libraries.length === 0 ? (
                 !librariesLoaded || homeLoading ? (
                   <HomePageSkeleton />
+                ) : librariesFailed ? (
+                  <LoadError title="Couldn’t load your libraries" onRetry={retryGrid} />
                 ) : (
-                  <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center flex flex-col items-center">
-                    <div className="w-12 h-12 rounded-2xl bg-elevated flex items-center justify-center text-ink mb-4">
-                      <FolderOpen className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-base font-semibold text-ink">Your universe is ready</h3>
-                    <p className="text-xs text-ink-secondary mt-1 max-w-sm">
-                      Register a media folder in the Console to scan your movies, shows, anime, or music.
-                    </p>
-                    {user.role === 'admin' && (
-                      <button
-                        type="button"
-                        onClick={() => navigateTo({ kind: 'console', section: 'libraries' })}
-                        className="mt-5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
-                      >
-                        Configure Libraries
-                      </button>
-                    )}
-                  </div>
+                  <Suspense fallback={null}>
+                    <HomeStart
+                      isAdmin={user.role === 'admin'}
+                      onChanged={handleCatalogMutated}
+                      onOpenConsole={() => navigateTo({ kind: 'console', section: 'libraries' })}
+                    />
+                  </Suspense>
                 )
               ) : homeShelves.length === 0 && (!homeLoaded || homeLoading) ? (
                 <HomePageSkeleton />
+              ) : homeLoaded && !showHomeStage && !homePartFailed ? (
+                <Suspense fallback={null}>
+                  <HomeFilling
+                    libraries={libraries}
+                    isAdmin={user.role === 'admin'}
+                    onChanged={handleCatalogMutated}
+                    onOpenConsole={() => navigateTo({ kind: 'console', section: 'libraries' })}
+                  />
+                </Suspense>
               ) : (
                 homeRows.recent.map(({ library, entries }) => {
                   const count = entries.length;
+                  if (homeFailed.shelves.includes(library.id) && !homeShelves.some((sh) => sh.library.id === library.id && sh.entries.length > 0)) {
+                    return (
+                      <ShelfFailed
+                        key={library.id}
+                        name={`Recently added in ${library.name}`}
+                        retrying={homeLoading}
+                        onRetry={retryGrid}
+                      />
+                    );
+                  }
                   if (count === 0) return null;
                   return (
                     <MediaShelf
@@ -2620,7 +2735,7 @@ export function App() {
                           onClick={() => navigateTo({ kind: 'recent', libraryId: library.id })}
                           className="group inline-flex items-center gap-1 text-lg font-semibold tracking-[-0.02em] text-ink hover:text-ink transition-colors cursor-pointer"
                         >
-                          <span>Recently Added in {library.name}</span>
+                          <span>Recently added in {library.name}</span>
                           <ChevronRight className="w-4 h-4 text-ink-secondary group-hover:text-ink group-hover:translate-x-0.5 transition-all" />
                         </button>
                       }
@@ -2643,6 +2758,10 @@ export function App() {
               view.tab === 'favorites'
                 ? !favoritesLoaded && favoriteItems.length === 0
                 : !myListLoaded && watchlistItems.length === 0;
+            const listFailed =
+              view.tab === 'favorites'
+                ? myListFailed.favorites && favoriteItems.length === 0
+                : myListFailed.watchlist && watchlistItems.length === 0;
             return (
               <Suspense fallback={<PosterGridSkeleton count={10} />}>
                 <MyListPage
@@ -2651,6 +2770,8 @@ export function App() {
                   watchlistItems={watchlistItems}
                   favoriteItems={favoriteItems}
                   loading={listLoading}
+                  failed={listFailed}
+                  onRetry={retryGrid}
                   viewMode={viewMode}
                   onViewModeChange={setViewMode}
                   onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}
@@ -2663,7 +2784,7 @@ export function App() {
             );
           })()}
 
-          {view.kind === 'recent' && !recentLibrary && !librariesLoaded && <LibraryPageSkeleton />}
+          {view.kind === 'recent' && !recentLibrary && awaitingLibrary}
 
           {view.kind === 'recent' && recentLibrary && (
             <div className="relative">
@@ -2695,7 +2816,9 @@ export function App() {
                   </>
                 }
               />
-              {!gridReady ? (
+              {gridFailed ? (
+                <LoadError title="Couldn’t load what’s new" onRetry={retryGrid} />
+              ) : !gridReady ? (
                 viewMode === 'list' ? (
                   <ListRowsSkeleton count={8} className="relative mt-6" />
                 ) : (
@@ -2742,7 +2865,9 @@ export function App() {
                     ) : undefined
                   }
                 />
-                {!gridReady ? (
+                {gridFailed ? (
+                  <LoadError title={`Couldn’t load ${view.value}`} onRetry={retryGrid} />
+                ) : !gridReady ? (
                   viewMode === 'list' ? (
                     <ListRowsSkeleton count={8} className="relative mt-6" />
                   ) : (
@@ -2776,39 +2901,19 @@ export function App() {
             );
           })()}
 
-          {view.kind === 'library' && !activeLibrary && !isSearching && !librariesLoaded && (
-            <LibraryPageSkeleton />
-          )}
+          {view.kind === 'library' && !activeLibrary && !isSearching && awaitingLibrary}
 
           {view.kind === 'library' && activeLibrary && !isSearching && (() => {
-            const favIdSet = favoritesOnly ? new Set(favoriteItems.map((f) => f.id)) : null;
-            const favSeriesSet = favoritesOnly
-              ? new Set(
-                  favoriteItems
-                    .filter((f) => f.series_title)
-                    .map((f) => `${f.library_id}:${f.series_title!.toLowerCase()}`),
-                )
-              : null;
-            const visibleSeries =
-              activeLibrary.kind !== 'anime' || animeFilter !== 'movies'
-                ? favSeriesSet
-                  ? libSeries.filter((s) => favSeriesSet.has(`${s.library_id}:${s.title.toLowerCase()}`))
-                  : libSeries
-                : [];
-            const visibleItems =
-              activeLibrary.kind !== 'anime' || animeFilter !== 'series'
-                ? favIdSet
-                  ? libItems.filter((it) => favIdSet.has(it.id))
-                  : libItems
-                : [];
+            const wall =
+              (gridState.key === activeGridKey ? gridState : cachedGrid) ?? (sameLibraryPrev ? gridState : undefined);
+            const libFilms = wall?.slots?.items ?? [];
+            const visibleSeries = activeLibrary.kind === 'anime' && animeFilter === 'movies' ? [] : libSeries;
+            const visibleItems = activeLibrary.kind === 'anime' && animeFilter === 'series' ? [] : libFilms;
             const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-            const filmTotal =
-              (gridState.key === activeGridKey ? gridState.itemsTotal : cachedGrid?.itemsTotal) ?? libItems.length;
-            const filtered = countActiveFilters(filters) > 0 || favoritesOnly;
-            const libraryLoading = (!gridReady && !sameLibraryPrev) || (favoritesOnly && !favoritesLoaded);
-            // Filtered: how many match, out of the whole library where the total is known.
-            const shownFilms = favoritesOnly ? visibleItems.length : filmTotal;
-            const librarySubtitle = libraryLoading
+            const filmTotal = libFilms.length;
+            const filtered = countActiveFilters(filters) > 0 || Boolean(filters.favorite);
+            const libraryLoading = !gridFailed && !gridReady && !sameLibraryPrev;
+            const librarySubtitle = libraryLoading || gridFailed
               ? activeLibrary.kind === 'movies'
                 ? plural(activeLibrary.item_count, 'film', 'films')
                 : activeLibrary.kind === 'shows'
@@ -2816,15 +2921,15 @@ export function App() {
                   : plural(activeLibrary.item_count, 'item', 'items')
               : filtered
                 ? activeLibrary.kind === 'movies'
-                  ? `${shownFilms} of ${plural(activeLibrary.item_count, 'film', 'films')}`
+                  ? `${filmTotal} of ${plural(activeLibrary.item_count, 'film', 'films')}`
                   : `Showing ${[
                       visibleSeries.length > 0 || activeLibrary.kind === 'shows'
                         ? plural(visibleSeries.length, 'series', 'series')
                         : null,
                       activeLibrary.kind !== 'shows' && (visibleItems.length > 0 || visibleSeries.length === 0)
                         ? activeLibrary.kind === 'anime'
-                          ? plural(shownFilms, 'film', 'films')
-                          : plural(shownFilms, 'title', 'titles')
+                          ? plural(filmTotal, 'film', 'films')
+                          : plural(filmTotal, 'title', 'titles')
                         : null,
                     ]
                       .filter(Boolean)
@@ -2834,7 +2939,7 @@ export function App() {
                   : activeLibrary.kind === 'anime'
                     ? [
                         libSeries.length > 0 ? plural(libSeries.length, 'series', 'series') : null,
-                        libItems.length > 0 ? plural(filmTotal, 'film', 'films') : null,
+                        filmTotal > 0 ? plural(filmTotal, 'film', 'films') : null,
                       ]
                         .filter(Boolean)
                         .join(' · ')
@@ -2842,7 +2947,9 @@ export function App() {
                       ? plural(activeLibrary.item_count, 'film', 'films')
                       : plural(activeLibrary.item_count, 'item', 'items');
             const activeFilterCount = countActiveFilters(filters);
-            const showAnimeSwitch = activeLibrary.kind === 'anime' && libSeries.length > 0 && libItems.length > 0;
+            // Stays while it is narrowing the list, or there would be no way back from an empty one.
+            const showAnimeSwitch =
+              activeLibrary.kind === 'anime' && (animeFilter !== 'all' || (libSeries.length > 0 && filmTotal > 0));
             return (
               <Suspense fallback={<LibraryPageSkeleton />}>
                 <LibraryPage
@@ -2850,8 +2957,14 @@ export function App() {
                   subtitle={librarySubtitle}
                   series={visibleSeries}
                   items={visibleItems}
+                  letters={wall?.letters}
+                  onNeedItems={libraryPages.want}
+                  pagesFailed={libraryPages.failed}
+                  onRetryPages={libraryPages.retry}
                   loading={libraryLoading}
                   refreshing={sameLibraryPrev}
+                  loadError={gridFailed ? `Couldn’t load ${activeLibrary.name}` : undefined}
+                  onRetry={retryGrid}
                   facets={activeFacets}
                   filters={filters}
                   onFiltersChange={setFilters}
@@ -2859,13 +2972,11 @@ export function App() {
                   onSortChange={setSort}
                   viewMode={viewMode}
                   onViewModeChange={setViewMode}
-                  favoritesOnly={favoritesOnly}
-                  onFavoritesOnlyChange={setFavoritesOnly}
                   animeFilter={showAnimeSwitch ? animeFilter : undefined}
                   onAnimeFilterChange={showAnimeSwitch ? setAnimeFilter : undefined}
                   emptyMessage={
-                    favoritesOnly
-                      ? `No favorites in ${activeLibrary.name} yet.`
+                    filters.favorite && activeFilterCount === 0
+                      ? `No favourites in ${activeLibrary.name} yet.`
                       : activeFilterCount > 0
                         ? `Nothing in ${activeLibrary.name} matches these filters.`
                         : `${activeLibrary.name} is empty. Run a scan in Console to fill it.`
@@ -2876,14 +2987,13 @@ export function App() {
                   }
                   onPlay={(it) => startPlayback(it)}
                   onScrollContainerChange={handleLibraryScrollContainer}
-                  footer={gridLoadMoreFooter}
                 />
               </Suspense>
             );
           })()}
           </ChunkErrorBoundary>
         </main>
-        </>
+        </div>
       )}
       </div>
 
@@ -2904,16 +3014,18 @@ export function App() {
           onSelectCollection={(collectionId) =>
             navigateTo({ kind: 'collection', collectionId })
           }
-          onShowAllResults={(q, libraryId) => {
-            if (libraryId) {
-              if (view.kind !== 'library' || view.libraryId !== libraryId) {
-                navigateTo({ kind: 'library', libraryId });
+          onShowAllResults={(q, libraryId) =>
+            askToLeave(() => {
+              if (libraryId) {
+                if (view.kind !== 'library' || view.libraryId !== libraryId) {
+                  navigateTo({ kind: 'library', libraryId });
+                }
+              } else if (view.kind !== 'home') {
+                navigateTo({ kind: 'home' });
               }
-            } else if (view.kind !== 'home') {
-              navigateTo({ kind: 'home' });
-            }
-            setSearch(q);
-          }}
+              setSearch(q);
+            })
+          }
         />
       )}
 
@@ -2933,8 +3045,9 @@ export function App() {
             animeLibraryIds={new Set(libraries.filter((l) => l.kind === 'anime').map((l) => l.id))}
             launchOptions={view.launchOptions}
             userPreferences={user.preferences}
+            userId={user.id}
             onPreferencesSaved={(preferences) =>
-              setUser((prev) => (prev ? { ...prev, preferences } : prev))
+              setUser((prev) => (prev?.id === user.id ? { ...prev, preferences } : prev))
             }
             onClose={() => {
               setDetailRefreshKey((k) => k + 1);
@@ -2957,6 +3070,7 @@ export function App() {
             together={together}
             publicUrl={systemInfo.public_url}
             onLeaveTogether={() => void leaveTogether()}
+            isAdmin={user.role === 'admin'}
           />
           </Suspense>
         </ChunkErrorBoundary>
@@ -2966,28 +3080,18 @@ export function App() {
         <ChunkErrorBoundary resetKey="prefs" compact>
           <Suspense fallback={null}>
           <PreferencesModal
-            displayName={user.display_name}
-            username={user.username}
-            avatarUrl={user.avatar_url}
-            avatarIcon={user.avatar_icon}
-            initialPrefs={user.preferences}
-            isManaged={Boolean(user.is_managed)}
+            user={user}
             serverVersion={systemInfo.version}
             tagline={systemInfo.tagline}
             onClose={() => setShowPrefs(false)}
-            onSaved={(displayName, preferences) =>
-              setUser((prev) => (prev ? { ...prev, display_name: displayName, preferences } : prev))
-            }
-            onAvatarChanged={({ avatar_url, avatar_icon }) =>
-              setUser((prev) => (prev ? { ...prev, avatar_url, avatar_icon } : prev))
-            }
+            onUserChanged={(changes) => setUser((prev) => (prev?.id === user.id ? { ...prev, ...changes } : prev))}
             onWatchStateImported={() => {
               handleCatalogMutated();
               setDetailRefreshKey((k) => k + 1);
             }}
             onOpenProfiles={() => {
               setShowPrefs(false);
-              setShowProfileSwitcher(true);
+              askToLeave(() => setShowProfileSwitcher(true));
             }}
             watchTogetherEnabled={watchTogetherEnabled}
             onOpenWatchTogether={() => {

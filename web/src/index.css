@@ -2,6 +2,9 @@
 @import "./tokens.css";
 @import "./fonts.css";
 
+/* A phone held sideways: too short for stacked sheets and tall cards. */
+@custom-variant short (@media (orientation: landscape) and (max-height: 500px));
+
 @theme inline {
   --color-canvas: var(--lune-bg-canvas);
   --color-surface: var(--lune-bg-surface);
@@ -173,6 +176,13 @@ body {
   min-width: 0;
 }
 
+/* `PHONE_HIDDEN_META`: leaves with its separator. */
+@media (max-width: 639.98px) {
+  .lune-meta-item:has(> .lune-phone-hidden) {
+    display: none;
+  }
+}
+
 .lune-meta-item::before {
   content: "\00B7";
   flex: none;
@@ -294,14 +304,15 @@ body {
 }
 
 /*
- * Home stage ("one big shelf"). The focused card sits centred at --W wide; its neighbours are the
- * same card scaled down and turned slightly away, placed by --x (in card widths) from HomeStage.
- * Cards keep 16:9 on wide screens and go taller on phones so the title and actions have room.
+ * Home stage ("one big shelf"). The focused card sits centred at --W wide, with flat, nearly
+ * full-height neighbours a --gap away on either side. HomeStage moves the cards (see
+ * lib/stageMotion.ts), so nothing here transitions their position. Cards keep 16:9 on wide screens;
+ * on phones they are tall, with the picture at the top fading into its own colour under the words.
  */
 .lune-stage {
   container-type: inline-size;
-  /* The far neighbours run off both window edges; fade them out evenly rather than cutting them. */
-  mask-image: linear-gradient(to right, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%);
+  /* The neighbours run off both window edges; fade them out evenly rather than cutting them. */
+  mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%);
   /* The mask clips at the box edge; extend the box under the rows so the cards' shadow isn't cut off. */
   padding-bottom: 72px;
   margin-bottom: -72px;
@@ -315,68 +326,53 @@ body {
 
 @media (max-width: 640px) {
   .lune-stage {
-    mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
   }
 }
 
 .lune-stage-track {
-  --W: min(900px, 64cqw);
-  --R: 0.5625;
-  /* Scales how far the neighbours sit from the centre; phones pull them in so a sliver of each peeks out. */
-  --xk: 1;
-  --stage-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* As large as the width allows, while the first row below still shows. */
+  --W: max(560px, min(78cqw, 1080px, calc((100svh - 300px) * 1.7778)));
+  --H: calc(var(--W) * 0.5625);
+  --gap: 20px;
+  /* The neighbours' scale. */
+  --ns: 0.9;
+  --radius: 28px;
   position: relative;
-  height: calc(var(--W) * var(--R));
-  perspective: 1800px;
-}
-
-@container (max-width: 900px) {
-  .lune-stage-track {
-    --W: 76cqw;
-  }
-}
-
-@container (max-width: 640px) {
-  .lune-stage-track {
-    --W: calc(100cqw - 64px);
-    --R: 1.18;
-    --xk: 0.74;
-  }
+  height: var(--H);
+  /* Sideways drags move the shelf; up and down still scrolls the page. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
 }
 
 .lune-stage-card {
-  --radius: 28px;
+  /* The picture's own colour, dark enough to read white text on. Neutral until it is known. */
+  --shade-h: 233;
+  --shade-s: 35%;
+  --shade-l: 6.7%;
+  --shade: var(--shade-h) var(--shade-s) var(--shade-l);
   position: absolute;
   top: 0;
   left: 50%;
   width: var(--W);
-  height: calc(var(--W) * var(--R));
+  height: var(--H);
+  margin-left: calc(var(--W) / -2);
   border-radius: var(--radius);
-  box-shadow: 0 28px 60px -18px rgba(0, 0, 0, 0.55);
-  transform: translateX(-50%) translateX(calc(var(--x) * var(--xk) * var(--W))) rotateY(var(--ry)) scale(var(--s));
-  opacity: var(--o);
-  filter: brightness(0.85);
-  transition:
-    transform 620ms var(--stage-ease),
-    opacity 420ms var(--stage-ease),
-    filter 420ms var(--stage-ease);
+  box-shadow: 0 30px 60px -22px rgba(0, 0, 0, 0.6);
+  will-change: transform;
 }
 
-.lune-stage-card[data-front] {
-  z-index: 2;
-  filter: none;
-}
-
-/* Over a light canvas, dimmed neighbours read as milky; keep them at full brightness and nearly opaque. */
+/* A little less deep on a light page, so its colour shows and a phone's card isn't a black slab. */
 [data-theme='light'] .lune-stage-card {
-  opacity: var(--ol);
-  filter: none;
+  --shade-l: 10%;
+  box-shadow: 0 30px 60px -24px rgba(0, 0, 0, 0.42);
 }
 
-@container (max-width: 640px) {
-  .lune-stage-card {
-    --radius: 24px;
-  }
+.lune-stage-track:focus-visible .lune-stage-card[data-front] {
+  outline: 2px solid color-mix(in srgb, var(--lune-text-primary) 80%, transparent);
+  outline-offset: 4px;
 }
 
 /*
@@ -388,40 +384,197 @@ body {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  border-radius: var(--radius);
+  border-radius: inherit;
   clip-path: inset(0 round var(--radius));
+  background: hsl(var(--shade));
 }
 
-/* Eased scrim: strong at the lower left where the copy sits, clear across the rest of the art. */
-.lune-stage-scrim {
+.lune-stage-clip::after {
+  content: '';
   position: absolute;
-  /* Overhangs the clip so its own edge never lands on the card's edge. */
-  inset: -2px;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  pointer-events: none;
+}
+
+.lune-stage-art {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.lune-stage-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+
+/* A poster standing in for a missing backdrop: keep the faces, which sit high. */
+.lune-stage-picture[data-tall] {
+  object-position: 50% 14%;
+}
+
+/*
+ * Eased steps, so no edge shows. Overhangs the clip so its own edge never lands on the card's edge.
+ * The words keep their size on a small card, so the shading does too: it never gets smaller than
+ * the block it sits behind.
+ */
+.lune-stage-shade {
+  position: absolute;
+  left: -2px;
+  bottom: -2px;
+  width: max(100% + 4px, 860px);
+  height: max(100% + 4px, 470px);
+  pointer-events: none;
+  will-change: opacity;
+  /* One layer along the bottom, light enough to leave the picture's right side alone, and one from
+     the corner the words sit in. Even over pure white they keep the details line above 4.5:1 and the
+     title above 3:1. */
   background:
-    linear-gradient(to right, rgba(6, 7, 14, 0.72) 0%, rgba(6, 7, 14, 0.42) 34%, rgba(6, 7, 14, 0.12) 62%, transparent 80%),
-    linear-gradient(to top, rgba(6, 7, 14, 0.7) 0%, rgba(6, 7, 14, 0.28) 32%, transparent 58%);
+    linear-gradient(to top, hsl(var(--shade) / 0.72) 0%, hsl(var(--shade) / 0.58) 12%, hsl(var(--shade) / 0.42) 25%, hsl(var(--shade) / 0.26) 38%, hsl(var(--shade) / 0.12) 50%, transparent 66%),
+    radial-gradient(92% 100% at 0% 100%, hsl(var(--shade) / 0.78) 0%, hsl(var(--shade) / 0.66) 40%, hsl(var(--shade) / 0.48) 65%, hsl(var(--shade) / 0.2) 85%, transparent 100%);
 }
 
-@container (max-width: 640px) {
-  .lune-stage-scrim {
-    background: linear-gradient(to top, rgba(6, 7, 14, 0.88) 0%, rgba(6, 7, 14, 0.55) 38%, transparent 70%);
-  }
+.lune-stage-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(6, 7, 14, 0.42);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
 }
 
-/* The copy settles in after the card arrives, so a flick reads as the card moving, not text sliding. */
-.lune-stage-card[data-front] .lune-stage-info {
-  animation: lune-stage-info 520ms var(--stage-ease) 140ms both;
+/* Over a light page the neighbours need far less dimming to sit back. */
+[data-theme='light'] .lune-stage-card .lune-stage-dim {
+  background: rgba(6, 7, 14, 0.2);
 }
 
-@keyframes lune-stage-info {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-    filter: blur(6px);
-  }
+.lune-stage-peek {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  cursor: pointer;
+  transition: background-color 180ms ease;
 }
 
+.lune-stage-info {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  bottom: 36px;
+  will-change: opacity, transform;
+}
+
+.lune-stage-info h2 {
+  max-width: 11.5em;
+  padding-bottom: 0.1em;
+  font-size: clamp(32px, calc(var(--W) * 0.066), 68px);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -0.038em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.lune-stage-info h2[data-long] {
+  font-size: clamp(30px, calc(var(--W) * 0.056), 58px);
+}
+
+.lune-stage-meta {
+  margin-top: 8px;
+  font-size: 15px;
+  line-height: 22px;
+  color: rgba(255, 255, 255, 0.86);
+  font-variant-numeric: tabular-nums;
+}
+
+.lune-stage-meta .lune-meta-item::before {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.lune-stage-meta .lune-meta-item:has(> .lune-stage-episode) {
+  max-width: 100%;
+}
+
+.lune-stage-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.lune-stage-play,
+.lune-stage-details {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 48px;
+  border-radius: 9999px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.lune-stage-play {
+  background: #fff;
+  color: #0c0d12;
+}
+
+.lune-stage-details {
+  padding: 0 20px;
+  background: rgba(255, 255, 255, 0.13);
+  color: #fff;
+}
+
+/* In the picture's top corner, out of the way of Resume. The target is larger than the disc. */
+.lune-stage-remove {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  color: #fff;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 180ms ease;
+}
+
+.lune-stage-remove span {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: rgba(6, 7, 14, 0.5);
+  transition: background-color 160ms ease;
+}
+
+.lune-stage-remove:focus-visible {
+  opacity: 1;
+}
+
+.lune-stage-clip :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+/* In the middle of the space between the front card and the window edge. */
 .lune-stage-arrow {
+  --edge: max(14px, calc((50% - var(--W) / 2 - var(--gap)) / 2 - 12px));
   position: absolute;
   top: 50%;
   z-index: 3;
@@ -432,20 +585,22 @@ body {
   place-items: center;
   border-radius: 9999px;
   color: var(--lune-text-primary);
+  opacity: 0;
   cursor: pointer;
-  transition: background-color 180ms ease, transform 180ms ease;
+  transition: opacity 180ms ease;
 }
 
 .lune-stage-arrow[data-side='prev'] {
-  left: calc(50% - var(--W) / 2 - 22px);
+  left: var(--edge);
 }
 
 .lune-stage-arrow[data-side='next'] {
-  right: calc(50% - var(--W) / 2 - 22px);
+  right: var(--edge);
 }
 
-.lune-stage-arrow:hover {
-  transform: scale(1.06);
+.lune-stage-track:focus-visible .lune-stage-arrow,
+.lune-stage-track:has(:focus-visible) .lune-stage-arrow {
+  opacity: 1;
 }
 
 .lune-stage-arrow:focus-visible {
@@ -453,22 +608,151 @@ body {
   outline-offset: 2px;
 }
 
+@media (hover: hover) {
+  .lune-stage-track:hover .lune-stage-arrow,
+  .lune-stage-card[data-front]:hover .lune-stage-remove {
+    opacity: 1;
+  }
+
+  .lune-stage-peek:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .lune-stage-play:hover {
+    background: #e5e5ea;
+  }
+
+  .lune-stage-details:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+
+  .lune-stage-remove:hover span {
+    background: rgba(6, 7, 14, 0.75);
+  }
+}
+
+/* Touch swipes the cards and can't point, so there are no arrows and Remove always shows. */
 @media (hover: none) {
   .lune-stage-arrow {
     display: none;
   }
+
+  .lune-stage-remove {
+    opacity: 1;
+  }
 }
 
-/* On a phone-width stage the arrows would sit over the card's title; the dots and the peeking
-   neighbours do their job there. */
+/* The still over a dot (pointer or keyboard only). */
+.lune-stage-still {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% - 10px);
+  width: 184px;
+  padding: 6px;
+  border-radius: 16px;
+  translate: -50% 0;
+  pointer-events: none;
+  transition: left 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: lune-stage-still 160ms ease both;
+}
+
+@keyframes lune-stage-still {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
 @container (max-width: 640px) {
+  .lune-stage-track {
+    --W: calc(100cqw - 60px);
+    --H: min(calc(var(--W) * 1.34), max(400px, calc(100svh - 372px)));
+    --gap: 9px;
+    --ns: 0.94;
+    --radius: 26px;
+  }
+
+  /* The picture keeps the top of the card; the words sit on its colour, not on a face or lettering. */
+  .lune-stage-art {
+    bottom: auto;
+    height: 76%;
+    mask-image: linear-gradient(#000 58%, rgba(0, 0, 0, 0.5) 74%, transparent 90%);
+  }
+
+  .lune-stage-picture[data-tall] {
+    object-position: 50% 0;
+  }
+
+  .lune-stage-shade {
+    width: calc(100% + 4px);
+    height: calc(100% + 4px);
+    background: linear-gradient(to top, hsl(var(--shade)) 24%, hsl(var(--shade) / 0.72) 36%, hsl(var(--shade) / 0.28) 48%, transparent 60%);
+  }
+
+  .lune-stage-info {
+    left: 22px;
+    right: 22px;
+    bottom: 22px;
+  }
+
+  .lune-stage-info h2 {
+    font-size: 34px;
+    letter-spacing: -0.034em;
+  }
+
+  .lune-stage-info h2[data-long] {
+    font-size: 28px;
+    line-height: 1.06;
+  }
+
+  .lune-stage-meta {
+    margin: 5px -8px 0 -2px;
+    font-size: 13px;
+  }
+
+  .lune-stage-meta .lune-meta-row {
+    margin-left: -12px;
+    row-gap: 0;
+  }
+
+  .lune-stage-meta .lune-meta-item::before {
+    width: 12px;
+  }
+
+  /* Leaves room for the episode code, so a long name stays on its line. */
+  .lune-stage-meta .lune-meta-item:has(> .lune-stage-episode) {
+    max-width: calc(100% - 68px);
+  }
+
+  .lune-stage-actions {
+    margin-top: 16px;
+  }
+
+  .lune-stage-play,
+  .lune-stage-details {
+    height: 46px;
+  }
+
   .lune-stage-arrow {
     display: none;
+  }
+
+  .lune-stage-remove {
+    top: 8px;
+    right: 8px;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lune-stage-still {
+    animation: none;
+    transition: none;
   }
 }
 
 /*
- * Glass: controls that float over artwork (segmented switch, stage arrows, Details). A real material,
+ * Glass: controls that float over artwork (segmented switch, stage arrows). A real material,
  * not a decoration: it only appears where something sits on top of a picture.
  */
 .lune-glass {
@@ -488,6 +772,8 @@ body {
 .lune-ambient {
   position: fixed;
   inset: 0;
+  /* A page's space-y-* would otherwise hold it off the bottom of the window. */
+  margin: 0;
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
@@ -543,23 +829,53 @@ body {
   );
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .lune-stage-card {
-    transition: none;
-  }
-
-  .lune-stage-card[data-front] .lune-stage-info {
-    animation: none;
-  }
-}
-
-/* Navigation glass (floating sidebar, phone tab bar): a touch more opaque than control glass so
+/* Navigation glass (floating sidebar): a touch more opaque than control glass so
    labels stay legible over any artwork, with a deeper float shadow. */
 .lune-rail {
   background: color-mix(in srgb, var(--lune-bg-surface) 58%, transparent);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent),
     0 18px 40px -16px rgba(0, 0, 0, 0.5);
+}
+
+/* Phone tab bar: dense, and with less colour boost than other glass, so its labels stay readable over any
+   poster. `.lune-glass` comes earlier in this file, so these win. */
+.lune-tab-bar {
+  background: color-mix(in srgb, var(--lune-bg-surface) 84%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent),
+    0 18px 40px -16px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+}
+
+/* A list that scrolls inside a panel fades at the edge where there is more (`useEdgeFade`). */
+.lune-edge-fade {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  scroll-padding-block: 32px;
+}
+.lune-edge-fade[data-fade-top] {
+  --fade-top: 32px;
+}
+.lune-edge-fade[data-fade-bottom] {
+  --fade-bottom: 32px;
+}
+.lune-edge-fade:is([data-fade-top], [data-fade-bottom]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
 }
 
 /* Floating menus and popovers portaled over artwork/posters: denser frost for crisp legibility. */
@@ -617,6 +933,12 @@ body {
 
 @media (min-width: 1024px) {
   .lune-detail-art {
+    --cx: 256px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .lune-detail-art {
     --cx: 304px;
   }
 }
@@ -646,6 +968,223 @@ body {
   }
 }
 
+.lune-detail {
+  /* The picture's own colour, for the shading on phones and behind a poster in light. Neutral until known. */
+  --shade-h: 233;
+  --shade-s: 35%;
+  --shade-l: 6.7%;
+  --shade: var(--shade-h) var(--shade-s) var(--shade-l);
+}
+
+.lune-detail-copy {
+  max-width: 760px;
+}
+
+@media (min-width: 640px) {
+  .lune-detail-body {
+    min-height: min(68vh, 640px);
+  }
+}
+
+/*
+ * No wide artwork: the poster stands at the right and the page's wash, made from the same poster,
+ * lights the room. The copy keeps clear of it, and the hero is just tall enough to hold it.
+ */
+.lune-detail[data-poster] {
+  --poster-w: 180px;
+  --poster-top: 72px;
+  --poster-right: 24px;
+}
+
+.lune-detail-poster {
+  position: absolute;
+  top: var(--poster-top);
+  right: var(--poster-right);
+  width: var(--poster-w);
+  aspect-ratio: 2 / 3;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 28px 60px -18px rgba(0, 0, 0, 0.7);
+}
+
+.lune-detail-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lune-detail-poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.lune-detail[data-poster] .lune-detail-scrim {
+  background: linear-gradient(90deg, rgba(8, 9, 12, 0.6) 0, rgba(8, 9, 12, 0.5) calc(var(--cx) + 420px), rgba(8, 9, 12, 0.12) 100%);
+  /* Nothing to hide at the foot, so the shading leaves slowly: over a bright poster a short fade shows as a band. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+}
+
+@media (min-width: 640px) {
+  .lune-detail[data-poster] .lune-detail-body {
+    min-height: calc(var(--poster-w) * 1.5 + var(--poster-top) + 60px);
+  }
+  .lune-detail[data-poster] .lune-detail-copy {
+    max-width: min(760px, calc(100% - var(--poster-w) - 32px));
+  }
+}
+
+@media (min-width: 768px) {
+  .lune-detail[data-poster] {
+    --poster-w: 220px;
+    --poster-top: 28px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .lune-detail[data-poster] {
+    --poster-w: 240px;
+    --poster-right: 48px;
+  }
+}
+
+/* Too narrow for the buttons beside the poster: they take the full width below it. */
+@media (min-width: 640px) and (max-width: 1279.98px) {
+  .lune-detail[data-poster] .lune-detail-body {
+    min-height: calc(var(--poster-w) * 1.5 + var(--poster-top) + 132px);
+  }
+  .lune-detail[data-poster] .lune-detail-actions,
+  .lune-detail[data-poster] .lune-collection-actions {
+    margin-right: calc(-32px - var(--poster-w));
+  }
+}
+
+@media (min-width: 1280px) {
+  .lune-detail[data-poster] {
+    --poster-w: 316px;
+  }
+  .lune-detail-poster {
+    border-radius: 28px;
+  }
+}
+
+/*
+ * Phones: the picture fills the top of the screen behind the clear top bar and eases into its own dark
+ * colour under the words, which start at a fixed height so a longer synopsis never moves the picture.
+ */
+@media (max-width: 639.98px) {
+  .lune-detail {
+    --hero-top: clamp(190px, 31svh, 258px);
+  }
+
+  .lune-detail-body {
+    padding-top: var(--hero-top);
+  }
+
+  .lune-detail-art {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .lune-detail-picture {
+    height: min(100%, 460px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.6) 76%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 55%, rgba(0, 0, 0, 0.6) 76%, transparent 100%);
+  }
+
+  /* The first layer keeps the top bar's buttons readable over a bright sky; the second carries the words. */
+  .lune-detail-scrim,
+  .lune-detail[data-poster] .lune-detail-scrim {
+    background:
+      linear-gradient(to bottom, rgba(6, 7, 14, 0.62) 0, rgba(6, 7, 14, 0.52) 44px, rgba(6, 7, 14, 0.2) 84px, transparent 120px),
+      linear-gradient(
+        to bottom,
+        transparent calc(var(--hero-top) - 120px),
+        hsl(var(--shade) / 0.34) calc(var(--hero-top) - 56px),
+        hsl(var(--shade) / 0.66) var(--hero-top),
+        hsl(var(--shade) / 0.8) calc(var(--hero-top) + 72px),
+        hsl(var(--shade) / 0.86) 100%
+      );
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%);
+  }
+
+  .lune-detail-poster {
+    top: 68px;
+    right: 16px;
+    width: auto;
+    height: calc(var(--hero-top) - 80px);
+    border-radius: 14px;
+  }
+
+  /* The last line fades out where "More" sits. */
+  .lune-detail-cut {
+    -webkit-mask:
+      linear-gradient(#000, #000) top / 100% calc(100% - 1lh) no-repeat,
+      linear-gradient(to left, transparent 56px, #000 104px) bottom / 100% 1lh no-repeat;
+    mask:
+      linear-gradient(#000, #000) top / 100% calc(100% - 1lh) no-repeat,
+      linear-gradient(to left, transparent 56px, #000 104px) bottom / 100% 1lh no-repeat;
+  }
+
+  /* One line: Play stretches, the rest are round. */
+  .lune-detail-actions {
+    flex-wrap: nowrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .lune-detail-actions button {
+    height: 48px;
+  }
+
+  .lune-detail-actions > button:first-child {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 0 12px;
+  }
+
+  .lune-detail-actions > :not(:first-child),
+  .lune-detail-actions > div > button {
+    flex: none;
+    width: 48px;
+  }
+}
+
+/* Small phones: five controls still fit on the line. */
+@media (max-width: 374.98px) {
+  .lune-detail-actions {
+    gap: 6px;
+  }
+
+  .lune-detail-actions button {
+    height: 44px;
+  }
+
+  .lune-detail-actions > button:first-child {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .lune-detail-actions > :not(:first-child),
+  .lune-detail-actions > div > button {
+    width: 44px;
+  }
+
+  .lune-detail-actions:has(> :nth-child(5)) > button:first-child > svg {
+    display: none;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .lune-detail-actions > button:first-child > svg {
+    display: none;
+  }
+}
+
 /* Glass tab switch on the title pages: the active segment is the ink colour, so it reads in both themes. */
 .lune-tabs [role='tab'][aria-selected='true'] {
   background: var(--lune-text-primary);
@@ -663,6 +1202,34 @@ body {
   border-radius: 24px;
   -webkit-mask-image: none;
   mask-image: none;
+}
+
+/* Phones: the card reaches the top and sides of the screen, and its own colour carries on below the picture. */
+@media (max-width: 767.98px) {
+  :root[data-theme='light'] .lune-detail-art {
+    inset: 0;
+    border-radius: 0 0 24px 24px;
+  }
+}
+
+:root[data-theme='light'] .lune-detail {
+  --shade-l: 10%;
+}
+
+@media (max-width: 639.98px) {
+  :root[data-theme='light'] .lune-detail-art {
+    background: hsl(var(--shade));
+  }
+
+  :root[data-theme='light'] .lune-detail-scrim {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* The wash is pale here, so the card itself is lit in the poster's colour. */
+:root[data-theme='light'] .lune-detail[data-poster] .lune-detail-art {
+  background: radial-gradient(85% 100% at 82% 34%, hsl(var(--shade-h) var(--shade-s) 34%), hsl(var(--shade-h) var(--shade-s) 15%) 70%);
 }
 
 @media (min-width: 640px) {
@@ -743,15 +1310,20 @@ body {
   }
 }
 
+/* The library draws each list row on its own, so every row but the last asks for its rule. */
+.lune-row-rule > :last-child::after {
+  display: block;
+}
+
 /* Library poster wall. */
 .lune-wall {
   display: grid;
-  gap: 1.5rem 0.875rem;
+  gap: 1.125rem 0.875rem;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
 }
 @media (min-width: 640px) {
   .lune-wall {
-    gap: 1.75rem 1rem;
+    gap: 1.25rem 1rem;
     grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   }
 }
@@ -767,11 +1339,10 @@ body {
     outline-color: transparent;
   }
 }
-/* Beside the preview card the wall runs denser: five columns at 1440. */
+/* Beside the preview card: four columns at 1440, five on a large monitor. */
 @media (min-width: 1280px) {
   .lune-wall {
-    gap: 1.5rem 0.875rem;
-    grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 
   /* On wide screens the poster wall scrolls inside the viewport frame beside the preview card,
@@ -791,6 +1362,11 @@ body {
   .lune-wall-scroll[data-fade-bottom]:not([data-fade-top]) {
     -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
     mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
+  }
+}
+@media (min-width: 1800px) {
+  .lune-wall {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   }
 }
 

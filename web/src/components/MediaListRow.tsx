@@ -1,13 +1,14 @@
 import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
-  formatDuration,
+  formatRuntime,
   formatResolution,
   type MediaItemSummary,
   type PlaybackProgress,
   type SeriesSummary,
 } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
+import { formatEpisodeCode } from '../lib/episodeFormat';
 import { artworkThumbUrl, prefetchItemDetail, prefetchSeriesDetail } from '../lib/prefetch';
 import { AppLink, itemPath, seriesPath } from './AppLink';
 import { LuneMark } from './LuneMark';
@@ -121,13 +122,11 @@ export function MediaListRow({
         : 0;
 
   const title = item.series_title ? item.series_title : item.title;
-  const episodeTag =
-    item.series_title && item.season_number != null && item.episode_number != null
-      ? `S${item.season_number} E${item.episode_number} · ${item.title}`
-      : '';
+  const epCode = item.series_title ? formatEpisodeCode(item) : '';
+  const episodeTag = item.series_title && epCode ? `${epCode} · ${item.title}` : '';
   const facts = [
     episodeTag || (item.genres ?? []).slice(0, 2).join(', '),
-    item.duration_ms >= 60_000 ? formatDuration(item.duration_ms) : '',
+    item.duration_ms >= 60_000 ? formatRuntime(item.duration_ms) : '',
   ]
     .filter(Boolean)
     .join(' · ');

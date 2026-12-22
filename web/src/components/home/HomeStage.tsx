@@ -1,7 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type Ref,
+} from 'react';
 import { ChevronLeft, ChevronRight, Info, Play, X } from 'lucide-react';
 import {
-  formatDuration,
+  formatRuntime,
   type ExternalRatings,
   type Library,
   type MediaItemSummary,
@@ -14,9 +25,23 @@ import { LuneMark } from '../LuneMark';
 import { MetaLine } from '../MetaLine';
 import { RatingBadges, hasVisibleRating } from '../RatingBadges';
 import { useActiveRatingSources } from '../../lib/ratingSources';
-import { episodeCode, timeLabelFor } from './BackdropCard';
-import { itemTitleKeys, seriesTitleKeys } from './titleKeys';
+import { formatEpisodeCode, isDuplicateEpisodeTitle } from '../../lib/episodeFormat';
+import { timeLabelFor } from './BackdropCard';
+import { indexOfTitle, itemTitleKeys, seriesTitleKeys } from './titleKeys';
 import { HoverAmbient, clearTint } from '../HoverAmbient';
+import { useArtShade } from '../detail/Ambient';
+import {
+  cardPose,
+  createSwipeGate,
+  dragIntent,
+  dragPosition,
+  easeOutQuart,
+  modulo,
+  releaseStep,
+  releaseVelocity,
+  stepTarget,
+  wrapDistance,
+} from '../../lib/stageMotion';
 import {
   artworkSrcSet,
   artworkThumbUrl,
@@ -24,6 +49,7 @@ import {
   prefetchPlayer,
   prefetchSeriesDetail,
 } from '../../lib/prefetch';
+import { sharperArtworkUrl } from '../../lib/artworkUrl';
 
 export interface StageUpNext {
   item: MediaItemSummary;
@@ -42,7 +68,8 @@ type StageEntry =
       kind: 'item';
       item: MediaItemSummary;
       progress?: PlaybackProgress;
-      reason: string;
+      /** Why it is here, when the button and heading don't already say so. */
+      reason?: string;
       resumable: boolean;
       /** From Continue Watching / Next Up, so the card offers to remove it. */
       upNext?: boolean;
@@ -64,6 +91,10 @@ interface Props {
   onOpenItem: (item: MediaItemSummary) => void;
   onOpenSeries: (series: SeriesSummary) => void;
   onRemoveUpNext?: (item: MediaItemSummary) => void;
+  /** Title keys of the card to start on, when coming back to Home. */
+  startAt?: string[];
+  /** The person brought another card to the front; its title keys are what `startAt` takes. */
+  onFront?: (keys: string[]) => void;
 }
 
 function seriesKey(item: MediaItemSummary): string | null {
@@ -72,7 +103,7 @@ function seriesKey(item: MediaItemSummary): string | null {
 
 function fromUpNext(e: StageUpNext): StageEntry {
   const resumable = Boolean(e.progress && e.progress.position_ms > 0 && !e.progress.completed);
-  const reason = resumable ? 'Continue watching' : e.item.kind === 'episode' ? 'Next episode' : 'Up next';
+  const reason = resumable ? undefined : e.item.kind === 'episode' ? 'Next episode' : 'Up next';
   return { key: `item:${e.item.id}`, kind: 'item', item: e.item, progress: e.progress, reason, resumable, upNext: true };
 }
 
@@ -115,28 +146,48 @@ function dedupe(entries: StageEntry[]): StageEntry[] {
 interface CardContent {
   title: string;
   meta: string[];
-  rating?: string;
+  episodeCode?: string;
+  /** Follows the code in the details line; cut short rather than wrapped. */
+  episodeTitle?: string;
   tmdbRating?: number;
   tmdbVotes?: number;
   episode?: boolean;
   externalRatings?: ExternalRatings;
-  art?: string;
   /** Backdrop, then poster: the card falls back down this list when an image fails to load. */
   sources: string[];
   progress: number;
 }
 
-// Stage container width is viewport minus the sticky sidebar rail (0px < md, 88px md, 256px lg).
-// Card --W follows @container rules: calc(100cqw - 64px) <= 640, 76cqw <= 900, min(900px, 64cqw) above.
-const STAGE_FRONT_SIZES =
-  '(max-width: 640px) calc(100vw - 64px), (max-width: 767px) 76vw, (max-width: 988px) calc(76vw - 67px), (max-width: 1023px) calc(64vw - 56px), (max-width: 1156px) calc(76vw - 195px), min(900px, calc(64vw - 164px))';
-const STAGE_NEIGHBOR_SIZES =
-  '(max-width: 640px) calc(60vw - 38px), (max-width: 767px) 46vw, (max-width: 988px) calc(46vw - 40px), (max-width: 1023px) calc(38vw - 34px), (max-width: 1156px) calc(46vw - 117px), min(540px, calc(38vw - 98px))';
+// Rendered width of the picture. The stage is the viewport minus the sidebar rail (0px < md, 88px md, 208px lg, 256px xl) and
+// the card's --W follows index.css. On phones the picture is taller than the card is wide, so it is cropped at the sides.
+const STAGE_ART_SIZES =
+  '(max-width: 640px) calc(181vw - 108px), (max-width: 767px) max(560px, 78vw), (max-width: 1023px) max(560px, calc(78vw - 69px)), (max-width: 1279px) max(560px, calc(78vw - 162px)), min(1080px, calc(78vw - 200px))';
 
-/** Card artwork that never shows a broken image: backdrop, else poster, else the Lune placeholder. */
-function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: boolean; lazy?: boolean }) {
-  const [failed, setFailed] = useState(0);
-  const src = sources[failed];
+/** How long a card has to stay in front before its sharper picture is fetched; longer than a step takes. */
+const SHARPEN_AFTER_MS = 900;
+
+/** One card picture, or the Lune placeholder when there is none (left). Remount it (`key`) for a new `src`. */
+function StageArt({ src, front, onError }: { src?: string; front: boolean; onError: () => void }) {
+  const picture = useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = useState<'wide' | 'tall' | null>(null);
+  /** The 1920w copy's address once wanted; null after it failed, so it isn't tried again. */
+  const [sharp, setSharp] = useState<string | null>();
+  const [sharpReady, setSharpReady] = useState(false);
+
+  // Every card shows a 1280w copy first, so Home appears as fast as before and passing cards cost no more.
+  // On a high-resolution desktop the open card then gets a 1920w one over it. That is cheap for the server:
+  // scans keep the original backdrop, and where one is missing (an older library, an episode still) the
+  // server answers with the 1280w copy at once and fetches the original in the background, once per title,
+  // as title pages already make it do. A poster only stands in for a missing backdrop, so it stays at 1280w.
+  useEffect(() => {
+    if (!front || loaded !== 'wide' || sharp !== undefined) return;
+    const t = window.setTimeout(
+      () => setSharp(sharperArtworkUrl(src, picture.current?.offsetWidth ?? 0, window.devicePixelRatio)),
+      SHARPEN_AFTER_MS,
+    );
+    return () => window.clearTimeout(t);
+  }, [front, loaded, sharp, src]);
+
   if (!src) {
     return (
       <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-elevated via-surface to-canvas">
@@ -144,21 +195,36 @@ function StageArt({ sources, priority, lazy }: { sources: string[]; priority?: b
       </div>
     );
   }
-  // Stage cards max out at 900px CSS (neighbours sit dimmed and scaled to 0.6), so capping both
-  // at 1280w keeps Home LCP fast and avoids triggering background original artwork upgrades.
   return (
-    <img
-      key={src}
-      src={artworkThumbUrl(src, 1280)}
-      srcSet={artworkSrcSet(src, [720, 1280])}
-      sizes={priority ? STAGE_FRONT_SIZES : STAGE_NEIGHBOR_SIZES}
-      alt=""
-      loading={lazy ? 'lazy' : 'eager'}
-      fetchPriority={priority ? 'high' : 'low'}
-      decoding={priority ? 'sync' : 'async'}
-      onError={() => setFailed((n) => n + 1)}
-      className="absolute inset-0 w-full h-full object-cover bg-elevated"
-    />
+    <>
+      <img
+        ref={picture}
+        src={artworkThumbUrl(src, 1280)}
+        srcSet={artworkSrcSet(src, [720, 1280])}
+        sizes={STAGE_ART_SIZES}
+        alt=""
+        draggable={false}
+        fetchPriority={front ? 'high' : 'low'}
+        decoding={front ? 'sync' : 'async'}
+        onLoad={(e) => setLoaded(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth ? 'tall' : 'wide')}
+        onError={onError}
+        data-tall={loaded === 'tall' || undefined}
+        className="lune-stage-picture"
+      />
+      {sharp && (
+        <img
+          src={sharp}
+          alt=""
+          draggable={false}
+          fetchPriority="low"
+          decoding="async"
+          onLoad={() => setSharpReady(true)}
+          // The copy underneath stays, so a failure shows nothing.
+          onError={() => setSharp(null)}
+          className={`lune-stage-picture transition-opacity duration-300 motion-reduce:transition-none ${sharpReady ? '' : 'opacity-0'}`}
+        />
+      )}
+    </>
   );
 }
 
@@ -187,9 +253,11 @@ export function stageTitleKeys(
   discoverySettled: boolean,
   shelves: StageShelf[],
 ): string[] {
-  return buildStageEntries(upNext, unwatched, discoverySettled, shelves).flatMap((e) =>
-    e.kind === 'series' ? seriesTitleKeys(e.series) : itemTitleKeys(e.item),
-  );
+  return buildStageEntries(upNext, unwatched, discoverySettled, shelves).flatMap(entryTitleKeys);
+}
+
+function entryTitleKeys(e: StageEntry): string[] {
+  return e.kind === 'series' ? seriesTitleKeys(e.series) : itemTitleKeys(e.item);
 }
 
 function contentFor(e: StageEntry): CardContent {
@@ -201,11 +269,9 @@ function contentFor(e: StageEntry): CardContent {
         s.year ? String(s.year) : '',
         s.season_count > 0 ? (s.season_count === 1 ? '1 season' : `${s.season_count} seasons`) : '',
       ].filter(Boolean),
-      rating: s.content_rating,
       tmdbRating: s.rating,
       tmdbVotes: s.rating_votes,
       externalRatings: s.external_ratings,
-      art: s.backdrop_url || s.poster_url,
       sources: [s.backdrop_url, s.poster_url].filter((u): u is string => Boolean(u)),
       progress: 0,
     };
@@ -213,48 +279,49 @@ function contentFor(e: StageEntry): CardContent {
   const { item, progress } = e;
   const isEpisode = item.kind === 'episode';
   const title = isEpisode ? item.series_title || item.title : item.title;
-  const code = isEpisode ? episodeCode(item) : '';
+  const code = isEpisode ? formatEpisodeCode(item) : '';
   const total = progress && progress.duration_ms > 0 ? progress.duration_ms : item.duration_ms;
   return {
     title,
+    episodeCode: code,
+    episodeTitle: isEpisode && item.title && item.title !== title && !isDuplicateEpisodeTitle(item.title, code) ? item.title : undefined,
     meta: [
-      code,
-      isEpisode && item.title && item.title !== title && item.title.toUpperCase() !== code ? item.title : '',
       !isEpisode && item.year ? String(item.year) : '',
-      e.resumable ? timeLabelFor(item, progress) : item.duration_ms > 0 ? formatDuration(item.duration_ms) : '',
+      e.resumable ? timeLabelFor(item, progress) : item.duration_ms > 0 ? formatRuntime(item.duration_ms) : '',
     ].filter(Boolean),
-    rating: item.content_rating,
     tmdbRating: item.rating,
     tmdbVotes: item.rating_votes,
     episode: isEpisode,
     externalRatings: item.external_ratings,
-    art: item.backdrop_url || item.poster_url,
     sources: [item.backdrop_url, item.poster_url].filter((u): u is string => Boolean(u)),
     progress: e.resumable && total > 0 ? Math.min(1, (progress?.position_ms ?? 0) / total) : 0,
   };
 }
 
-/**
- * Distance from the focused card, wrapped so the shelf is a loop: with three or more cards the last
- * one waits on the left of the first. Two cards stay a plain pair.
- */
-function wrapOffset(raw: number, count: number): number {
-  if (count < 3) return raw;
-  const half = Math.floor(count / 2);
-  return ((((raw + half) % count) + count) % count) - half;
-}
+/** Length of the settle after a step or a released drag. */
+const SETTLE_MS = 620;
 
-/**
- * Position of a card relative to the focused one, in units of the focused card's width. `--o` is the
- * neighbours' opacity over a dark canvas, `--ol` over a light one (where dimming reads as milky, not deep).
- */
-function placement(offset: number): CSSProperties {
-  const d = Math.abs(offset);
-  const side = Math.sign(offset);
-  if (d === 0) return { '--x': 0, '--ry': '0deg', '--s': 1, '--o': 1, '--ol': 1 } as CSSProperties;
-  if (d === 1)
-    return { '--x': side * 0.84, '--ry': `${-side * 18}deg`, '--s': 0.6, '--o': 0.55, '--ol': 0.85 } as CSSProperties;
-  return { '--x': side * 1.5, '--ry': `${-side * 24}deg`, '--s': 0.5, '--o': 0, '--ol': 0 } as CSSProperties;
+/** Cards further from the front than this are off the screen, so they aren't drawn. */
+const DRAW_DISTANCE = 2.2;
+
+/** Where the shelf is and what it is doing. Kept out of React: it changes every frame. */
+interface Motion {
+  /** Position in cards; see lib/stageMotion.ts. */
+  pos: number;
+  /** The card it is on or heading for. Runs past the ends while the loop turns. */
+  current: number;
+  /** Position the settle started from. */
+  from: number;
+  /** After a removal: how far the cards on `gapSide` still are from closing the gap, 1 to 0. */
+  gap: number;
+  gapSide: 1 | -1;
+  raf: number;
+  /** Pixels between two cards, and the neighbours' scale. */
+  step: number;
+  neighbourScale: number;
+  drag: { id: number; x: number; y: number; pos: number; lastX: number; lastT: number; velocity: number } | null;
+  /** The pointer has moved far enough to be dragging, so the click that ends it isn't one. */
+  dragged: boolean;
 }
 
 /** How long a removed card can be brought back before the removal is sent to the server. */
@@ -275,6 +342,8 @@ export function HomeStage({
   onOpenItem,
   onOpenSeries,
   onRemoveUpNext,
+  startAt,
+  onFront,
 }: Props) {
   // Removing a card hides it at once and offers Undo; the removal reaches the server once the toast times
   // out, another card is removed, Home unmounts, or the tab is hidden or unloaded (so a reload can't lose it).
@@ -324,6 +393,10 @@ export function HomeStage({
     const i = entries.findIndex((e) => e.key === entry.key);
     const next = entries[i + 1] ?? entries[i - 1];
     if (next) setFocusKey(next.key);
+    motion.current.gapSide = entries[i + 1] ? 1 : -1;
+    closingGap.current = true;
+    // The button goes with its card; leave the keyboard on the carousel.
+    carryFocus.current = 'track';
     setPending({ key: entry.key, item, title });
   };
   const undoRemove = () => {
@@ -332,82 +405,320 @@ export function HomeStage({
     pendingRef.current = null;
     setPending(null);
     setFocusKey(p.key);
+    carryFocus.current = 'track';
   };
 
   // Focus follows the entry, not the index, so a refetch that reorders the shelf keeps the same card in front.
-  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [focusKey, setFocusKey] = useState<string | null>(() => {
+    const at = startAt ? indexOfTitle(entries.map(entryTitleKeys), startAt) : -1;
+    return at >= 0 ? entries[at].key : null;
+  });
   const found = entries.findIndex((e) => e.key === focusKey);
   const focus = found >= 0 ? found : 0;
   const focused = entries[focus];
+  useEffect(() => {
+    // Not before they have moved the shelf: an untouched one should keep starting on the first card.
+    if (focusKey && focused) onFront?.(entryTitleKeys(focused));
+  }, [focusKey]);
 
-  const go = (index: number) => {
-    const next = entries[(index + entries.length) % entries.length];
-    if (next) setFocusKey(next.key);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const cardEls = useRef(new Map<string, HTMLElement>());
+  const motion = useRef<Motion>({
+    pos: 0,
+    current: 0,
+    from: 0,
+    gap: 0,
+    gapSide: 1,
+    raf: 0,
+    step: 0,
+    neighbourScale: 0.9,
+    drag: null,
+    dragged: false,
+  });
+  /** The entry the shelf is centred on, to find it again when the queue changes. */
+  const frontKey = useRef<string | undefined>(undefined);
+  const closingGap = useRef(false);
+  /** The control to focus once the next card is in front: the same one, or the carousel itself. */
+  const carryFocus = useRef<string | null>(null);
+  /** Cards whose picture has been asked for; it stays loaded when they move away. */
+  const pictured = useRef(new Set<string>());
+  const [announced, setAnnounced] = useState('');
+  const [peeked, setPeeked] = useState<{ key: string; left: number } | null>(null);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+
+  const measure = () => {
+    const track = trackRef.current;
+    const card = track?.querySelector<HTMLElement>('.lune-stage-card');
+    if (!track || !card) return;
+    const css = getComputedStyle(track);
+    const m = motion.current;
+    m.neighbourScale = Number(css.getPropertyValue('--ns')) || 0.9;
+    m.step = (card.offsetWidth * (1 + m.neighbourScale)) / 2 + (parseFloat(css.getPropertyValue('--gap')) || 0);
   };
 
+  const draw = () => {
+    const m = motion.current;
+    const list = entriesRef.current;
+    const front = modulo(m.current, list.length);
+    list.forEach((entry, i) => {
+      const el = cardEls.current.get(entry.key);
+      if (!el) return;
+      let d = wrapDistance(i - m.pos, list.length);
+      if (m.gap > 0 && d * m.gapSide > -0.01) d += m.gap * m.gapSide;
+      const drawn = Math.abs(d) <= DRAW_DISTANCE || i === front;
+      el.style.visibility = drawn ? 'visible' : 'hidden';
+      if (!drawn) return;
+      const pose = cardPose(d, m.neighbourScale);
+      const part = (name: string) => el.querySelector<HTMLElement>(`.lune-stage-${name}`)!.style;
+      el.style.transform = `translate3d(${d * m.step}px, 0, 0) scale(${pose.scale})`;
+      el.style.zIndex = Math.abs(d) < 0.5 ? '2' : '1';
+      part('art').transform = `translate3d(${pose.artShift}%, 0, 0) scale(${pose.artScale})`;
+      part('shade').opacity = String(pose.shade);
+      part('dim').opacity = String(pose.dim);
+      const info = part('info');
+      info.opacity = String(pose.info);
+      info.transform = `translate3d(${pose.infoShift}px, 0, 0)`;
+    });
+  };
+
+  /** Ease the shelf from where it is to `current`, closing any gap on the way. */
+  const settle = () => {
+    const m = motion.current;
+    cancelAnimationFrame(m.raf);
+    const finish = () => {
+      m.current = modulo(m.current, entriesRef.current.length || 1);
+      m.pos = m.current;
+      m.gap = 0;
+      draw();
+    };
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      finish();
+      return;
+    }
+    m.from = m.pos;
+    const gap = m.gap;
+    const start = performance.now();
+    const frame = (now: number) => {
+      const x = Math.min(1, Math.max(0, (now - start) / SETTLE_MS));
+      if (x >= 1) {
+        finish();
+        return;
+      }
+      m.pos = m.from + (m.current - m.from) * easeOutQuart(x);
+      m.gap = gap * (1 - easeOutQuart(x));
+      draw();
+      m.raf = requestAnimationFrame(frame);
+    };
+    m.raf = requestAnimationFrame(frame);
+  };
+
+  /** Move to a position (see `Motion.current`) and bring its card to the front. */
+  const goTo = (target: number) => {
+    const m = motion.current;
+    const list = entriesRef.current;
+    const next = list[modulo(target, list.length)];
+    if (!next) return;
+    m.drag = null;
+    if (next.key !== frontKey.current) {
+      const active = document.activeElement;
+      const old = frontKey.current ? cardEls.current.get(frontKey.current) : undefined;
+      if (active instanceof HTMLElement && old?.contains(active)) {
+        carryFocus.current = active.dataset.stageControl ?? 'track';
+      }
+      // Every card the shelf passes on the way needs its picture.
+      const dir = Math.sign(target - m.current);
+      for (let i = m.current; i !== target; i += dir) pictured.current.add(list[modulo(i, list.length)].key);
+      frontKey.current = next.key;
+      setFocusKey(next.key);
+      setAnnounced(contentFor(next).title);
+    }
+    m.current = target;
+    settle();
+  };
+  const step = (dir: 1 | -1) => goTo(stepTarget(motion.current.current, dir, entries.length));
+  const showCard = (i: number) => {
+    const { current } = motion.current;
+    goTo(current + Math.round(wrapDistance(i - modulo(current, entries.length), entries.length)));
+  };
+
+  // The queue changed (a refetch, a removal, Undo): keep the shelf on its card, or carry it to the new one.
+  useLayoutEffect(() => {
+    if (entries.length === 0) {
+      frontKey.current = undefined;
+      return;
+    }
+    const m = motion.current;
+    measure();
+    const at = entries.findIndex((e) => e.key === frontKey.current);
+    frontKey.current = entries[focus].key;
+    if (at === focus) {
+      // Same card, perhaps at a new index: shift the numbers under any movement in progress.
+      const by = focus - m.current;
+      m.current += by;
+      m.pos += by;
+      m.from += by;
+      if (m.drag) m.drag.pos += by;
+      draw();
+    } else {
+      cancelAnimationFrame(m.raf);
+      m.drag = null;
+      m.pos = at >= 0 ? at : focus;
+      m.current = at >= 0 ? at + Math.round(wrapDistance(focus - at, entries.length)) : focus;
+      m.gap = at < 0 && closingGap.current ? 1 : 0;
+      draw();
+      if (m.pos !== m.current || m.gap > 0) settle();
+    }
+    closingGap.current = false;
+  }, [entries]);
+
+  // Runs after the new front card's controls are usable again.
+  useLayoutEffect(() => {
+    entries.forEach((e, i) => {
+      if (Math.abs(wrapDistance(i - focus, entries.length)) <= 2) pictured.current.add(e.key);
+    });
+    const name = carryFocus.current;
+    if (!name || !focused) return;
+    carryFocus.current = null;
+    draw();
+    const control = cardEls.current.get(focused.key)?.querySelector<HTMLElement>(`[data-stage-control="${name}"]`);
+    (control ?? trackRef.current)?.focus({ preventScroll: true });
+  }, [entries, focused?.key]);
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowRight') {
       e.preventDefault();
-      go(focus + 1);
+      step(1);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      go(focus - 1);
+      step(-1);
     }
   };
 
-  // Trackpad (and shift + wheel): one horizontal swipe moves one card. A swipe's events, momentum included,
-  // keep arriving for a while after the fingers lift, so after a step the rest of that gesture is ignored
-  // until the events pause. Mostly-vertical scrolling is left alone, so the page still scrolls past.
-  const trackRef = useRef<HTMLDivElement>(null);
-  const stepRef = useRef((_dir: 1 | -1) => {});
-  stepRef.current = (dir) => go(focus + dir);
+  // Trackpad (and shift + wheel): one horizontal swipe moves one card. Mostly-vertical scrolling is left
+  // alone, so the page still scrolls past.
+  const stepRef = useRef(step);
+  stepRef.current = step;
   const hasTrack = Boolean(focused);
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
-    let acc = 0;
-    let locked = false;
+    const gate = createSwipeGate();
     let idle = 0;
     const onWheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+      // One title has nowhere to go: leave the swipe to the browser.
+      if (entriesRef.current.length < 2) return;
+      const sideways = e.shiftKey && !e.deltaX;
+      const dx = sideways ? e.deltaY : e.deltaX;
+      if (Math.abs(dx) <= (sideways ? 0 : Math.abs(e.deltaY))) return;
       // Also stops the browser's swipe-to-go-back while the gesture is over the carousel.
       e.preventDefault();
       window.clearTimeout(idle);
-      idle = window.setTimeout(() => {
-        acc = 0;
-        locked = false;
-      }, 160);
-      if (locked) return;
-      acc += e.deltaX;
-      if (Math.abs(acc) >= 40) {
-        stepRef.current(acc > 0 ? 1 : -1);
-        acc = 0;
-        locked = true;
-      }
+      idle = window.setTimeout(gate.reset, 140);
+      const dir = gate.push(dx, performance.now());
+      if (dir !== 0) stepRef.current(dir);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
+    const resized = new ResizeObserver(() => {
+      measure();
+      draw();
+    });
+    resized.observe(el);
     return () => {
       el.removeEventListener('wheel', onWheel);
       window.clearTimeout(idle);
+      resized.disconnect();
+      cancelAnimationFrame(motion.current.raf);
     };
   }, [hasTrack]);
 
-  // Touch swipe; mouse users have the arrows and can click a neighbour.
-  const swipeRef = useRef<{ x: number; y: number } | null>(null);
-  const onPointerDown = (e: PointerEvent) => {
-    swipeRef.current = e.pointerType === 'mouse' ? null : { x: e.clientX, y: e.clientY };
+  // The cards stay under the finger or mouse and settle on release.
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const m = motion.current;
+    m.dragged = false;
+    if (entries.length < 2 || (e.target as Element).closest('.lune-stage-arrow')) return;
+    m.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, pos: m.pos, lastX: e.clientX, lastT: e.timeStamp, velocity: 0 };
   };
-  const onPointerUp = (e: PointerEvent) => {
-    const start = swipeRef.current;
-    swipeRef.current = null;
-    if (!start) return;
-    const dx = e.clientX - start.x;
-    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(e.clientY - start.y)) go(focus + (dx < 0 ? 1 : -1));
+  /** The hold ended without a release here: go back to the card it started on. */
+  const cancelDrag = () => {
+    const m = motion.current;
+    const held = m.drag;
+    m.drag = null;
+    // `dragged` stays set, so a click from the button still being held doesn't open anything.
+    if (held && m.dragged) goTo(m.current);
   };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const m = motion.current;
+    if (!(e.buttons & 1)) {
+      // Released somewhere that never told us, such as outside the shelf before the drag began.
+      cancelDrag();
+      if (e.isPrimary) m.dragged = false;
+      return;
+    }
+    const drag = m.drag;
+    if (!drag || drag.id !== e.pointerId) return;
+    if (!m.dragged) {
+      const intent = dragIntent(e.clientX - drag.x, e.clientY - drag.y, e.pointerType === 'touch');
+      if (intent === 'drop') m.drag = null;
+      if (intent !== 'start') return;
+      m.dragged = true;
+      e.currentTarget.setPointerCapture(drag.id);
+      cancelAnimationFrame(m.raf);
+      m.gap = 0;
+      drag.x = e.clientX;
+      drag.pos = m.pos;
+    }
+    drag.velocity = (0.7 * (e.clientX - drag.lastX)) / Math.max(1, e.timeStamp - drag.lastT) + 0.3 * drag.velocity;
+    drag.lastX = e.clientX;
+    drag.lastT = e.timeStamp;
+    m.pos = dragPosition(drag.pos - (e.clientX - drag.x) / m.step, m.current, entries.length);
+    draw();
+  };
+  const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary) return;
+    const m = motion.current;
+    const drag = m.drag;
+    m.drag = null;
+    if (!m.dragged) return;
+    // After the click that follows. Also when an arrow key or a refetch ended the drag early.
+    window.setTimeout(() => {
+      m.dragged = false;
+    }, 0);
+    if (!drag) return;
+    const velocity = releaseVelocity(drag.velocity, e.timeStamp - drag.lastT);
+    goTo(m.current + (e.type === 'pointerup' ? releaseStep(m.pos - m.current, velocity, m.current, entries.length) : 0));
+  };
+  const onClickCapture = (e: MouseEvent) => {
+    // `detail` is 0 for a click made with the keyboard, which never ends a drag.
+    if (!motion.current.dragged || e.detail === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const cancelDragRef = useRef(cancelDrag);
+  cancelDragRef.current = cancelDrag;
+  useEffect(() => {
+    const onBlur = () => cancelDragRef.current();
+    window.addEventListener('blur', onBlur);
+    return () => window.removeEventListener('blur', onBlur);
+  }, []);
+
+  // Escape puts the still above a dot away however it was called up.
+  const peeking = peeked !== null;
+  useEffect(() => {
+    if (!peeking) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setPeeked(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [peeking]);
 
   const activeRatingSources = useActiveRatingSources();
   // Names what the carousel holds: the queue, or the fallbacks when nothing is in progress.
-  const title = queue.length > 0 ? 'Continue Watching' : unwatched.length > 0 ? 'Start something new' : 'Just added';
+  const title = queue.length > 0 ? 'Continue watching' : unwatched.length > 0 ? 'Start something new' : 'Just added';
   const header = (
     <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-5 sm:pt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
       <h1
@@ -446,26 +757,32 @@ export function HomeStage({
         {undoToast}
         {!settled && (
           // Holds the shelf's place while picks load, so the rows below don't jump when it fills.
-          <div className="lune-stage overflow-x-clip pt-6 sm:pt-8 pb-11" aria-busy="true" aria-label="Loading">
+          <div className="lune-stage overflow-x-clip pt-6 pb-11" aria-busy="true" aria-label="Loading">
             <div className="lune-stage-track">
-              <div className="lune-stage-card bg-elevated animate-pulse" style={placement(0)} />
+              <div className="lune-stage-card bg-elevated animate-pulse" />
             </div>
           </div>
         )}
       </section>
     );
   }
-  const focusedArt = contentFor(focused).art;
+  const focusedArt = contentFor(focused).sources;
+  const peekedAt = peeked ? entries.findIndex((e) => e.key === peeked.key) : -1;
+  const peek = (entry: StageEntry, dot: HTMLElement) => {
+    // Likely the next stop: have its picture ready.
+    pictured.current.add(entry.key);
+    setPeeked({ key: entry.key, left: dot.offsetLeft + dot.offsetWidth / 2 });
+  };
 
   return (
     <section aria-label="Home" className="relative" onPointerEnter={(e) => e.pointerType === 'mouse' && clearTint()}>
       {/* The focused stage card tints the page until a shelf poster below is hovered; moving the
           stage, or pointing back at it, hands the tint back. */}
-      <HoverAmbient fallback={focusedArt} resetKey={focusedArt} />
+      <HoverAmbient fallback={focusedArt} resetKey={focusedArt[0]} />
       {header}
       {undoToast}
 
-      <div className="lune-stage overflow-x-clip pt-6 sm:pt-8">
+      <div className="lune-stage overflow-x-clip pt-6">
         <div
           ref={trackRef}
           id="lune-stage"
@@ -475,64 +792,51 @@ export function HomeStage({
           tabIndex={0}
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}
-          onPointerUp={onPointerUp}
-          className="lune-stage-track focus-visible:outline-none"
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          // Not the capture a touch gives its own target, which ends as the track takes over.
+          onLostPointerCapture={(e) => e.target === e.currentTarget && cancelDrag()}
+          onContextMenu={cancelDrag}
+          onClickCapture={onClickCapture}
+          onDragStart={(e) => e.preventDefault()}
+          className="lune-stage-track"
         >
           {entries.map((entry, i) => {
-            const offset = wrapOffset(i - focus, entries.length);
-            if (Math.abs(offset) > 2) return null;
             const c = contentFor(entry);
-            const isFront = offset === 0;
+            const near = Math.abs(wrapDistance(i - focus, entries.length)) <= 2;
             return (
-              <article
+              <StageCard
                 key={entry.key}
-                aria-roledescription="slide"
-                aria-label={`${i + 1} of ${entries.length}: ${c.title}`}
-                aria-hidden={!isFront || undefined}
-                data-front={isFront || undefined}
-                className="lune-stage-card"
-                style={placement(offset)}
-              >
-                <div className="lune-stage-clip">
-                  <StageArt
-                    sources={c.sources}
-                    priority={isFront}
-                    lazy={Math.abs(offset) > 1}
-                  />
-                  {isFront ? (
-                    <StageCardInfo
-                      entry={entry}
-                      content={c}
-                      activeRatingSources={activeRatingSources}
-                      onPlay={onPlay}
-                      onOpenItem={onOpenItem}
-                      onOpenSeries={onOpenSeries}
-                      onRemove={
-                        entry.kind === 'item' && entry.upNext && onRemoveUpNext
-                          ? () => requestRemove(entry, entry.item, c.title)
-                          : undefined
-                      }
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => go(i)}
-                      className="absolute inset-0 cursor-pointer"
-                      aria-label={`Show ${c.title}`}
-                    />
-                  )}
-                </div>
-              </article>
+                ref={(el) => {
+                  if (el) cardEls.current.set(entry.key, el);
+                  else cardEls.current.delete(entry.key);
+                }}
+                label={`${i + 1} of ${entries.length}: ${c.title}`}
+                front={i === focus}
+                showArt={near || pictured.current.has(entry.key)}
+                entry={entry}
+                content={c}
+                activeRatingSources={activeRatingSources}
+                onShow={() => showCard(i)}
+                onPlay={onPlay}
+                onOpenItem={onOpenItem}
+                onOpenSeries={onOpenSeries}
+                onRemove={
+                  entry.kind === 'item' && entry.upNext && onRemoveUpNext
+                    ? () => requestRemove(entry, entry.item, c.title)
+                    : undefined
+                }
+              />
             );
           })}
 
           {entries.length > 1 && (
             <>
-              <button type="button" aria-label="Previous" onClick={() => go(focus - 1)} className="lune-stage-arrow lune-glass" data-side="prev">
+              <button type="button" aria-label="Previous" onClick={() => step(-1)} className="lune-stage-arrow lune-glass" data-side="prev">
                 <ChevronLeft className="w-5 h-5" aria-hidden="true" />
               </button>
-              <button type="button" aria-label="Next" onClick={() => go(focus + 1)} className="lune-stage-arrow lune-glass" data-side="next">
+              <button type="button" aria-label="Next" onClick={() => step(1)} className="lune-stage-arrow lune-glass" data-side="next">
                 <ChevronRight className="w-5 h-5" aria-hidden="true" />
               </button>
             </>
@@ -540,14 +844,18 @@ export function HomeStage({
         </div>
 
         {entries.length > 1 && (
-          <div className="flex justify-center gap-1.5 pt-5">
+          <div className="relative flex justify-center gap-1.5 pt-4 sm:pt-5" onPointerLeave={() => setPeeked(null)}>
             {entries.map((entry, i) => (
               <button
                 key={entry.key}
                 type="button"
-                aria-label={`Show ${i + 1} of ${entries.length}`}
+                aria-label={`Show ${contentFor(entry).title} (${i + 1} of ${entries.length})`}
                 aria-current={i === focus || undefined}
-                onClick={() => go(i)}
+                onClick={() => showCard(i)}
+                // Pointing or keyboard focus only: a tap just moves the shelf.
+                onPointerEnter={(e) => e.pointerType === 'mouse' && peek(entry, e.currentTarget)}
+                onFocus={(e) => e.currentTarget.matches(':focus-visible') && peek(entry, e.currentTarget)}
+                onBlur={() => setPeeked(null)}
                 className="group h-6 px-0.5 grid place-items-center cursor-pointer focus-visible:outline-none"
               >
                 <span
@@ -557,124 +865,187 @@ export function HomeStage({
                 />
               </button>
             ))}
+            {peeked && peekedAt >= 0 && <DotStill content={contentFor(entries[peekedAt])} left={peeked.left} />}
           </div>
         )}
+        <p className="sr-only" aria-live="polite">
+          {announced}
+        </p>
       </div>
     </section>
   );
 }
 
-function StageCardInfo({
+/** What a dot leads to: a small still and its title, above the dot. The dot's own label says the same to screen readers. */
+function DotStill({ content: c, left }: { content: CardContent; left: number }) {
+  const [failed, setFailed] = useState({ title: c.title, count: 0 });
+  const src = c.sources[failed.title === c.title ? failed.count : 0];
+  return (
+    <div aria-hidden="true" className="lune-stage-still lune-popover" style={{ left }}>
+      <div className="relative aspect-video overflow-hidden rounded-[10px] bg-elevated">
+        {src ? (
+          <img
+            key={src}
+            src={artworkThumbUrl(src, 360)}
+            alt=""
+            onError={() => setFailed({ title: c.title, count: c.sources.indexOf(src) + 1 })}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full grid place-items-center">
+            <LuneMark alt="" className="w-7 h-7 opacity-30" />
+          </div>
+        )}
+      </div>
+      <span className="block px-1 pt-1.5 pb-0.5 text-[13px] leading-[18px] font-semibold text-ink text-center truncate">{c.title}</span>
+    </div>
+  );
+}
+
+function StageCard({
+  ref,
+  label,
+  front,
+  showArt,
   entry,
   content: c,
   activeRatingSources,
+  onShow,
   onPlay,
   onOpenItem,
   onOpenSeries,
   onRemove,
 }: {
+  ref: Ref<HTMLElement>;
+  label: string;
+  front: boolean;
+  showArt: boolean;
   entry: StageEntry;
   content: CardContent;
   activeRatingSources: ReturnType<typeof useActiveRatingSources>;
+  onShow: () => void;
   onPlay: (item: MediaItemSummary) => void;
   onOpenItem: (item: MediaItemSummary) => void;
   onOpenSeries: (series: SeriesSummary) => void;
   onRemove?: () => void;
 }) {
+  const [failed, setFailed] = useState(0);
+  const src = c.sources[failed];
+  const shade = useArtShade(showArt ? src : undefined);
   const showRatings = hasVisibleRating(c.tmdbRating, c.externalRatings, activeRatingSources, {
     votes: c.tmdbVotes,
     episode: c.episode,
   });
   const detailsHref = entry.kind === 'series' ? seriesPath(entry.series.library_id, entry.series.title) : itemPath(entry.item.id);
   const openDetails = () => (entry.kind === 'series' ? onOpenSeries(entry.series) : onOpenItem(entry.item));
-  const primaryClass =
-    'relative overflow-hidden inline-flex items-center gap-2.5 h-11 sm:h-12 rounded-full bg-white hover:bg-[#e5e5ea] text-[#0c0d12] text-[15px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black/40';
 
   return (
-    // Artwork is always dark-graded under the scrim, so the copy is cinema-light in both themes.
-    <div data-theme="dark" className="absolute inset-0 text-ink">
-      <div aria-hidden="true" className="lune-stage-scrim" />
-      <div className="lune-stage-info absolute left-5 right-5 bottom-5 sm:left-9 sm:right-9 sm:bottom-8 flex flex-col gap-2.5 sm:gap-3 max-w-[560px]">
-        <h2 className="text-3xl sm:text-5xl lg:text-[54px] font-bold tracking-[-0.035em] leading-[1.04] pb-[0.16em] line-clamp-2">
-          {c.title}
-        </h2>
-        <MetaLine
-          className="text-sm text-white/80 tabular-nums"
-          items={[
-            <span className="font-semibold text-ink">{entry.reason}</span>,
-            ...c.meta,
-            showRatings && (
-              <RatingBadges
-                rating={c.tmdbRating}
-                ratingVotes={c.tmdbVotes}
-                episode={c.episode}
-                externalRatings={c.externalRatings}
-                sources={activeRatingSources}
-              />
-            ),
-            c.rating && (
-              <span className="px-1.5 py-0.5 rounded bg-black/30 border border-white/20 text-[11px] font-semibold text-ink tracking-wide">
-                {c.rating}
-              </span>
-            ),
-          ]}
-        />
-        <div className="flex flex-wrap items-center gap-2.5 mt-1.5 sm:mt-2">
-          {entry.kind === 'series' ? (
-            <AppLink
-              href={detailsHref}
-              onNavigate={openDetails}
-              onPointerEnter={() => void prefetchSeriesDetail(entry.series.library_id, entry.series.title)}
-              onFocus={() => void prefetchSeriesDetail(entry.series.library_id, entry.series.title)}
-              className={`${primaryClass} pl-6 pr-5`}
-            >
-              View series
-              <ChevronRight className="w-[18px] h-[18px]" aria-hidden="true" />
-            </AppLink>
-          ) : (
-            <>
-              <button
-                type="button"
-                onPointerEnter={() => prefetchPlayer()}
-                onFocus={() => prefetchPlayer()}
-                onClick={() => onPlay(entry.item)}
-                className={`${primaryClass} pl-5 pr-6 cursor-pointer`}
-              >
-                <Play className="w-[17px] h-[17px] fill-current" aria-hidden="true" />
-                {entry.resumable ? 'Resume' : 'Play'}
-                {c.progress > 0 && (
-                  <span aria-hidden="true" className="absolute left-5 right-6 bottom-[7px] h-[3px] rounded-full bg-black/15 overflow-hidden">
-                    <span className="block h-full rounded-full bg-[#0c0d12]/70" style={{ width: `${c.progress * 100}%` }} />
-                  </span>
-                )}
-              </button>
+    <article
+      ref={ref}
+      aria-roledescription="slide"
+      aria-label={label}
+      aria-hidden={!front || undefined}
+      data-front={front || undefined}
+      className="lune-stage-card"
+      style={
+        shade
+          ? ({ '--shade-h': shade.hue, '--shade-s': `${(shade.saturation * 100).toFixed(1)}%` } as CSSProperties)
+          : undefined
+      }
+    >
+      {/* Artwork is always dark-graded under the shading, so the copy is cinema-light in both themes. */}
+      <div data-theme="dark" className="lune-stage-clip text-ink">
+        <div className="lune-stage-art">
+          {showArt && <StageArt key={src} src={src} front={front} onError={() => setFailed((n) => n + 1)} />}
+        </div>
+        <div aria-hidden="true" className="lune-stage-shade" />
+        <div aria-hidden="true" className="lune-stage-dim" />
+        <div className="lune-stage-info" inert={!front}>
+          <h2 data-long={c.title.length > 22 || undefined}>{c.title}</h2>
+          <MetaLine
+            className="lune-stage-meta"
+            items={[
+              entry.reason && <span className="font-semibold text-ink">{entry.reason}</span>,
+              c.episodeCode,
+              c.episodeTitle && <span className="lune-stage-episode truncate">{c.episodeTitle}</span>,
+              ...c.meta,
+              showRatings && (
+                <RatingBadges
+                  rating={c.tmdbRating}
+                  ratingVotes={c.tmdbVotes}
+                  episode={c.episode}
+                  externalRatings={c.externalRatings}
+                  sources={activeRatingSources}
+                />
+              ),
+            ]}
+          />
+          <div className="lune-stage-actions">
+            {entry.kind === 'series' ? (
               <AppLink
                 href={detailsHref}
                 onNavigate={openDetails}
-                onPointerEnter={() => void prefetchItemDetail(entry.item.id)}
-                onFocus={() => void prefetchItemDetail(entry.item.id)}
-                aria-label="Details"
-                className="lune-glass inline-flex items-center justify-center gap-2 w-11 sm:w-auto h-11 sm:h-12 sm:px-5 rounded-full text-ink text-[15px] font-semibold hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                onPointerEnter={() => void prefetchSeriesDetail(entry.series.library_id, entry.series.title)}
+                onFocus={() => void prefetchSeriesDetail(entry.series.library_id, entry.series.title)}
+                data-stage-control="play"
+                className="lune-stage-play pl-6 pr-5"
               >
-                <Info className="w-[18px] h-[18px]" aria-hidden="true" />
-                {/* Phones show the icon alone so Resume, Details and remove share one line. */}
-                <span className="hidden sm:inline">Details</span>
+                View series
+                <ChevronRight className="w-[18px] h-[18px]" aria-hidden="true" />
               </AppLink>
-              {onRemove && (
+            ) : (
+              <>
                 <button
                   type="button"
-                  onClick={onRemove}
-                  aria-label="Remove from Continue Watching"
-                  title="Remove from Continue Watching"
-                  className="lune-glass w-11 h-11 sm:w-12 sm:h-12 grid place-items-center rounded-full text-ink hover:bg-white/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                  onPointerEnter={() => prefetchPlayer()}
+                  onFocus={() => prefetchPlayer()}
+                  onClick={() => onPlay(entry.item)}
+                  data-stage-control="play"
+                  className="lune-stage-play pl-5 pr-6"
                 >
-                  <X className="w-[18px] h-[18px]" aria-hidden="true" />
+                  <Play className="w-[17px] h-[17px] fill-current" aria-hidden="true" />
+                  {entry.resumable ? 'Resume' : 'Play'}
+                  {c.progress > 0 && (
+                    <span aria-hidden="true" className="absolute left-5 right-6 bottom-[7px] h-[3px] rounded-full bg-black/15 overflow-hidden">
+                      <span className="block h-full rounded-full bg-[#0c0d12]/70" style={{ width: `${c.progress * 100}%` }} />
+                    </span>
+                  )}
                 </button>
-              )}
-            </>
-          )}
+                <AppLink
+                  href={detailsHref}
+                  onNavigate={openDetails}
+                  onPointerEnter={() => void prefetchItemDetail(entry.item.id)}
+                  onFocus={() => void prefetchItemDetail(entry.item.id)}
+                  data-stage-control="details"
+                  className="lune-stage-details"
+                >
+                  <Info className="w-[18px] h-[18px]" aria-hidden="true" />
+                  Details
+                </AppLink>
+              </>
+            )}
+          </div>
         </div>
+        {front && onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label={`Remove ${c.title} from Continue watching`}
+            title="Remove from Continue watching"
+            data-stage-control="remove"
+            className="lune-stage-remove"
+          >
+            <span>
+              <X className="w-4 h-4" aria-hidden="true" />
+            </span>
+          </button>
+        )}
+        {!front && (
+          // Pointer only, and not a button: the card is hidden from screen readers, so nothing in it may
+          // take focus. The arrows, arrow keys and dots do the same.
+          <div onClick={onShow} className="lune-stage-peek" />
+        )}
       </div>
-    </div>
+    </article>
   );
 }

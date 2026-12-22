@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronDown, ImageOff, Loader2, Lock, RotateCcw, Star, Upload, X } from 'lucide-react';
 import type { ImageCandidate, ImageLockField, ImageOptions } from '../lib/api';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { formatServerError, technicalDetails } from '../lib/errorMessage';
+import { TechnicalDetails } from './TechnicalDetails';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 interface Props {
   heading: string;
@@ -50,43 +52,38 @@ export function ImageEditorModal({
   onReset,
   onClose,
 }: Props) {
-  useBodyScrollLock(true);
+  const panelRef = useRef<HTMLDivElement>(null);
   const [kind, setKind] = useState<ImageLockField>('poster');
   const [options, setOptions] = useState<ImageOptions | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [details, setDetails] = useState('');
   const [language, setLanguage] = useState<string>('all');
   const fileRef = useRef<HTMLInputElement>(null);
   const loadRef = useRef(loadOptions);
   const tablistRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    return () => {
-      prev?.focus?.();
-    };
-  }, []);
+  useDialogFocus(panelRef, {
+    onClose,
+    closeOnEscape: !busy,
+  });
 
   useEffect(() => {
     let active = true;
     loadRef
       .current()
       .then((o) => active && setOptions(o))
-      .catch((err) => active && setError(err instanceof Error ? err.message : 'Failed to load TMDB images'))
+      .catch((err) => {
+        if (!active) return;
+        setError(formatServerError(err, 'Couldn’t load images from TMDB. Try again.'));
+        setDetails(technicalDetails(err));
+      })
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
 
   const candidates = useMemo(
     () => (options?.candidates ?? []).filter((c) => c.kind === kind),
@@ -102,10 +99,12 @@ export function ImageEditorModal({
     if (busy) return;
     setBusy(key);
     setError('');
+    setDetails('');
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update image');
+      setError(formatServerError(err, 'Couldn’t change the image. Try again.'));
+      setDetails(technicalDetails(err));
     } finally {
       setBusy(null);
     }
@@ -151,11 +150,12 @@ export function ImageEditorModal({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="image-editor-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden"
+        className="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-[24px] bg-surface border border-tone/12 shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] overflow-hidden focus:outline-none"
       >
         <header className="px-5 sm:px-6 pt-5 pb-4 border-b border-tone/[0.08] flex items-start justify-between gap-4 shrink-0">
           <div className="min-w-0">
@@ -208,7 +208,7 @@ export function ImageEditorModal({
                 }`}
               >
                 {k.label}
-                {locked[k.kind] && <Lock className="w-3.5 h-3.5" aria-label="locked" />}
+                {locked[k.kind] && <Lock className="w-3.5 h-3.5" aria-label="kept" />}
               </button>
             );
           })}
@@ -223,6 +223,7 @@ export function ImageEditorModal({
           {error && (
             <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
               {error}
+              <TechnicalDetails text={details} className="mt-1" />
             </div>
           )}
 
@@ -240,8 +241,8 @@ export function ImageEditorModal({
             <div className="space-y-3">
               <p className="text-sm text-ink-secondary max-w-md leading-relaxed">
                 {isLocked
-                  ? `This ${kind} is locked: library scans and refreshes keep it.`
-                  : `This ${kind} comes from the files or TMDB and can change on the next refresh. Choosing one locks it.`}
+                  ? `This ${kind} is kept: Lune leaves it as it is.`
+                  : `This ${kind} comes from the files or TMDB and can change when Lune next looks this up. Choosing one keeps it.`}
               </p>
               <div className="flex flex-wrap items-center gap-2.5">
                 <input

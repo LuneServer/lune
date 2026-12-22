@@ -1,3 +1,5 @@
+import { formatSeasonEpisode } from './episodeFormat.ts';
+
 /** Shared formatting for live streams (Console › Overview) and playback history (Console › Insights). */
 
 export type PlaybackMode = 'direct' | 'remux' | 'transcode' | string;
@@ -210,8 +212,7 @@ export function formatSession(ms: number): string {
   return `${s}s`;
 }
 
-/** "S02 E06" for episodes; '' otherwise. */
+/** "S2 E6" for episodes; '' otherwise. */
 export function episodeLabel(season?: number, episode?: number): string {
-  if (!season && !episode) return '';
-  return `S${String(season ?? 0).padStart(2, '0')} E${String(episode ?? 0).padStart(2, '0')}`;
+  return formatSeasonEpisode(season, episode);
 }
