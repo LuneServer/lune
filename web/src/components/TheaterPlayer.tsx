@@ -86,6 +86,8 @@ import {
 } from '../lib/autoQuality';
 import { SubtitleStyleControls } from './SubtitleStyleControls';
 import { formatEpisodeCode as episodeCode } from '../lib/episodeFormat';
+import { formatServerError } from '../lib/errorMessage';
+import { formatNames } from '../lib/lobbyStatus';
 import { WatchTogetherLobby } from './WatchTogetherLobby';
 import { WatchTogetherPanel } from './WatchTogetherPanel';
 import {
@@ -272,12 +274,12 @@ export function TheaterPlayer({
   );
 
   const togetherError = useCallback(
-    (err: unknown) => showTogetherNotice(err instanceof Error ? err.message : 'Watch Together request failed'),
+    (err: unknown) => showTogetherNotice(formatServerError(err, 'That didn’t work. Try again.')),
     [showTogetherNotice],
   );
 
   /** Asks the room to play or pause; pausing applies locally at once. In the lobby, play and
-   *  pause are this member's Start vote, which anyone may cast. */
+   *  pause are this member's "I'm ready" vote, which anyone may cast. */
   const requestTogetherPlayback = useCallback(
     (t: WatchTogetherSession, play: boolean) => {
       if (t.room.state === 'lobby') {
@@ -1411,6 +1413,10 @@ export function TheaterPlayer({
     return () => window.clearTimeout(timer);
   }, [upNextCountdown, nextItem, advanceToNext]);
 
+  // The room's lobby stands in for the player's controls: until playback starts none of them are
+  // drawn, and neither the picture nor the keyboard shortcuts act on the video.
+  const lobbyOpen = Boolean(activeTogether && togetherRoom?.state === 'lobby' && togetherRoom.item_id === itemId);
+
   // Track fullscreen & Picture-in-Picture changes
   useEffect(() => {
     const video = videoRef.current;
@@ -1613,6 +1619,8 @@ export function TheaterPlayer({
         seekToLocal(targetSec, immediate);
         return;
       }
+      // Nothing plays until the lobby is over, so there is nowhere to seek to yet.
+      if (t.room.state === 'lobby') return;
       if (!t.canControl) {
         showTogetherNotice('Only the host can control playback');
         wakeOSD();
@@ -1996,9 +2004,10 @@ export function TheaterPlayer({
   }, [skipState.segment, evaluateSkip]);
 
   useEffect(() => {
+    if (lobbyOpen) return;
     const state = evaluateSkip();
     if (state.skipNow) performSkip(state);
-  }, [evaluateSkip, performSkip]);
+  }, [lobbyOpen, evaluateSkip, performSkip]);
 
   const skipActiveChapter = useCallback(() => performSkip(skipState), [performSkip, skipState]);
   const activeSkipChapter = skipState.segment;
@@ -2007,6 +2016,15 @@ export function TheaterPlayer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (lobbyOpen && e.key !== 'Escape') return;
+      // Inside an open panel, Space and the arrows belong to the control that has focus.
+      if (
+        (e.key === ' ' || e.key.startsWith('Arrow')) &&
+        e.target instanceof Element &&
+        e.target.closest('[data-player-panel] button')
+      ) {
+        return;
+      }
       switch (e.key) {
         case ' ':
         case 'k':
@@ -2093,6 +2111,7 @@ export function TheaterPlayer({
     toggleMute,
     toggleFullscreen,
     onClose,
+    lobbyOpen,
     openMenu,
     plan,
     activeSkipChapter,
@@ -2686,7 +2705,7 @@ export function TheaterPlayer({
     !error &&
     !upNextActive &&
     openMenu === 'none' &&
-    !(activeTogether && togetherRoom?.state === 'lobby') &&
+    !lobbyOpen &&
     !needsGesture &&
     Boolean(activeItem);
 
@@ -2722,13 +2741,15 @@ export function TheaterPlayer({
         onClick={() => {
           if (openMenu !== 'none') {
             setOpenMenu('none');
+          } else if (lobbyOpen) {
+            return;
           } else if (!osdVisible) {
             wakeOSD();
           } else {
             togglePlay();
           }
         }}
-        onDoubleClick={toggleFullscreen}
+        onDoubleClick={lobbyOpen ? undefined : toggleFullscreen}
       >
         {/* Up Next: the next episode's backdrop fills the stage while this one plays on in a corner card */}
         {upNextActive && nextItem && (
@@ -2895,7 +2916,7 @@ export function TheaterPlayer({
         )}
 
         {/* Playback Telemetry / Stats for Nerds Overlay */}
-        {showStats && plan && (
+        {showStats && plan && !lobbyOpen && (
           <div
             onClick={(e) => e.stopPropagation()}
             className={`lune-glass lune-rail absolute z-30 top-[76px] w-[min(21rem,calc(100vw-2rem))] max-h-[calc(100%-10rem)] overflow-y-auto rounded-[24px] p-4 tabular-nums text-xs text-ink-secondary space-y-1.5 ${
@@ -3027,7 +3048,7 @@ export function TheaterPlayer({
 
         {/* Skip Intro / Recap / Credits pill. During an auto-skip countdown a ring runs down on it and
             "Watch" cancels (so does Esc). Hidden while a popover is open so it never collides with subtitles or menus. */}
-        {activeSkipChapter && !upNextActive && openMenu === 'none' && (
+        {activeSkipChapter && !lobbyOpen && !upNextActive && openMenu === 'none' && (
           <div
             onClick={(e) => e.stopPropagation()}
             className={`absolute z-20 right-4 sm:right-6 flex items-center gap-2 transition-all duration-200 motion-reduce:transition-none ${
@@ -3138,13 +3159,13 @@ export function TheaterPlayer({
           let text: string | null = null;
           let spinner = false;
           if (activeTogether && togetherRoom) {
-            if (activeTogether.me?.can_watch === false) {
+            if (lobbyOpen) {
+              text = null;
+            } else if (activeTogether.me?.can_watch === false) {
               text = 'The room is playing something your profile can’t watch';
             } else if (togetherRoom.item_id !== itemId) {
               text = 'Switching to what the room is watching…';
               spinner = true;
-            } else if (togetherRoom.state === 'lobby') {
-              text = null;
             } else if (togetherRoom.state === 'waiting') {
               const names = waitingOn(togetherRoom)
                 .filter((m) => m.id !== activeTogether.memberId)
@@ -3179,12 +3200,14 @@ export function TheaterPlayer({
           );
         })()}
 
-        {activeTogether && togetherRoom?.state === 'lobby' && togetherRoom.item_id === itemId && (
+        {lobbyOpen && activeTogether && togetherRoom && (
           <WatchTogetherLobby
             session={activeTogether}
             room={togetherRoom}
-            title={titleText}
-            onInvite={() => setOpenMenu('together')}
+            item={activeItem}
+            publicUrl={publicUrl}
+            inviteOpen={openMenu === 'together'}
+            onInvite={() => setOpenMenu(openMenu === 'together' ? 'none' : 'together')}
             onLeave={() => onLeaveTogether?.()}
           />
         )}
@@ -3208,6 +3231,7 @@ export function TheaterPlayer({
 
         {/* Top OSD Bar */}
         <div
+          hidden={lobbyOpen}
           onClick={(e) => e.stopPropagation()}
           className={`absolute z-20 top-0 inset-x-0 px-3 sm:px-6 pt-3 sm:pt-5 pb-10 bg-gradient-to-b from-[#06070e]/70 via-[#06070e]/24 to-transparent flex items-center justify-between gap-2 sm:gap-4 transition-opacity duration-300 motion-reduce:transition-none ${
             osdVisible && !upNextActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -3275,6 +3299,7 @@ export function TheaterPlayer({
 
         {/* Bottom OSD: Twin Corner Capsules over Whisper Edge Chapter Scrubber */}
         <div
+          hidden={lobbyOpen}
           onClick={(e) => e.stopPropagation()}
           className={`absolute z-20 bottom-0 inset-x-0 px-2 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5 pt-12 sm:pt-16 bg-gradient-to-t from-[#06070e]/82 via-[#06070e]/34 to-transparent transition-opacity duration-300 motion-reduce:transition-none ${
             osdVisible && !upNextActive
@@ -3619,7 +3644,7 @@ export function TheaterPlayer({
         </div>
         {/* Watch Together panel */}
         {openMenu === 'together' && activeTogether && (
-          <PlayerPanel title="Watch Together" onClose={() => setOpenMenu('none')}>
+          <PlayerPanel title={lobbyOpen ? 'Invite' : 'Watch Together'} alone={lobbyOpen} onClose={() => setOpenMenu('none')}>
             <WatchTogetherPanel session={activeTogether} publicUrl={publicUrl} onLeave={() => onLeaveTogether?.()} />
           </PlayerPanel>
         )}
@@ -3943,16 +3968,49 @@ function panelButtonClass(active: boolean): string {
   }`;
 }
 
-/** Anchored navigation-glass popover docked above the right capsule on desktop; opaque bottom sheet on phones. */
-function PlayerPanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/**
+ * Anchored navigation-glass popover docked above the right capsule on desktop; opaque bottom sheet
+ * on phones, and the full height of the right side on a phone held sideways. Takes focus when it
+ * opens and hands it back to the button that opened it.
+ */
+function PlayerPanel({
+  title,
+  onClose,
+  alone = false,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  /** No control bar under it (the Watch Together lobby), so it reaches the bottom edge. */
+  alone?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const panel = ref.current;
+    const opener = document.activeElement;
+    panel?.focus({ preventScroll: true });
+    return () => {
+      // Only if focus is still in here (or was dropped with it): a press elsewhere keeps its own.
+      const active = document.activeElement;
+      if (opener instanceof HTMLElement && opener.isConnected && (active === document.body || panel?.contains(active))) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   return (
     <aside
+      ref={ref}
+      tabIndex={-1}
+      data-player-panel=""
       aria-label={title}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="lune-glass lune-rail max-sm:bg-surface! max-sm:backdrop-blur-none! max-sm:border-x-0 max-sm:border-b-0 max-sm:border-t max-sm:border-white/[0.12] max-sm:shadow-2xl absolute z-30 inset-x-0 bottom-0 max-h-[78%] sm:inset-x-auto sm:right-6 sm:bottom-[124px] sm:max-h-[min(560px,calc(100%-196px))] sm:w-[376px] flex flex-col overflow-hidden rounded-t-[24px] sm:rounded-[24px] text-white"
+      className={`lune-glass lune-rail bg-surface/80! max-sm:bg-surface! max-sm:backdrop-blur-none! max-sm:border-x-0 max-sm:border-b-0 max-sm:border-t max-sm:border-white/[0.12] max-sm:shadow-2xl absolute z-30 inset-x-0 bottom-0 max-h-[78%] sm:inset-x-auto sm:right-6 sm:w-[376px] flex flex-col overflow-hidden rounded-t-[24px] sm:rounded-[24px] text-white focus:outline-none short:left-auto! short:right-[max(0.75rem,env(safe-area-inset-right))]! short:top-3! short:bottom-3! short:max-h-none! short:w-[340px]! short:rounded-[24px]! ${
+        alone ? 'sm:bottom-6 sm:max-h-[min(640px,calc(100%-112px))]' : 'sm:bottom-[124px] sm:max-h-[min(560px,calc(100%-196px))]'
+      }`}
     >
-      <div className="flex items-center justify-between pl-5 pr-2.5 pt-3.5 pb-2.5">
+      <div className="flex items-center justify-between pl-5 pr-2.5 pt-3.5 pb-2.5 short:pt-2 short:pb-1">
         <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{title}</h2>
         <button
           type="button"
@@ -4152,14 +4210,6 @@ function formatSubBadge(format: string): string {
     default:
       return format.toUpperCase();
   }
-}
-
-/** "Sam", "Sam and Jo", "Sam, Jo and 2 others". */
-function formatNames(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]}`;
-  return `${names[0]}, ${names[1]} and ${names.length - 2} others`;
 }
 
 function formatClock(totalSec: number): string {

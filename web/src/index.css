@@ -2,6 +2,9 @@
 @import "./tokens.css";
 @import "./fonts.css";
 
+/* A phone held sideways: too short for stacked sheets and tall cards. */
+@custom-variant short (@media (orientation: landscape) and (max-height: 500px));
+
 @theme inline {
   --color-canvas: var(--lune-bg-canvas);
   --color-surface: var(--lune-bg-surface);

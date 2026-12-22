@@ -18,6 +18,16 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'access to this library is restricted': 'You don’t have access to this library.',
   'forbidden': 'You don’t have permission to view this.',
   'too many requests': 'Too many attempts. Please wait a moment and try again.',
+  'that watch together room doesn\'t exist or has ended': 'That room has ended, or the code isn’t right.',
+  'you aren\'t in this room': 'You’re no longer in this room.',
+  'only the host can do that': 'Only the host can do that.',
+  'the room changed; try again': 'The room just changed. Try again.',
+  'this room is full': 'This room is full.',
+  'the host has locked this room': 'The host has locked this room. Ask them to invite you.',
+  'too many watch together rooms are active': 'Too many rooms are open on this server. Try again later.',
+  'this title isn\'t available to your profile': 'Your profile can’t watch this title.',
+  'invalid watch together request': 'That didn’t work. Try again.',
+  'watch together error': 'Something went wrong. Try again.',
 };
 
 /**

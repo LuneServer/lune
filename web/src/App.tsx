@@ -2497,31 +2497,31 @@ export function App() {
           )}
 
           {view.kind === 'together' && (
-            <div className="relative space-y-7">
+            <div className="relative space-y-6">
               <header className="min-w-0">
                 <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
                   Watch Together
                 </h1>
-                <p className="mt-2 text-[15px] text-ink-secondary">
-                  Watch in sync with friends and family, or join a room with a code.
+                <p className="mt-2 text-[15px] text-ink-secondary text-balance">
+                  Press play at the same moment, wherever you both are.
                 </p>
               </header>
               <Suspense fallback={<RouteFallback />}>
                 {systemInfo.watch_together_enabled !== false ? (
                   <WatchTogetherPeople
                     lead={
-                      <>
+                      <div className="space-y-4">
                         <WatchTogetherPendingInvites
                           invites={togetherInvites}
                           onAccept={acceptTogetherInvite}
                           onDecline={declineTogetherInvite}
                         />
                         <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
-                      </>
+                      </div>
                     }
                   />
                 ) : (
-                  <div className="max-w-xl space-y-6">
+                  <div className="max-w-xl space-y-4">
                     <WatchTogetherPendingInvites
                       invites={togetherInvites}
                       onAccept={acceptTogetherInvite}
