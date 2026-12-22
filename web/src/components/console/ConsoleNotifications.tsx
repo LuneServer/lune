@@ -147,7 +147,8 @@ export function ConsoleNotifications() {
   const [confirmDelete, setConfirmDelete] = useState<NotificationChannel | null>(null);
   const [deleteErr, setDeleteErr] = useState('');
 
-  const addTriggerRef = useRef<HTMLButtonElement>(null);
+  /** The button that opened the editor, which gets the focus back. */
+  const editorTriggerRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   async function loadChannels() {
@@ -171,7 +172,8 @@ export function ConsoleNotifications() {
     void loadChannels();
   }, []);
 
-  function openNewChannel() {
+  function openNewChannel(trigger: HTMLButtonElement) {
+    editorTriggerRef.current = trigger;
     setFormErr('');
     setNameErr('');
     const next = defaultEditorState(availableEvents);
@@ -179,7 +181,8 @@ export function ConsoleNotifications() {
     setEditorSnapshot(JSON.stringify(next));
   }
 
-  function openEditChannel(ch: NotificationChannel) {
+  function openEditChannel(ch: NotificationChannel, trigger: HTMLButtonElement) {
+    editorTriggerRef.current = trigger;
     setFormErr('');
     setNameErr('');
     const next = editorFromChannel(ch);
@@ -363,9 +366,8 @@ export function ConsoleNotifications() {
         </div>
 
         <button
-          ref={addTriggerRef}
           type="button"
-          onClick={openNewChannel}
+          onClick={(e) => openNewChannel(e.currentTarget)}
           className="inline-flex items-center justify-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm h-11 px-4 transition-colors cursor-pointer self-start sm:self-auto shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -472,7 +474,7 @@ export function ConsoleNotifications() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => openEditChannel(ch)}
+                      onClick={(e) => openEditChannel(ch, e.currentTarget)}
                       className="inline-flex items-center gap-1 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] h-11 px-4 text-sm font-medium text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                     >
                       <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -561,7 +563,7 @@ export function ConsoleNotifications() {
         busy={saving}
         maxWidthClass="max-w-2xl"
         initialFocusRef={nameInputRef}
-        returnFocusRef={addTriggerRef}
+        returnFocusRef={editorTriggerRef}
         onClose={closeEditor}
         onDiscard={closeEditor}
       >
