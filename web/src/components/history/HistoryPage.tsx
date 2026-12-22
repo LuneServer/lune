@@ -4,7 +4,7 @@ import type { InsightSubject, PlaybackHistoryEntry } from '../../lib/api';
 import { viewCache } from '../../lib/cache';
 import { historySummary } from '../../lib/historyDiary';
 import { Ambient } from '../detail/Ambient';
-import { BAR_PILL } from '../detail/DetailTabs';
+import { BAR_PILL, BACK_PILL } from '../detail/DetailTabs';
 import { CANVAS_PILL, CustomDates, FilterGroup, FiltersMenu, RangeSwitch, filterChip, type RangeId } from '../insights/HistoryControls';
 import { TitleHeading, subjectPosterItem, useStableSubject, useSubjectBounds } from '../insights/Subject';
 import { INITIAL_CONTROLS, useHistoryControls, useHistoryOptions, useHistoryStats } from '../insights/useHistoryQuery';
@@ -141,7 +141,7 @@ function History({ subject, onBack, onOpenTitle, onOpen, onOpenInLibrary, onResu
       <div className="relative z-20">
         {subject && (
           <div className="mb-6 space-y-5">
-            <button type="button" onClick={onBack} className={`${BAR_PILL} !h-9 !px-3.5 !text-sm !font-medium`}>
+            <button type="button" onClick={onBack} className={BACK_PILL}>
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               History
             </button>

@@ -66,6 +66,22 @@ func TestText(t *testing.T) {
 	}
 }
 
+func TestAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		`Get "https://datasets.imdbws.com/title.ratings.tsv.gz": dial tcp 18.66.2.1:443: connect: connection refused`: `Get "[hidden]": dial tcp: connect: connection refused`,
+		`Get "https://x/3/movie/1?api_key=` + fake + `&language=en": EOF`:                                             `Get "[hidden]": EOF`,
+		`Get "https://api.x.org/a": dial tcp: lookup api.x.org on 192.168.1.1:53: no such host`:                       `Get "[hidden]": dial tcp: lookup: no such host`,
+		`Get "https://api.x.org/a": dial tcp: lookup api.x.org: no such host`:                                         `Get "[hidden]": dial tcp: lookup: no such host`,
+		`Get "http://[::1]:9/a": dial tcp [::1]:9: connect: connection refused`:                                       `Get "[hidden]": dial tcp: connect: connection refused`,
+		`read tcp 10.0.0.2:5000->1.2.3.4:443: i/o timeout`:                                                            `read tcp: i/o timeout`,
+		`tmdb /search/movie returned status 404`:                                                                      `tmdb /search/movie returned status 404`,
+	} {
+		if got := Address(in); got != want {
+			t.Errorf("Address(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // The reason in a net/url or net/http error can quote part of the address again.
 func TestReasonIsCleanedToo(t *testing.T) {
 	redirect := func(location string) error {

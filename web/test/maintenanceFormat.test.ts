@@ -106,7 +106,8 @@ test('describeTaskState distinguishes never run, running, skipped, failed, and r
   assert.equal(describeTaskState('trickplay', richStatus, null, true, now).tone, 'warning');
   assert.equal(describeTaskState('trickplay', richStatus, null, true, now).summary, 'Paused, someone is watching');
   assert.equal(describeTaskState('backup', richStatus, null, true, now).tone, 'danger');
-  assert.equal(describeTaskState('backup', richStatus, null, true, now).detailNote, 'disk full');
+  assert.equal(describeTaskState('backup', richStatus, null, true, now).detailNote, 'Something went wrong while this was running.');
+  assert.equal(describeTaskState('backup', richStatus, null, true, now).technical, 'disk full');
   assert.equal(describeTaskState('chapter_thumbnails', richStatus, null, true, now).summary, '12 of 15 chapters');
 });
 
@@ -230,7 +231,8 @@ test('ratings failure shows last time it worked rather than the failed attempt t
   const state = describeTaskState('ratings', { config: BASE_CFG, running: false }, null, true, now, failedRatings);
   assert.equal(state.tone, 'danger');
   assert.equal(state.summary, 'Latest try failed · last worked 5 December');
-  assert.equal(state.detailNote, 'IMDb: HTTP 503');
+  assert.equal(state.detailNote, 'Couldn’t get ratings from IMDb.');
+  assert.equal(state.technical, 'IMDb: HTTP 503');
 
   // If no sync ever worked, do not show the failed attempt's time as a success.
   const neverWorked: RatingsStatus = { ...failedRatings, last_successful_at: undefined };
@@ -312,7 +314,8 @@ test('a task that is switched off does not count as failing', () => {
   assert.deepEqual(describeTaskState('backup', status, null, false, NOW), {
     tone: 'idle',
     summary: 'Off',
-    detailNote: 'The last try failed: disk full',
+    detailNote: 'The last try failed.',
+    technical: 'disk full',
   });
 });
 
@@ -352,8 +355,9 @@ test('expiry goes by the calendar day', () => {
 test('a manual run names what failed as well as what was skipped', () => {
   const skipped = [{ task: 'trickplay', reason: 'Playback in progress' }];
   assert.deepEqual(describeManualRun('Maintenance', { ...RUN, outcome: 'partial', skipped, errors: ['database backup: disk full'] }), {
-    text: 'Maintenance finished with errors: database backup: disk full. Some tasks paused (Scrubbing previews: Playback in progress).',
+    text: 'Maintenance finished, but part of it didn’t work. Some tasks paused (Scrubbing previews: Playback in progress).',
     warn: true,
+    technical: 'database backup: disk full',
   });
   assert.equal(
     describeManualRun('Maintenance', { ...RUN, outcome: 'partial', skipped }).text,

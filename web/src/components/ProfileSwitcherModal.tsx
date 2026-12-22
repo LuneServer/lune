@@ -577,7 +577,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                     className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                   >
                     {switchingId === view.profile.id && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
-                    Unlock &amp; Switch
+                    Unlock and switch
                   </button>
                 </div>
               </div>
@@ -745,7 +745,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                           className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-danger text-on-danger font-semibold text-xs disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                         >
                           {deleting && <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />}
-                          Delete Profile
+                          Delete profile
                         </button>
                       </div>
                     </div>
@@ -778,7 +778,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
                   className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                 >
                   {formBusy && <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />}
-                  {view.kind === 'create' ? 'Create Profile' : 'Save Changes'}
+                  {view.kind === 'create' ? 'Create profile' : 'Save changes'}
                 </button>
               </div>
             </form>

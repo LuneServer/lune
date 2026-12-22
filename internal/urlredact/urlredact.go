@@ -91,3 +91,19 @@ func Text(s string) string {
 	s = secretParam.ReplaceAllString(s, "${1}"+hidden)
 	return discordSecret.ReplaceAllString(s, "${1}"+hidden)
 }
+
+var (
+	webAddress = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>]+`)
+	dialled    = regexp.MustCompile(`\b(dial (?:tcp|udp)[46]?) \S+:\d+`)
+	lookedUp   = regexp.MustCompile(`\b(lookup) \S+?(?: on \S+)?: `)
+	connection = regexp.MustCompile(`\b((?:read|write) (?:tcp|udp)[46]?) \S+->\S+:\d+`)
+)
+
+// Address takes every address out of an error's text, secrets included: the web address asked for,
+// and the machine it led to. What went wrong stays, for an admin to read.
+func Address(s string) string {
+	s = webAddress.ReplaceAllString(s, hidden)
+	s = connection.ReplaceAllString(s, "$1")
+	s = dialled.ReplaceAllString(s, "$1")
+	return lookedUp.ReplaceAllString(s, "$1: ")
+}

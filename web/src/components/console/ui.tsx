@@ -88,3 +88,15 @@ export function SwitchRow({
     </div>
   );
 }
+
+/** Over a list that couldn't be refreshed: what is shown is from earlier. */
+export function StaleNote({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <p role="alert" className="text-[13px] text-ink-secondary">
+      Couldn’t refresh {what}, so they may be out of date.{' '}
+      <button type="button" onClick={onRetry} className={TEXT_LINK}>
+        Try again
+      </button>
+    </p>
+  );
+}

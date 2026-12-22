@@ -85,7 +85,7 @@ export function TitleHeading({
         <h1 className="text-[28px] sm:text-[36px] font-bold tracking-[-0.035em] leading-[1.05] text-ink truncate">
           {title || (bounds ? 'Unknown title' : '\u00A0')}
         </h1>
-        <p className="text-[15px] text-ink-secondary mt-1 truncate">
+        <p className="text-[15px] leading-snug text-ink-secondary mt-1 text-pretty">
           {[context, playedSpan(bounds)].filter(Boolean).join(' · ') || '\u00A0'}
         </p>
       </div>

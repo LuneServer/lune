@@ -32,6 +32,7 @@ import { copyText } from '../../lib/clipboard';
 import { formatServerError } from '../../lib/errorMessage';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { deletedProfilesText } from './accountText';
+import { LoadError } from '../library/GridPage';
 import { useDiscardGuard } from './useDiscardGuard';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
@@ -39,7 +40,7 @@ import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
 import { FormDialog } from './FormDialog';
 import { ImportServersCard } from './ImportServersCard';
-import { PANEL, SwitchRow, TONAL_PILL } from './ui';
+import { PANEL, StaleNote, SwitchRow, TONAL_PILL } from './ui';
 
 const CONTENT_RATINGS: { value: string; label: string }[] = [
   { value: '', label: 'Unrestricted' },
@@ -59,6 +60,8 @@ interface Props {
   currentUserId: string;
   users: AdminUser[];
   loading?: boolean;
+  /** The list couldn't be read just now; `users` may still hold what was read earlier. */
+  failed?: boolean;
   libraries: Library[];
   publicUrl?: string;
   addOpen?: boolean;
@@ -67,10 +70,14 @@ interface Props {
   onChanged: () => void;
 }
 
+const EDIT_SELECT =
+  'w-40 sm:w-44 shrink-0 rounded-xl bg-surface border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55';
+
 export function ConsoleUsers({
   currentUserId,
   users,
   loading = false,
+  failed = false,
   libraries,
   publicUrl,
   addOpen = false,
@@ -472,7 +479,7 @@ export function ConsoleUsers({
     } catch (err) {
       setRowErr({
         userId: u.id,
-        message: err instanceof ApiError ? formatServerError(err.message, 'Couldn’t reset two-factor sign-in.') : 'Couldn’t reset two-factor sign-in.',
+        message: err instanceof ApiError ? formatServerError(err.message, 'Couldn’t reset two-step sign-in.') : 'Couldn’t reset two-step sign-in.',
       });
     }
   }
@@ -498,6 +505,10 @@ export function ConsoleUsers({
   return (
     <div className="space-y-6">
       {/* Existing Accounts (first) */}
+      {failed && users.length > 0 && <StaleNote what="these accounts" onRetry={onChanged} />}
+      {failed && users.length === 0 ? (
+        <LoadError title="Couldn’t load the accounts" onRetry={onChanged} />
+      ) : (
       <div className={`${PANEL} px-5 sm:px-6 py-2.5`}>
         {loading && users.length === 0 ? (
           <div className="py-3">
@@ -565,12 +576,12 @@ export function ConsoleUsers({
                           {u.totp_enabled && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-healthy/15 text-xs font-medium text-healthy">
                               <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                              2FA
+                              Two-step sign-in
                             </span>
                           )}
                           {u.totp_required && !u.totp_enabled && (
                             <span className="px-2 py-0.5 rounded-full bg-warning/15 text-xs font-medium text-warning">
-                              2FA required
+                              Two-step sign-in required
                             </span>
                           )}
                           {u.disabled && (
@@ -705,7 +716,7 @@ export function ConsoleUsers({
                                 void handleResetTOTP(u);
                               }}
                             >
-                              Reset two-factor sign-in
+                              Reset two-step sign-in
                             </MenuItem>
                           )}
                         </MenuGroup>
@@ -758,7 +769,7 @@ export function ConsoleUsers({
                       noValidate
                       className="rounded-2xl bg-canvas border border-tone/[0.08] p-4 space-y-3"
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label htmlFor={`edit-display-${u.id}`} className="block text-[13px] text-ink-secondary mb-1">
                             Display name
@@ -791,87 +802,68 @@ export function ConsoleUsers({
                             <option value="admin">Admin</option>
                           </select>
                         </div>
-                        <div className="flex items-end gap-2">
-                          <button
-                            type="submit"
-                            className="rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                          >
-                            Save changes
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditUserId('')}
-                            className="rounded-full bg-tone/[0.08] text-sm text-ink-secondary hover:text-ink px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                          >
-                            Cancel
-                          </button>
-                        </div>
                       </div>
 
-                      <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-                        <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editHouseholdVisible}
-                            onChange={(e) => setEditHouseholdVisible(e.target.checked)}
-                            className="accent-accent"
-                          />
-                          Show in household switcher
-                        </label>
+                      <div className="divide-y divide-tone/[0.06] border-t border-tone/[0.08]">
+                        <SwitchRow
+                          label="Show in household switcher"
+                          description="Their profile appears on the who’s-watching screen."
+                          checked={editHouseholdVisible}
+                          onChange={setEditHouseholdVisible}
+                        />
                         {!u.is_managed && (
-                          <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={editRequireTOTP}
-                              onChange={(e) => setEditRequireTOTP(e.target.checked)}
-                              className="accent-accent"
-                            />
-                            Require two-factor sign-in
-                          </label>
+                          <SwitchRow
+                            label="Require two-step sign-in"
+                            description="They set up an authenticator app the next time they sign in."
+                            checked={editRequireTOTP}
+                            onChange={setEditRequireTOTP}
+                          />
                         )}
-                      </div>
-
-                      {editRole === 'member' && (
-                        <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-                          <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-                            <input
-                              type="checkbox"
+                        {editRole === 'member' && (
+                          <>
+                            <SwitchRow
+                              label="Kids profile"
+                              description="Limited to the age rating below."
                               checked={editIsKids}
-                              onChange={(e) => {
-                                const next = e.target.checked;
+                              onChange={(next) => {
                                 setEditIsKids(next);
                                 if (next && !editMaxRating) setEditMaxRating('PG');
                               }}
-                              className="accent-accent"
                             />
-                            Kids profile
-                          </label>
-                          <label className="inline-flex items-center gap-2 text-ink">
-                            <span className="text-ink-secondary text-[13px]">Highest age rating</span>
-                            <select
-                              value={editMaxRating}
-                              onChange={(e) => setEditMaxRating(e.target.value)}
-                              aria-label="Highest age rating"
-                              className="rounded-xl bg-surface border border-tone/12 h-10 px-3 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 cursor-pointer"
-                            >
-                              {CONTENT_RATINGS.map((r) => (
-                                <option key={r.value || 'unrestricted'} value={r.value}>
-                                  {r.label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        </div>
-                      )}
-
-                      <div className="pt-2 border-t border-tone/[0.08] space-y-1 text-sm">
-                        <label className="inline-flex items-center gap-2 text-ink">
-                          <span className="text-ink-secondary text-[13px]">Remote quality limit</span>
+                            <div className="py-3 flex items-center justify-between gap-4">
+                              <label htmlFor={`edit-rating-${u.id}`} className="text-sm font-medium text-ink">
+                                Highest age rating
+                              </label>
+                              <select
+                                id={`edit-rating-${u.id}`}
+                                value={editMaxRating}
+                                onChange={(e) => setEditMaxRating(e.target.value)}
+                                className={EDIT_SELECT}
+                              >
+                                {CONTENT_RATINGS.map((r) => (
+                                  <option key={r.value || 'unrestricted'} value={r.value}>
+                                    {r.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </>
+                        )}
+                        <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-6">
+                          <div className="min-w-0">
+                            <label htmlFor={`edit-cap-${u.id}`} className="text-sm font-medium text-ink">
+                              Quality limit away from home
+                            </label>
+                            <p className="text-[13px] text-ink-secondary mt-0.5 leading-relaxed">
+                              Home playback is never limited. Only applies when transcoding is on.
+                              {u.is_managed ? '' : ' Profiles without their own limit use this one.'}
+                            </p>
+                          </div>
                           <select
+                            id={`edit-cap-${u.id}`}
                             value={editRemoteCap}
                             onChange={(e) => setEditRemoteCap(Number(e.target.value))}
-                            aria-label="Remote quality limit"
-                            className="rounded-xl bg-surface border border-tone/12 h-10 px-3 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 cursor-pointer"
+                            className={EDIT_SELECT}
                           >
                             {REMOTE_CAPS.some((c) => c.value === editRemoteCap) ? null : (
                               <option value={editRemoteCap}>{formatMbps(editRemoteCap)}</option>
@@ -882,82 +874,70 @@ export function ConsoleUsers({
                               </option>
                             ))}
                           </select>
-                        </label>
-                        <p className="text-[13px] leading-relaxed text-ink-secondary">
-                          Caps quality when watching away from home. Home playback is never limited. Only applies when
-                          transcoding is on.{u.is_managed ? '' : ' Profiles without their own limit use this one.'}
-                        </p>
-                      </div>
-
-                      {editRole === 'member' && (
-                        <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-                          <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-                            <input
-                              type="checkbox"
+                        </div>
+                        {editRole === 'member' && (
+                          <>
+                            <SwitchRow
+                              label="Can request titles"
                               checked={editCanRequest}
-                              onChange={(e) => {
-                                const next = e.target.checked;
+                              onChange={(next) => {
                                 setEditCanRequest(next);
                                 if (!next) setEditAutoApprove(false);
                               }}
-                              className="accent-accent"
                             />
-                            Can request titles
-                          </label>
-                          <label
-                            className={`inline-flex items-center gap-2 text-ink ${
-                              editCanRequest ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
+                            <SwitchRow
+                              label="Approve their requests automatically"
                               disabled={!editCanRequest}
                               checked={editAutoApprove}
-                              onChange={(e) => setEditAutoApprove(e.target.checked)}
-                              className="accent-accent"
+                              onChange={setEditAutoApprove}
                             />
-                            Auto-approve requests
-                          </label>
-                        </div>
-                      )}
-
-                      {editRole === 'member' && libraries.length > 0 && (
-                        <div className="pt-2 border-t border-tone/[0.08] flex flex-wrap items-center gap-3 text-sm">
-                          <label className="inline-flex items-center gap-2 text-ink cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={editAllLibs}
-                              onChange={(e) => setEditAllLibs(e.target.checked)}
-                              className="accent-accent"
-                            />
-                            Access to all libraries
-                          </label>
-                          {!editAllLibs && (
-                            <div className="flex flex-wrap items-center gap-2 pl-2 border-l border-tone/[0.08]">
-                              {libraries.map((lib) => (
-                                <label
-                                  key={lib.id}
-                                  className="inline-flex items-center gap-2 px-3.5 h-10 rounded-full bg-tone/[0.06] hover:bg-tone/[0.1] text-ink cursor-pointer"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={editLibIds.includes(lib.id)}
-                                    onChange={() => setEditLibIds((prev) => toggleLib(prev, lib.id))}
-                                    className="accent-accent"
-                                  />
-                                  {lib.name}
-                                </label>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                          </>
+                        )}
+                        {editRole === 'member' && libraries.length > 0 && (
+                          <SwitchRow label="Access to all libraries" checked={editAllLibs} onChange={setEditAllLibs}>
+                            {!editAllLibs && (
+                              <div className="flex flex-wrap items-center gap-2 mt-3">
+                                {libraries.map((lib) => (
+                                  <label
+                                    key={lib.id}
+                                    className="inline-flex items-center gap-2 px-3.5 h-10 rounded-full bg-tone/[0.06] hover:bg-tone/[0.1] text-sm text-ink cursor-pointer"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={editLibIds.includes(lib.id)}
+                                      onChange={() => setEditLibIds((prev) => toggleLib(prev, lib.id))}
+                                      className="accent-accent"
+                                    />
+                                    {lib.name}
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                          </SwitchRow>
+                        )}
+                      </div>
 
                       {editErr && (
                         <div className="rounded-2xl bg-danger/10 border border-danger/30 px-3 py-2 text-sm text-danger">
                           {editErr}
                         </div>
                       )}
+
+                      <div className="flex flex-row-reverse items-center gap-2 pt-1">
+                        <button
+                          type="submit"
+                          className="rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        >
+                          Save changes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditUserId('')}
+                          className="rounded-full bg-tone/[0.08] text-sm text-ink-secondary hover:text-ink px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </form>
                   )}
 
@@ -1019,7 +999,7 @@ export function ConsoleUsers({
                         {u.id !== currentUserId && (
                           <p className="text-xs text-ink-secondary leading-relaxed">
                             <span className="font-medium text-warning">Note:</span> Pair TV / app creates a one-time
-                            code that lets the device in and signs it in as @{u.username} without a password or 2FA
+                            code that lets the device in and signs it in as @{u.username} without a password or two-step sign-in
                             (logged and @{u.username} is notified). Browser links only let the browser through Airlock.
                           </p>
                         )}
@@ -1175,6 +1155,7 @@ export function ConsoleUsers({
           </div>
         )}
       </div>
+      )}
 
       <ImportServersCard />
 
@@ -1285,7 +1266,7 @@ export function ConsoleUsers({
               onChange={setNewHouseholdVisible}
             />
             <SwitchRow
-              label="Require two-factor sign-in"
+              label="Require two-step sign-in"
               description="They set up an authenticator app the first time they sign in."
               checked={newRequireTOTP}
               onChange={setNewRequireTOTP}

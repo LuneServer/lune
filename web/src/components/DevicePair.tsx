@@ -79,7 +79,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
       if (approve) {
         await api.approveDevice(device.user_code);
         setStatus('ok');
-        setMessage('Device authorized. Your app will sign in automatically within a few seconds.');
+        setMessage('Approved. Your device will sign in within a few seconds.');
       } else {
         await api.denyDevice(device.user_code);
         setStatus('ok');
@@ -122,11 +122,11 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
 
   return (
     <div className="max-w-lg mx-auto space-y-6">
-      <header className="space-y-1">
-        <h1 className="text-[26px] sm:text-[32px] font-bold tracking-[-0.025em] leading-tight text-ink">
+      <header className="space-y-2">
+        <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
           Pair a device
         </h1>
-        <p className="text-sm text-ink-secondary">
+        <p className="text-[15px] text-ink-secondary">
           Approve a sign-in code shown on a TV or mobile app.
         </p>
       </header>
@@ -181,7 +181,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
                 onClick={() => void decide(true)}
                 className="flex-1 h-12 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
               >
-                Authorize
+                Approve
               </button>
             </div>
           </div>
@@ -226,7 +226,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
               <Shield className="w-5 h-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Add a TV or Device (Airlock)</h2>
+              <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">Add a TV or device (Airlock)</h2>
               <p className="text-sm text-ink-secondary mt-0.5 leading-relaxed">
                 Generate a 10-minute code. In a TV or mobile app, one code passes Airlock and signs
                 in automatically; in a web browser, it admits the browser through Airlock.
@@ -248,7 +248,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
               disabled={airlockBusy}
               className="rounded-full bg-tone/[0.1] hover:bg-tone/[0.16] disabled:opacity-50 text-ink font-semibold text-sm h-11 px-5 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
-              Get Code
+              Get code
             </button>
           </form>
 
@@ -298,7 +298,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
           {airlockDevices.length > 0 && (
             <div className="space-y-2.5 pt-3 border-t border-tone/[0.08]">
               <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-secondary">
-                Your Admitted Devices
+                Your admitted devices
               </div>
               <div className="divide-y divide-tone/[0.06] rounded-2xl border border-tone/[0.08] overflow-hidden">
                 {airlockDevices

@@ -130,7 +130,7 @@ export function SubtitleManagerModal({
 
   const TABS = [
     { id: 'tracks' as const, label: `Tracks (${tracks.length})`, icon: Subtitles },
-    { id: 'upload' as const, label: 'Upload sidecar', icon: Upload },
+    { id: 'upload' as const, label: 'Add a file', icon: Upload },
   ];
 
   function handleTabKeyDown(idx: number, e: ReactKeyboardEvent<HTMLButtonElement>) {
@@ -183,7 +183,7 @@ export function SubtitleManagerModal({
       onSubtitlesChanged(res.subtitles);
       setUploadFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      setNotice(`Added sidecar subtitle: ${res.added?.label ?? uploadFile.name}`);
+      setNotice(`Added ${res.added?.label ?? uploadFile.name}`);
       setTab('tracks');
     } catch (err) {
       setError(formatServerError(err, 'Couldn’t add that file. Try again.'));
@@ -318,7 +318,7 @@ export function SubtitleManagerModal({
                     className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-accent hover:bg-accent-hover text-on-accent text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                   >
                     <Upload className="w-4 h-4" aria-hidden="true" />
-                    Upload sidecar
+                    Add a subtitle file
                   </button>
                 </div>
               ) : (
@@ -335,7 +335,7 @@ export function SubtitleManagerModal({
                           <span>·</span>
                           <span>
                             {sub.source === 'sidecar'
-                              ? 'Sidecar file'
+                              ? 'Subtitle file'
                               : sub.requires_burn_in
                                 ? 'Embedded (burn-in)'
                                 : 'Embedded'}
@@ -402,7 +402,7 @@ export function SubtitleManagerModal({
                   className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-tone/[0.08] hover:bg-tone/[0.14] text-sm font-semibold text-ink transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-tone/55"
                 >
                   <Upload className="w-4 h-4" aria-hidden="true" />
-                  {uploadFile ? 'Choose Different File' : 'Select Subtitle File'}
+                  {uploadFile ? 'Choose a different file' : 'Choose a subtitle file'}
                 </label>
               </div>
 
@@ -431,12 +431,12 @@ export function SubtitleManagerModal({
                   </div>
                 </div>
                 <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div className="text-sm font-medium text-ink">Forced / Signs &amp; Songs</div>
-                  <Switch checked={uploadForced} onChange={setUploadForced} label="Forced / Signs and Songs" />
+                  <div className="text-sm font-medium text-ink">Forced / signs and songs</div>
+                  <Switch checked={uploadForced} onChange={setUploadForced} label="Forced / signs and songs" />
                 </div>
                 <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div className="text-sm font-medium text-ink">SDH / Hearing Impaired</div>
-                  <Switch checked={uploadSDH} onChange={setUploadSDH} label="SDH / Hearing Impaired" />
+                  <div className="text-sm font-medium text-ink">SDH / hearing impaired</div>
+                  <Switch checked={uploadSDH} onChange={setUploadSDH} label="SDH / hearing impaired" />
                 </div>
               </div>
 

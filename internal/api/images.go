@@ -16,6 +16,7 @@ import (
 	"github.com/LuneServer/lune/internal/library"
 	"github.com/LuneServer/lune/internal/metadata"
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 // artVersion is a short cache key for an artwork path, so artwork URLs change exactly when the
@@ -150,7 +151,7 @@ func mapImageError(err error) error {
 	case errors.Is(err, library.ErrNotFound):
 		return mapLibraryError(err)
 	default:
-		return huma.Error502BadGateway("image provider request failed", err)
+		return huma.Error502BadGateway("image provider request failed", errors.New(urlredact.Address(err.Error())))
 	}
 }
 

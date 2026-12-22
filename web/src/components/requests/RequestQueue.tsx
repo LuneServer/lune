@@ -369,14 +369,18 @@ function DeclineForm({
 }) {
   const [note, setNote] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const id = useId();
   useEffect(() => {
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
+    // All of it, buttons included, and clear of the phone's tab bar (see the scroll margin).
+    formRef.current?.scrollIntoView({ block: 'nearest' });
   }, []);
 
   return (
     <form
-      className="mt-3.5"
+      ref={formRef}
+      className="mt-3.5 scroll-mt-20 scroll-mb-[calc(6rem+env(safe-area-inset-bottom))] md:scroll-mb-6"
       onSubmit={(e) => {
         e.preventDefault();
         if (!busy) onDecline(note);

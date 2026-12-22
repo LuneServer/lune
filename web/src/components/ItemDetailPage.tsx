@@ -26,7 +26,7 @@ import {
 import {
   api,
   ApiError,
-  formatDuration,
+  formatRuntime,
   formatTimeLeft,
   formatResolution,
   type AudioTrack,
@@ -1000,7 +1000,7 @@ export function ItemDetailPage({
                 <DiscoverLinks names={genres.slice(0, 2)} kind="genre" onDiscover={onDiscover} />
               </span>
             ),
-            activeItem.duration_ms > 0 && <span>{formatDuration(activeItem.duration_ms)}</span>,
+            activeItem.duration_ms > 0 && <span>{formatRuntime(activeItem.duration_ms)}</span>,
             endsAt && <span>Ends at {endsAt}</span>,
             detail?.content_rating && <MetaBox>{detail.content_rating}</MetaBox>,
             activeItem.edition && <MetaBox>{activeItem.edition}</MetaBox>,
@@ -1340,7 +1340,7 @@ export function ItemDetailPage({
                   >
                     <Play className="w-3 h-3 fill-current text-ink-secondary" aria-hidden="true" />
                     {ch.title || `Chapter ${ch.index + 1}`}
-                    <span className="text-ink-muted font-normal">{formatDuration(ch.start_ms)}</span>
+                    <span className="text-ink-muted font-normal">{formatRuntime(ch.start_ms)}</span>
                   </button>
                 ))}
               </div>

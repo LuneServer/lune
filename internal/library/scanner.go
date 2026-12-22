@@ -474,8 +474,8 @@ func (s *Service) ListLibraries(ctx context.Context) ([]store.Library, error) {
 	return s.store.ListLibraries(ctx)
 }
 
-func (s *Service) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool) ([]store.Library, error) {
-	return s.store.ListLibrariesFiltered(ctx, allowedIDs, restrict)
+func (s *Service) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool, maxContentRating ...string) ([]store.Library, error) {
+	return s.store.ListLibrariesFiltered(ctx, allowedIDs, restrict, maxContentRating...)
 }
 
 func (s *Service) GetLibrary(ctx context.Context, id string) (store.Library, error) {
@@ -517,8 +517,8 @@ func (s *Service) ItemLetters(ctx context.Context, f store.MediaListFilter) ([]s
 	return s.store.MediaItemLetters(ctx, f)
 }
 
-func (s *Service) GetLibraryFacets(ctx context.Context, libraryID string) (store.LibraryFacets, error) {
-	return s.store.GetLibraryFacets(ctx, libraryID)
+func (s *Service) GetLibraryFacets(ctx context.Context, libraryID string, maxContentRating ...string) (store.LibraryFacets, error) {
+	return s.store.GetLibraryFacets(ctx, libraryID, maxContentRating...)
 }
 
 func (s *Service) GetItem(ctx context.Context, id string) (store.MediaItem, error) {

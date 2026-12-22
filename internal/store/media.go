@@ -229,18 +229,25 @@ func (s *Store) ListLibraries(ctx context.Context) ([]Library, error) {
 	return s.ListLibrariesFiltered(ctx, nil, false)
 }
 
-func (s *Store) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool) ([]Library, error) {
+// ListLibrariesFiltered lists the libraries the caller may open. With a content-rating cap,
+// ItemCount counts only the items under it, so the number never gives away a hidden title.
+func (s *Store) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, restrict bool, maxContentRating ...string) ([]Library, error) {
 	if restrict && len(allowedIDs) == 0 {
 		return []Library{}, nil
 	}
-	whereSQL := ""
+	whereSQL, joinFilter := "", ""
 	var args []any
+	if len(maxContentRating) > 0 {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
+			joinFilter = " AND " + clause
+			args = append(args, rArgs...)
+		}
+	}
 	if restrict {
 		placeholders := make([]string, len(allowedIDs))
-		args = make([]any, len(allowedIDs))
 		for i, id := range allowedIDs {
 			placeholders[i] = "?"
-			args[i] = id
+			args = append(args, id)
 		}
 		whereSQL = "WHERE l.id IN (" + strings.Join(placeholders, ",") + ")"
 	}
@@ -248,7 +255,7 @@ func (s *Store) ListLibrariesFiltered(ctx context.Context, allowedIDs []string, 
 		SELECT l.id, l.name, l.kind, l.root_path, l.additional_paths_json, l.ignore_patterns_json,
 		       COUNT(m.id), l.created_at, l.updated_at
 		FROM libraries l
-		LEFT JOIN media_items m ON m.library_id = l.id
+		LEFT JOIN media_items m ON m.library_id = l.id`+joinFilter+`
 		`+whereSQL+`
 		GROUP BY l.id
 		ORDER BY l.name COLLATE NOCASE ASC
@@ -1361,11 +1368,21 @@ func (s *Store) FindSimilarMedia(ctx context.Context, seed MediaItem, allowedLib
 // GetLibraryFacets inspects indexed items in a library and returns the distinct genres,
 // content ratings, release years, and video/audio capabilities available for filtering. A
 // genre exists while at least one title uses it, so edited genres appear and disappear here.
-func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string) (LibraryFacets, error) {
+// With a content-rating cap only titles under it contribute.
+func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string, maxContentRating ...string) (LibraryFacets, error) {
 	facets := LibraryFacets{
 		Genres:         []string{},
 		ContentRatings: []string{},
 		Years:          []int{},
+	}
+
+	capSQL := ""
+	args := []any{libraryID}
+	if len(maxContentRating) > 0 {
+		if clause, rArgs := contentRatingSQLClause(effectiveContentRatingExpr("m"), maxContentRating[0]); clause != "" {
+			capSQL = " AND " + clause
+			args = append(args, rArgs...)
+		}
 	}
 
 	// Episodes of a series with locked genres, content rating or year contribute the series'
@@ -1375,8 +1392,8 @@ func (s *Store) GetLibraryFacets(ctx context.Context, libraryID string) (Library
 		       `+seriesField("year", "year")+`, m.video_width, m.video_height, m.video_hdr, m.audio_languages
 		FROM media_items m
 		`+seriesOverrideJoin+`
-		WHERE m.library_id = ?
-	`, libraryID)
+		WHERE m.library_id = ?`+capSQL+`
+	`, args...)
 	if err != nil {
 		return facets, err
 	}

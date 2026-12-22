@@ -1,5 +1,5 @@
 import { Check, Play, X } from 'lucide-react';
-import { formatDuration, formatTimeLeft, type MediaItemSummary, type PlaybackProgress } from '../../lib/api';
+import { formatRuntime, formatTimeLeft, type MediaItemSummary, type PlaybackProgress } from '../../lib/api';
 import { artworkSrcSet, artworkThumbUrl } from '../../lib/artworkUrl';
 import { formatEpisodeCode, isDuplicateEpisodeTitle } from '../../lib/episodeFormat';
 import { AppLink, itemPath } from '../AppLink';
@@ -15,7 +15,7 @@ export function timeLabelFor(item: MediaItemSummary, progress?: PlaybackProgress
     const total = progress.duration_ms > 0 ? progress.duration_ms : item.duration_ms;
     if (total > progress.position_ms) return formatTimeLeft(total - progress.position_ms);
   }
-  return item.duration_ms > 0 ? formatDuration(item.duration_ms) : '';
+  return item.duration_ms > 0 ? formatRuntime(item.duration_ms) : '';
 }
 
 interface Props {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -116,6 +117,27 @@ func TestStoreEnforcesMaxContentRatingAcrossCatalogAndCollections(t *testing.T) 
 	}
 	if total != 2 || len(got) != 2 {
 		t.Fatalf("expected 2 movies under PG, got total=%d len=%d", total, len(got))
+	}
+
+	// The library counts and filter values follow the cap too, so neither gives away a hidden title.
+	for _, tc := range []struct {
+		cap        string
+		movies, tv int
+	}{{"", 5, 4}, {"PG", 2, 2}, {"nonsense", 0, 0}} {
+		libs, err := db.ListLibrariesFiltered(ctx, []string{"lib-mov", "lib-tv"}, true, tc.cap)
+		if err != nil {
+			t.Fatalf("ListLibrariesFiltered: %v", err)
+		}
+		if len(libs) != 2 || libs[0].ItemCount != tc.movies || libs[1].ItemCount != tc.tv {
+			t.Fatalf("cap %q: library counts = %+v, want %d and %d", tc.cap, libs, tc.movies, tc.tv)
+		}
+	}
+	facets, err := db.GetLibraryFacets(ctx, "lib-mov", "PG")
+	if err != nil {
+		t.Fatalf("GetLibraryFacets: %v", err)
+	}
+	if want := []string{"G", "PG"}; !reflect.DeepEqual(facets.ContentRatings, want) {
+		t.Fatalf("facet ratings under PG = %v, want %v", facets.ContentRatings, want)
 	}
 
 	// 2. ListSeriesFiltered & ListSeriesEpisodes with PG cap -> only Bluey (TV-Y).

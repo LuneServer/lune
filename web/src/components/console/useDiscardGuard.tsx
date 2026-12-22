@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { guardLeave } from '../../lib/leaveGuard';
 import { useWarnBeforeUnload } from '../../lib/useWarnBeforeUnload';
-import { ConfirmDialog } from '../ConfirmDialog';
+import { LeaveDialog } from '../LeaveDialog';
 
 export interface DiscardGuardOptions {
-  /** Clears the form once they choose to discard, before whatever comes next. */
+  /** Clears the form once they choose to leave, before whatever comes next. */
   onDiscard?: () => void;
   /** While a save is under way, nothing leaves the page. */
   busy?: boolean;
   title?: string;
   description?: string;
-  confirmLabel?: string;
-  cancelLabel?: string;
+  leaveLabel?: string;
+  stayLabel?: string;
 }
 
 /**
@@ -24,10 +24,10 @@ export function useDiscardGuard(
   {
     onDiscard,
     busy = false,
-    title = 'Discard your changes?',
-    description = 'You have changes that aren’t saved. Going on will clear them.',
-    confirmLabel = 'Discard',
-    cancelLabel = 'Keep editing',
+    title,
+    description,
+    leaveLabel,
+    stayLabel,
   }: DiscardGuardOptions = {},
 ): { guard: (action: () => void) => void; asking: boolean; dialog: ReactNode } {
   const [pending, setPending] = useState<{ action: () => void; stay?: () => void } | null>(null);
@@ -55,19 +55,18 @@ export function useDiscardGuard(
     },
     asking: pending !== null,
     dialog: (
-      <ConfirmDialog
+      <LeaveDialog
         open={pending !== null}
         title={title}
         description={description}
-        tone="danger"
-        confirmLabel={confirmLabel}
-        cancelLabel={cancelLabel}
-        onConfirm={() => {
+        leaveLabel={leaveLabel}
+        stayLabel={stayLabel}
+        onLeave={() => {
           setPending(null);
           onDiscard?.();
           pending?.action();
         }}
-        onClose={() => {
+        onStay={() => {
           setPending(null);
           pending?.stay?.();
         }}

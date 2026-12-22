@@ -1,6 +1,6 @@
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import type { InsightSubject, PlaybackHistoryEntry } from '../lib/api';
-import { BAR_PILL } from './detail/DetailTabs';
+import { BAR_PILL, BACK_PILL } from './detail/DetailTabs';
 import { TitleHeading, playedSpan, useStableSubject, useSubjectBounds } from './insights/Subject';
 import { ProfileAvatar } from './ProfileAvatar';
 import { WatchInsights } from './WatchInsights';
@@ -28,7 +28,7 @@ export function InsightsDetail({ subject, backLabel, onBack, onOpenUser, onOpenT
   return (
     <div className="relative space-y-7">
       <div className="relative space-y-5">
-        <button type="button" onClick={onBack} className={`${BAR_PILL} !h-9 !px-3.5 !text-sm !font-medium`}>
+        <button type="button" onClick={onBack} className={BACK_PILL}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {backLabel}
         </button>
@@ -46,7 +46,7 @@ export function InsightsDetail({ subject, backLabel, onBack, onOpenUser, onOpenT
                 <h1 className="text-[28px] sm:text-[36px] font-bold tracking-[-0.035em] leading-[1.05] text-ink truncate">
                   {sample?.display_name || sample?.username || (bounds ? 'Unknown user' : '\u00A0')}
                 </h1>
-                <p className="text-[15px] text-ink-secondary mt-1 truncate">
+                <p className="text-[15px] text-ink-secondary mt-1 leading-snug text-pretty">
                   {[sample?.username && sample.display_name ? `@${sample.username}` : '', playedSpan(bounds)]
                     .filter(Boolean)
                     .join(' · ') || '\u00A0'}

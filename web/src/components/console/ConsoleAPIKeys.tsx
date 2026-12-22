@@ -438,14 +438,14 @@ export function ConsoleAPIKeys({ libraries, publicUrl }: Props) {
         busy={creating}
         initialFocusRef={isRevealStep ? copyKeyBtnRef : nameInputRef}
         returnFocusRef={createTriggerRef}
-        discardTitle={isRevealStep ? 'Close without copying this key?' : 'Discard your changes?'}
+        discardTitle={isRevealStep ? 'Close without copying this key?' : undefined}
         discardDescription={
           isRevealStep
             ? `You won’t be able to see “${createdName}” again once this window closes. If you lose it, you’ll need to create a new key.`
-            : 'You have unsaved entries in this form. Closing it now will clear what you typed.'
+            : undefined
         }
-        discardConfirmLabel={isRevealStep ? 'Close anyway' : 'Discard'}
-        discardCancelLabel={isRevealStep ? 'Keep open' : 'Keep editing'}
+        discardLeaveLabel={isRevealStep ? 'Close anyway' : undefined}
+        discardStayLabel={isRevealStep ? 'Keep open' : undefined}
         onClose={closeCreateDialog}
         onDiscard={closeCreateDialog}
       >

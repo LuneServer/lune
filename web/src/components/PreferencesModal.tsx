@@ -713,7 +713,7 @@ export function PreferencesModal({
 
                 <SettingsGroup title="Home">
                   <ToggleRow
-                    title="Put next episodes in Continue Watching"
+                    title="Put next episodes in Continue watching"
                     description="One row for everything you’re in the middle of, latest first. When this is off, next episodes get their own row."
                     checked={values.combine_next_up ?? true}
                     onChange={(v) => set({ combine_next_up: v })}

@@ -104,3 +104,6 @@ export function DetailTabs({
 /** Glass pill for the tab bar's right side (season picker, "All seasons"). Theme-aware: it sits below the art. */
 export const BAR_PILL =
   'lune-glass lune-hit inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-semibold text-ink hover:bg-tone/10 disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50';
+
+/** Back, at the top of a page inside another one. Phone title pages have theirs in the top bar. */
+export const BACK_PILL = `${BAR_PILL} !h-9 !px-3.5 !font-medium`;

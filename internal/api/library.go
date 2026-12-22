@@ -22,6 +22,7 @@ import (
 	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 type LibraryDTO struct {
@@ -344,7 +345,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to resolve library permissions", err)
 		}
-		libs, err := libSvc.ListLibrariesFiltered(ctx, allowedIDs, !unrestricted)
+		libs, err := libSvc.ListLibrariesFiltered(ctx, allowedIDs, !unrestricted, user.EffectiveMaxContentRating())
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list libraries", err)
 		}
@@ -352,7 +353,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		out.Body.Libraries = make([]LibraryDTO, 0, len(libs))
 		isAdmin := user.Role == "admin"
 		for _, l := range libs {
-			out.Body.Libraries = append(out.Body.Libraries, toLibraryDTO(l, libSvc.GetScanStatus(l.ID), isAdmin))
+			out.Body.Libraries = append(out.Body.Libraries, toLibraryDTO(l, scanStatusFor(user, libSvc.GetScanStatus(l.ID)), isAdmin))
 		}
 		return out, nil
 	})
@@ -504,12 +505,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		st := libSvc.GetScanStatus(in.ID)
-		if user.Role != "admin" {
-			st.LastError = ""
-			st.ErrorSamples = nil
-		}
-		return &ScanStatusResponse{Body: st}, nil
+		return &ScanStatusResponse{Body: scanStatusFor(user, libSvc.GetScanStatus(in.ID))}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -533,7 +529,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !allowed {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		facets, err := libSvc.GetLibraryFacets(ctx, in.ID)
+		facets, err := libSvc.GetLibraryFacets(ctx, in.ID, user.EffectiveMaxContentRating())
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to compute library facets", err)
 		}
@@ -701,9 +697,14 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if siblings, err := libSvc.ListItemVersions(ctx, item.LibraryID, item.VersionGroupKey); err == nil && len(siblings) > 0 {
 			detail.Versions = make([]MediaVersionSummaryDTO, 0, len(siblings))
 			for _, s := range siblings {
+				if s.ID != item.ID {
+					if visible, err := st.CanUserAccessItemRating(ctx, user, s); err != nil || !visible {
+						continue
+					}
+				}
 				detail.Versions = append(detail.Versions, toMediaVersionSummaryDTO(s))
 			}
-			detail.VersionCount = len(siblings)
+			detail.VersionCount = len(detail.Versions)
 		} else {
 			detail.Versions = []MediaVersionSummaryDTO{toMediaVersionSummaryDTO(item)}
 			detail.VersionCount = 1
@@ -821,7 +822,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			if errors.Is(err, metadata.ErrIDKindMismatch) {
 				return nil, huma.Error422UnprocessableEntity(strings.TrimPrefix(err.Error(), metadata.ErrIDKindMismatch.Error()+": "))
 			}
-			return nil, huma.Error502BadGateway("metadata provider search failed", err)
+			return nil, huma.Error502BadGateway("metadata provider search failed", errors.New(urlredact.Address(err.Error())))
 		}
 		out := &SearchMetadataResponse{}
 		out.Body.Configured = configured
@@ -1049,6 +1050,19 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 	})
 }
 
+// scanStatusFor is the part of a scan's status user may see: file names and errors are for
+// admins, and the file counts would give away hidden titles to someone with a content-rating cap.
+func scanStatusFor(user store.User, scan library.ScanStatus) library.ScanStatus {
+	if user.Role == "admin" {
+		return scan
+	}
+	scan.LastError, scan.ErrorSamples, scan.TargetPath = "", nil, ""
+	if user.EffectiveMaxContentRating() != "" {
+		scan.Scanned, scan.Total, scan.Added, scan.Updated, scan.Removed, scan.Skipped, scan.Errors = 0, 0, 0, 0, 0, 0, 0
+	}
+	return scan
+}
+
 func toLibraryDTO(l store.Library, scan library.ScanStatus, isAdmin bool) LibraryDTO {
 	rootPath := l.RootPath
 	paths := l.AllPaths()
@@ -1063,8 +1077,6 @@ func toLibraryDTO(l store.Library, scan library.ScanStatus, isAdmin bool) Librar
 		rootPath = ""
 		paths = []string{}
 		ignorePatterns = []string{}
-		scan.LastError = ""
-		scan.ErrorSamples = nil
 	}
 	return LibraryDTO{
 		ID:             l.ID,

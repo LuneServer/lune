@@ -22,8 +22,8 @@ export interface FormDialogProps {
   /** Optional overrides for the unsaved-changes / close-confirmation dialog. */
   discardTitle?: string;
   discardDescription?: string;
-  discardConfirmLabel?: string;
-  discardCancelLabel?: string;
+  discardLeaveLabel?: string;
+  discardStayLabel?: string;
   children: ReactNode | ((controls: { requestClose: () => void }) => ReactNode);
 }
 
@@ -44,10 +44,10 @@ export function FormDialog({
   onClose,
   onDiscard,
   maxWidthClass = 'max-w-xl',
-  discardTitle = 'Discard your changes?',
-  discardDescription = 'You have unsaved entries in this form. Closing it now will clear what you typed.',
-  discardConfirmLabel = 'Discard',
-  discardCancelLabel = 'Keep editing',
+  discardTitle,
+  discardDescription,
+  discardLeaveLabel,
+  discardStayLabel,
   children,
 }: FormDialogProps) {
   const titleId = useId();
@@ -58,8 +58,8 @@ export function FormDialog({
     busy,
     title: discardTitle,
     description: discardDescription,
-    confirmLabel: discardConfirmLabel,
-    cancelLabel: discardCancelLabel,
+    leaveLabel: discardLeaveLabel,
+    stayLabel: discardStayLabel,
   });
 
   function requestClose() {

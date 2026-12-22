@@ -8,6 +8,7 @@ import { useDialogFocus } from '../lib/useDialogFocus';
 import { PosterGridSkeleton } from './LoadingSkeleton';
 import { AppLink, collectionPath } from './AppLink';
 import { Ambient } from './detail/Ambient';
+import { LoadError } from './library/GridPage';
 import { FadeInImg } from './FadeInImg';
 import { LuneMark } from './LuneMark';
 import { CollectionsIcon } from './shell/nav';
@@ -28,6 +29,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
   const [loadedQuery, setLoadedQuery] = useState<string | null>(() => (initialCached ? '' : null));
   const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
   const [tintCol, setTintCol] = useState<CollectionSummary | null>(null);
 
@@ -48,6 +50,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
     const epoch = getCacheEpoch();
     const version = getCollectionsVersion();
     setLoading(true);
+    setError('');
     const timer = window.setTimeout(
       () => {
         const req = trimmed
@@ -79,7 +82,7 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, attempt]);
 
   function handleCreated(created: CollectionDetail) {
     setShowCreate(false);
@@ -94,6 +97,8 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
   const ambientSrc = activeCol?.poster_url || activeCol?.backdrop_url;
   const showSearch = total > 0 || query.trim() !== '';
   const waitingForInitial = loading || loadedQuery !== query.trim();
+  // Nothing in hand for what was asked: an older list would pass for the answer.
+  const failed = error !== '' && loadedQuery !== query.trim();
 
   return (
     <div className="relative space-y-7">
@@ -104,11 +109,13 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
           <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
             Collections
           </h1>
-          <p className="mt-2 text-[15px] text-ink-secondary tabular-nums">
-            {loading && collections.length === 0
-              ? 'Loading…'
-              : `${total} ${total === 1 ? 'collection' : 'collections'}`}
-          </p>
+          {!failed && (
+            <p className="mt-2 text-[15px] text-ink-secondary tabular-nums">
+              {loading && collections.length === 0
+                ? 'Loading…'
+                : `${total} ${total === 1 ? 'collection' : 'collections'}`}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
@@ -136,19 +143,21 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
               className="shrink-0 inline-flex items-center gap-2 h-10 px-5 rounded-full bg-ink hover:opacity-90 text-canvas font-semibold text-sm whitespace-nowrap transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-              New Collection
+              New collection
             </button>
           )}
         </div>
       </header>
 
-      {error && (
+      {error && !failed && (
         <div role="alert" className="relative rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger">
           {error}
         </div>
       )}
 
-      {waitingForInitial && collections.length === 0 ? (
+      {failed ? (
+        <LoadError title="Couldn’t load your collections" onRetry={() => setAttempt((n) => n + 1)} />
+      ) : waitingForInitial && collections.length === 0 ? (
         <PosterGridSkeleton count={8} className="relative" />
       ) : collections.length === 0 ? (
         <div className="relative py-20 flex flex-col items-center text-center">
@@ -162,8 +171,8 @@ export function CollectionsPage({ isAdmin = false, onSelectCollection }: Props) 
             {query.trim()
               ? 'Try a different filter term.'
               : isAdmin
-                ? 'Create a manual collection or scan a movie library with Auto TMDB Collections enabled.'
-                : 'Collections created by your server administrator will appear here.'}
+                ? 'Make one yourself, or let Lune put film series together in Console › Libraries.'
+                : 'Collections made by whoever runs this server appear here.'}
           </p>
         </div>
       ) : (
@@ -368,7 +377,7 @@ function CreateCollectionModal({
               disabled={saving || !name.trim()}
               className="h-10 rounded-full bg-ink hover:opacity-90 disabled:opacity-45 text-canvas font-semibold text-sm px-5 transition-opacity cursor-pointer"
             >
-              {saving ? 'Creating…' : 'Create Collection'}
+              {saving ? 'Creating…' : 'Create collection'}
             </button>
           </div>
         </form>

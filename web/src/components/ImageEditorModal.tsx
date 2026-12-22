@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronDown, ImageOff, Loader2, Lock, RotateCcw, Star, Upload, X } from 'lucide-react';
 import type { ImageCandidate, ImageLockField, ImageOptions } from '../lib/api';
-import { formatServerError } from '../lib/errorMessage';
+import { formatServerError, technicalDetails } from '../lib/errorMessage';
+import { TechnicalDetails } from './TechnicalDetails';
 import { useDialogFocus } from '../lib/useDialogFocus';
 
 interface Props {
@@ -57,6 +58,7 @@ export function ImageEditorModal({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [details, setDetails] = useState('');
   const [language, setLanguage] = useState<string>('all');
   const fileRef = useRef<HTMLInputElement>(null);
   const loadRef = useRef(loadOptions);
@@ -72,7 +74,11 @@ export function ImageEditorModal({
     loadRef
       .current()
       .then((o) => active && setOptions(o))
-      .catch((err) => active && setError(formatServerError(err, 'Couldn’t load images from TMDB. Try again.')))
+      .catch((err) => {
+        if (!active) return;
+        setError(formatServerError(err, 'Couldn’t load images from TMDB. Try again.'));
+        setDetails(technicalDetails(err));
+      })
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
@@ -93,10 +99,12 @@ export function ImageEditorModal({
     if (busy) return;
     setBusy(key);
     setError('');
+    setDetails('');
     try {
       await action();
     } catch (err) {
       setError(formatServerError(err, 'Couldn’t change the image. Try again.'));
+      setDetails(technicalDetails(err));
     } finally {
       setBusy(null);
     }
@@ -215,6 +223,7 @@ export function ImageEditorModal({
           {error && (
             <div role="alert" className="rounded-xl bg-danger/10 border border-danger/30 px-4 py-3 text-sm text-danger">
               {error}
+              <TechnicalDetails text={details} className="mt-1" />
             </div>
           )}
 
