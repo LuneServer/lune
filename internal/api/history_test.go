@@ -283,7 +283,7 @@ func TestPlaybackHistoryItemState(t *testing.T) {
 
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history?item_state=true", nil, cookie, "")
 	var hist PlaybackHistoryResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &hist.Body); err != nil || hist.Body.Total != 4 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &hist.Body); err != nil || hist.Body.Total != 3 {
 		t.Fatalf("history = %s (%v)", rec.Body.String(), err)
 	}
 	got := map[string]PlaybackHistoryEntryDTO{}
@@ -299,7 +299,54 @@ func TestPlaybackHistoryItemState(t *testing.T) {
 	if e := got["Gone"]; e.Title == "" || e.Item != nil || e.Progress != nil {
 		t.Errorf("a removed title = %+v", e)
 	}
-	if e := got["Alien"]; e.Title == "" || e.Item != nil || e.Progress != nil {
-		t.Errorf("a title above the viewer's age rating = %+v", e)
+	if e, ok := got["Alien"]; ok {
+		t.Errorf("a title above the viewer's age rating is named: %+v", e)
+	}
+
+	// The same for every way of asking, with nothing to say that something was left out.
+	for _, path := range []string{"history", "history?q=alien", "history?item_id=" + ids["Alien"], "stats", "stats?item_id=" + ids["Alien"]} {
+		rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/"+path, nil, cookie, "")
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "Alien") || strings.Contains(rec.Body.String(), ids["Alien"]) {
+			t.Errorf("%s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/playback/history?q=alien", nil, admin, "")
+	if !strings.Contains(rec.Body.String(), ids["Alien"]) {
+		t.Errorf("Console history lost Alien: %s", rec.Body.String())
+	}
+	doJSON(t, h, http.MethodPatch, "/api/v1/admin/users/"+alice.ID, map[string]any{"max_content_rating": ""}, admin, "")
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/playback/history?q=alien", nil, cookie, "")
+	if !strings.Contains(rec.Body.String(), ids["Alien"]) {
+		t.Errorf("Alien didn't come back with access: %s", rec.Body.String())
+	}
+}
+
+// Custom dates cover whole days in the viewer's zone, also when one is 23 or 25 hours long.
+func TestHistoryDatesAcrossClockChanges(t *testing.T) {
+	london, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Skipf("no tzdata: %v", err)
+	}
+	for _, c := range []struct{ from, to, until, prevSince string }{
+		{"2026-10-25", "2026-10-25", "2026-10-26", "2026-10-24"},
+		{"2026-03-29", "2026-03-29", "2026-03-30", "2026-03-28"},
+		{"2026-03-30", "2026-04-01", "2026-04-02", "2026-03-27"},
+		{"2026-06-10", "2026-06-11", "2026-06-12", "2026-06-08"},
+	} {
+		day := func(s string) time.Time {
+			d, err := time.ParseInLocation("2006-01-02", s, london)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}
+		f, err := parseHistoryFilter(HistoryQuery{From: c.from, To: c.to, TZ: "Europe/London"})
+		if err != nil || !f.Since.Equal(day(c.from)) || !f.Until.Equal(day(c.until)) {
+			t.Errorf("%s to %s = %v until %v (%v)", c.from, c.to, f.Since, f.Until, err)
+		}
+		prev, ok := previousHistoryFilter(f)
+		if !ok || !prev.Since.Equal(day(c.prevSince)) || !prev.Until.Equal(f.Since) {
+			t.Errorf("before %s to %s = %v until %v", c.from, c.to, prev.Since, prev.Until)
+		}
 	}
 }

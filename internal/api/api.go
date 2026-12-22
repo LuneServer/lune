@@ -224,16 +224,27 @@ func NewHandler(deps Dependencies) http.Handler {
 		}
 	})
 	deps.Library.SetRequestsAvailableHook(func(reqs []store.MediaRequestWithUser) {
+		// Someone who asked twice for a title that failed to send has two requests for it.
+		type asked struct {
+			userID, mediaType string
+			tmdbID            int
+		}
+		told := make(map[asked]bool, len(reqs))
 		for _, req := range reqs {
-			ev := notifications.BuildRequestAvailableEvent(req, runtimeNet.PublicURL())
-			if deps.Notifications != nil {
-				deps.Notifications.Notify(ev)
+			key := asked{req.UserID, req.MediaType, req.TMDBID}
+			if told[key] {
+				continue
 			}
+			told[key] = true
+			if deps.Notifications != nil {
+				deps.Notifications.Notify(notifications.BuildRequestAvailableEvent(req, runtimeNet.PublicURL()))
+			}
+			title, body := notifications.RequesterMessage(notifications.EventRequestAvailable, req)
 			pushUserNotification(context.Background(), deps.Store, deps.Events, store.UserNotification{
 				UserID:     req.UserID,
 				Kind:       notifications.EventRequestAvailable,
-				Title:      ev.Title,
-				Body:       ev.Message,
+				Title:      title,
+				Body:       body,
 				Severity:   "success",
 				ActionPath: requestActionPath(context.Background(), deps.Store, req),
 			})
@@ -263,21 +274,25 @@ func NewHandler(deps Dependencies) http.Handler {
 				if deps.Notifications != nil {
 					deps.Notifications.Notify(ev)
 				}
-				if req.UserID != actor.ID {
+				failed := req.Status == store.RequestStatusFailed
+				// An admin who asked for a title that failed is told below, with the details.
+				if req.UserID != actor.ID && !(failed && isAdminUser(context.Background(), deps.Store, req.UserID)) {
+					title, body := notifications.RequesterMessage(eventType, req)
 					pushUserNotification(context.Background(), deps.Store, deps.Events, store.UserNotification{
 						UserID:     req.UserID,
 						Kind:       notifications.EventRequestApproved,
-						Title:      ev.Title,
-						Body:       ev.Message,
+						Title:      title,
+						Body:       body,
 						Severity:   ev.Severity,
 						ActionPath: "/requests",
 					})
 				}
-				if req.Status == store.RequestStatusFailed {
+				if failed {
+					title, body := notifications.RequestFailedMessage(req)
 					pushAdminNotifications(context.Background(), deps.Store, deps.Events, "", store.UserNotification{
 						Kind:       notifications.EventRequestApproved,
-						Title:      "Dispatch Failed: " + req.Title,
-						Body:       ev.Message,
+						Title:      title,
+						Body:       body,
 						Severity:   "warning",
 						ActionPath: "/console/requests",
 					})
@@ -288,11 +303,12 @@ func NewHandler(deps Dependencies) http.Handler {
 					deps.Notifications.Notify(ev)
 				}
 				if req.UserID != actor.ID {
+					title, body := notifications.RequesterMessage(eventType, req)
 					pushUserNotification(context.Background(), deps.Store, deps.Events, store.UserNotification{
 						UserID:     req.UserID,
 						Kind:       notifications.EventRequestDeclined,
-						Title:      ev.Title,
-						Body:       ev.Message,
+						Title:      title,
+						Body:       body,
 						Severity:   "warning",
 						ActionPath: "/requests",
 					})

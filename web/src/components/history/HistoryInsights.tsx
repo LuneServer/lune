@@ -62,14 +62,15 @@ export function HistoryInsights({
   );
 
   return (
-    <div className="grid gap-4 md:max-xl:grid-cols-2">
+    // In two columns the short panels stack beside Most watched, each as tall as what it holds.
+    <div className="grid gap-4 md:max-xl:grid-cols-2 md:max-xl:grid-rows-[auto_1fr] md:max-xl:items-start">
       {stats.heatmap.some((r) => r.some((n) => n > 0)) && (
         <Panel title="When you watch">
           <HourMap grid={stats.heatmap} />
         </Panel>
       )}
       {top.length > 0 && (
-        <Panel title={inSeries ? 'Most watched episodes' : 'Most watched'}>
+        <Panel title={inSeries ? 'Most watched episodes' : 'Most watched'} className="md:max-xl:row-span-2">
           <Bars
             rows={(all ? top : top.slice(0, TOP)).map((t) => {
               const target = titleStatSubject(t);
