@@ -6,23 +6,21 @@ import type {
   CollectionSummary,
   ContinueWatchingItem,
   DiscoverItem,
-  DiscoverSort,
   HealthStatus,
   Invite,
   Library,
   LibraryFacets,
   MediaItemDetail,
   MediaItemSummary,
-  MediaRequest,
   NextUpItem,
   PlaybackStats,
-  RatingSource,
   RecentlyAddedEntry,
   SeriesDetail,
   SeriesSummary,
   SeriesTrackPreference,
   SimilarMediaResponse,
 } from './api';
+import type { BrowseFilters, DiscoverTab, RequestCounts, RequestPage } from './requestStatus';
 
 interface CacheEntry<T> {
   value: T;
@@ -75,24 +73,19 @@ export interface AdminConsoleCacheData {
 }
 
 export interface RequestsViewState {
-  activeTab: 'discover' | 'mine' | 'all';
-  discoverTab: 'trending' | 'movies' | 'tv' | 'anime';
-  sort: DiscoverSort;
-  genre: number;
-  year: number;
-  dateFrom: string;
-  dateTo: string;
-  minRating: number;
-  language: string;
-  availability: 'all' | 'requestable' | 'available';
+  activeTab: 'browse' | 'mine' | 'approve';
+  discoverTab: DiscoverTab;
+  filters: BrowseFilters;
   searchInput: string;
   debouncedQuery: string;
   discoverItems: DiscoverItem[];
+  /** The tab, search, filters and rating source `discoverItems` answers. */
+  discoverKey: string;
   nextPage: number;
   serverHasMore: boolean;
-  ratingSource: RatingSource;
-  requests: MediaRequest[];
-  pendingCount: number;
+  counts: { mine: RequestCounts; all: RequestCounts };
+  /** Loaded request lists, by scope and group. */
+  lists: Map<string, RequestPage>;
 }
 
 const DEFAULT_FRESH_MS = 30_000;
@@ -227,7 +220,7 @@ let homeCache: CacheEntry<HomeData> | undefined;
 let homeDiscoveryCache: (CacheEntry<MediaItemSummary[]> & { userId: string }) | undefined;
 let myListCache: CacheEntry<MyListData> | undefined;
 let favoritesCache: CacheEntry<MediaItemSummary[]> | undefined;
-let requestsStateCache: RequestsViewState | undefined;
+let requestsStateCache: Partial<RequestsViewState> | undefined;
 let adminConsoleCache: CacheEntry<AdminConsoleCacheData> | undefined;
 let adminWeekStatsCache: CacheEntry<PlaybackStats> | undefined;
 const collectionsListCache = new Map<string, CacheEntry<CollectionsListData>>();
@@ -567,10 +560,10 @@ export const viewCache = {
     return true;
   },
 
-  getRequestsState(): RequestsViewState | undefined {
+  getRequestsState(): Partial<RequestsViewState> | undefined {
     return requestsStateCache;
   },
-  setRequestsState(state: RequestsViewState): void {
-    requestsStateCache = state;
+  patchRequestsState(patch: Partial<RequestsViewState>): void {
+    requestsStateCache = { ...requestsStateCache, ...patch };
   },
 };

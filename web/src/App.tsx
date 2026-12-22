@@ -77,6 +77,7 @@ import {
   RatingSourcesContext,
   primaryRatingSource,
 } from './lib/ratingSources';
+import { RequestsUnavailable } from './components/requests/RequestsUnavailable';
 import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
@@ -741,6 +742,17 @@ export function App() {
     },
     [navigateTo],
   );
+
+  // Requests were turned off, or this account may no longer ask, since the page loaded: read both
+  // again, so Requests leaves the navigation too.
+  const refreshRequestAccess = useCallback(() => {
+    void Promise.all([api.getSystemInfo(), api.getMe()])
+      .then(([info, me]) => {
+        setSystemInfo(info);
+        setUser(me.user);
+      })
+      .catch(() => {});
+  }, []);
 
   // Navigate up to a parent view (e.g. Episode -> Series): pop history when the previous entry
   // is already that parent, otherwise replace the current entry so Back on the parent returns
@@ -1944,7 +1956,7 @@ export function App() {
   const isFullBleedPage =
     view.kind === 'item' || view.kind === 'series' || view.kind === 'collection' || isWatchView;
   const requestsEnabled = Boolean(systemInfo.requests_enabled);
-  const canAccessRequests = requestsEnabled && (user.role === 'admin' || user.can_request !== false);
+  const canAccessRequests = requestsEnabled && !user.is_kids && (user.role === 'admin' || user.can_request !== false);
   const collectionsEnabled = systemInfo.collections_enabled === true;
   const watchTogetherEnabled = systemInfo.watch_together_enabled !== false;
 
@@ -2502,21 +2514,19 @@ export function App() {
             canAccessRequests ? (
               <Suspense fallback={<PosterGridSkeleton count={12} />}>
                 <RequestsPage
-                  isAdmin={user.role === 'admin'}
-                  currentUserId={user.id}
+                  user={user}
                   onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })}
-                  onSelectSeries={(libraryId, title) =>
-                    navigateTo({ kind: 'series', libraryId, title })
-                  }
+                  onSelectSeries={(libraryId, title) => navigateTo({ kind: 'series', libraryId, title })}
+                  onOpenConsole={() => navigateTo({ kind: 'console', section: 'requests' })}
+                  onAccessChanged={refreshRequestAccess}
                 />
               </Suspense>
             ) : (
-              <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                <div className="text-sm font-medium text-ink">Requests are not available</div>
-                <p className="text-xs text-ink-secondary">
-                  Media requests are currently disabled on this server or for your account.
-                </p>
-              </div>
+              <RequestsUnavailable
+                serverOff={!requestsEnabled}
+                isAdmin={user.role === 'admin'}
+                onOpenSettings={() => navigateTo({ kind: 'console', section: 'requests', settings: true })}
+              />
             )
           )}
 
