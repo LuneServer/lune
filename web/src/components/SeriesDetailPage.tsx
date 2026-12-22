@@ -518,6 +518,7 @@ export function SeriesDetailPage({
   );
   const isAnime = (detail?.library_kind || initialSeries?.library_kind) === 'anime';
   const isDualAudio = Boolean(detail?.dual_audio ?? initialSeries?.dual_audio);
+  const seasonAction = activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched';
   const seasonLabel = (n: number) => (n === 0 ? (isAnime ? 'Specials & OVAs' : 'Specials') : `Season ${n}`);
 
   const similarSeries = similar?.series ?? [];
@@ -784,12 +785,13 @@ export function SeriesDetailPage({
                   type="button"
                   aria-disabled={togglingMark === 'season-watched' || undefined}
                   onClick={() => handleBulkWatched(!activeSeasonAllWatched, activeSeason.season_number)}
-                  aria-label={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
-                  title={activeSeasonAllWatched ? 'Mark season unwatched' : 'Mark season watched'}
+                  // The phone shows only the icon; otherwise this is the text on the button.
+                  aria-label={seasonAction}
+                  title={seasonAction}
                   className={`${BAR_PILL} aria-disabled:opacity-50 max-sm:order-2 max-sm:w-10 max-sm:px-0 max-sm:justify-center ${seasonWatched > 0 ? '' : 'max-sm:ml-auto'}`}
                 >
                   <CheckCheck className="w-4 h-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">{activeSeasonAllWatched ? 'Season watched' : 'Mark season watched'}</span>
+                  <span className="hidden sm:inline">{seasonAction}</span>
                 </button>
               </>
             )
