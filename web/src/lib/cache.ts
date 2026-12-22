@@ -13,7 +13,6 @@ import type {
   MediaItemDetail,
   MediaItemSummary,
   NextUpItem,
-  PlaybackHistoryEntry,
   PlaybackStats,
   RecentlyAddedEntry,
   SeriesDetail,
@@ -24,6 +23,7 @@ import type {
 } from './api';
 import type { BrowseFilters, DiscoverTab, RequestCounts, RequestPage } from './requestStatus';
 import type { HistoryControlsState } from '../components/insights/useHistoryQuery';
+import type { HistoryList } from './historyPages';
 import type { TitleSlots } from './libraryWall';
 
 interface CacheEntry<T> {
@@ -106,9 +106,8 @@ export interface HistoryViewState {
   controls: HistoryControlsState;
   showShort: boolean;
   insightsOpen: boolean;
-  entries: PlaybackHistoryEntry[];
-  total: number;
-  asOf?: string;
+  /** Unset when the page was left before the plays for its filters had loaded; likewise `stats`. */
+  list?: HistoryList;
   stats: PlaybackStats | null;
 }
 
