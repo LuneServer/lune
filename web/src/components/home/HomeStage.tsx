@@ -27,7 +27,7 @@ import { RatingBadges, hasVisibleRating } from '../RatingBadges';
 import { useActiveRatingSources } from '../../lib/ratingSources';
 import { formatEpisodeCode, isDuplicateEpisodeTitle } from '../../lib/episodeFormat';
 import { timeLabelFor } from './BackdropCard';
-import { itemTitleKeys, seriesTitleKeys } from './titleKeys';
+import { indexOfTitle, itemTitleKeys, seriesTitleKeys } from './titleKeys';
 import { HoverAmbient, clearTint } from '../HoverAmbient';
 import { useArtShade } from '../detail/Ambient';
 import {
@@ -91,6 +91,10 @@ interface Props {
   onOpenItem: (item: MediaItemSummary) => void;
   onOpenSeries: (series: SeriesSummary) => void;
   onRemoveUpNext?: (item: MediaItemSummary) => void;
+  /** Title keys of the card to start on, when coming back to Home. */
+  startAt?: string[];
+  /** The person brought another card to the front; its title keys are what `startAt` takes. */
+  onFront?: (keys: string[]) => void;
 }
 
 function seriesKey(item: MediaItemSummary): string | null {
@@ -249,9 +253,11 @@ export function stageTitleKeys(
   discoverySettled: boolean,
   shelves: StageShelf[],
 ): string[] {
-  return buildStageEntries(upNext, unwatched, discoverySettled, shelves).flatMap((e) =>
-    e.kind === 'series' ? seriesTitleKeys(e.series) : itemTitleKeys(e.item),
-  );
+  return buildStageEntries(upNext, unwatched, discoverySettled, shelves).flatMap(entryTitleKeys);
+}
+
+function entryTitleKeys(e: StageEntry): string[] {
+  return e.kind === 'series' ? seriesTitleKeys(e.series) : itemTitleKeys(e.item);
 }
 
 function contentFor(e: StageEntry): CardContent {
@@ -336,6 +342,8 @@ export function HomeStage({
   onOpenItem,
   onOpenSeries,
   onRemoveUpNext,
+  startAt,
+  onFront,
 }: Props) {
   // Removing a card hides it at once and offers Undo; the removal reaches the server once the toast times
   // out, another card is removed, Home unmounts, or the tab is hidden or unloaded (so a reload can't lose it).
@@ -401,10 +409,17 @@ export function HomeStage({
   };
 
   // Focus follows the entry, not the index, so a refetch that reorders the shelf keeps the same card in front.
-  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [focusKey, setFocusKey] = useState<string | null>(() => {
+    const at = startAt ? indexOfTitle(entries.map(entryTitleKeys), startAt) : -1;
+    return at >= 0 ? entries[at].key : null;
+  });
   const found = entries.findIndex((e) => e.key === focusKey);
   const focus = found >= 0 ? found : 0;
   const focused = entries[focus];
+  useEffect(() => {
+    // Not before they have moved the shelf: an untouched one should keep starting on the first card.
+    if (focusKey && focused) onFront?.(entryTitleKeys(focused));
+  }, [focusKey]);
 
   const trackRef = useRef<HTMLDivElement>(null);
   const cardEls = useRef(new Map<string, HTMLElement>());
@@ -1015,8 +1030,8 @@ function StageCard({
           <button
             type="button"
             onClick={onRemove}
-            aria-label={`Remove ${c.title} from Continue Watching`}
-            title="Remove from Continue Watching"
+            aria-label={`Remove ${c.title} from Continue watching`}
+            title="Remove from Continue watching"
             data-stage-control="remove"
             className="lune-stage-remove"
           >

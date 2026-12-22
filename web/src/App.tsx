@@ -572,6 +572,8 @@ export function App() {
   // Desktop library wall scrolls inside the viewport frame.
   const libraryScrollElRef = useRef<HTMLDivElement | null>(null);
   const handleLibraryScrollContainer = useCallback((el: HTMLDivElement | null) => {
+  /** The carousel card in front per visit to Home, as title keys (see titleKeys.ts). */
+  const entryStageCardRef = useRef(new Map<number, string[]>());
     libraryScrollElRef.current = el;
   }, []);
   const readScrollTop = () => (libraryScrollElRef.current ? libraryScrollElRef.current.scrollTop : window.scrollY);
@@ -2361,6 +2363,8 @@ export function App() {
           {view.kind === 'not_found' && (
             <div className="py-24 flex flex-col items-center text-center">
               <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
+            startAt={entryStageCardRef.current.get(currentEntryIdRef.current)}
+            onFront={(keys) => entryStageCardRef.current.set(currentEntryIdRef.current, keys)}
                 Page not found
               </h1>
               <p className="mt-3 text-[15px] text-ink-secondary max-w-md leading-relaxed">

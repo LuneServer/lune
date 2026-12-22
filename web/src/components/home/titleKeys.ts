@@ -32,3 +32,9 @@ export function markSeen(seen: Set<string>, keys: string[]): Set<string> {
   for (const k of keys) seen.add(k);
   return seen;
 }
+
+/** Which of `cards` (each a title's keys) is the title `keys` names: the same item, else another episode of its series. */
+export function indexOfTitle(cards: string[][], keys: string[]): number {
+  const same = cards.findIndex((card) => card[0] === keys[0]);
+  return same >= 0 ? same : cards.findIndex((card) => card.some((k) => keys.includes(k)));
+}
