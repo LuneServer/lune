@@ -982,6 +982,16 @@ func (s *Service) ListAuditEvents(ctx context.Context, limit int) ([]store.Audit
 	return s.store.ListAuditEvents(ctx, limit)
 }
 
+// AuditPeople names the accounts audit events refer to (admin-only at the API layer).
+func (s *Service) AuditPeople(ctx context.Context, ids, usernames []string) ([]store.AuditPerson, error) {
+	return s.store.AuditPeople(ctx, ids, usernames)
+}
+
+// AuditTitles names the library items audit events refer to (admin-only at the API layer).
+func (s *Service) AuditTitles(ctx context.Context, ids []string) ([]store.AuditTitle, error) {
+	return s.store.AuditTitles(ctx, ids)
+}
+
 // ListUsers returns all user accounts (admin-only).
 func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 	return s.store.ListUsers(ctx)

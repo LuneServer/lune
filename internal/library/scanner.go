@@ -62,6 +62,7 @@ type ScanError struct {
 const (
 	maxScanErrorSamples = 10
 	maxLibraryRootPaths = 50
+	libraryLastScansKey = "library_last_scans"
 	// CurrentMetadataVersion is bumped whenever parser, scanner, or enricher logic changes
 	// (e.g. credits, cast, content rating, release date, IMDb IDs, or Sonarr/TV year & group parsing)
 	// so incremental scans and startup backfill automatically upgrade previously indexed items.
@@ -110,11 +111,70 @@ func NewService(s *store.Store, prober metadata.Prober, logger *slog.Logger) *Se
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{
+	svc := &Service{
 		store:  s,
 		prober: prober,
 		logger: logger,
 		scans:  make(map[string]*ScanStatus),
+	}
+	svc.loadPersistedScans()
+	return svc
+}
+
+func (s *Service) loadPersistedScans() {
+	if s.store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	raw, err := s.store.GetSetting(ctx, libraryLastScansKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	var saved map[string]ScanStatus
+	if json.Unmarshal([]byte(raw), &saved) != nil || len(saved) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, st := range saved {
+		if id == "" || st.FinishedAt == nil || st.FinishedAt.IsZero() {
+			continue
+		}
+		cp := st
+		cp.LibraryID = id
+		cp.Running = false
+		s.scans[id] = &cp
+	}
+}
+
+func (s *Service) persistScans(ctx context.Context) {
+	if s.store == nil {
+		return
+	}
+	s.mu.Lock()
+	snapshot := make(map[string]ScanStatus, len(s.scans))
+	for id, st := range s.scans {
+		if st == nil || st.Running || st.FinishedAt == nil || st.FinishedAt.IsZero() {
+			continue
+		}
+		cp := *st
+		cp.LibraryID = id
+		cp.Running = false
+		if len(st.ErrorSamples) > 0 {
+			cp.ErrorSamples = append([]ScanError(nil), st.ErrorSamples...)
+		}
+		snapshot[id] = cp
+	}
+	s.mu.Unlock()
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return
+	}
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.store.SetSetting(persistCtx, libraryLastScansKey, string(raw)); err != nil && s.logger != nil {
+		s.logger.Warn("failed to persist library scan statuses", "error", err)
 	}
 }
 
@@ -435,11 +495,16 @@ func (s *Service) DeleteLibrary(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	if err == nil {
+		removed := false
 		s.mu.Lock()
 		if st, ok := s.scans[id]; ok && !st.Running {
 			delete(s.scans, id)
+			removed = true
 		}
 		s.mu.Unlock()
+		if removed {
+			s.persistScans(ctx)
+		}
 	}
 	s.watcher.NotifyLibrariesChanged()
 	return err
@@ -757,6 +822,9 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 		ids := changedIDs
 		addedSample := addedItems
 		changedMu.Unlock()
+		if hasStatus {
+			s.persistScans(ctx)
+		}
 		if hook != nil && len(ids) > 0 {
 			hook(ids)
 		}

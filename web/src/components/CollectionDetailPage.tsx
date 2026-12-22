@@ -81,6 +81,7 @@ export function CollectionDetailPage({
   const [showAddItems, setShowAddItems] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [reordering, setReordering] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
   // The wide art the hero settled on; the ambient wash follows it so both read as one colour.
@@ -139,12 +140,13 @@ export function CollectionDetailPage({
   async function handleDeleteCollection() {
     if (!detail || deleting) return;
     setDeleting(true);
+    setDeleteError('');
     try {
       await api.deleteCollection(detail.id);
       viewCache.deleteCollection(detail.id);
       onDeleted();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to delete collection');
+      setDeleteError(formatServerError(err instanceof ApiError ? err : '', 'Couldn’t delete this collection. Try again.'));
       setDeleting(false);
     }
   }
@@ -186,7 +188,7 @@ export function CollectionDetailPage({
   if (!detail) {
     return (
       <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12 space-y-6">
-        <button type="button" onClick={onBack} className={BAR_PILL}>
+        <button type="button" onClick={onBack} className={`${BAR_PILL} max-md:hidden`}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {backLabel}
         </button>
@@ -335,8 +337,12 @@ export function CollectionDetailPage({
           confirmLabel="Delete collection"
           busyLabel="Deleting…"
           busy={deleting}
+          error={deleteError}
           onConfirm={() => void handleDeleteCollection()}
-          onClose={() => setConfirmDelete(false)}
+          onClose={() => {
+            setConfirmDelete(false);
+            setDeleteError('');
+          }}
         />
 
         {error && (

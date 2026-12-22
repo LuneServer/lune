@@ -118,6 +118,11 @@ type AuditEventDTO struct {
 	ClientIP  string    `json:"client_ip"`
 	Detail    string    `json:"detail"`
 	CreatedAt time.Time `json:"created_at"`
+	// Actor, Target and Item name what the entry holds only as an ID or username. Each is absent
+	// when there is nothing to name or when the account or item no longer exists.
+	Actor  *AuditPersonDTO `json:"actor,omitempty" doc:"Account behind actor_id"`
+	Target *AuditPersonDTO `json:"target,omitempty" doc:"Account the event is about"`
+	Item   *AuditItemDTO   `json:"item,omitempty" doc:"Library item the event is about"`
 }
 
 type SetupInput struct {
@@ -666,18 +671,12 @@ func registerAuthRoutes(api huma.API, runtimeNet *runtimeNetwork, authSvc *auth.
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list audit events", err)
 		}
-		out := &AuditListResponse{}
-		out.Body.Events = make([]AuditEventDTO, 0, len(events))
-		for _, ev := range events {
-			out.Body.Events = append(out.Body.Events, AuditEventDTO{
-				ID:        ev.ID,
-				EventType: ev.EventType,
-				ActorID:   ev.ActorID,
-				ClientIP:  ev.ClientIP,
-				Detail:    ev.Detail,
-				CreatedAt: ev.CreatedAt,
-			})
+		named, err := nameAuditEvents(ctx, authSvc, events)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("failed to list audit events", err)
 		}
+		out := &AuditListResponse{}
+		out.Body.Events = named
 		return out, nil
 	})
 

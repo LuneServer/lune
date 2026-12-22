@@ -92,6 +92,7 @@ export interface RatingsStatus {
   running: boolean;
   stats: RatingsStats;
   last_sync?: RatingsSyncReport;
+  last_successful_at?: string;
 }
 
 export interface MDBListTestResult {
@@ -357,11 +358,36 @@ export interface CreateBackupResponse extends BackupList {
   backup: BackupEntry;
 }
 
+export interface MaintenanceTaskResult {
+  finished_at: string;
+  outcome: 'completed' | 'skipped' | 'canceled' | 'failed' | string;
+  reason?: string;
+  error?: string;
+  items_removed?: number;
+  bytes_freed?: number;
+  events_pruned?: number;
+  generated?: number;
+  existing?: number;
+  total?: number;
+  missing_files?: number;
+  failed?: number;
+  total_bytes?: number;
+  backup_bytes?: number;
+  imdb_matched?: number;
+  mdblist_fetched?: number;
+  backup_file?: string;
+  backups_pruned?: number;
+}
+
 export interface MaintenanceStatus {
   config: MaintenanceConfig;
   running: boolean;
   progress?: MaintenanceProgress;
   last_run?: MaintenanceRunReport;
+  /** Most recent full housekeeping pass (excludes single-task manual runs). */
+  last_full_run?: MaintenanceRunReport;
+  /** Most recent outcome per task, preserved across single-task runs. */
+  task_results?: Partial<Record<MaintenanceTask, MaintenanceTaskResult>>;
   next_run_at?: string;
   server_timezone?: string;
   /** True while chapter still generation is paused and will resume once playback/scans end. */
@@ -1612,6 +1638,13 @@ export interface ActiveStream {
   limited_by?: PlaybackLimitReason;
 }
 
+/** An account that still exists, named in the audit log. */
+export interface AuditPerson {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
 export interface AuditEvent {
   id: number;
   event_type: string;
@@ -1619,6 +1652,19 @@ export interface AuditEvent {
   client_ip: string;
   detail: string;
   created_at: string;
+  /** Who did it. Absent when nobody was signed in, or when the account is gone. */
+  actor?: AuditPerson;
+  /** The account it was done to. */
+  target?: AuditPerson;
+  /** The library item it is about, while it is still in the library. */
+  item?: {
+    id: string;
+    title: string;
+    series_title?: string;
+    season_number?: number;
+    episode_number?: number;
+    absolute_episode_number?: number;
+  };
 }
 
 export interface SeriesSummary {
