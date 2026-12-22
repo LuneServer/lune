@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 // ErrArtworkNotFound indicates that an upstream artwork asset does not exist (HTTP 404)
@@ -1613,13 +1615,13 @@ func (c *TMDBClient) getJSON(ctx context.Context, endpoint string, q url.Values,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
-		return err
+		return urlredact.Query(err)
 	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return urlredact.Query(err)
 	}
 	defer resp.Body.Close()
 

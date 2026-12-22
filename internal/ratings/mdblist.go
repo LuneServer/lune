@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 // DefaultMDBListBaseURL is the public MDBList v1 API base URL.
@@ -79,14 +80,14 @@ func (s *Service) TestMDBListKey(ctx context.Context, apiKey string) (MDBListTes
 	endpoint := fmt.Sprintf("%s/user?apikey=%s", strings.TrimRight(s.mdblistURL, "/"), url.QueryEscape(key))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return MDBListTestResult{}, err
+		return MDBListTestResult{}, urlredact.Query(err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "LuneMediaServer/1.0")
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return MDBListTestResult{OK: false, Message: fmt.Sprintf("Connection failed: %v", err)}, nil
+		return MDBListTestResult{OK: false, Message: fmt.Sprintf("Connection failed: %v", urlredact.Query(err))}, nil
 	}
 	defer resp.Body.Close()
 
@@ -236,7 +237,7 @@ func (s *Service) fetchMDBListBatch(ctx context.Context, apiKey, provider, media
 	)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, urlredact.Query(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -244,7 +245,7 @@ func (s *Service) fetchMDBListBatch(ctx context.Context, apiKey, provider, media
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, urlredact.Query(err)
 	}
 	defer resp.Body.Close()
 
@@ -383,4 +384,11 @@ func mdblistPercent(r mdblistRatingItem) (int, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+// hideSavedSecrets cleans a report saved by an older version, which can hold the MDBList key
+// inside a failed request's address.
+func hideSavedSecrets(rep *RatingsSyncReport) {
+	rep.IMDbError = urlredact.Text(rep.IMDbError)
+	rep.MDBListError = urlredact.Text(rep.MDBListError)
 }

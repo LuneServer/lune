@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 const (
@@ -557,6 +558,7 @@ func (s *Service) loadPersisted(ctx context.Context) {
 	if raw, err := s.store.GetSetting(ctx, LastRunSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		var rep RunReport
 		if err := json.Unmarshal([]byte(raw), &rep); err == nil && !rep.StartedAt.IsZero() {
+			hideSavedSecrets(rep.Errors)
 			s.lastRun = &rep
 		}
 	}
@@ -588,6 +590,14 @@ func (s *Service) loadPersisted(ctx context.Context) {
 	}
 	if len(s.taskResults) == 0 && s.lastRun != nil {
 		s.taskResults = seedTaskResultsFromReport(s.lastRun)
+	}
+}
+
+// hideSavedSecrets cleans errors saved by older versions, which can hold a service's key inside a
+// failed request's address.
+func hideSavedSecrets(errs []string) {
+	for i, e := range errs {
+		errs[i] = urlredact.Text(e)
 	}
 }
 
