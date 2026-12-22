@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { actionErrorMessage, formatServerError, watchedErrorMessage } from '../src/lib/errorMessage.ts';
+import { actionErrorMessage, formatServerError, technicalDetails, watchedErrorMessage } from '../src/lib/errorMessage.ts';
 
 test('maps common raw server errors into plain sentence-case messages', () => {
   assert.equal(formatServerError(new Error('invalid username or password'), 'Fallback'), 
@@ -150,4 +150,14 @@ test('a failed watched mark gives the reason too', () => {
     watchedErrorMessage('this', true, apiError(401, 'authentication required')),
     'Couldn’t mark this as watched. You’ve been signed out. Reload the page to sign in again.',
   );
+});
+
+test('a fault keeps its exact error for the details, and one without words gets the page’s own sentence', () => {
+  const fault = (message: string, status = 502) => Object.assign(new Error(message), { status });
+  assert.equal(formatServerError(fault('Request failed (502)'), 'Couldn’t load this.'), 'Couldn’t load this.');
+  assert.equal(technicalDetails(fault('Request failed (502)')), '');
+  const images = fault('image provider request failed (Get "[hidden]": EOF)');
+  assert.equal(formatServerError(images, 'Fallback'), 'Couldn’t get images from TMDB. Try again in a moment.');
+  assert.equal(technicalDetails(images), 'Get "[hidden]": EOF');
+  assert.equal(technicalDetails(fault('not found (x)', 404)), '');
 });

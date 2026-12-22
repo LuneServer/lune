@@ -185,7 +185,7 @@ function remoteServerMessage(text: string): string {
 
 /** A fault's message with the exact error in brackets taken off; see `technicalDetails`. */
 function withoutTechnical(err: unknown, message: string): string {
-  return isFault(err) ? message.replace(FAULT_DETAILS, '') : message;
+  return hasTechnical(err) ? message.replace(FAULT_DETAILS, '') : message;
 }
 
 const FAULT_DETAILS = / \((.+)\)$/s;
@@ -194,9 +194,14 @@ function isFault(err: unknown): boolean {
   return err instanceof Error && 'status' in err && Number(err.status) >= 500;
 }
 
+/** Not "Request failed (502)", which is the client's own: an answer with no words in it. */
+function hasTechnical(err: unknown): err is Error {
+  return isFault(err) && !/^request failed/i.test((err as Error).message.trim());
+}
+
 /** The exact error behind a fault on the server, for an admin to open under the plain sentence, or ''. */
 export function technicalDetails(err: unknown): string {
-  return isFault(err) && !/^request failed/i.test((err as Error).message) ? (FAULT_DETAILS.exec((err as Error).message)?.[1] ?? '') : '';
+  return hasTechnical(err) ? (FAULT_DETAILS.exec(err.message)?.[1] ?? '') : '';
 }
 
 /**
