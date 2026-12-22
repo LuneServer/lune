@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 // DefaultIntroDBBaseURL is the public IntroDB API. Reads need no API key.
@@ -84,7 +85,7 @@ func (c *IntroDBClient) Segments(ctx context.Context, q IntroDBQuery) (IntroDBRe
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/segments?"+params.Encode(), nil)
 	if err != nil {
-		return IntroDBResponse{}, err
+		return IntroDBResponse{}, urlredact.Query(err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if c.UserAgent != "" {
@@ -92,7 +93,7 @@ func (c *IntroDBClient) Segments(ctx context.Context, q IntroDBQuery) (IntroDBRe
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return IntroDBResponse{}, err
+		return IntroDBResponse{}, urlredact.Query(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))

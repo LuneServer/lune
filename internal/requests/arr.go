@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 // QualityProfile represents a Radarr/Sonarr quality profile.
@@ -76,7 +78,7 @@ func validateArrBaseURL(raw string) (string, error) {
 	}
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return "", fmt.Errorf("invalid URL: %w", err)
+		return "", fmt.Errorf("invalid URL: %w", urlredact.Query(err))
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if (scheme != "http" && scheme != "https") || u.Host == "" {
@@ -352,7 +354,7 @@ func (c *ArrClient) doJSON(ctx context.Context, method, endpoint, apiKey string,
 
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 	if err != nil {
-		return err
+		return urlredact.Query(err)
 	}
 	req.Header.Set("X-Api-Key", apiKey)
 	req.Header.Set("Accept", "application/json")
@@ -362,7 +364,7 @@ func (c *ArrClient) doJSON(ctx context.Context, method, endpoint, apiKey string,
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return urlredact.Query(err)
 	}
 	defer resp.Body.Close()
 

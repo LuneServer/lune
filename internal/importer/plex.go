@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 const plexPageSize = 500
@@ -242,7 +244,7 @@ func fetchPlexMetadataAll(ctx context.Context, client *http.Client, baseURL, pat
 func plexGetJSON(ctx context.Context, client *http.Client, baseURL, path, token string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+path, nil)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return fmt.Errorf("%w: %v", ErrInvalidInput, urlredact.Query(err))
 	}
 	req.Header.Set("X-Plex-Token", token)
 	req.Header.Set("Accept", "application/json")
@@ -252,7 +254,7 @@ func plexGetJSON(ctx context.Context, client *http.Client, baseURL, path, token 
 		if errors.Is(err, ErrAddressNotAllowed) {
 			return fmt.Errorf("%w: %v", ErrInvalidInput, ErrAddressNotAllowed)
 		}
-		return fmt.Errorf("%w: plex request failed: %v", ErrUpstream, err)
+		return fmt.Errorf("%w: plex request failed: %v", ErrUpstream, urlredact.Query(err))
 	}
 	defer resp.Body.Close()
 

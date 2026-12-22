@@ -65,3 +65,16 @@ func TestStatusHidesKeySavedByOlderVersion(t *testing.T) {
 		t.Fatalf("last sync = %+v, want error %q", got, want)
 	}
 }
+
+func TestIMDbErrorsNeverShowTheKeyInTheAddress(t *testing.T) {
+	st := openTestStore(t)
+	seedLibraryAndItems(t, st)
+	svc := NewService(st, Options{DataDir: t.TempDir(), IMDbDatasetURL: "http://" + fakeMDBListKey + "@127.0.0.1:1"})
+	rep, err := svc.Sync(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rep.IMDbError, "127.0.0.1:1") || strings.Contains(rep.IMDbError, fakeMDBListKey) {
+		t.Errorf("error = %q", rep.IMDbError)
+	}
+}
