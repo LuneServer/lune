@@ -104,7 +104,7 @@ export function MediaFolderInput({
         aria-expanded={available ? open : undefined}
         aria-controls={available ? listId : undefined}
         aria-label={ariaLabel}
-        placeholder={`Folder, e.g. ${base}/${placeholderLeaf}`}
+        placeholder={`e.g. /media/${placeholderLeaf}`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onFocus={openList}

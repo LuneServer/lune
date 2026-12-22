@@ -328,3 +328,65 @@ func TestSyncNewMediaDownloadsDatasetAfterEmptyFirstSync(t *testing.T) {
 		t.Fatalf("second post-scan sync: err=%v downloads=%d", err, downloads.Load())
 	}
 }
+
+func TestLastSuccessfulAtPreservedWhenLaterSyncFails(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedLibraryAndItems(t, st)
+	dataset := gzipTSV(t, "tconst\taverageRating\tnumVotes\ntt1375666\t8.8\t2500000\n")
+
+	var failNext atomic.Bool
+	svc := NewService(st, Options{
+		DataDir:        t.TempDir(),
+		IMDbDatasetURL: "http://imdb.test/title.ratings.tsv.gz",
+		HTTPClient: &http.Client{Transport: handlerTransport{handler: func(w http.ResponseWriter, _ *http.Request) {
+			if failNext.Load() {
+				http.Error(w, "upstream down", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write(dataset)
+		}}},
+	})
+
+	// Before any sync works, a failed sync leaves LastSuccessfulAt nil.
+	failNext.Store(true)
+	repFailFirst, err := svc.Sync(ctx, true)
+	if err != nil {
+		t.Fatalf("first failing sync returned unexpected fatal err: %v", err)
+	}
+	if repFailFirst.IMDbError == "" {
+		t.Fatalf("expected IMDbError on failing sync, got %+v", repFailFirst)
+	}
+	stAfterFirstFail := svc.Status(ctx)
+	if stAfterFirstFail.LastSuccessfulAt != nil {
+		t.Fatalf("expected nil LastSuccessfulAt when no sync has worked yet, got %v", stAfterFirstFail.LastSuccessfulAt)
+	}
+
+	// Once a sync works, LastSuccessfulAt is recorded.
+	failNext.Store(false)
+	repOK, err := svc.Sync(ctx, true)
+	if err != nil || repOK.Err() != nil {
+		t.Fatalf("expected clean sync, got rep=%+v err=%v", repOK, err)
+	}
+	stAfterOK := svc.Status(ctx)
+	if stAfterOK.LastSuccessfulAt == nil || !stAfterOK.LastSuccessfulAt.Equal(repOK.FinishedAt) {
+		t.Fatalf("LastSuccessfulAt = %v, want %v", stAfterOK.LastSuccessfulAt, repOK.FinishedAt)
+	}
+
+	// A subsequent failed sync updates LastSync with the error, while keeping LastSuccessfulAt unchanged.
+	failNext.Store(true)
+	repFailLater, err := svc.Sync(ctx, true)
+	if err != nil {
+		t.Fatalf("second failing sync returned unexpected fatal err: %v", err)
+	}
+	if repFailLater.IMDbError == "" {
+		t.Fatalf("expected IMDbError on second failing sync, got %+v", repFailLater)
+	}
+	stAfterLaterFail := svc.Status(ctx)
+	if stAfterLaterFail.LastSuccessfulAt == nil || !stAfterLaterFail.LastSuccessfulAt.Equal(repOK.FinishedAt) {
+		t.Fatalf("LastSuccessfulAt changed after failed sync: got %v, want %v", stAfterLaterFail.LastSuccessfulAt, repOK.FinishedAt)
+	}
+	if stAfterLaterFail.LastSync == nil || stAfterLaterFail.LastSync.IMDbError == "" {
+		t.Fatalf("expected LastSync to keep latest error, got %+v", stAfterLaterFail.LastSync)
+	}
+}
