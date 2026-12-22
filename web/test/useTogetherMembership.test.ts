@@ -54,8 +54,13 @@ function mount(initialView: string) {
   };
 }
 
-/** Lets React finish its urgent and transition renders and their effects. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+/**
+ * Lets React finish its urgent and transition renders and their effects. Counted in turns of the
+ * event loop, not time, so a busy computer doesn't cut it short.
+ */
+async function settle() {
+  for (let turn = 0; turn < 30; turn++) await new Promise((resolve) => setTimeout(resolve, 1));
+}
 
 async function enterFrom(view: string) {
   const app = mount(view);
