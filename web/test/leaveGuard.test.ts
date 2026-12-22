@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { guardBack, holdBack } from '../src/lib/leaveGuard.ts';
+import { guardBack, guardLeave, holdBack, holdLink } from '../src/lib/leaveGuard.ts';
 
 let stack: { state: unknown; url: string }[];
 
@@ -34,5 +34,22 @@ test('nothing is held once the guard stops, and an old one can’t stop a newer 
   stopFirst();
   assert.equal(holdBack(), true);
   stopSecond();
+  assert.equal(holdBack(), false);
+});
+
+test('a form in the page holds links as well as Back; a dialog holds only Back', () => {
+  const went: string[] = [];
+  let leave: (() => void) | undefined;
+  const stop = guardBack(() => {});
+  assert.equal(holdLink(() => went.push('dialog')), false);
+  stop();
+
+  guardLeave((go) => (leave = go));
+  assert.equal(holdLink(() => went.push('users')), true);
+  assert.deepEqual(went, [], 'nothing moves until they answer');
+  assert.equal(holdLink(() => went.push('home')), true, 'staying keeps the guard');
+  leave?.();
+  assert.deepEqual(went, ['home']);
+  assert.equal(holdLink(() => {}), false);
   assert.equal(holdBack(), false);
 });

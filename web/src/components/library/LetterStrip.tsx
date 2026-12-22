@@ -31,8 +31,8 @@ export function LetterStrip({
   /** Pixels the strip may take. */
   height: number;
   onJump: (letter: string) => void;
-  /** Tab from the strip: moves into the titles at the letter. */
-  onLeave: () => void;
+  /** Tab from the strip: moves into the titles at the letter. False when it can't, and Tab goes on as usual. */
+  onLeave: () => boolean;
   className?: string;
   style?: CSSProperties;
 }) {
@@ -74,8 +74,7 @@ export function LetterStrip({
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Tab' && !e.shiftKey) {
-      e.preventDefault();
-      onLeave();
+      if (onLeave()) e.preventDefault();
       return;
     }
     const usable = letters.filter(has);

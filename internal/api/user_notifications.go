@@ -5,11 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/LuneServer/lune/internal/events"
+	"github.com/LuneServer/lune/internal/notifications"
 	"github.com/LuneServer/lune/internal/store"
 )
 
@@ -48,6 +50,17 @@ type UnreadCountResponse struct {
 	Body struct {
 		UnreadCount int `json:"unread_count"`
 	}
+}
+
+// withoutServiceError rewrites a notification stored before requesters stopped being sent Radarr's
+// or Sonarr's own error text.
+func withoutServiceError(n store.UserNotification) store.UserNotification {
+	if n.Kind == notifications.EventRequestApproved && strings.Contains(n.Body, ", but dispatch to ") {
+		_, n.Body = notifications.RequesterMessage(n.Kind, store.MediaRequestWithUser{
+			MediaRequest: store.MediaRequest{Status: store.RequestStatusFailed},
+		})
+	}
+	return n
 }
 
 func toUserNotificationDTO(n store.UserNotification) UserNotificationDTO {
@@ -117,6 +130,14 @@ func pushUserNotification(ctx context.Context, st *store.Store, hub *events.Hub,
 	}
 }
 
+func isAdminUser(ctx context.Context, st *store.Store, userID string) bool {
+	if st == nil {
+		return false
+	}
+	u, err := st.GetUserByID(ctx, userID)
+	return err == nil && u.Role == "admin"
+}
+
 func pushAdminNotifications(ctx context.Context, st *store.Store, hub *events.Hub, excludeUserID string, n store.UserNotification) {
 	if st == nil {
 		return
@@ -155,6 +176,9 @@ func registerUserNotificationRoutes(api huma.API, st *store.Store, hub *events.H
 		out := &ListUserNotificationsResponse{}
 		out.Body.Notifications = make([]UserNotificationDTO, 0, len(items))
 		for _, n := range items {
+			if user.Role != "admin" {
+				n = withoutServiceError(n)
+			}
 			out.Body.Notifications = append(out.Body.Notifications, toUserNotificationDTO(n))
 		}
 		out.Body.UnreadCount = unread

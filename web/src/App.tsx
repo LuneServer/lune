@@ -29,6 +29,7 @@ import {
   type LibraryFacets,
   type LibraryFilters,
   type MediaItemSummary,
+  type MediaRequest,
   type NextUpItem,
   type PlaybackLaunchOptions,
   type PlaybackProgress,
@@ -43,7 +44,7 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { formatServerError } from './lib/errorMessage';
-import { holdBack } from './lib/leaveGuard';
+import { holdBack, holdLink } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
@@ -82,6 +83,7 @@ import {
   RatingSourcesContext,
   primaryRatingSource,
 } from './lib/ratingSources';
+import { RequestsUnavailable } from './components/requests/RequestsUnavailable';
 import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
@@ -209,7 +211,7 @@ type View =
   | { kind: 'discover'; filterKind: DiscoverFilterKind; value: string }
   | { kind: 'pair' }
   | { kind: 'together'; code?: string }
-  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject }
+  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject; settings?: boolean }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
   | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions }
@@ -298,6 +300,7 @@ function viewToPath(v: View): string {
       return v.code ? `/together/${encodeURIComponent(v.code)}` : '/together';
     case 'console':
       if (v.section === 'insights' && v.insight) return `/console/insights/${insightPath(v.insight)}`;
+      if (v.section === 'requests' && v.settings) return '/console/requests/settings';
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
     case 'not_found':
       return v.path;
@@ -325,6 +328,9 @@ function pathToView(pathname: string): View {
       const insight = parts.length > 2 ? parseInsightPath(parts.slice(2)) : undefined;
       if (parts.length > 2 && !insight) return { kind: 'not_found', path: clean };
       return { kind: 'console', section: 'insights', insight };
+    }
+    if (sec === 'requests' && parts[2] === 'settings' && parts.length === 3) {
+      return { kind: 'console', section: 'requests', settings: true };
     }
     if (parts.length > 2 || !VALID_CONSOLE_SECTIONS.has(sec)) {
       return { kind: 'not_found', path: clean };
@@ -554,10 +560,10 @@ export function App() {
 
   // Per-history-entry scroll position map for instant Back/Forward restoration
   const scrollPositionsRef = useRef<Map<number, number>>(new Map());
-  // A library's filters per history entry, so Back returns to the list that was being looked at.
-  const entryFiltersRef = useRef(new Map<number, { filters: LibraryFilters; animeFilter: typeof animeFilter }>());
-  const libraryFiltersRef = useRef({ filters, animeFilter });
-  libraryFiltersRef.current = { filters, animeFilter };
+  // A library's filters and sort per history entry, so Back returns to the list that was being looked at.
+  const entryFiltersRef = useRef(new Map<number, { filters: LibraryFilters; animeFilter: typeof animeFilter; sort: SortOption }>());
+  const libraryFiltersRef = useRef({ filters, animeFilter, sort });
+  libraryFiltersRef.current = { filters, animeFilter, sort };
   const nextEntryIdRef = useRef(2);
   const currentEntryIdRef = useRef(1);
   // Desktop library wall scrolls inside the viewport frame.
@@ -603,6 +609,8 @@ export function App() {
 
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
   const navigateTo = useCallback((nextView: View) => {
+    setPaletteOpen(false);
+    if (holdLink(() => navigateTo(nextView))) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
@@ -621,7 +629,6 @@ export function App() {
       currentEntryIdRef.current = nextEntryId;
       setHistoryDepth((d) => d + 1);
     }
-    setPaletteOpen(false);
     // Kick off the route chunk download, then commit the filter resets, the view and (in a layout
     // effect on `view`) the scroll reset together in one transition: the old view never renders
     // or re-fetches with cleared filters, and nothing jumps while a lazy chunk is still loading.
@@ -696,12 +703,35 @@ export function App() {
     [navigateTo],
   );
 
+  const openRequestedTitle = useCallback(
+    (req: MediaRequest) => {
+      if (req.media_type === 'tv' && req.library_id && req.library_series_title) {
+        navigateTo({ kind: 'series', libraryId: req.library_id, title: req.library_series_title });
+      } else if (req.library_item_id) {
+        navigateTo({ kind: 'item', itemId: req.library_item_id });
+      }
+    },
+    [navigateTo],
+  );
+
+  // Requests were turned off, or this account may no longer ask, since the page loaded: read both
+  // again, so Requests leaves the navigation too.
+  const refreshRequestAccess = useCallback(() => {
+    void Promise.all([api.getSystemInfo(), api.getMe()])
+      .then(([info, me]) => {
+        setSystemInfo(info);
+        setUser(me.user);
+      })
+      .catch(() => {});
+  }, []);
+
   // Navigate up to a parent view (e.g. Episode -> Series): pop history when the previous entry
   // is already that parent, otherwise replace the current entry so Back on the parent returns
   // to where the user originally came from (Home, Library, Watchlist) instead of looping back
   // into the episode.
   const goToTargetOrBack = useCallback(
     (target: View) => {
+      if (holdLink(() => goToTargetOrBack(target))) return;
       const normalize = (p: string) => p.replace(/\/+$/, '') || '/';
       const state = window.history.state as LuneHistoryState | null;
       const prevPath = state?.prevPath;
@@ -752,6 +782,7 @@ export function App() {
         setSearch('');
         setFilters(saved?.filters ?? {});
         setAnimeFilter(saved?.animeFilter ?? 'all');
+        if (saved) setSort(saved.sort);
         setHistoryDepth((d) => Math.max(0, d - 1));
         setInviteToken(extractInviteToken(window.location.pathname));
         setView(popView);
@@ -1028,6 +1059,14 @@ export function App() {
     }).catch(() => {});
   }, [user, resumeTogether]);
 
+  // The grid on screen. A refresh can answer after the sort, filter or page has changed: its reply is
+  // kept in the cache but must not replace the list being shown now.
+  const gridKeyRef = useRef<string | null>(null);
+  gridKeyRef.current = gridKeyFor(view, search, sort, filters, ratingSource);
+  const showGrid = useCallback((grid: GridViewData & { key: string }) => {
+    if (grid.key === gridKeyRef.current) setGridState(grid);
+  }, []);
+
   const loadData = useCallback(
     async (opts?: { force?: boolean; signal?: AbortSignal }) => {
       if (!user || (user.totp_required && !user.totp_enabled)) return;
@@ -1157,7 +1196,7 @@ export function App() {
           if (isStale()) return;
           const items = iRes.items.filter((m) => m.kind !== 'episode');
           viewCache.setGrid(gKey, { series: sRes.series, items }, epoch);
-          setGridState({ key: gKey, series: sRes.series, items });
+          showGrid({ key: gKey, series: sRes.series, items });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
@@ -1277,7 +1316,7 @@ export function App() {
           const res = await (earlyRecentPromise ?? api.listRecentlyAdded(view.libraryId, 30, signal));
           if (isStale()) return;
           viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
-          setGridState({ key: gKey, series: [], items: [], recent: res.items });
+          showGrid({ key: gKey, series: [], items: [], recent: res.items });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
@@ -1307,7 +1346,7 @@ export function App() {
             itemsOffset: iRes.items.length,
           };
           viewCache.setGrid(gKey, grid, epoch);
-          setGridState({ key: gKey, ...grid });
+          showGrid({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
@@ -1333,14 +1372,14 @@ export function App() {
           const shown = gridStateRef.current;
           const grid = libraryGrid(first, shown.key === gKey ? shown : viewCache.getGrid(gKey));
           viewCache.setGrid(gKey, grid, epoch);
-          setGridState({ key: gKey, ...grid });
+          showGrid({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
         }
       }
     },
-    [user, view, search, sort, filters, ratingSource, navigateTo],
+    [user, view, search, sort, filters, ratingSource, navigateTo, showGrid],
   );
 
   useEffect(() => {
@@ -1848,7 +1887,7 @@ export function App() {
   const isFullBleedPage =
     view.kind === 'item' || view.kind === 'series' || view.kind === 'collection' || isWatchView;
   const requestsEnabled = Boolean(systemInfo.requests_enabled);
-  const canAccessRequests = requestsEnabled && (user.role === 'admin' || user.can_request !== false);
+  const canAccessRequests = requestsEnabled && !user.is_kids && (user.role === 'admin' || user.can_request !== false);
   const collectionsEnabled = systemInfo.collections_enabled === true;
   const watchTogetherEnabled = systemInfo.watch_together_enabled !== false;
 
@@ -2316,6 +2355,14 @@ export function App() {
                     : goToTargetOrBack({ kind: 'console', section: 'insights' })
                 }
                 onOpenInLibrary={openInsightInLibrary}
+                requestsEnabled={requestsEnabled}
+                requestSettings={view.settings === true}
+                onRequestSettings={(open) =>
+                  open
+                    ? navigateTo({ kind: 'console', section: 'requests', settings: true })
+                    : goToTargetOrBack({ kind: 'console', section: 'requests' })
+                }
+                onOpenRequested={openRequestedTitle}
                 onBadgesChange={setConsoleBadges}
                 currentUserId={user.id}
                 libraries={libraries}
@@ -2393,21 +2440,19 @@ export function App() {
             canAccessRequests ? (
               <Suspense fallback={<PosterGridSkeleton count={12} />}>
                 <RequestsPage
-                  isAdmin={user.role === 'admin'}
-                  currentUserId={user.id}
+                  user={user}
                   onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })}
-                  onSelectSeries={(libraryId, title) =>
-                    navigateTo({ kind: 'series', libraryId, title })
-                  }
+                  onSelectSeries={(libraryId, title) => navigateTo({ kind: 'series', libraryId, title })}
+                  onOpenConsole={() => navigateTo({ kind: 'console', section: 'requests' })}
+                  onAccessChanged={refreshRequestAccess}
                 />
               </Suspense>
             ) : (
-              <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                <div className="text-sm font-medium text-ink">Requests are not available</div>
-                <p className="text-xs text-ink-secondary">
-                  Media requests are currently disabled on this server or for your account.
-                </p>
-              </div>
+              <RequestsUnavailable
+                serverOff={!requestsEnabled}
+                isAdmin={user.role === 'admin'}
+                onOpenSettings={() => navigateTo({ kind: 'console', section: 'requests', settings: true })}
+              />
             )
           )}
 
@@ -2809,7 +2854,9 @@ export function App() {
                       ? plural(activeLibrary.item_count, 'film', 'films')
                       : plural(activeLibrary.item_count, 'item', 'items');
             const activeFilterCount = countActiveFilters(filters);
-            const showAnimeSwitch = activeLibrary.kind === 'anime' && libSeries.length > 0 && filmTotal > 0;
+            // Stays while it is narrowing the list, or there would be no way back from an empty one.
+            const showAnimeSwitch =
+              activeLibrary.kind === 'anime' && (animeFilter !== 'all' || (libSeries.length > 0 && filmTotal > 0));
             return (
               <Suspense fallback={<LibraryPageSkeleton />}>
                 <LibraryPage

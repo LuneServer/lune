@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Plus, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { GLASS_ROUND } from './detail/DetailHero';
 import {
   api,
@@ -12,12 +12,14 @@ import {
   type NetworkConfig,
   type RatingSource,
   type InsightSubject,
+  type MediaRequest,
   type PlaybackHistoryEntry,
 } from '../lib/api';
 import { getCacheEpoch, viewCache } from '../lib/cache';
 import { chunkLoaders } from '../lib/prefetch';
 import { ConsoleOverview } from './console/ConsoleOverview';
 import { buildConsoleAlerts } from './console/auditUtils';
+import { TONAL_PILL } from './console/ui';
 import { consolePath } from './AppLink';
 import { ConsolePageMenu } from './console/ConsolePageMenu';
 import type { ConsoleBadges, ConsoleSection } from './console/sections';
@@ -100,6 +102,12 @@ interface Props {
   librariesLoaded?: boolean;
   publicUrl?: string;
   onLibrariesChanged: () => void;
+  requestsEnabled: boolean;
+  /** Requests: whether its settings are open instead of the list. */
+  requestSettings: boolean;
+  onRequestSettings: (open: boolean) => void;
+  /** Opens a requested title that is in the library now. */
+  onOpenRequested: (req: MediaRequest) => void;
   onRequestsConfigChange?: (enabled: boolean) => void;
   onCollectionsConfigChange?: (enabled: boolean) => void;
   onRatingsSourcesChange?: (sources: RatingSource[]) => void;
@@ -119,7 +127,7 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
   },
   requests: {
     title: 'Requests',
-    subtitle: 'Review user title requests and configure Radarr and Sonarr integrations.',
+    subtitle: 'What people have asked for, and where approved requests go.',
   },
   users: {
     title: 'Users',
@@ -166,6 +174,10 @@ export function AdminConsole({
   librariesLoaded = true,
   publicUrl,
   onLibrariesChanged,
+  requestsEnabled,
+  requestSettings,
+  onRequestSettings,
+  onOpenRequested,
   onRequestsConfigChange,
   onCollectionsConfigChange,
   onRatingsSourcesChange,
@@ -190,6 +202,8 @@ export function AdminConsole({
   const [telemetryLoaded, setTelemetryLoaded] = useState(Boolean(cached));
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingStreamId, setStoppingStreamId] = useState('');
+  /** Counts presses of Refresh, for sections that load their own data. */
+  const [refreshCount, setRefreshCount] = useState(0);
   const [addModalSection, setAddModalSection] = useState<'libraries' | 'users' | 'invites' | null>(null);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -336,7 +350,8 @@ export function AdminConsole({
     onBadgesChange?.(JSON.parse(badgesKey) as ConsoleBadges);
   }, [badgesKey, onBadgesChange]);
 
-  const meta = SECTION_META[section];
+  const inRequestSettings = section === 'requests' && requestSettings;
+  const meta = inRequestSettings ? { title: 'Request settings', subtitle: '' } : SECTION_META[section];
   const addLabel =
     section === 'libraries'
       ? 'Add library'
@@ -345,36 +360,57 @@ export function AdminConsole({
         : section === 'invites'
           ? 'Create invite'
           : null;
+  const refreshButton = (
+    <button
+      type="button"
+      disabled={refreshing}
+      aria-label="Refresh"
+      title="Refresh"
+      onClick={() => {
+        onLibrariesChanged();
+        refreshTelemetry();
+        setRefreshCount((n) => n + 1);
+      }}
+      className={GLASS_ROUND}
+    >
+      <RefreshCw className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
+    </button>
+  );
 
   return (
     <div data-console className="space-y-6">
-      {/* Console header: the section's name, what it's for, and a primary Add action where applicable. */}
+      {/* Console header: the section's name, what it's for, and its own button where it has one. */}
       <div className="space-y-3 sm:space-y-0 sm:flex sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0 flex-1">
+          {inRequestSettings && (
+            <button
+              type="button"
+              onClick={() => onRequestSettings(false)}
+              className="inline-flex items-center gap-2 mb-2.5 rounded-full text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer lune-hit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              Requests
+            </button>
+          )}
           <div className="flex items-start justify-between gap-3">
             <h1 className="text-[34px] sm:text-[44px] leading-[1.05] pb-[0.16em] -mb-[0.16em] font-bold tracking-[-0.04em] text-ink">
               {meta.title}
             </h1>
-            <span className="sm:hidden shrink-0 mt-0.5">
-              <button
-                type="button"
-                disabled={refreshing}
-                aria-label="Refresh"
-                title="Refresh"
-                onClick={() => {
-                  onLibrariesChanged();
-                  refreshTelemetry();
-                }}
-                className={GLASS_ROUND}
-              >
-                <RefreshCw
-                  className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
+            <span className="sm:hidden shrink-0 mt-0.5 flex items-center gap-2">
+              {section === 'requests' && !requestSettings && (
+                <button
+                  type="button"
+                  aria-label="Request settings"
+                  onClick={() => onRequestSettings(true)}
+                  className={`${TONAL_PILL} w-11 !px-0`}
+                >
+                  <Settings2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              {refreshButton}
             </span>
           </div>
-          <p className="text-[15px] text-ink-secondary mt-2">{meta.subtitle}</p>
+          {meta.subtitle && <p className="text-[15px] text-ink-secondary mt-2">{meta.subtitle}</p>}
         </div>
 
         <div className="flex items-center gap-2 shrink-0 sm:mt-1">
@@ -389,22 +425,18 @@ export function AdminConsole({
               {addLabel}
             </button>
           )}
-
-          <span className="hidden sm:inline-flex">
+          {section === 'requests' && !requestSettings && (
             <button
               type="button"
-              disabled={refreshing}
-              aria-label="Refresh"
-              title="Refresh"
-              onClick={() => {
-                onLibrariesChanged();
-                refreshTelemetry();
-              }}
-              className={GLASS_ROUND}
+              aria-label="Request settings"
+              onClick={() => onRequestSettings(true)}
+              className={`${TONAL_PILL} max-sm:hidden`}
             >
-              <RefreshCw className={`w-[18px] h-[18px] ${refreshing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
+              <Settings2 className="w-4 h-4" aria-hidden="true" />
+              Settings
             </button>
-          </span>
+          )}
+          <span className="hidden sm:inline-flex">{refreshButton}</span>
         </div>
       </div>
 
@@ -457,6 +489,13 @@ export function AdminConsole({
 
             {section === 'requests' && (
               <ConsoleRequests
+                key={requestSettings ? 'settings' : 'list'}
+                settings={requestSettings}
+                enabled={requestsEnabled}
+                refreshCount={refreshCount}
+                onOpen={onOpenRequested}
+                onOpenSettings={() => onRequestSettings(true)}
+                onOpenUsers={() => onSectionChange('users')}
                 onRequestsConfigChange={onRequestsConfigChange}
                 onPendingCountChange={setPendingRequestsCount}
               />

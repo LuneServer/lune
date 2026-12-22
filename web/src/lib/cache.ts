@@ -6,18 +6,14 @@ import type {
   CollectionSummary,
   ContinueWatchingItem,
   DiscoverItem,
-  DiscoverSort,
   HealthStatus,
   Invite,
   Library,
   LibraryFacets,
   MediaItemDetail,
   MediaItemSummary,
-  MediaRequest,
   NextUpItem,
-  PlaybackHistoryEntry,
   PlaybackStats,
-  RatingSource,
   RecentlyAddedEntry,
   SeriesDetail,
   SeriesSummary,
@@ -25,7 +21,9 @@ import type {
   SimilarMediaResponse,
   TitleLetter,
 } from './api';
+import type { BrowseFilters, DiscoverTab, RequestCounts, RequestPage } from './requestStatus';
 import type { HistoryControlsState } from '../components/insights/useHistoryQuery';
+import type { HistoryList } from './historyPages';
 import type { TitleSlots } from './libraryWall';
 
 interface CacheEntry<T> {
@@ -88,24 +86,19 @@ export interface AdminConsoleCacheData {
 }
 
 export interface RequestsViewState {
-  activeTab: 'discover' | 'mine' | 'all';
-  discoverTab: 'trending' | 'movies' | 'tv' | 'anime';
-  sort: DiscoverSort;
-  genre: number;
-  year: number;
-  dateFrom: string;
-  dateTo: string;
-  minRating: number;
-  language: string;
-  availability: 'all' | 'requestable' | 'available';
+  activeTab: 'browse' | 'mine' | 'approve';
+  discoverTab: DiscoverTab;
+  filters: BrowseFilters;
   searchInput: string;
   debouncedQuery: string;
   discoverItems: DiscoverItem[];
+  /** The tab, search, filters and rating source `discoverItems` answers. */
+  discoverKey: string;
   nextPage: number;
   serverHasMore: boolean;
-  ratingSource: RatingSource;
-  requests: MediaRequest[];
-  pendingCount: number;
+  counts: { mine: RequestCounts; all: RequestCounts };
+  /** Loaded request lists, by scope and group. */
+  lists: Map<string, RequestPage>;
 }
 
 /** A History page as it was left, so Back returns to the same day. */
@@ -113,9 +106,8 @@ export interface HistoryViewState {
   controls: HistoryControlsState;
   showShort: boolean;
   insightsOpen: boolean;
-  entries: PlaybackHistoryEntry[];
-  total: number;
-  asOf?: string;
+  /** Unset when the page was left before the plays for its filters had loaded; likewise `stats`. */
+  list?: HistoryList;
   stats: PlaybackStats | null;
 }
 
@@ -251,7 +243,7 @@ let homeCache: CacheEntry<HomeData> | undefined;
 let homeDiscoveryCache: (CacheEntry<MediaItemSummary[]> & { userId: string }) | undefined;
 let myListCache: CacheEntry<MyListData> | undefined;
 let favoritesCache: CacheEntry<MediaItemSummary[]> | undefined;
-let requestsStateCache: RequestsViewState | undefined;
+let requestsStateCache: Partial<RequestsViewState> | undefined;
 let adminConsoleCache: CacheEntry<AdminConsoleCacheData> | undefined;
 let adminWeekStatsCache: CacheEntry<PlaybackStats> | undefined;
 const collectionsListCache = new Map<string, CacheEntry<CollectionsListData>>();
@@ -603,10 +595,10 @@ export const viewCache = {
     if (historyStates.size > 5) historyStates.delete(historyStates.keys().next().value!);
   },
 
-  getRequestsState(): RequestsViewState | undefined {
+  getRequestsState(): Partial<RequestsViewState> | undefined {
     return requestsStateCache;
   },
-  setRequestsState(state: RequestsViewState): void {
-    requestsStateCache = state;
+  patchRequestsState(patch: Partial<RequestsViewState>): void {
+    requestsStateCache = { ...requestsStateCache, ...patch };
   },
 };
