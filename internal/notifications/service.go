@@ -666,6 +666,44 @@ func BuildRequestAvailableEvent(req store.MediaRequestWithUser, publicURL string
 	}
 }
 
+// RequesterMessage is what the person who asked for a title reads in their own inbox about it.
+// The events above are written for admins and outbound channels: they name the requester and carry
+// Radarr's or Sonarr's own error, neither of which belongs here.
+func RequesterMessage(eventType string, req store.MediaRequestWithUser) (title, body string) {
+	name := requestDisplayTitle(req.MediaRequest)
+	switch eventType {
+	case EventRequestApproved:
+		title = "Request approved: " + name
+		if req.Status == store.RequestStatusFailed {
+			return title, "It couldn't be sent for download yet, and the admin has been told."
+		}
+		return title, "We'll tell you when it's ready to watch."
+	case EventRequestDeclined:
+		title = "Request declined: " + name
+		if note := strings.TrimSpace(req.StatusNote); note != "" {
+			return title, "Reason: " + note
+		}
+		return title, "It won't be added for now."
+	case EventRequestAvailable:
+		return "Ready to watch: " + name, "You asked for this, and it's been added."
+	}
+	return name, ""
+}
+
+// RequestFailedMessage tells admins that an approved request couldn't be sent, and why.
+func RequestFailedMessage(req store.MediaRequestWithUser) (title, body string) {
+	service := "Sonarr"
+	if strings.HasPrefix(req.ExternalService, "radarr") {
+		service = "Radarr"
+	}
+	title = fmt.Sprintf("Couldn't send to %s: %s", service, requestDisplayTitle(req.MediaRequest))
+	body = fmt.Sprintf("%s asked for this. Open Requests to try again.", requesterName(req))
+	if note := strings.TrimSpace(req.StatusNote); note != "" {
+		body += " Details: " + note
+	}
+	return title, body
+}
+
 // BuildMediaAddedEvent builds a batched notification summarizing newly scanned media items.
 func BuildMediaAddedEvent(lib store.Library, items []store.MediaItem, totalAdded int, publicURL string) Event {
 	if totalAdded <= 0 {
