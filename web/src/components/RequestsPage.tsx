@@ -19,7 +19,7 @@ import { MyRequests, ShowMore } from './requests/MyRequests';
 import { ListEmpty, RowsSkeleton, TEXT_BUTTON, TONAL_BUTTON } from './requests/parts';
 import { RequestQueue } from './requests/RequestQueue';
 import { useBrowse } from './requests/useBrowse';
-import { requestErrorText, useRequestActions, useRequestList } from './requests/useRequests';
+import { requestErrorText, useFollowSending, useRequestActions, useRequestList } from './requests/useRequests';
 
 interface Props {
   user: User;
@@ -103,7 +103,9 @@ export function RequestsPage({ user, onSelectItem, onSelectSeries, onOpenConsole
       // The row, and the button that was pressed, are gone.
       panelRef.current?.focus({ preventScroll: true });
     }
-  });
+  }, () => [myOpen, myAdded, myDeclined].forEach((l) => tab === 'mine' && l.reload()));
+  useFollowSending(myOpen, actions);
+  useFollowSending(queue, actions);
 
   // A request answered under "To approve" keeps its place there, with its new status, until the
   // tab is opened again: the status it had when it was answered.
@@ -156,6 +158,16 @@ export function RequestsPage({ user, onSelectItem, onSelectSeries, onOpenConsole
         myDeclined.reload();
       }
       setAsking(null);
+      // What was pressed to open the sheet goes away with the title's new state: carry on from the
+      // title itself, or from the list.
+      const from = `[data-title="${asking.media_type}:${asking.tmdb_id}"]`;
+      window.setTimeout(() => {
+        const active = document.activeElement;
+        if (tab === 'mine') panelRef.current?.focus({ preventScroll: true });
+        else if (!active || active === document.body) {
+          (panelRef.current?.querySelector<HTMLElement>(from) ?? panelRef.current)?.focus({ preventScroll: true });
+        }
+      }, 50);
       setNotice({
         text:
           isAdmin && created.status === 'failed' ? (
@@ -276,6 +288,7 @@ export function RequestsPage({ user, onSelectItem, onSelectSeries, onOpenConsole
             declined={myDeclined}
             actions={actions}
             isAdmin={isAdmin}
+            skipsApproval={isAdmin || user.auto_approve_requests === true}
             onOpen={openTitle}
             onAskAgain={(req) => openAsk(asDiscoverItem(req))}
             onBrowse={() => setTab('browse')}

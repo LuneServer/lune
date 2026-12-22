@@ -753,7 +753,9 @@ const TitleCard = memo(function TitleCard(props: TitleProps) {
     <div
       onPointerEnter={(e) => e.pointerType === 'mouse' && tintFrom(item)}
       onFocus={() => tintFrom(item)}
-      className="min-w-0"
+      data-title={`${item.media_type}:${item.tmdb_id}`}
+      tabIndex={-1}
+      className={`min-w-0 rounded-2xl ${FOCUS}`}
     >
       {action ? (
         <button
@@ -775,7 +777,12 @@ const TitleRow = memo(function TitleRow(props: TitleProps) {
   const { item, isAdmin } = props;
   const action = useTitleAction(props);
   return (
-    <li onPointerEnter={(e) => e.pointerType === 'mouse' && tintFrom(item)} className="flex items-start sm:items-center gap-3.5 py-3.5">
+    <li
+      onPointerEnter={(e) => e.pointerType === 'mouse' && tintFrom(item)}
+      data-title={`${item.media_type}:${item.tmdb_id}`}
+      tabIndex={-1}
+      className={`flex items-start sm:items-center gap-3.5 py-3.5 rounded-xl ${FOCUS}`}
+    >
       <div className="w-[52px] shrink-0 aspect-[2/3] rounded-[9px] overflow-hidden bg-elevated grid place-items-center">
         {item.poster_url ? (
           <img src={item.poster_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />

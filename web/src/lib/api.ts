@@ -1990,6 +1990,8 @@ export interface MediaRequest {
   library_item_id?: string;
   library_id?: string;
   library_series_title?: string;
+  /** On its way to Radarr or Sonarr this moment; `status` is still the one from before. */
+  sending?: boolean;
 }
 
 export interface MediaRequestsResponse {

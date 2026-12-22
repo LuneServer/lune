@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Loader2, RotateCcw } from 'lucide-react';
 import type { MediaRequest } from '../../lib/api';
-import { adminStatus, mediaTypeLabel, mineSection, requesterStatus, withoutReplaced } from '../../lib/requestStatus';
+import { adminStatus, isBeingSent, mediaTypeLabel, mineSection, requesterStatus, withoutReplaced } from '../../lib/requestStatus';
 import { LoadError } from '../library/GridPage';
 import { canOpenRequest } from './RequestQueue';
 import { ListEmpty, PRIMARY_BUTTON, RequestPoster, RequestTitle, RowsSkeleton, StatusLine, TONAL_BUTTON } from './parts';
@@ -14,6 +14,7 @@ export function MyRequests({
   declined,
   actions,
   isAdmin,
+  skipsApproval,
   onOpen,
   onAskAgain,
   onBrowse,
@@ -23,6 +24,8 @@ export function MyRequests({
   declined: RequestList;
   actions: RequestActions;
   isAdmin: boolean;
+  /** Their requests skip approval, so a failed one is theirs to try again. */
+  skipsApproval: boolean;
   onOpen: (req: MediaRequest) => void;
   onAskAgain: (req: MediaRequest) => void;
   onBrowse: () => void;
@@ -56,7 +59,7 @@ export function MyRequests({
   }
 
   const row = (req: MediaRequest) => (
-    <MyRequestRow key={req.id} req={req} actions={actions} isAdmin={isAdmin} onOpen={onOpen} onAskAgain={onAskAgain} />
+    <MyRequestRow key={req.id} req={req} actions={actions} isAdmin={isAdmin} skipsApproval={skipsApproval} onOpen={onOpen} onAskAgain={onAskAgain} />
   );
   return (
     <div className="max-w-[956px] space-y-6 sm:space-y-7">
@@ -113,24 +116,30 @@ function MyRequestRow({
   req,
   actions,
   isAdmin,
+  skipsApproval,
   onOpen,
   onAskAgain,
 }: {
   req: MediaRequest;
   actions: RequestActions;
   isAdmin: boolean;
+  skipsApproval: boolean;
   onOpen: (req: MediaRequest) => void;
   onAskAgain: (req: MediaRequest) => void;
 }) {
   const busy = actions.busy[req.id];
-  // An admin's own failed request is theirs to sort out.
-  const ownFailure = isAdmin && req.status === 'failed';
-  const status = ownFailure
-    ? { ...adminStatus(req), detail: 'Try again here, or see the details in the Console.' }
-    : requesterStatus(req);
+  const sending = isBeingSent(req);
+  const canRetry = skipsApproval && req.status === 'failed' && !sending;
+  const status = !canRetry
+    ? requesterStatus(req)
+    : isAdmin
+      ? { ...adminStatus(req), detail: 'Try again here, or see the details in the Console.' }
+      : { ...requesterStatus(req), detail: 'The admin has been told. You can also try again yourself.' };
 
   let button = null;
-  if (req.status === 'pending') {
+  if (sending) {
+    // Nothing to press until it's known how that ends.
+  } else if (req.status === 'pending') {
     button = (
       <button
         type="button"
@@ -155,12 +164,12 @@ function MyRequestRow({
         Ask again<span className="sr-only"> for {req.title}</span>
       </button>
     );
-  } else if (ownFailure) {
+  } else if (canRetry) {
     button = (
       <button
         type="button"
         aria-disabled={busy ? true : undefined}
-        onClick={busy ? undefined : () => void actions.approve(req)}
+        onClick={busy ? undefined : () => void (isAdmin ? actions.approve(req) : actions.retry(req))}
         className={TONAL_BUTTON}
       >
         {busy ? (

@@ -64,6 +64,7 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'title is already in your library': 'This is already in your library.',
   'title already has an active request': 'Someone has already asked for this title.',
   'request cannot be modified in its current state': 'This request has already been dealt with. Refresh to see where it is now.',
+  'request is being sent right now': 'This is being sent right now. Try again in a moment.',
   'request not found': 'This request is no longer there. It may have been deleted.',
   'media requests are disabled': 'Requests are turned off on this server.',
   'media request operation failed': 'Something went wrong. Try again in a moment.',

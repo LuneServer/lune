@@ -116,10 +116,16 @@ function quoted(note: string): string {
   return `“${note.trim()}”`;
 }
 
+/** Being sent to Radarr or Sonarr this moment, and not turned down meanwhile. */
+export function isBeingSent(req: Pick<MediaRequest, 'sending' | 'status'>): boolean {
+  return req.sending === true && req.status !== 'declined';
+}
+
 /** What the person who asked reads about their own request. */
 export function requesterStatus(req: MediaRequest, now = Date.now()): StatusText {
   const reviewer = req.reviewed_by_name;
   const reviewed = timeAgo(req.reviewed_at, now, true);
+  if (isBeingSent(req)) return { label: 'Approved', tone: 'telemetry', detail: 'It’s being sent for download now.' };
   switch (req.status) {
     case 'pending':
       return { label: 'Waiting for approval', tone: 'warning', detail: `You asked ${timeAgo(req.created_at, now, true)}` };
@@ -158,6 +164,7 @@ export function requesterStatus(req: MediaRequest, now = Date.now()): StatusText
 /** What an admin reads about anyone's request. */
 export function adminStatus(req: MediaRequest, now = Date.now()): StatusText {
   const service = serviceName(req);
+  if (isBeingSent(req)) return { label: `Being sent to ${service}`, tone: 'telemetry' };
   switch (req.status) {
     case 'pending':
       return { label: 'Waiting for you', tone: 'warning' };
@@ -173,11 +180,18 @@ export function adminStatus(req: MediaRequest, now = Date.now()): StatusText {
       return {
         label: 'Declined',
         tone: 'idle',
-        detail: req.status_note
-          ? quoted(req.status_note)
-          : req.reviewed_by_name
-            ? `By ${req.reviewed_by_name}`
-            : undefined,
+        detail: req.external_id
+          ? [
+              req.status_note && quoted(req.status_note),
+              `${service} already has it and may still download it. To stop that, remove it in ${service}.`,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : req.status_note
+            ? quoted(req.status_note)
+            : req.reviewed_by_name
+              ? `By ${req.reviewed_by_name}`
+              : undefined,
       };
     case 'failed':
       return { label: failureReason(req.status_note, service), tone: 'danger' };
@@ -364,9 +378,12 @@ export function animeSummary(cfg: RequestsConfig): string {
 export function needsApiKey(saved: { url: string; has_api_key?: boolean }, url: string): boolean {
   if (!url.trim()) return false;
   if (!saved.has_api_key) return true;
+  if (url.trim() === saved.url.trim()) return false;
   try {
-    return new URL(url.trim()).origin !== new URL(saved.url.trim()).origin;
+    const [next, before] = [new URL(url.trim()).origin, new URL(saved.url.trim()).origin];
+    // "null" is what an address without http:// gives, so two of those say nothing.
+    return next === 'null' || next !== before;
   } catch {
-    return url.trim() !== saved.url.trim();
+    return true;
   }
 }
