@@ -3039,6 +3039,7 @@ export function App() {
             together={together}
             publicUrl={systemInfo.public_url}
             onLeaveTogether={() => void leaveTogether()}
+            isAdmin={user.role === 'admin'}
           />
           </Suspense>
         </ChunkErrorBoundary>

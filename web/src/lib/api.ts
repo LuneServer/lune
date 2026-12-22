@@ -1190,6 +1190,8 @@ export interface SubtitleStream {
   format?: string;
   source?: 'sidecar' | 'embedded' | 'burn_in';
   forced?: boolean;
+  /** Also describes sounds, for people who are hard of hearing (SDH). */
+  hearing_impaired?: boolean;
   requires_burn_in?: boolean;
   stream_index?: number;
   url: string;
