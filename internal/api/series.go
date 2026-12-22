@@ -65,12 +65,15 @@ type ListSeriesInput struct {
 	HDR           bool    `query:"hdr"`
 	DualAudio     bool    `query:"dual_audio"`
 	Watched       string  `query:"watched" enum:",watched,unwatched"`
+	Favorite      bool    `query:"favorite" doc:"Only series with an episode among the user's favourites"`
+	Letters       bool    `query:"letters" doc:"Also return letters, the list's first-letter index. Only for lists sorted by title"`
 	Sort          string  `query:"sort" enum:",relevance,title,recent,year,rating" doc:"relevance (the default with q) ranks search matches best first; without q the default is title"`
 }
 
 type ListSeriesResponse struct {
 	Body struct {
-		Series []SeriesSummaryDTO `json:"series"`
+		Series  []SeriesSummaryDTO `json:"series"`
+		Letters []TitleLetterDTO   `json:"letters,omitempty" doc:"With letters=true and a title sort: where each first letter starts in the list, in list order"`
 	}
 }
 
@@ -285,6 +288,7 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 			HDR:               in.HDR,
 			DualAudio:         in.DualAudio,
 			Watched:           in.Watched,
+			Favorite:          in.Favorite,
 			Sort:              in.Sort,
 		})
 		if err != nil {
@@ -303,6 +307,13 @@ func registerSeriesRoutes(api huma.API, st *store.Store, libSvc *library.Service
 				dto.ExternalRatings = extRatings[seriesExternalRatingKey(ss)]
 			}
 			out.Body.Series = append(out.Body.Series, dto)
+		}
+		if in.Letters && store.SortsByTitle(in.Sort, in.Query) {
+			titles := make([]string, 0, len(list))
+			for _, ss := range list {
+				titles = append(titles, ss.Title)
+			}
+			out.Body.Letters = toTitleLetterDTOs(store.TitleLetters(titles))
 		}
 		return out, nil
 	})

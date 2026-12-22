@@ -47,7 +47,7 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { formatEpisodeCode } from '../lib/episodeFormat';
-import { formatServerError } from '../lib/errorMessage';
+import { formatServerError, watchedErrorMessage } from '../lib/errorMessage';
 import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
@@ -653,8 +653,9 @@ export function ItemDetailPage({
     if (!detail || togglingMark) return;
     setTogglingMark('watched');
     setShowMoreMenu(false);
+    setError('');
+    const currentlyWatched = Boolean(detail.progress?.completed);
     try {
-      const currentlyWatched = Boolean(detail.progress?.completed);
       let next: MediaItemDetail;
       if (currentlyWatched) {
         await api.clearProgress(detail.id);
@@ -666,8 +667,8 @@ export function ItemDetailPage({
       viewCache.setItemDetail(detail.id, next);
       setDetail(next);
       onMetadataUpdated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watched state');
+    } catch {
+      setError(watchedErrorMessage('this', !currentlyWatched));
     } finally {
       setTogglingMark(null);
     }

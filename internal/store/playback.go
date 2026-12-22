@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -143,6 +144,45 @@ func (s *Store) GetPlaybackProgress(ctx context.Context, userID, itemID string) 
 	p.Completed = completed != 0
 	p.LastPlayedAt = parseTime(lastStr)
 	return p, nil
+}
+
+// ListPlaybackProgress returns the user's progress on the given items, keyed by item ID. Items the
+// user has no progress on are left out.
+func (s *Store) ListPlaybackProgress(ctx context.Context, userID string, itemIDs []string) (map[string]PlaybackProgress, error) {
+	out := make(map[string]PlaybackProgress, len(itemIDs))
+	for chunk := range slices.Chunk(itemIDs, 500) {
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, userID)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := s.reader.QueryContext(ctx, `
+			SELECT user_id, item_id, position_ms, duration_ms, completed, play_count, last_played_at
+			FROM playback_progress
+			WHERE user_id = ? AND item_id IN (?`+strings.Repeat(",?", len(chunk)-1)+`)
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var p PlaybackProgress
+			var completed int
+			var lastStr string
+			if err := rows.Scan(&p.UserID, &p.ItemID, &p.PositionMS, &p.DurationMS, &completed, &p.PlayCount, &lastStr); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			p.Completed = completed != 0
+			p.LastPlayedAt = parseTime(lastStr)
+			out[p.ItemID] = p
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // DeletePlaybackProgress removes a user's watch progress record for an item,

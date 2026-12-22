@@ -189,6 +189,9 @@ type ListItemsInput struct {
 	HDR           bool    `query:"hdr"`
 	DualAudio     bool    `query:"dual_audio"`
 	Watched       string  `query:"watched" enum:",watched,unwatched"`
+	Favorite      bool    `query:"favorite" doc:"Only titles among the user's favourites"`
+	Standalone    bool    `query:"standalone" doc:"Leave out episodes, which /series lists by series"`
+	Letters       bool    `query:"letters" doc:"Also return letters, the first-letter index of the whole list. Only for lists sorted by title"`
 	Sort          string  `query:"sort" enum:",relevance,title,recent,year,rating" doc:"relevance (the default with q) ranks search matches best first; without q the default is title"`
 	Limit         int     `query:"limit" default:"50" minimum:"1" maximum:"200"`
 	Offset        int     `query:"offset" default:"0" minimum:"0"`
@@ -208,11 +211,27 @@ type SimilarItemsResponse struct {
 
 type ListItemsResponse struct {
 	Body struct {
-		Items  []MediaItemSummaryDTO `json:"items"`
-		Total  int                   `json:"total"`
-		Limit  int                   `json:"limit"`
-		Offset int                   `json:"offset"`
+		Items   []MediaItemSummaryDTO `json:"items"`
+		Total   int                   `json:"total"`
+		Limit   int                   `json:"limit"`
+		Offset  int                   `json:"offset"`
+		Letters []TitleLetterDTO      `json:"letters,omitempty" doc:"With letters=true and a title sort: where each first letter starts in the whole filtered list, in list order"`
 	}
+}
+
+// TitleLetterDTO is one run of a title-sorted list whose titles share a first letter.
+type TitleLetterDTO struct {
+	Letter string `json:"letter" doc:"A to Z, # for digits and punctuation (sorted before A), or other for accented letters and other scripts (sorted after Z). Follows the sort title, so The Matrix is under M in /items"`
+	Offset int    `json:"offset" doc:"Position of the first such title; usable as offset"`
+	Count  int    `json:"count"`
+}
+
+func toTitleLetterDTOs(in []store.TitleLetter) []TitleLetterDTO {
+	out := make([]TitleLetterDTO, 0, len(in))
+	for _, l := range in {
+		out = append(out, TitleLetterDTO(l))
+	}
+	return out
 }
 
 type ItemIDInput struct {
@@ -609,7 +628,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 		if !unrestricted && in.LibraryID != "" && !containsString(allowedIDs, in.LibraryID) {
 			return nil, huma.Error403Forbidden("access to this library is restricted")
 		}
-		items, total, err := libSvc.ListItems(ctx, store.MediaListFilter{
+		filter := store.MediaListFilter{
 			LibraryID:         in.LibraryID,
 			AllowedLibraryIDs: allowedIDs,
 			RestrictLibraries: !unrestricted,
@@ -629,14 +648,24 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			HDR:               in.HDR,
 			DualAudio:         in.DualAudio,
 			Watched:           in.Watched,
+			Favorite:          in.Favorite,
+			Standalone:        in.Standalone,
 			Sort:              in.Sort,
 			Limit:             in.Limit,
 			Offset:            in.Offset,
-		})
+		}
+		items, total, err := libSvc.ListItems(ctx, filter)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list media items", err)
 		}
 		resp := buildItemsListResponse(items, total, in.Limit, in.Offset)
+		if in.Letters {
+			letters, err := libSvc.ItemLetters(ctx, filter)
+			if err != nil {
+				return nil, huma.Error500InternalServerError("failed to index media items by letter", err)
+			}
+			resp.Body.Letters = toTitleLetterDTOs(letters)
+		}
 		attachItemRatings(ctx, st, items, resp.Body.Items)
 		return resp, nil
 	})

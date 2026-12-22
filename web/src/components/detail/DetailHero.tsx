@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { artworkSrcSet, artworkThumbUrl } from '../../lib/artworkUrl';
-import { setPictureUnderHeader } from '../../lib/heroHeader';
+import { copyIsBelowBar, setPictureUnderHeader } from '../../lib/heroHeader';
 import { useTheme } from '../../lib/theme';
 import { useArtShade } from './Ambient';
 
@@ -101,7 +101,8 @@ export function DetailHero({ art = [], posters = [], backLabel, onBack, topRight
     setPictureUnderHeader(hero, copyTop.getBoundingClientRect().top > TOP_BAR);
     // Once the copy scrolls up to the bar, the bar turns solid.
     const io = new IntersectionObserver(
-      ([entry]) => setPictureUnderHeader(hero, entry.boundingClientRect.top > TOP_BAR),
+      // Only the newest report matters if several arrive together.
+      (entries) => setPictureUnderHeader(hero, copyIsBelowBar(entries[entries.length - 1], TOP_BAR)),
       { rootMargin: `-${TOP_BAR}px 0px 0px 0px` },
     );
     io.observe(copyTop);
