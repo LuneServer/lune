@@ -596,6 +596,8 @@ function AddCollectionItemsModal({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MediaItemSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchErr, setSearchErr] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [addingId, setAddingId] = useState('');
   const [err, setErr] = useState('');
 
@@ -617,8 +619,14 @@ function AddCollectionItemsModal({
         .then((res) => {
           if (!active) return;
           setResults(res.items ?? []);
+          setSearchErr('');
         })
-        .catch(() => {})
+        .catch((error: unknown) => {
+          if (!active) return;
+          // Results for something typed earlier would look like the answer.
+          setResults([]);
+          setSearchErr(actionErrorMessage('Couldn’t search your libraries.', error));
+        })
         .finally(() => {
           if (active) setLoading(false);
         });
@@ -628,7 +636,7 @@ function AddCollectionItemsModal({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, attempt]);
 
   async function handleAdd(item: MediaItemSummary) {
     if (addingId) return;
@@ -695,6 +703,22 @@ function AddCollectionItemsModal({
         <div className="flex-1 overflow-y-auto p-3 space-y-1">
           {loading && results.length === 0 ? (
             <div className="py-10 text-center text-sm text-ink-secondary">Searching…</div>
+          ) : searchErr ? (
+            <div className="py-10 px-4 flex flex-col items-center gap-3 text-center">
+              <p role="alert" className="text-sm text-ink-secondary">
+                {searchErr}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  searchInputRef.current?.focus();
+                  setAttempt((n) => n + 1);
+                }}
+                className="h-11 rounded-full px-5 text-sm font-semibold bg-tone/[0.08] hover:bg-tone/[0.14] text-ink transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+              >
+                Try again
+              </button>
+            </div>
           ) : results.length === 0 ? (
             <div className="py-10 text-center text-sm text-ink-secondary">No titles found.</div>
           ) : (
