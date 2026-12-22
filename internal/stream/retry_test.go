@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -62,33 +64,100 @@ func TestAskingAgainStartsFFmpegAgain(t *testing.T) {
 func TestFailedStartsAreLimited(t *testing.T) {
 	tr, src, starts, setFault := faultyFFmpeg(t)
 	setFault(true)
+	ask := func(file string) error {
+		_, err := tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, file)
+		return err
+	}
+	rested := func() {
+		tr.mu.Lock()
+		tr.sessions["s1"].failedAt = time.Now().Add(-failedStartRest)
+		tr.mu.Unlock()
+	}
 	for range maxFailedStarts + 5 {
-		_, err := tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, "index.m3u8")
 		var exit *ffmpegExitError
-		if !errors.As(err, &exit) || !strings.Contains(exit.stderr, "Input/output error") {
+		if err := ask("index.m3u8"); !errors.As(err, &exit) || !strings.Contains(exit.stderr, "Input/output error") {
 			t.Fatalf("got %v, want FFmpeg's own error every time", err)
 		}
 	}
 	if starts() != maxFailedStarts {
 		t.Fatalf("FFmpeg started %d times, want %d", starts(), maxFailedStarts)
 	}
-	// Another segment in between doesn't start the count over.
+	// Taking turns between two segments doesn't get around it.
 	before := starts()
-	for i := range 4 * maxFailedStarts {
-		_, _ = tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, fmt.Sprintf("seg_%05d.m4s", 5+i%2))
+	for i := range 40 {
+		_ = ask(fmt.Sprintf("seg_%05d.m4s", 5+i%2))
 	}
 	if n := starts() - before; n != 2*maxFailedStarts {
 		t.Fatalf("FFmpeg started %d times for two segments, want %d", n, 2*maxFailedStarts)
 	}
-	// The limit lifts after a rest.
-	tr.mu.Lock()
-	f := tr.sessions["s1"].failed["index.m3u8"]
-	f.at = f.at.Add(-failedStartRest)
-	tr.sessions["s1"].failed["index.m3u8"] = f
-	tr.mu.Unlock()
-	setFault(false)
+	// From then on, one start for the whole session per rest.
+	for range 3 {
+		rested()
+		before = starts()
+		for i := range 6 {
+			_ = ask(fmt.Sprintf("seg_%05d.m4s", 5+i%2))
+		}
+		if n := starts() - before; n != 1 {
+			t.Fatalf("FFmpeg started %d times after a rest, want 1", n)
+		}
+	}
+}
+
+func TestDriveThatIsBackIsReachedAfterManyFailures(t *testing.T) {
+	tr, src, _, setFault := faultyFFmpeg(t)
 	if _, err := tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, "index.m3u8"); err != nil {
-		t.Fatalf("after a rest it should be tried again: %v", err)
+		t.Fatal(err)
+	}
+	<-tr.sessions["s1"].done
+	if err := os.Remove(filepath.Join(tr.sessions["s1"].dir, "seg_00008.m4s")); err != nil {
+		t.Fatal(err)
+	}
+	setFault(true)
+	for range 20 {
+		if _, err := tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, "seg_00008.m4s"); err == nil {
+			t.Fatal("expected a failure while the drive is away")
+		}
+	}
+	setFault(false)
+	time.Sleep(failedStartRest)
+	if _, err := tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, "seg_00008.m4s"); err != nil {
+		t.Fatalf("the drive is back, but the old answer was repeated: %v", err)
+	}
+}
+
+func TestEmptySegmentIsNeverTakenFromAnotherRequest(t *testing.T) {
+	f := newExplainFixture(t)
+	f.get("s", "index.m3u8")
+	f.finished("s")
+	f.get("s", "seg_00004.m4s", ExplainHeader, "1")
+	stop := make(chan struct{})
+	var asking sync.WaitGroup
+	for range 3 {
+		asking.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if rec := f.get("s", "seg_00004.m4s", ExplainHeader, "1"); rec.Code != http.StatusBadGateway {
+					t.Errorf("web player: %d, want 502", rec.Code)
+					return
+				}
+			}
+		})
+	}
+	before := f.starts()
+	for until := time.Now().Add(3 * failedStartRest); time.Now().Before(until); time.Sleep(time.Millisecond) {
+		if rec := f.get("s", "seg_00004.m4s"); rec.Code != http.StatusOK {
+			t.Errorf("another player: %d, want 200", rec.Code)
+			break
+		}
+	}
+	close(stop)
+	asking.Wait()
+	if n := f.starts() - before; n == 0 || n > 5 {
+		t.Errorf("FFmpeg started %d times in %s, want a few", n, 3*failedStartRest)
 	}
 }
 

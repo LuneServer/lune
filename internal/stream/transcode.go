@@ -149,6 +149,7 @@ type transcodeSession struct {
 	replacing        bool                   // a restart is stopping cmd: its exit says nothing about the file
 	extent           *mediaExtent           // see sessionExtent
 	failed           map[string]failedStart // by file name; see StartAgain
+	failedAt         time.Time              // when FFmpeg last produced nothing, or was given another go
 	room             bool                   // see hasRoom
 	roomAt           time.Time
 	startSeg         int
@@ -162,15 +163,15 @@ type transcodeSession struct {
 // failedStart counts how often in a row FFmpeg produced nothing for one file.
 type failedStart struct {
 	count int
-	at    time.Time
 	err   *ffmpegExitError
 }
 
 const (
-	// maxFailedStarts is how often in a row the web player can have FFmpeg started for the same file.
-	// After that the last answer is repeated until failedStartRest has passed.
-	maxFailedStarts = 8
-	failedStartRest = 30 * time.Second
+	// maxFailedStarts is how often in a row the web player can have FFmpeg started for the same file
+	// straight away. After that the session starts it once per failedStartRest, and repeats the last
+	// answer in between. The player's tries are mostly further apart, so they reach a drive that is back.
+	maxFailedStarts = 2
+	failedStartRest = 2 * time.Second
 )
 
 type subFlight struct {
@@ -1066,12 +1067,24 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 	sessHW := sess.hwAccel
 	stderrBuf := sess.stderr
 	exit := sess.exit
+	failedBefore := sess.failed[fileName].count > 0
 	t.mu.Unlock()
+
+	// An empty segment that was already explained stays on disk, because another request may be about to
+	// send it. FFmpeg starts again and puts a new one in its place.
+	var stale os.FileInfo
+	if opts.StartAgain && failedBefore && isEmptySegment(filepath.Join(dir, fileName), fileName) {
+		stale, _ = os.Stat(filepath.Join(dir, fileName))
+	}
+	written := func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Size() > 0 && (stale == nil || !os.SameFile(stale, info))
+	}
 
 	// Fast path: if a requested segment is already on disk, return it immediately and wake FFmpeg if needed.
 	if isSeg {
 		segTarget := filepath.Join(dir, fileName)
-		if info, err := os.Stat(segTarget); err == nil && info.Size() > 0 {
+		if written(segTarget) {
 			t.mu.Lock()
 			if sess.paused {
 				highest := highestWrittenSegment(dir, sess.startSeg)
@@ -1089,7 +1102,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 		// transparently restart FFmpeg at the requested segment index.
 		if vodMode {
 			sess.opMu.Lock()
-			if info, err := os.Stat(segTarget); err == nil && info.Size() > 0 {
+			if written(segTarget) {
 				sess.opMu.Unlock()
 				return segTarget, false, nil
 			}
@@ -1115,7 +1128,8 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 			default:
 			}
 
-			needRestart := segIdx < curStart || segIdx > refHead+hlsSeekRestartAheadSegs || procExited
+			needRestart := segIdx < curStart || segIdx > refHead+hlsSeekRestartAheadSegs || procExited ||
+				(stale != nil && curStart != segIdx) // a run that began here is about to replace it
 			if needRestart {
 				seekOpts := baseOpts
 				var seekMS int64
@@ -1242,7 +1256,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 	}
 
 	for {
-		if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+		if written(target) {
 			return finishTarget()
 		}
 		select {
@@ -1251,7 +1265,7 @@ func (t *Transcoder) ensureSessionOnce(ctx context.Context, sessionID, userID, i
 		case <-deadline.C:
 			return "", false, fmt.Errorf("timed out waiting for HLS file %s", fileName)
 		case <-doneCh:
-			if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+			if written(target) {
 				return finishTarget()
 			}
 			t.mu.Lock()
@@ -1307,10 +1321,15 @@ func (t *Transcoder) failedStarts(sessionID, fileName string) (map[string]failed
 		return nil, nil
 	}
 	f := sess.failed[fileName]
-	if f.count < maxFailedStarts || time.Since(f.at) >= failedStartRest {
+	if f.count < maxFailedStarts {
 		return sess.failed, nil
 	}
-	if info, err := os.Stat(filepath.Join(sess.dir, fileName)); err == nil && info.Size() > 0 {
+	if time.Since(sess.failedAt) >= failedStartRest {
+		sess.failedAt = time.Now() // this request's turn: others asking meanwhile don't start it too
+		return sess.failed, nil
+	}
+	path := filepath.Join(sess.dir, fileName)
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 && !isEmptySegment(path, fileName) {
 		return sess.failed, nil
 	}
 	return sess.failed, f.err
@@ -1331,11 +1350,8 @@ func (t *Transcoder) noteStart(sessionID string, failed map[string]failedStart, 
 	var exit *ffmpegExitError
 	switch {
 	case errors.As(err, &exit):
-		f := failed[fileName]
-		if time.Since(f.at) >= failedStartRest {
-			f.count = 0
-		}
-		failed[fileName] = failedStart{count: f.count + 1, at: time.Now(), err: exit}
+		failed[fileName] = failedStart{count: failed[fileName].count + 1, err: exit}
+		sess.failedAt = time.Now()
 	case err == nil && !isEmptySegment(target, fileName):
 		delete(failed, fileName)
 	}

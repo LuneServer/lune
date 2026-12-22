@@ -266,8 +266,8 @@ func (t *Transcoder) sessionExtent(ctx context.Context, sessionID, inputPath str
 	return m, err
 }
 
-// emptySegment turns a segment FFmpeg wrote with nothing in it into the failure it is, and removes it
-// so that asking again starts FFmpeg again.
+// emptySegment turns a segment FFmpeg wrote with nothing in it into the failure it is. Once that is
+// noted, asking again starts FFmpeg again.
 func (t *Transcoder) emptySegment(ctx context.Context, sessionID, fileName, path string) *ffmpegExitError {
 	failure := &ffmpegExitError{fileName: fileName}
 	t.mu.Lock()
@@ -285,7 +285,6 @@ func (t *Transcoder) emptySegment(ctx context.Context, sessionID, fileName, path
 	case <-time.After(2 * time.Second):
 	case <-ctx.Done():
 	}
-	_ = os.Remove(path)
 	t.mu.Lock()
 	failed := sess.failed
 	t.mu.Unlock()
