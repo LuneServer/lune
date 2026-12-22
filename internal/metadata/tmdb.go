@@ -1795,11 +1795,11 @@ func (c *TMDBClient) fetchAndSaveArtwork(ctx context.Context, dir, dst, sizeAndP
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.imageBase+sizeAndPath, nil)
 	if err != nil {
-		return "", err
+		return "", urlredact.Query(err)
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", urlredact.Query(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {

@@ -142,14 +142,7 @@ func (s *Store) hideGoneTitles(ctx context.Context, v HistoryViewer, gone []play
 		}
 		return s.queryKeys(ctx, list, query, allowedArgs, func(i int) { names[list[i]] = true })
 	}
-	// One pass over the titles: there is no index on them, and this only runs for a viewer with
-	// limits whose history has deleted films. A year neither side knows doesn't rule a match out.
-	if err := mark(films, `
-		SELECT g.key FROM media_items m
-		JOIN json_each(?) g ON m.title = json_extract(g.value, '$.n') COLLATE NOCASE
-		WHERE m.kind = json_extract(g.value, '$.k')
-		  AND (json_extract(g.value, '$.y') = 0 OR COALESCE(m.year, 0) IN (0, json_extract(g.value, '$.y')))
-		GROUP BY g.key HAVING MAX(`+allowed+`) = 0`); err != nil {
+	if err := s.markGoneFilms(ctx, films, allowed, allowedArgs, names); err != nil {
 		return err
 	}
 	if err := mark(shows, `
@@ -179,6 +172,57 @@ func (s *Store) hideGoneTitles(ctx context.Context, v HistoryViewer, gone []play
 		}
 	}
 	return nil
+}
+
+// markGoneFilms sets names to true for each deleted film whose every remaining copy is out of reach.
+// There is no index on titles, so it reads the catalog once and has SQLite look each title up in the
+// set of deleted ones; comparing every pair takes half a minute for a large library.
+func (s *Store) markGoneFilms(ctx context.Context, films []goneName, allowed string, allowedArgs []any, names map[goneName]bool) error {
+	if len(films) == 0 {
+		return nil
+	}
+	type kindTitle struct{ kind, title string }
+	byTitle := make(map[kindTitle][]goneName, len(films))
+	titles := make([]string, 0, len(films))
+	for _, f := range films {
+		k := kindTitle{f.Kind, asciiLower(f.Name)}
+		byTitle[k] = append(byTitle[k], f)
+		titles = append(titles, f.Name)
+	}
+	data, err := json.Marshal(titles)
+	if err != nil {
+		return err
+	}
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT m.kind, m.title, COALESCE(m.year, 0), `+allowed+`
+		FROM media_items m
+		WHERE m.title COLLATE NOCASE IN (SELECT value FROM json_each(?))
+	`, append(append([]any{}, allowedArgs...), string(data))...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	inReach := map[goneName]bool{}
+	for rows.Next() {
+		var k kindTitle
+		var year int
+		var visible bool
+		if err := rows.Scan(&k.kind, &k.title, &year, &visible); err != nil {
+			return err
+		}
+		k.title = asciiLower(k.title)
+		for _, f := range byTitle[k] {
+			// A year neither side knows doesn't rule a match out.
+			if f.Year != 0 && year != 0 && f.Year != year {
+				continue
+			}
+			inReach[f] = inReach[f] || visible
+		}
+	}
+	for f, visible := range inReach {
+		names[f] = !visible
+	}
+	return rows.Err()
 }
 
 func (p playedTitle) name() goneName {

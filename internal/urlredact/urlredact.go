@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strings"
 )
 
 const hidden = "[hidden]"
@@ -29,7 +30,41 @@ func clean(err error, dropPath bool) error {
 	if !errors.As(err, &ue) {
 		return err
 	}
-	return &url.Error{Op: ue.Op, URL: address(ue.URL, dropPath), Err: clean(ue.Err, dropPath)}
+	return &url.Error{Op: ue.Op, URL: address(ue.URL, dropPath), Err: cleanCause(ue.Err, dropPath)}
+}
+
+// cleanCause also hides what the reason itself quotes: the part of an address that couldn't be read,
+// or the address a server redirected to.
+func cleanCause(err error, dropPath bool) error {
+	var ue *url.Error
+	if err == nil || errors.As(err, &ue) {
+		return clean(err, dropPath)
+	}
+	text := quoted.ReplaceAllStringFunc(err.Error(), func(q string) string {
+		if strings.ContainsAny(q[1:len(q)-1], `/?#@:%\`) {
+			return hidden
+		}
+		return q
+	})
+	if text == err.Error() {
+		return err
+	}
+	return &cause{text: text, err: err}
+}
+
+// cause is an error with something hidden from its text.
+type cause struct {
+	text string
+	err  error
+}
+
+func (c *cause) Error() string { return c.text }
+func (c *cause) Unwrap() error { return c.err }
+
+// Timeout is for url.Error, which asks its cause directly.
+func (c *cause) Timeout() bool {
+	var t interface{ Timeout() bool }
+	return errors.As(c.err, &t) && t.Timeout()
 }
 
 func address(raw string, dropPath bool) string {
@@ -45,6 +80,7 @@ func address(raw string, dropPath bool) string {
 }
 
 var (
+	quoted        = regexp.MustCompile(`"(?:\\.|[^"\\])*"`)
 	secretParam   = regexp.MustCompile(`(?i)([?&](?:api_?key|(?:access_?|auth_?)?token|key|secret|password)=)[^&#\s"']+`)
 	discordSecret = regexp.MustCompile(`(/api/(?:v\d+/)?webhooks/\d+/)[^/?#\s"']+`)
 )

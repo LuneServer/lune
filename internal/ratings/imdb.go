@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 // DefaultIMDbDatasetURL is IMDb's official non-commercial daily ratings dataset.
@@ -59,7 +60,7 @@ func (s *Service) syncIMDb(ctx context.Context, targets []store.RatingTarget, fo
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.imdbURL, nil)
 	if err != nil {
-		return imdbSyncResult{}, err
+		return imdbSyncResult{}, urlredact.Query(err)
 	}
 	req.Header.Set("User-Agent", "LuneMediaServer/1.0 (+https://github.com/LuneServer/lune)")
 
@@ -74,6 +75,7 @@ func (s *Service) syncIMDb(ctx context.Context, targets []store.RatingTarget, fo
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
+		err = urlredact.Query(err)
 		// If offline or transient error, still try applying any cached file for newly added items.
 		if hasCache {
 			matched, parseErr := s.applyIMDbFile(ctx, cachePath, needed)

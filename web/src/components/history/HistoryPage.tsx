@@ -59,6 +59,10 @@ function History({ subject, onBack, onOpenTitle, onOpen, onOpenInLibrary, onResu
   const [key] = useState(() => stateKey(subject));
   const [left] = useState(() => viewCache.getHistoryState(key));
   const [opened] = useState(() => (openedFrom?.subject === JSON.stringify(subject) ? openedFrom : undefined));
+  // Only for the page it opened: the same title reached another way starts afresh.
+  useEffect(() => {
+    openedFrom = undefined;
+  }, []);
   const controls = useHistoryControls(
     subject,
     left?.controls ?? (opened && { ...INITIAL_CONTROLS, range: opened.range, from: opened.from, to: opened.to }),

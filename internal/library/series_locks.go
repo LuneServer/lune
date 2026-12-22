@@ -27,8 +27,9 @@ var SeriesLockableFields = []string{
 
 // SeriesMetadataEdit is an admin's change to a series. Nil fields are left alone; every field
 // set is locked unless LockedFields is given, which replaces the lock list as is. A field locked
-// without a value (nil) keeps the value shown now; an empty value empties it. Unlocking a field shows the episode-derived value again; unlocking the title renames the series back to
-// the title it had before it was locked.
+// without a value (nil) keeps the value shown now; an empty value empties it. Unlocking a field shows
+// the episode-derived value again; unlocking the title renames the series back to the title it had
+// before it was locked.
 type SeriesMetadataEdit struct {
 	Title         *string
 	OriginalTitle *string

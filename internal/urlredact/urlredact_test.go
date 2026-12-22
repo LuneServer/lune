@@ -3,7 +3,9 @@ package urlredact
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -77,5 +79,48 @@ func TestAddress(t *testing.T) {
 		if got := Address(in); got != want {
 			t.Errorf("Address(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The reason in a net/url or net/http error can quote part of the address again.
+func TestReasonIsCleanedToo(t *testing.T) {
+	redirect := func(location string) error {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		}))
+		defer srv.Close()
+		_, err := http.Get(srv.URL)
+		return err
+	}
+	parse := func(raw string) error {
+		_, err := url.Parse(raw)
+		return err
+	}
+	for name, err := range map[string]error{
+		"redirect":            redirect("http://[bad/hooks/" + fake + "?apikey=" + fake),
+		"redirect with quote": redirect(`http://[bad/"` + fake + `"`),
+		"slash in password":   parse("http://user:" + fake + "/x@host"),
+	} {
+		if err == nil || !strings.Contains(err.Error(), fake) {
+			t.Fatalf("%s: expected the secret in the original error, got %v", name, err)
+		}
+		for _, got := range []error{Query(err), Path(err)} {
+			if strings.Contains(got.Error(), fake) || !strings.Contains(got.Error(), hidden) {
+				t.Errorf("%s: %v", name, got)
+			}
+		}
+	}
+
+	if got := Query(parse("http://h/%zz")); !errors.As(got, new(url.EscapeError)) {
+		t.Errorf("lost the cause: %v", got)
+	}
+	slow := &url.Error{Op: "Get", URL: "http://h/", Err: fmt.Errorf(`waiting for "http://h/%s": %w`, fake, context.DeadlineExceeded)}
+	if got := Query(slow); strings.Contains(got.Error(), fake) || !got.(*url.Error).Timeout() || !errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("lost the timeout or kept the secret: %v", got)
+	}
+	plain := &url.Error{Op: "Get", URL: "ftp://h/", Err: errors.New(`unsupported protocol scheme "ftp"`)}
+	if got := Query(plain); got.Error() != plain.Error() {
+		t.Errorf("useful text lost: %v", got)
 	}
 }

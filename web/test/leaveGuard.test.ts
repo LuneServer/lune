@@ -110,6 +110,35 @@ test('Forward with a sheet open closes it and goes forward', () => {
   assert.deepEqual(shown, [4]);
 });
 
+test('Forward with a sheet over unsaved changes closes the sheet and asks', () => {
+  const { asked } = guard();
+  let open = true;
+  const stop = closeOnBack(() => {
+    open = false;
+    stop();
+  });
+  move(1);
+  assert.equal(open, false);
+  assert.equal(at, 2);
+  assert.deepEqual(shown, []);
+  asked[0].stay();
+  assert.equal(at, 2);
+
+  move(1);
+  asked[1].leave();
+  assert.deepEqual(shown, [4]);
+});
+
+test('Back with a sheet over unsaved changes only closes the sheet', () => {
+  const { asked } = guard();
+  const stop = closeOnBack(() => stop());
+  move(-1);
+  assert.equal(at, 2);
+  assert.equal(asked.length, 0);
+  move(-1);
+  assert.equal(asked.length, 1);
+});
+
 test('a move inside Lune goes at once with nothing to lose, and otherwise asks', () => {
   const log: string[] = [];
   askToLeave(() => log.push('went'));

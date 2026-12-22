@@ -433,3 +433,34 @@ func TestSameOrigin(t *testing.T) {
 		}
 	}
 }
+
+// With nothing connected a request stays approved, and can be approved again to send it later.
+func TestApprovingAgainWithoutAConnectionTellsNobody(t *testing.T) {
+	ctx := context.Background()
+	e := newSendEnv(t, false)
+	connected := RequestsConfig{
+		Enabled: true,
+		Radarr:  ArrInstanceConfig{Enabled: true, URL: "http://radarr:7878", APIKey: "k", QualityProfileID: 1, RootFolder: "/movies"},
+	}
+	if _, err := e.svc.SaveConfig(ctx, e.admin, RequestsConfig{Enabled: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	id := e.ask(t)
+	for range 2 {
+		if got, err := e.svc.ApproveRequest(ctx, e.admin, id, nil, ""); err != nil || got.Status != store.RequestStatusApproved || got.ExternalID != 0 {
+			t.Fatalf("approve = %+v, %v", got.MediaRequest, err)
+		}
+		if e.told() != "submitted approved" {
+			t.Fatalf("events = %q, want one approval", e.told())
+		}
+	}
+	if _, err := e.svc.SaveConfig(ctx, e.admin, connected, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.ApproveRequest(ctx, e.admin, id, nil, ""); err != nil || got.ExternalID != 88 {
+		t.Fatalf("approve = %+v, %v; want it sent", got.MediaRequest, err)
+	}
+	if e.told() != "submitted approved approved" {
+		t.Fatalf("events = %q, want sending it to be told", e.told())
+	}
+}
