@@ -73,6 +73,7 @@ import {
   warmChunk,
 } from './lib/prefetch';
 import { mergeByScore } from './lib/searchMerge';
+import { libraryOrHome } from './lib/titleBack';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
 import {
@@ -1944,7 +1945,7 @@ export function App() {
     view.kind === 'item'
       ? { kind: 'home' }
       : view.kind === 'series'
-        ? { kind: 'library', libraryId: view.libraryId }
+        ? libraryOrHome(view.libraryId, libraries, librariesLoaded)
         : view.kind === 'collection'
           ? { kind: 'collections' }
           : null;
@@ -2201,8 +2202,8 @@ export function App() {
             <Suspense
               fallback={
                 <DetailHeroSkeleton
-                  backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
-                  onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                  backLabel={titleBack!.label}
+                  onBack={titleBack!.onBack}
                 />
               }
             >
@@ -2212,8 +2213,8 @@ export function App() {
                 title={view.title}
                 initialSeries={view.initialSeries}
                 isAdmin={user.role === 'admin'}
-                backLabel={backLabelFor({ kind: 'library', libraryId: view.libraryId })}
-                onBack={() => goBack({ kind: 'library', libraryId: view.libraryId })}
+                backLabel={titleBack!.label}
+                onBack={titleBack!.onBack}
                 onGoHome={() => navigateTo({ kind: 'home' })}
                 onSelectEpisode={(ep) => navigateTo({ kind: 'item', itemId: ep.id, initialItem: ep })}
                 onPlayEpisode={(ep) => startPlayback(ep)}

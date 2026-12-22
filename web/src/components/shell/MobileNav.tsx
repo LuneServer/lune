@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Bookmark, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { usePictureUnderHeader } from '../../lib/heroHeader';
+import { backName } from '../../lib/titleBack';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
@@ -30,7 +31,7 @@ export function MobileTopBar({ back, ...props }: ShellNavProps & { back?: { labe
         <button
           type="button"
           onClick={back.onBack}
-          aria-label={`Back to ${back.label}`}
+          aria-label={backName(back.label)}
           title={back.label}
           className={`grid place-items-center w-11 h-11 rounded-full text-ink cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
             overPicture ? 'lune-glass' : '-ml-2.5'

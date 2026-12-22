@@ -19,6 +19,7 @@ export function EpisodeCard({
   onOpen,
   onToggleWatched,
   toggling = false,
+  error,
   showOverview = true,
 }: {
   ep: MediaItemSummary;
@@ -30,6 +31,8 @@ export function EpisodeCard({
   onOpen: () => void;
   onToggleWatched?: () => void;
   toggling?: boolean;
+  /** Why marking it watched didn't work. */
+  error?: string;
   showOverview?: boolean;
 }) {
   const [failedStill, setFailedStill] = useState('');
@@ -72,7 +75,7 @@ export function EpisodeCard({
 
   return (
     <div
-      className={`group relative min-w-0 max-sm:flex max-sm:items-center max-sm:gap-3.5 max-sm:p-2.5 max-sm:rounded-[18px] ${
+      className={`group relative min-w-0 max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-3.5 max-sm:p-2.5 max-sm:rounded-[18px] ${
         tag ? 'max-sm:bg-tone/[0.08]' : ''
       }`}
     >
@@ -146,12 +149,14 @@ export function EpisodeCard({
       {onToggleWatched ? (
         <button
           type="button"
-          onClick={onToggleWatched}
-          disabled={toggling}
-          aria-pressed={watched}
+          // Not `disabled`: that would drop keyboard focus while the mark saves.
+          onClick={() => {
+            if (!toggling) onToggleWatched();
+          }}
+          aria-disabled={toggling || undefined}
           aria-label={watched ? `Mark ${label} unwatched` : `Mark ${label} watched`}
           title={watched ? 'Mark unwatched' : 'Mark watched'}
-          className={`group/mark grid place-items-center shrink-0 w-11 h-11 max-sm:-mr-1.5 sm:absolute sm:right-3 sm:top-3 sm:w-8 sm:h-8 rounded-full transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60 sm:focus-visible:ring-white/70 disabled:opacity-50 ${
+          className={`group/mark grid place-items-center shrink-0 w-11 h-11 max-sm:-mr-1.5 sm:absolute sm:right-3 sm:top-3 sm:w-8 sm:h-8 rounded-full transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/60 sm:focus-visible:ring-white/70 aria-disabled:opacity-50 ${
             watched ? '' : 'sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 sm:[@media(hover:none)]:opacity-100'
           }`}
         >
@@ -161,12 +166,19 @@ export function EpisodeCard({
         watched && (
           <span
             title="Watched"
-            className="grid place-items-center shrink-0 w-11 h-11 max-sm:-mr-1.5 sm:absolute sm:right-3 sm:top-3 sm:w-8 sm:h-8"
+            // Over the picture's corner from `sm` up, where clicks belong to Play.
+            className="grid place-items-center shrink-0 w-11 h-11 max-sm:-mr-1.5 sm:pointer-events-none sm:absolute sm:right-3 sm:top-3 sm:w-8 sm:h-8"
           >
             <WatchedMark watched />
             <span className="sr-only">Watched</span>
           </span>
         )
+      )}
+
+      {error && (
+        <p role="alert" className="max-sm:basis-full sm:mt-1.5 text-[13px] font-medium text-danger">
+          {error}
+        </p>
       )}
     </div>
   );

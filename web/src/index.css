@@ -1005,7 +1005,8 @@ body {
   .lune-detail[data-poster] .lune-detail-body {
     min-height: calc(var(--poster-w) * 1.5 + var(--poster-top) + 132px);
   }
-  .lune-detail[data-poster] .lune-detail-actions {
+  .lune-detail[data-poster] .lune-detail-actions,
+  .lune-detail[data-poster] .lune-collection-actions {
     margin-right: calc(-32px - var(--poster-w));
   }
 }
