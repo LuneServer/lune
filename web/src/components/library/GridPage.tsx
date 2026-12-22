@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpDown, ChevronDown, LayoutGrid, List } from 'lucide-react';
 import type { SortOption } from '../../lib/api';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
-import { BAR_PILL } from '../detail/DetailTabs';
+import { BACK_PILL, BAR_PILL } from '../detail/DetailTabs';
 import { GLASS_CHIP } from '../detail/DetailHero';
 
 /*
@@ -105,7 +105,7 @@ export function GridHeader({
   return (
     <header className="relative">
       {back && (
-        <button type="button" onClick={back.onBack} className={`${GLASS_CHIP} mb-5`}>
+        <button type="button" onClick={back.onBack} className={`${BACK_PILL} mb-5`}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {back.label}
         </button>

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { BACK_PILL } from './detail/DetailTabs';
 import { ArrowLeft, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { GLASS_ROUND } from './detail/DetailHero';
 import {
@@ -390,7 +391,7 @@ export function AdminConsole({
             <button
               type="button"
               onClick={() => onRequestSettings(false)}
-              className="inline-flex items-center gap-2 mb-2.5 rounded-full text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer lune-hit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+              className={`${BACK_PILL} mb-5`}
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               Requests
