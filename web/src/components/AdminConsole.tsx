@@ -402,7 +402,7 @@ export function AdminConsole({
                   type="button"
                   aria-label="Request settings"
                   onClick={() => onRequestSettings(true)}
-                  className={`${TONAL_PILL} w-11 px-0`}
+                  className={`${TONAL_PILL} w-11 !px-0`}
                 >
                   <Settings2 className="w-4 h-4" aria-hidden="true" />
                 </button>
