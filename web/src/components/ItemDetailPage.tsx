@@ -507,7 +507,7 @@ export function ItemDetailPage({
       setArtBust(Date.now());
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to refresh metadata');
+      setError(formatServerError(err, 'Couldn’t refresh the details. Try again.'));
     } finally {
       setRefreshing(false);
     }
@@ -571,7 +571,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watchlist');
+      setError(formatServerError(err, 'Couldn’t update your watchlist. Try again.'));
     } finally {
       setTogglingMark(null);
     }
@@ -588,7 +588,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update favourite');
+      setError(formatServerError(err, 'Couldn’t update your favourites. Try again.'));
     } finally {
       setTogglingMark(null);
     }
@@ -612,7 +612,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watched state');
+      setError(formatServerError(err, 'Couldn’t change what’s marked as watched. Try again.'));
     } finally {
       setTogglingMark(null);
     }
@@ -628,7 +628,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to clear resume position');
+      setError(formatServerError(err, 'Couldn’t clear where you were. Try again.'));
     }
   }
 
@@ -645,7 +645,7 @@ export function ItemDetailPage({
       a.click();
       a.remove();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start download');
+      setError(formatServerError(err, 'Couldn’t start the download. Try again.'));
     } finally {
       setBusyAction(null);
     }
@@ -664,7 +664,7 @@ export function ItemDetailPage({
         setShowMoreMenu(false);
       }, 1200);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to copy stream URL');
+      setError(formatServerError(err, 'Couldn’t copy the link. Try again.'));
     } finally {
       setBusyAction(null);
     }

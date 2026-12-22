@@ -43,6 +43,7 @@ import {
   type UserNotification,
   type InsightSubject,
 } from './lib/api';
+import { formatServerError } from './lib/errorMessage';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import {
   clearAllCaches,
@@ -1189,7 +1190,7 @@ export function App() {
           setGridState({ key: gKey, series: sRes.series, items });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
         return;
       }
@@ -1309,7 +1310,7 @@ export function App() {
           setGridState({ key: gKey, series: [], items: [], recent: res.items });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
         return;
       }
@@ -1339,7 +1340,7 @@ export function App() {
           setGridState({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
         return;
       }
@@ -1420,7 +1421,7 @@ export function App() {
           setGridState({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
       }
     },

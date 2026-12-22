@@ -34,6 +34,7 @@ import {
   type SeriesSummary,
   type SimilarMediaResponse,
 } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
 import { formatEpisodeCode } from '../lib/episodeFormat';
 import { prefetchPlayer } from '../lib/prefetch';
@@ -351,7 +352,7 @@ export function SeriesDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update list');
+      setError(formatServerError(err, 'Couldn’t update your list. Try again.'));
     } finally {
       setTogglingMark(null);
     }
@@ -371,7 +372,7 @@ export function SeriesDetailPage({
       await loadSeries(undefined, true);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watched state');
+      setError(formatServerError(err, 'Couldn’t change what’s marked as watched. Try again.'));
     } finally {
       setTogglingMark(null);
     }
@@ -399,7 +400,7 @@ export function SeriesDetailPage({
         await loadSeries(undefined, true);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to refresh series metadata');
+      setError(formatServerError(err, 'Couldn’t refresh the details. Try again.'));
       throw err;
     } finally {
       setRefreshing(false);
