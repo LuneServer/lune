@@ -71,7 +71,7 @@ interface Props {
 }
 
 const EDIT_SELECT =
-  'w-36 sm:w-44 shrink-0 rounded-xl bg-surface border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55';
+  'w-40 sm:w-44 shrink-0 rounded-xl bg-surface border border-tone/12 h-11 px-3.5 text-base sm:text-sm text-ink cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55';
 
 export function ConsoleUsers({
   currentUserId,
@@ -769,7 +769,7 @@ export function ConsoleUsers({
                       noValidate
                       className="rounded-2xl bg-canvas border border-tone/[0.08] p-4 space-y-3"
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label htmlFor={`edit-display-${u.id}`} className="block text-[13px] text-ink-secondary mb-1">
                             Display name
@@ -801,21 +801,6 @@ export function ConsoleUsers({
                             <option value="member">Member</option>
                             <option value="admin">Admin</option>
                           </select>
-                        </div>
-                        <div className="flex items-end gap-2">
-                          <button
-                            type="submit"
-                            className="rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                          >
-                            Save changes
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditUserId('')}
-                            className="rounded-full bg-tone/[0.08] text-sm text-ink-secondary hover:text-ink px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
-                          >
-                            Cancel
-                          </button>
                         </div>
                       </div>
 
@@ -864,7 +849,7 @@ export function ConsoleUsers({
                             </div>
                           </>
                         )}
-                        <div className="py-3 flex items-center justify-between gap-4">
+                        <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-6">
                           <div className="min-w-0">
                             <label htmlFor={`edit-cap-${u.id}`} className="text-sm font-medium text-ink">
                               Quality limit away from home
@@ -937,6 +922,22 @@ export function ConsoleUsers({
                           {editErr}
                         </div>
                       )}
+
+                      <div className="flex flex-row-reverse items-center gap-2 pt-1">
+                        <button
+                          type="submit"
+                          className="rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        >
+                          Save changes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditUserId('')}
+                          className="rounded-full bg-tone/[0.08] text-sm text-ink-secondary hover:text-ink px-4 cursor-pointer h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </form>
                   )}
 
