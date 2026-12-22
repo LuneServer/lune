@@ -18,8 +18,9 @@ import { getCacheEpoch, viewCache } from '../lib/cache';
 import { chunkLoaders } from '../lib/prefetch';
 import { ConsoleOverview } from './console/ConsoleOverview';
 import { buildConsoleAlerts } from './console/auditUtils';
-import { AppLink, consolePath } from './AppLink';
-import { CONSOLE_SECTIONS, type ConsoleBadges, type ConsoleSection } from './console/sections';
+import { consolePath } from './AppLink';
+import { ConsolePageMenu } from './console/ConsolePageMenu';
+import type { ConsoleBadges, ConsoleSection } from './console/sections';
 import { CompactRowsSkeleton } from './LoadingSkeleton';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 
@@ -191,18 +192,9 @@ export function AdminConsole({
   const [stoppingStreamId, setStoppingStreamId] = useState('');
   const [addModalSection, setAddModalSection] = useState<'libraries' | 'users' | 'invites' | null>(null);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
-  const sectionStripRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     setAddModalSection(null);
-  }, [section]);
-
-  // Phones: keep the current section visible in the horizontal strip.
-  useEffect(() => {
-    const strip = sectionStripRef.current;
-    const current = strip?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!strip || !current || strip.offsetParent === null) return;
-    strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2;
   }, [section]);
 
   const refreshTelemetry = useCallback(async () => {
@@ -416,57 +408,8 @@ export function AdminConsole({
         </div>
       </div>
 
-      {/* Category Sidebar + Active Panel */}
       <div className="flex flex-col gap-6">
-        {/* Phones: horizontal section strip. md+ lists the sections in the app sidebar instead. */}
-        <aside className="md:hidden min-w-0 -mx-4 px-4">
-          <nav
-            ref={sectionStripRef}
-            aria-label="Console sections"
-            className="relative flex gap-1.5 overflow-x-auto no-scrollbar"
-          >
-            {CONSOLE_SECTIONS.map((item) => {
-              const Icon = item.icon;
-              const isActive = section === item.id;
-              const badge = badges[item.id];
-              return (
-                <AppLink
-                  key={item.id}
-                  href={consolePath(item.id)}
-                  onNavigate={() => onSectionChange(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center justify-between gap-2 px-4 h-11 rounded-full text-sm font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-tone/[0.12] text-ink font-semibold'
-                      : 'bg-tone/[0.05] text-ink-secondary hover:text-ink hover:bg-tone/[0.09]'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-ink' : 'text-ink-secondary'
-                      }`}
-                    />
-                    {item.label}
-                  </span>
-                  {badge && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-sm font-medium tabular-nums ${
-                        badge.tone === 'warn'
-                          ? 'bg-warning/15 text-warning'
-                          : isActive
-                            ? 'bg-tone/12 text-ink'
-                            : 'bg-canvas/80 text-ink-secondary'
-                      }`}
-                    >
-                      {badge.text}
-                    </span>
-                  )}
-                </AppLink>
-              );
-            })}
-          </nav>
-        </aside>
+        <ConsolePageMenu section={section} badges={badges} hrefFor={consolePath} onSectionChange={onSectionChange} />
 
         <div className="min-w-0">
           {section === 'overview' && (

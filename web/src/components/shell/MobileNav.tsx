@@ -1,13 +1,13 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Bookmark, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ArrowLeft, Bookmark, History, Home, Inbox, LayoutGrid, Search, Users } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
 import { usePictureUnderHeader } from '../../lib/heroHeader';
-import { useDialogFocus } from '../../lib/useDialogFocus';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
+import { NavSheet, NavSheetRow } from './NavSheet';
 import { NotificationsMenu } from './NotificationsMenu';
-import { CollectionsIcon, LibraryIcon, sortLibraries, type ShellNavProps } from './nav';
+import { CollectionsIcon, LibraryIcon, sortLibraries, type ShellNavProps, type ShellTarget } from './nav';
 
 /** Room the floating phone tab bar takes (pill, gap below it, home-indicator inset); content pads by this much. */
 export const MOBILE_TAB_BAR_PADDING = 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-0';
@@ -56,18 +56,19 @@ export function MobileTopBar({ back, ...props }: ShellNavProps & { back?: { labe
   );
 }
 
-/** Phone tab bar (below md): a floating glass pill with Home, Libraries (sheet), Search (palette), My List. */
+/** Phone tab bar (below md): a floating glass pill with Home, Browse (sheet), Search (palette), My List. */
 export function MobileTabBar(props: ShellNavProps) {
-  const { activeKey, hrefFor, onNavigate, onOpenSearch } = props;
-  const [librariesOpen, setLibrariesOpen] = useState(false);
-  const librariesActive =
-    activeKey.startsWith('library:') || activeKey === 'requests' || activeKey === 'collections';
+  const { activeKey, watchTogetherEnabled, watchTogetherInviteCount, hrefFor, onNavigate, onOpenSearch } = props;
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const browseActive =
+    activeKey.startsWith('library:') || ['collections', 'history', 'together', 'requests'].includes(activeKey);
+  const invites = watchTogetherEnabled ? watchTogetherInviteCount : 0;
 
   return (
     <>
       <nav
         aria-label="Main"
-        className="lune-glass lune-rail md:hidden fixed inset-x-4 bottom-[calc(0.625rem+env(safe-area-inset-bottom))] z-40 grid grid-cols-4 h-16 p-1.5 rounded-full"
+        className="lune-glass lune-tab-bar md:hidden fixed inset-x-4 bottom-[calc(0.625rem+env(safe-area-inset-bottom))] z-40 grid grid-cols-4 h-16 p-1.5 rounded-full"
       >
         <AppLink
           href={hrefFor({ kind: 'home' })}
@@ -81,12 +82,24 @@ export function MobileTabBar(props: ShellNavProps) {
         <button
           type="button"
           aria-haspopup="dialog"
-          aria-expanded={librariesOpen}
-          onClick={() => setLibrariesOpen(true)}
-          className={`${tabClass(librariesActive)} cursor-pointer`}
+          aria-expanded={browseOpen}
+          // The page itself is marked inside the sheet; here it is only somewhere under Browse.
+          aria-current={browseActive ? 'true' : undefined}
+          onClick={() => setBrowseOpen(true)}
+          className={`${tabClass(browseActive)} cursor-pointer`}
         >
-          <LayoutGrid className="w-[22px] h-[22px]" aria-hidden="true" />
-          Libraries
+          <span className="relative">
+            <LayoutGrid className="w-[22px] h-[22px]" aria-hidden="true" />
+            {invites > 0 && (
+              <span aria-hidden="true" className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-telemetry" />
+            )}
+          </span>
+          Browse
+          {invites > 0 && (
+            <span className="sr-only">
+              , {invites} Watch Together {invites === 1 ? 'invitation' : 'invitations'}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -107,118 +120,89 @@ export function MobileTabBar(props: ShellNavProps) {
           My List
         </AppLink>
       </nav>
-      {librariesOpen && <LibrariesSheet {...props} onClose={() => setLibrariesOpen(false)} />}
+      {browseOpen && <BrowseSheet {...props} onClose={() => setBrowseOpen(false)} />}
     </>
   );
 }
 
 function tabClass(active: boolean): string {
-  return `flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-colors ${
-    active ? 'bg-tone/[0.12] text-ink font-semibold' : 'text-ink-secondary font-medium hover:text-ink'
+  return `flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+    active ? 'bg-tone/[0.12] text-ink font-semibold' : 'text-ink/70 font-medium hover:text-ink'
   }`;
 }
 
-function LibrariesSheet({
+/** Everywhere that isn't a tab: the libraries and Collections, then History, Watch Together and Requests. */
+function BrowseSheet({
   libraries,
   librariesLoaded = true,
   activeKey,
   canAccessRequests,
   collectionsEnabled,
+  watchTogetherEnabled,
+  watchTogetherInviteCount,
   hrefFor,
   onNavigate,
   onClose,
 }: ShellNavProps & { onClose: () => void }) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(panelRef, { onClose });
-
-  const row = (key: string, href: string, go: () => void, icon: ReactNode, label: string, trailing?: ReactNode) => (
-    <AppLink
+  const row = (target: ShellTarget, key: string, icon: ReactNode, label: string, trailing?: ReactNode) => (
+    <NavSheetRow
       key={key}
-      href={href}
+      href={hrefFor(target)}
       onNavigate={() => {
         onClose();
-        go();
+        onNavigate(target);
       }}
-      aria-current={activeKey === key ? 'page' : undefined}
-      className={`flex items-center gap-3.5 h-12 px-3 rounded-xl text-[15px] transition-colors ${
-        activeKey === key ? 'bg-tone/[0.09] text-ink font-semibold' : 'text-ink hover:bg-tone/[0.06]'
-      }`}
-    >
-      <span className="text-ink-secondary">{icon}</span>
-      <span className="truncate">{label}</span>
-      {trailing && <span className="ml-auto shrink-0">{trailing}</span>}
-    </AppLink>
+      active={activeKey === key}
+      icon={icon}
+      label={label}
+      trailing={trailing}
+    />
   );
 
   return (
-    <div className="md:hidden fixed inset-0 z-[60]">
-      <div className="absolute inset-0 bg-black/50" aria-hidden="true" onClick={onClose} />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Libraries"
-        className="absolute inset-x-0 bottom-0 max-h-[80dvh] overflow-y-auto rounded-t-3xl bg-surface border-t border-tone/12 shadow-2xl px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] focus:outline-none"
-      >
-        <div className="flex items-center justify-between px-3 pb-2">
-          <h2 className="text-[17px] font-semibold text-ink">Libraries</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="w-11 h-11 -mr-2 grid place-items-center rounded-full text-ink-secondary hover:text-ink cursor-pointer"
-          >
-            <X className="w-5 h-5" aria-hidden="true" />
-          </button>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          {sortLibraries(libraries).map((lib) => {
-            const pct = scanPercent(lib.scan);
-            return row(
-              `library:${lib.id}`,
-              hrefFor({ kind: 'library', libraryId: lib.id }),
-              () => onNavigate({ kind: 'library', libraryId: lib.id }),
-              <LibraryIcon kind={lib.kind} className="w-5 h-5" />,
-              lib.name,
-              lib.scan?.running ? (
-                <span className="text-xs text-telemetry tabular-nums">{pct === null ? 'Scanning' : `Scanning ${pct}%`}</span>
-              ) : undefined,
-            );
-          })}
-          {collectionsEnabled &&
-            row(
-              'collections',
-              hrefFor({ kind: 'collections' }),
-              () => onNavigate({ kind: 'collections' }),
-              <CollectionsIcon className="w-5 h-5" />,
-              'Collections',
-            )}
-          {librariesLoaded && libraries.length === 0 && !collectionsEnabled && (
-            <p className="px-3 py-4 text-sm text-ink-secondary">No libraries you can open yet.</p>
+    <NavSheet title="Browse" onClose={onClose}>
+      <div className="flex flex-col gap-0.5">
+        {sortLibraries(libraries).map((lib) => {
+          const pct = scanPercent(lib.scan);
+          return row(
+            { kind: 'library', libraryId: lib.id },
+            `library:${lib.id}`,
+            <LibraryIcon kind={lib.kind} className="w-5 h-5" />,
+            lib.name,
+            lib.scan?.running ? (
+              <span className="text-xs text-telemetry tabular-nums">{pct === null ? 'Scanning' : `Scanning ${pct}%`}</span>
+            ) : undefined,
+          );
+        })}
+        {librariesLoaded && libraries.length === 0 && (
+          <p className="px-3 py-3 text-sm text-ink-secondary">No libraries you can open yet.</p>
+        )}
+        {!librariesLoaded && libraries.length === 0 && (
+          <div aria-busy="true" className="px-3 py-3 space-y-2.5 animate-pulse">
+            <div className="h-4 w-32 rounded-full bg-tone/[0.08]" />
+            <div className="h-4 w-28 rounded-full bg-tone/[0.06]" />
+          </div>
+        )}
+        {collectionsEnabled &&
+          row({ kind: 'collections' }, 'collections', <CollectionsIcon className="w-5 h-5" />, 'Collections')}
+        <div className="mx-3 my-2 border-t border-tone/[0.08]" aria-hidden="true" />
+        {row({ kind: 'history' }, 'history', <History className="w-5 h-5" aria-hidden="true" />, 'History')}
+        {watchTogetherEnabled &&
+          row(
+            { kind: 'together' },
+            'together',
+            <Users className="w-5 h-5" aria-hidden="true" />,
+            'Watch Together',
+            watchTogetherInviteCount > 0 ? (
+              <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-telemetry/18 text-telemetry text-[11px] font-semibold tabular-nums">
+                {watchTogetherInviteCount}
+                <span className="sr-only"> {watchTogetherInviteCount === 1 ? 'invitation' : 'invitations'}</span>
+              </span>
+            ) : undefined,
           )}
-          {!librariesLoaded && libraries.length === 0 && (
-            <div aria-busy="true" className="px-3 py-3 space-y-2.5 animate-pulse">
-              <div className="h-4 w-32 rounded-full bg-tone/[0.08]" />
-              <div className="h-4 w-28 rounded-full bg-tone/[0.06]" />
-            </div>
-          )}
-          {canAccessRequests && (
-            <>
-              <div className="mx-3 my-2 border-t border-tone/[0.08]" aria-hidden="true" />
-              <div className="px-3 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                Discover
-              </div>
-              {row(
-                'requests',
-                hrefFor({ kind: 'requests' }),
-                () => onNavigate({ kind: 'requests' }),
-                <Inbox className="w-5 h-5" aria-hidden="true" />,
-                'Requests',
-              )}
-            </>
-          )}
-        </div>
+        {canAccessRequests &&
+          row({ kind: 'requests' }, 'requests', <Inbox className="w-5 h-5" aria-hidden="true" />, 'Requests')}
       </div>
-    </div>
+    </NavSheet>
   );
 }

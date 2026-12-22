@@ -977,7 +977,7 @@ export function PreferencesModal({
                   />
                   <ToggleRow
                     title="In-app notifications"
-                    description="Show the Notifications bell in the navigation bar for Watch Together invites, request updates, and alerts."
+                    description="Show the bell for Watch Together invites, request updates, and alerts. It is beside your name in the sidebar, or at the top on phones."
                     checked={notificationsEnabled}
                     onChange={setNotificationsEnabled}
                   />
