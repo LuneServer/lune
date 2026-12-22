@@ -718,7 +718,7 @@ export function HomeStage({
 
   const activeRatingSources = useActiveRatingSources();
   // Names what the carousel holds: the queue, or the fallbacks when nothing is in progress.
-  const title = queue.length > 0 ? 'Continue Watching' : unwatched.length > 0 ? 'Start something new' : 'Just added';
+  const title = queue.length > 0 ? 'Continue watching' : unwatched.length > 0 ? 'Start something new' : 'Just added';
   const header = (
     <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 pt-5 sm:pt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
       <h1
