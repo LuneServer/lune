@@ -715,6 +715,9 @@ export function SeriesDetailPage({
       </DetailHero>
 
       <div className="relative px-4 sm:px-6 lg:px-12 sm:pt-2 [:root[data-theme='light']_&]:pt-5 sm:[:root[data-theme='light']_&]:pt-7 pb-16">
+        {!detail && loadFailure === 'failed' ? (
+          <LoadError title="Couldn’t load this series" onRetry={() => setAttempt((n) => n + 1)} />
+        ) : (
         <DetailTabs
           tabs={tabs}
           active={activeTab}
@@ -772,9 +775,7 @@ export function SeriesDetailPage({
           }
         >
           {activeTab === 'episodes' &&
-            (!detail && loadFailure === 'failed' ? (
-              <LoadError title="Couldn’t load this series" onRetry={() => setAttempt((n) => n + 1)} />
-            ) : loading || !detail ? (
+            (loading || !detail ? (
               <div aria-busy="true" aria-label="Loading episodes" className={EPISODE_GRID}>
                 {Array.from({ length: 4 }, (_, i) => (
                   <EpisodeCardSkeleton key={i} />
@@ -865,6 +866,7 @@ export function SeriesDetailPage({
             </div>
           )}
         </DetailTabs>
+        )}
       </div>
 
       <ChunkErrorBoundary resetKey={`${libraryId}:${title}:${showRematch}:${showImages}`} compact>
