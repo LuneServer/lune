@@ -29,6 +29,7 @@ import {
   type LibraryFacets,
   type LibraryFilters,
   type MediaItemSummary,
+  type MediaRequest,
   type NextUpItem,
   type PlaybackLaunchOptions,
   type PlaybackProgress,
@@ -44,7 +45,7 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { formatServerError } from './lib/errorMessage';
-import { holdBack } from './lib/leaveGuard';
+import { holdBack, holdLink } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
@@ -83,6 +84,7 @@ import {
   RatingSourcesContext,
   primaryRatingSource,
 } from './lib/ratingSources';
+import { RequestsUnavailable } from './components/requests/RequestsUnavailable';
 import { MediaCard } from './components/MediaCard';
 import { SeriesCard } from './components/SeriesCard';
 import { MediaListRow, SeriesListRow } from './components/MediaListRow';
@@ -210,7 +212,7 @@ type View =
   | { kind: 'discover'; filterKind: DiscoverFilterKind; value: string }
   | { kind: 'pair' }
   | { kind: 'together'; code?: string }
-  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject }
+  | { kind: 'console'; section: ConsoleSection; insight?: InsightSubject; settings?: boolean }
   | { kind: 'series'; libraryId: string; title: string; initialSeries?: SeriesSummary }
   | { kind: 'item'; itemId: string; initialItem?: MediaItemSummary }
   | { kind: 'watch'; itemId: string; initialItem?: MediaItemSummary; launchOptions?: PlaybackLaunchOptions }
@@ -299,6 +301,7 @@ function viewToPath(v: View): string {
       return v.code ? `/together/${encodeURIComponent(v.code)}` : '/together';
     case 'console':
       if (v.section === 'insights' && v.insight) return `/console/insights/${insightPath(v.insight)}`;
+      if (v.section === 'requests' && v.settings) return '/console/requests/settings';
       return v.section === 'overview' ? '/console' : `/console/${v.section}`;
     case 'not_found':
       return v.path;
@@ -326,6 +329,9 @@ function pathToView(pathname: string): View {
       const insight = parts.length > 2 ? parseInsightPath(parts.slice(2)) : undefined;
       if (parts.length > 2 && !insight) return { kind: 'not_found', path: clean };
       return { kind: 'console', section: 'insights', insight };
+    }
+    if (sec === 'requests' && parts[2] === 'settings' && parts.length === 3) {
+      return { kind: 'console', section: 'requests', settings: true };
     }
     if (parts.length > 2 || !VALID_CONSOLE_SECTIONS.has(sec)) {
       return { kind: 'not_found', path: clean };
@@ -601,6 +607,8 @@ export function App() {
 
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
   const navigateTo = useCallback((nextView: View) => {
+    setPaletteOpen(false);
+    if (holdLink(() => navigateTo(nextView))) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
@@ -617,7 +625,6 @@ export function App() {
       currentEntryIdRef.current = nextEntryId;
       setHistoryDepth((d) => d + 1);
     }
-    setPaletteOpen(false);
     // Kick off the route chunk download, then commit the filter resets, the view and (in a layout
     // effect on `view`) the scroll reset together in one transition: the old view never renders
     // or re-fetches with cleared filters, and nothing jumps while a lazy chunk is still loading.
@@ -692,12 +699,35 @@ export function App() {
     [navigateTo],
   );
 
+  const openRequestedTitle = useCallback(
+    (req: MediaRequest) => {
+      if (req.media_type === 'tv' && req.library_id && req.library_series_title) {
+        navigateTo({ kind: 'series', libraryId: req.library_id, title: req.library_series_title });
+      } else if (req.library_item_id) {
+        navigateTo({ kind: 'item', itemId: req.library_item_id });
+      }
+    },
+    [navigateTo],
+  );
+
+  // Requests were turned off, or this account may no longer ask, since the page loaded: read both
+  // again, so Requests leaves the navigation too.
+  const refreshRequestAccess = useCallback(() => {
+    void Promise.all([api.getSystemInfo(), api.getMe()])
+      .then(([info, me]) => {
+        setSystemInfo(info);
+        setUser(me.user);
+      })
+      .catch(() => {});
+  }, []);
+
   // Navigate up to a parent view (e.g. Episode -> Series): pop history when the previous entry
   // is already that parent, otherwise replace the current entry so Back on the parent returns
   // to where the user originally came from (Home, Library, Watchlist) instead of looping back
   // into the episode.
   const goToTargetOrBack = useCallback(
     (target: View) => {
+      if (holdLink(() => goToTargetOrBack(target))) return;
       const normalize = (p: string) => p.replace(/\/+$/, '') || '/';
       const state = window.history.state as LuneHistoryState | null;
       const prevPath = state?.prevPath;
@@ -1844,7 +1874,7 @@ export function App() {
   const isFullBleedPage =
     view.kind === 'item' || view.kind === 'series' || view.kind === 'collection' || isWatchView;
   const requestsEnabled = Boolean(systemInfo.requests_enabled);
-  const canAccessRequests = requestsEnabled && (user.role === 'admin' || user.can_request !== false);
+  const canAccessRequests = requestsEnabled && !user.is_kids && (user.role === 'admin' || user.can_request !== false);
   const collectionsEnabled = systemInfo.collections_enabled === true;
   const watchTogetherEnabled = systemInfo.watch_together_enabled !== false;
 
@@ -2312,6 +2342,14 @@ export function App() {
                     : goToTargetOrBack({ kind: 'console', section: 'insights' })
                 }
                 onOpenInLibrary={openInsightInLibrary}
+                requestsEnabled={requestsEnabled}
+                requestSettings={view.settings === true}
+                onRequestSettings={(open) =>
+                  open
+                    ? navigateTo({ kind: 'console', section: 'requests', settings: true })
+                    : goToTargetOrBack({ kind: 'console', section: 'requests' })
+                }
+                onOpenRequested={openRequestedTitle}
                 onBadgesChange={setConsoleBadges}
                 currentUserId={user.id}
                 libraries={libraries}
@@ -2389,21 +2427,19 @@ export function App() {
             canAccessRequests ? (
               <Suspense fallback={<PosterGridSkeleton count={12} />}>
                 <RequestsPage
-                  isAdmin={user.role === 'admin'}
-                  currentUserId={user.id}
+                  user={user}
                   onSelectItem={(itemId) => navigateTo({ kind: 'item', itemId })}
-                  onSelectSeries={(libraryId, title) =>
-                    navigateTo({ kind: 'series', libraryId, title })
-                  }
+                  onSelectSeries={(libraryId, title) => navigateTo({ kind: 'series', libraryId, title })}
+                  onOpenConsole={() => navigateTo({ kind: 'console', section: 'requests' })}
+                  onAccessChanged={refreshRequestAccess}
                 />
               </Suspense>
             ) : (
-              <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center space-y-2">
-                <div className="text-sm font-medium text-ink">Requests are not available</div>
-                <p className="text-xs text-ink-secondary">
-                  Media requests are currently disabled on this server or for your account.
-                </p>
-              </div>
+              <RequestsUnavailable
+                serverOff={!requestsEnabled}
+                isAdmin={user.role === 'admin'}
+                onOpenSettings={() => navigateTo({ kind: 'console', section: 'requests', settings: true })}
+              />
             )
           )}
 

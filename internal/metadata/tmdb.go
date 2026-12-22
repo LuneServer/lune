@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1199,6 +1200,9 @@ type DiscoverItem struct {
 	Rating        float64 `json:"rating,omitempty"`
 	RatingVotes   *int    `json:"rating_votes,omitempty"` // TMDB vote_count behind Rating
 	IsAnime       bool    `json:"is_anime"`
+
+	popularity float64 // TMDB popularity and full date, to merge film and TV pages (discoverMixed)
+	date       string
 }
 
 // SetHTTPClient replaces the underlying HTTP client (useful for testing with custom transports).
@@ -1245,6 +1249,27 @@ type DiscoverFilter struct {
 	SkipRatingPrefilter bool
 }
 
+// active reports whether f changes the default browse order or narrows it.
+func (f DiscoverFilter) active() bool {
+	sortKey := strings.ToLower(strings.TrimSpace(f.Sort))
+	return (sortKey != "" && sortKey != "popularity") ||
+		f.Genre > 0 ||
+		f.Year > 1880 ||
+		validISODate(f.DateFrom) != "" ||
+		validISODate(f.DateTo) != "" ||
+		f.MinRating > 0 ||
+		validLanguage(f.Language) != ""
+}
+
+// validLanguage returns the lowercase two-letter code, or "" when lang isn't one.
+func validLanguage(lang string) string {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if len(lang) == 2 && lang[0] >= 'a' && lang[0] <= 'z' && lang[1] >= 'a' && lang[1] <= 'z' {
+		return lang
+	}
+	return ""
+}
+
 func validISODate(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) != 10 {
@@ -1257,12 +1282,18 @@ func validISODate(s string) string {
 }
 
 // Discover browses trending/popular movies, TV, or anime, or runs a multi-search when query is non-empty.
+// The "trending" tab answers with movies only once a filter or sort is set; "mixed" is the same
+// list but keeps movies and TV together then.
 func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, page int, filter DiscoverFilter) ([]DiscoverItem, int, error) {
 	if c == nil {
 		return nil, 0, fmt.Errorf("tmdb client not configured")
 	}
 	if page < 1 {
 		page = 1
+	}
+
+	if strings.TrimSpace(query) == "" && filter.active() && strings.EqualFold(strings.TrimSpace(tab), "mixed") {
+		return c.discoverMixed(ctx, page, filter)
 	}
 
 	q := url.Values{}
@@ -1279,20 +1310,10 @@ func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, pag
 		q.Set("include_adult", "false")
 	} else {
 		sortKey := strings.ToLower(strings.TrimSpace(filter.Sort))
-		lang := strings.ToLower(strings.TrimSpace(filter.Language))
-		validLang := ""
-		if len(lang) == 2 && lang[0] >= 'a' && lang[0] <= 'z' && lang[1] >= 'a' && lang[1] <= 'z' {
-			validLang = lang
-		}
+		validLang := validLanguage(filter.Language)
 		dateFrom := validISODate(filter.DateFrom)
 		dateTo := validISODate(filter.DateTo)
-		hasFilter := (sortKey != "" && sortKey != "popularity") ||
-			filter.Genre > 0 ||
-			filter.Year > 1880 ||
-			dateFrom != "" ||
-			dateTo != "" ||
-			filter.MinRating > 0 ||
-			validLang != ""
+		hasFilter := filter.active()
 
 		tabKey := strings.ToLower(strings.TrimSpace(tab))
 		isDiscover := false
@@ -1417,6 +1438,7 @@ func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, pag
 			BackdropPath     string   `json:"backdrop_path"`
 			VoteAverage      float64  `json:"vote_average"`
 			VoteCount        int      `json:"vote_count"`
+			Popularity       float64  `json:"popularity"`
 			GenreIDs         []int    `json:"genre_ids"`
 			OriginalLanguage string   `json:"original_language"`
 			OriginCountry    []string `json:"origin_country"`
@@ -1468,6 +1490,8 @@ func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, pag
 			Rating:        r.VoteAverage,
 			RatingVotes:   intPtr(r.VoteCount),
 			IsAnime:       isAnime,
+			popularity:    r.Popularity,
+			date:          dateStr,
 		})
 	}
 
@@ -1476,6 +1500,83 @@ func (c *TMDBClient) Discover(ctx context.Context, tab string, query string, pag
 		totalPages = 1
 	}
 	return items, totalPages, nil
+}
+
+// tvGenreForMovie maps TMDB's movie genres to the TV genre covering the same titles. Genres with
+// the same ID in both lists aren't here; 0 means TV has no such genre.
+var tvGenreForMovie = map[int]int{
+	28:    10759, // Action -> Action & Adventure
+	12:    10759, // Adventure -> Action & Adventure
+	878:   10765, // Science Fiction -> Sci-Fi & Fantasy
+	14:    10765, // Fantasy -> Sci-Fi & Fantasy
+	10752: 10768, // War -> War & Politics
+	36:    0,     // History
+	27:    0,     // Horror
+	10402: 0,     // Music
+	10749: 0,     // Romance
+	53:    0,     // Thriller
+}
+
+// movieGenreForTV is the reverse, for the genres only TV has.
+var movieGenreForTV = map[int]int{
+	10759: 28,
+	10765: 878,
+	10768: 10752,
+	10762: 0, // Kids
+}
+
+// discoverMixed reads the same page of filtered movies and TV and merges them in the asked-for
+// order. A genre only one of them has reads just that one.
+func (c *TMDBClient) discoverMixed(ctx context.Context, page int, filter DiscoverFilter) ([]DiscoverItem, int, error) {
+	movies, tv := filter, filter
+	if g, ok := tvGenreForMovie[filter.Genre]; ok {
+		tv.Genre = g
+	}
+	if g, ok := movieGenreForTV[filter.Genre]; ok {
+		movies.Genre = g
+	}
+
+	parts := []struct {
+		tab    string
+		filter DiscoverFilter
+		items  []DiscoverItem
+		pages  int
+		err    error
+	}{{tab: "movies", filter: movies}, {tab: "tv", filter: tv}}
+	var wg sync.WaitGroup
+	for i := range parts {
+		p := &parts[i]
+		if filter.Genre > 0 && p.filter.Genre == 0 {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.items, p.pages, p.err = c.Discover(ctx, p.tab, "", page, p.filter)
+		}()
+	}
+	wg.Wait()
+
+	items := make([]DiscoverItem, 0, len(parts[0].items)+len(parts[1].items))
+	pages := 1
+	for _, p := range parts {
+		if p.err != nil {
+			return nil, 0, p.err
+		}
+		items = append(items, p.items...)
+		pages = max(pages, p.pages)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		switch strings.ToLower(strings.TrimSpace(filter.Sort)) {
+		case "rating":
+			return items[i].Rating > items[j].Rating
+		case "newest":
+			return items[i].date > items[j].date
+		default:
+			return items[i].popularity > items[j].popularity
+		}
+	})
+	return items, pages, nil
 }
 
 // GetRequestTargetDetails fetches authoritative TMDB metadata for a movie or TV show

@@ -23,6 +23,14 @@ test('capitalizes unknown lowercase messages and falls back when empty', () => {
   assert.equal(formatServerError(null, 'Fallback message.'), 'Fallback message.');
 });
 
+test('explains why a request was refused in plain words', () => {
+  const say = (raw: string) => formatServerError(new Error(raw), 'Fallback');
+  assert.equal(say('title is already in your library'), 'This is already in your library.');
+  assert.equal(say('title already has an active request'), 'Someone has already asked for this title.');
+  assert.equal(say('media requests are disabled'), 'Requests are turned off on this server.');
+  assert.equal(say('media request operation failed'), 'Something went wrong. Try again in a moment.');
+});
+
 test('drops the category the server puts in front of a message', () => {
   assert.equal(
     formatServerError(new Error('conflict: username already exists'), 'Fallback'),
