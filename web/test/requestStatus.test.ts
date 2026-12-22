@@ -17,6 +17,7 @@ import {
   serviceName,
   timeAgo,
   withoutReplaced,
+  needsApiKey,
 } from '../src/lib/requestStatus.ts';
 
 const NOW = new Date(2026, 11, 22, 15, 0, 0).getTime();
@@ -211,4 +212,14 @@ test('animeSummary covers every choice', () => {
     animeSummary(cfg({ radarr: slot({ anime_quality_profile_id: 3 }), sonarr: slot({ anime_quality_profile_id: 3, anime_root_folder: '/anime' }) })),
     'Movies use their own quality in Radarr. Series use their own quality and folder in Sonarr.',
   );
+});
+
+test('a new address needs its API key typed again', () => {
+  const saved = { url: 'http://radarr:7878', has_api_key: true };
+  assert.equal(needsApiKey(saved, 'http://radarr:7878/'), false);
+  assert.equal(needsApiKey(saved, 'http://radarr:7878/radarr'), false);
+  assert.equal(needsApiKey(saved, 'http://other:7878'), true);
+  assert.equal(needsApiKey(saved, 'https://radarr:7878'), true);
+  assert.equal(needsApiKey(saved, ''), false);
+  assert.equal(needsApiKey({ url: '', has_api_key: false }, 'http://radarr:7878'), true);
 });

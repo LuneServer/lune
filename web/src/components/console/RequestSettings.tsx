@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CircleCheck, Loader2, PlugZap, XCircle } from 'lucide-react';
 import { api, formatBytes, type ArrInstanceConfig, type ArrTestResponse, type RequestsConfig } from '../../lib/api';
-import { animeSummary, connectionSummary, failureReason, type ArrSlot } from '../../lib/requestStatus';
+import { animeSummary, connectionSummary, failureReason, needsApiKey, type ArrSlot } from '../../lib/requestStatus';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { LoadError } from '../library/GridPage';
 import { PRIMARY_BUTTON, TEXT_BUTTON, TONAL_BUTTON } from '../requests/parts';
@@ -420,12 +420,14 @@ function FolderField({
 /** Address, key, test, then what to download and where: every setting one Radarr or Sonarr has. */
 function ConnectionFields({
   slot,
+  saved,
   draft,
   onChange,
   test,
   onTest,
 }: {
   slot: ArrSlot;
+  saved: ArrInstanceConfig;
   draft: ArrInstanceConfig;
   onChange: (patch: Partial<ArrInstanceConfig>) => void;
   test?: ArrTestResponse;
@@ -434,6 +436,10 @@ function ConnectionFields({
   const service = serviceOf(slot);
   const app = APP[service];
   const [testing, setTesting] = useState(false);
+  const keyNeeded = needsApiKey(saved, draft.url);
+  // A result belongs to the address and key it was for, not to what has been typed since.
+  const [tested, setTested] = useState({ url: saved.url, key: '' });
+  const current = tested.url === draft.url && tested.key === draft.api_key;
   // A failed test (a mistyped key, say) keeps the qualities and folders already known.
   const lastGood = useRef<ArrTestResponse>(undefined);
   if (test?.ok) lastGood.current = test;
@@ -441,6 +447,7 @@ function ConnectionFields({
 
   const run = async () => {
     setTesting(true);
+    setTested({ url: draft.url, key: draft.api_key });
     try {
       const res = await api.adminTestArrConnection({ service, slot, url: draft.url.trim(), api_key: draft.api_key.trim() });
       onTest(res);
@@ -474,7 +481,7 @@ function ConnectionFields({
             />
           )}
         </Field>
-        <Field label="API key">
+        <Field label="API key" hint={saved.has_api_key && keyNeeded ? 'A new address needs its API key.' : undefined}>
           {(id) => (
             <input
               id={id}
@@ -482,7 +489,7 @@ function ConnectionFields({
               autoComplete="off"
               value={draft.api_key}
               onChange={(e) => onChange({ api_key: e.target.value })}
-              placeholder={draft.has_api_key ? 'Saved. Leave empty to keep it.' : `From ${app}, under Settings, General`}
+              placeholder={saved.has_api_key && !keyNeeded ? 'Saved. Leave empty to keep it.' : `From ${app}, under Settings, General`}
               className={INPUT}
             />
           )}
@@ -504,7 +511,7 @@ function ConnectionFields({
           {testing ? 'Testing…' : 'Test connection'}
         </button>
         <div role="status" className="min-w-0 text-sm text-ink">
-          {test && !testing && (
+          {test && current && !testing && (
             <span className="flex items-start gap-2">
               {test.ok ? (
                 <>
@@ -602,13 +609,24 @@ function FormButtons({ saving, error, onCancel }: { saving: boolean; error: stri
   );
 }
 
+/** The server forgets the saved key when the address changes, so ask for it before saving. */
+function missingKey(slot: ArrSlot, saved: ArrInstanceConfig, next: ArrInstanceConfig): string {
+  if (next.api_key.trim() || !needsApiKey(saved, next.url)) return '';
+  return `Enter the API key for ${APP[serviceOf(slot)]} at this address.`;
+}
+
 /** Runs a form's save once, keeping it open with the reason if it fails. */
-function useSave(run: () => Promise<void>) {
+function useSave(run: () => Promise<void>, check: () => string) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const submit = async (e: { preventDefault: () => void }) => {
     e.preventDefault();
     if (saving) return;
+    const missing = check();
+    if (missing) {
+      setError(missing);
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -640,13 +658,14 @@ function ConnectionEditor({
 }) {
   const [draft, setDraft] = useState(initial);
   const [test, setTest] = useState<ArrTestResponse>();
-  const { saving, error, submit } = useSave(() => onSave(draft));
+  const { saving, error, submit } = useSave(() => onSave(draft), () => missingKey(slot, initial, draft));
   useEffect(() => onDirty(!same(draft, initial)), [draft, initial, onDirty]);
 
   return (
     <form onSubmit={submit} className="mt-4 sm:ml-6">
       <ConnectionFields
         slot={slot}
+        saved={initial}
         draft={draft}
         onChange={(patch) => setDraft((prev) => ({ ...prev, ...patch }))}
         test={test ?? knownTest}
@@ -705,7 +724,13 @@ function AnimeEditor({
   const next = result();
   const changed = SLOTS.some((s) => !same(next[s], config[s]));
   useEffect(() => onDirty(changed), [changed, onDirty]);
-  const { saving, error, submit } = useSave(() => onSave(next));
+  const { saving, error, submit } = useSave(
+    () => onSave(next),
+    () =>
+      (places.radarr === 'separate' && missingKey('radarr_anime', config.radarr_anime, next.radarr_anime)) ||
+      (places.sonarr === 'separate' && missingKey('sonarr_anime', config.sonarr_anime, next.sonarr_anime)) ||
+      '',
+  );
   const patch = (slot: ArrSlot, p: Partial<ArrInstanceConfig>) => setDraft((prev) => ({ ...prev, [slot]: { ...prev[slot], ...p } }));
 
   return (
@@ -762,6 +787,7 @@ function AnimeEditor({
               <div className="mt-2 sm:ml-6">
                 <ConnectionFields
                   slot={slot}
+                  saved={config[slot]}
                   draft={draft[slot]}
                   onChange={(p) => patch(slot, p)}
                   test={known[slot]}

@@ -356,3 +356,17 @@ export function animeSummary(cfg: RequestsConfig): string {
   if (!movies.own && !series.own) return 'Goes to the same places as everything else';
   return `${movies.text}. ${series.text}.`;
 }
+
+/**
+ * Whether a Radarr or Sonarr form needs its API key typed: there is none saved, or the address now
+ * points at another server, which the saved key is never sent to.
+ */
+export function needsApiKey(saved: { url: string; has_api_key?: boolean }, url: string): boolean {
+  if (!url.trim()) return false;
+  if (!saved.has_api_key) return true;
+  try {
+    return new URL(url.trim()).origin !== new URL(saved.url.trim()).origin;
+  } catch {
+    return url.trim() !== saved.url.trim();
+  }
+}
