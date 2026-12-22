@@ -98,21 +98,22 @@ export function taskEnabledInConfig(task: MaintenanceTask, cfg: MaintenanceConfi
 export function describeManualRun(
   label: string,
   run: MaintenanceRunReport | undefined,
-): { text: string; warn: boolean } {
+): { text: string; warn: boolean; technical?: string } {
   if (!run) return { text: `${label} finished.`, warn: false };
   if (run.canceled || run.outcome === 'canceled') return { text: `${label} cancelled.`, warn: true };
   const skipped = run.skipped ?? [];
   const errors = (run.errors ?? []).filter((e) => !isDailyLimitOnly(e)).join('; ');
+  const failed = run.task ? `${label} didn’t finish.` : `${label} finished, but part of it didn’t work.`;
   if (skipped.length === 0) {
     return errors
-      ? { text: `${label} finished with errors: ${errors}`, warn: true }
+      ? { text: failed, warn: true, technical: errors }
       : { text: `${label} finished.`, warn: false };
   }
   const reasons = skipped
     .map((s) => `${s.task in TASK_NAMES ? TASK_NAMES[s.task as MaintenanceTask] : s.task}: ${s.reason}`)
     .join('; ');
   if (errors) {
-    return { text: `${label} finished with errors: ${errors}. Some tasks paused (${reasons}).`, warn: true };
+    return { text: `${failed} Some tasks paused (${reasons}).`, warn: true, technical: errors };
   }
   const allSkipped = run.outcome ? run.outcome === 'skipped' : Boolean(run.task);
   return {
@@ -290,7 +291,22 @@ export function ratingsLastWorkedAt(ratings?: RatingsStatus | null): string | un
   return undefined;
 }
 
-/** Plain-English error line for a failed ratings sync. */
+/** What a failed ratings sync couldn't do, in plain words. */
+export function ratingsProblem(sync?: RatingsSyncReport | null): string {
+  if (!sync) return '';
+  const parts: string[] = [];
+  if (sync.imdb_error) parts.push('Couldn’t get ratings from IMDb.');
+  if (sync.mdblist_error) {
+    parts.push(
+      /authentication failed/.test(sync.mdblist_error)
+        ? 'MDBList didn’t accept your API key.'
+        : 'Couldn’t get ratings from MDBList.',
+    );
+  }
+  return parts.join(' ');
+}
+
+/** The exact errors of a failed ratings sync, for "Show details". */
 export function ratingsErrorSummary(sync?: RatingsSyncReport | null): string {
   if (!sync) return '';
   const parts: string[] = [];
@@ -306,6 +322,8 @@ export interface TaskDisplayState {
   pulse?: boolean;
   summary: string;
   detailNote?: string;
+  /** The exact error, for "Show details". */
+  technical?: string;
 }
 
 /** A pass over every task. A new-media pass names no task either, but only builds pictures. */
@@ -467,6 +485,8 @@ function plainSkipReason(reason?: string): string {
 /**
  * Formats one maintenance task's status dot and single-line summary strictly from real server state.
  */
+const TASK_PROBLEM = 'Something went wrong while this was running.';
+
 export function describeTaskState(
   task: MaintenanceTask,
   status: MaintenanceStatus | null,
@@ -510,12 +530,13 @@ export function describeTaskState(
       summary: workedWhen
         ? `Latest try failed · last worked ${workedWhen === 'Last night' || workedWhen === 'Today' || workedWhen === 'Yesterday' ? workedWhen.toLowerCase() : workedWhen}`
         : 'Latest try failed',
-      detailNote: ratingsErrorSummary(ratingsStatus.last_sync) || res?.error,
+      detailNote: ratingsProblem(ratingsStatus.last_sync) || TASK_PROBLEM,
+      technical: ratingsErrorSummary(ratingsStatus.last_sync) || res?.error,
     };
   }
 
   if (!enabled && (!res || resFailed)) {
-    return { tone: 'idle', summary: 'Off', ...(res?.error ? { detailNote: `The last try failed: ${res.error}` } : {}) };
+    return { tone: 'idle', summary: 'Off', ...(res?.error ? { detailNote: 'The last try failed.', technical: res.error } : {}) };
   }
 
   // Ratings are also refreshed outside maintenance, which can be the only or the latest news.
@@ -537,7 +558,8 @@ export function describeTaskState(
     return {
       tone: 'danger',
       summary: when ? `Failed (${when.toLowerCase()})` : 'Failed',
-      detailNote: res.error,
+      detailNote: TASK_PROBLEM,
+      technical: res.error,
     };
   }
   if (res.outcome === 'skipped') {

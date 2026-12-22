@@ -26,6 +26,7 @@ import {
 } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
 import { Switch } from '../Switch';
+import { TechnicalDetails } from '../TechnicalDetails';
 import {
   MAINTENANCE_TASKS,
   TASK_NAMES,
@@ -33,9 +34,7 @@ import {
   describeManualRun,
   describeTaskState,
   formatPastDay,
-  ratingsErrorSummary,
   ratingsLastWorkedAt,
-  ratingsSyncHasError,
   resolveTaskResult,
   taskEnabledInConfig,
 } from './maintenanceFormat';
@@ -159,6 +158,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
   const [canceling, setCanceling] = useState(false);
   const [runErr, setRunErr] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [feedbackDetails, setFeedbackDetails] = useState('');
   const [feedbackWarn, setFeedbackWarn] = useState(false);
 
   // Backups card state
@@ -436,6 +436,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
       const label = task ? TASK_NAMES[task] : 'Maintenance';
       const result = describeManualRun(label, updated.last_run);
       setFeedback(result.text);
+      setFeedbackDetails(result.technical ?? '');
       setFeedbackWarn(result.warn);
       if (!task || task === 'backup') {
         void refreshBackups();
@@ -751,7 +752,10 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
             ) : (
               <CheckCircle2 className="w-4 h-4 shrink-0" />
             )}
-            <span>{feedback}</span>
+            <div>
+              {feedback}
+              <TechnicalDetails text={feedbackDetails} className="mt-1" />
+            </div>
           </div>
         )}
 
@@ -942,15 +946,14 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                     <div className="hidden sm:block text-[13px] text-ink-secondary truncate mt-0.5">
                       {taskSubtitle(task.id, cfg)}
                     </div>
-                    <div className={`sm:hidden text-[13px] truncate tabular-nums mt-0.5 ${summaryColor}`}>
+                    <div className={`sm:hidden text-[13px] leading-snug tabular-nums mt-0.5 ${summaryColor}`}>
                       {state.summary}
                     </div>
                   </button>
 
                   {/* Desktop last-result column */}
                   <div
-                    className={`hidden sm:block sm:w-44 lg:w-52 text-[13px] tabular-nums truncate shrink-0 ${summaryColor}`}
-                    title={state.detailNote || state.summary}
+                    className={`hidden sm:block sm:w-44 lg:w-52 text-[13px] leading-snug tabular-nums shrink-0 ${summaryColor}`}
                   >
                     {state.summary}
                   </div>
@@ -1022,6 +1025,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         {state.detailNote}
                       </p>
                     )}
+                    <TechnicalDetails text={state.technical} />
 
                     {/* Task-specific controls */}
                     {task.id === 'artwork' && (
@@ -1227,8 +1231,6 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                         {(() => {
                           const workedAt = ratingsLastWorkedAt(ratingsStatus);
                           const workedWhen = workedAt ? formatPastDay(workedAt) : '';
-                          const failed = ratingsSyncHasError(ratingsStatus?.last_sync);
-                          const errText = ratingsErrorSummary(ratingsStatus?.last_sync);
                           const imdbCount = ratingsStatus?.stats?.imdb ?? result?.imdb_matched ?? 0;
                           return (
                             <>
@@ -1237,11 +1239,6 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                                 {imdbCount > 0 ? ` · ${imdbCount} IMDb titles matched` : ''}
                                 {result?.mdblist_fetched ? ` · ${result.mdblist_fetched} MDBList refreshed` : ''}
                               </p>
-                              {failed && (
-                                <p className="text-danger">
-                                  Latest try failed{errText ? `: ${errText}` : '.'}
-                                </p>
-                              )}
                             </>
                           );
                         })()}

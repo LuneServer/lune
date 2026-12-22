@@ -31,7 +31,7 @@ func TestStatusHidesKeySavedByOlderVersion(t *testing.T) {
 
 	st := NewService(ctx, db, Options{}).Status()
 	if st.LastRun == nil || len(st.LastRun.Errors) != 2 || st.LastRun.Errors[1] != "db optimize: busy" ||
-		!strings.Contains(st.LastRun.Errors[0], "apikey=[hidden]") {
+		!strings.Contains(st.LastRun.Errors[0], `Post "[hidden]": EOF`) {
 		t.Fatalf("last run = %+v", st.LastRun)
 	}
 	if out, _ := json.Marshal(st); strings.Contains(string(out), fakeKey) {
@@ -56,10 +56,10 @@ func TestStatusHidesKeySavedInFullRunAndTaskResults(t *testing.T) {
 	}
 
 	st := NewService(ctx, db, Options{}).Status()
-	if st.LastFullRun == nil || len(st.LastFullRun.Errors) != 1 || !strings.Contains(st.LastFullRun.Errors[0], "apikey=[hidden]") {
+	if st.LastFullRun == nil || len(st.LastFullRun.Errors) != 1 || !strings.Contains(st.LastFullRun.Errors[0], `Post "[hidden]": EOF`) {
 		t.Fatalf("last full run = %+v", st.LastFullRun)
 	}
-	if got := st.TaskResults[TaskRatings]; got.Outcome != OutcomeFailed || !strings.Contains(got.Error, "apikey=[hidden]") {
+	if got := st.TaskResults[TaskRatings]; got.Outcome != OutcomeFailed || !strings.Contains(got.Error, `Post "[hidden]": EOF`) {
 		t.Fatalf("ratings result = %+v", got)
 	}
 	if out, _ := json.Marshal(st); strings.Contains(string(out), fakeKey) {

@@ -386,9 +386,9 @@ func mdblistPercent(r mdblistRatingItem) (int, bool) {
 	return v, true
 }
 
-// hideSavedSecrets cleans a report saved by an older version, which can hold the MDBList key
-// inside a failed request's address.
+// hideSavedSecrets takes addresses out of a saved report's errors before anyone reads them. One saved
+// by an older version can hold the MDBList key inside a failed request's address.
 func hideSavedSecrets(rep *RatingsSyncReport) {
-	rep.IMDbError = urlredact.Text(rep.IMDbError)
-	rep.MDBListError = urlredact.Text(rep.MDBListError)
+	rep.IMDbError = urlredact.Address(rep.IMDbError)
+	rep.MDBListError = urlredact.Address(rep.MDBListError)
 }

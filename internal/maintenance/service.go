@@ -612,6 +612,13 @@ func hideSavedSecrets(errs []string) {
 	}
 }
 
+// hideAddresses takes addresses out of errors that are about to be shown.
+func hideAddresses(errs []string) {
+	for i, e := range errs {
+		errs[i] = urlredact.Address(e)
+	}
+}
+
 // Status returns a snapshot of current configuration, running state, last run report, and next run time.
 func (s *Service) Status() Status {
 	s.mu.Lock()
@@ -632,6 +639,7 @@ func (s *Service) Status() Status {
 		cp := *s.lastRun
 		if len(s.lastRun.Errors) > 0 {
 			cp.Errors = append([]string(nil), s.lastRun.Errors...)
+			hideAddresses(cp.Errors)
 		}
 		if len(s.lastRun.Skipped) > 0 {
 			cp.Skipped = append([]SkippedTask(nil), s.lastRun.Skipped...)
@@ -642,6 +650,7 @@ func (s *Service) Status() Status {
 		cp := *s.lastFullRun
 		if len(s.lastFullRun.Errors) > 0 {
 			cp.Errors = append([]string(nil), s.lastFullRun.Errors...)
+			hideAddresses(cp.Errors)
 		}
 		if len(s.lastFullRun.Skipped) > 0 {
 			cp.Skipped = append([]SkippedTask(nil), s.lastFullRun.Skipped...)
@@ -651,6 +660,7 @@ func (s *Service) Status() Status {
 	if len(s.taskResults) > 0 {
 		out.TaskResults = make(map[string]TaskResult, len(s.taskResults))
 		for k, v := range s.taskResults {
+			v.Error = urlredact.Address(v.Error)
 			out.TaskResults[k] = v
 		}
 	}

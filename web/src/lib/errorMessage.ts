@@ -21,6 +21,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'setup code required: find it in the server log': 'Type the setup code from the server log.',
   'invalid setup code': 'That setup code isn’t right. Copy it from the server log and try again.',
   'initial setup has already been completed': 'This server is already set up. Reload the page to sign in.',
+  'metadata provider search failed': 'Couldn’t search TMDB. Try again in a moment.',
+  'image provider request failed': 'Couldn’t get images from TMDB. Try again in a moment.',
   'collection not found': 'This collection couldn’t be found.',
   'library or media item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'media item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
@@ -180,6 +182,22 @@ function remoteServerMessage(text: string): string {
   return '';
 }
 
+/** A fault's message with the exact error in brackets taken off; see `technicalDetails`. */
+function withoutTechnical(err: unknown, message: string): string {
+  return isFault(err) ? message.replace(FAULT_DETAILS, '') : message;
+}
+
+const FAULT_DETAILS = / \((.+)\)$/s;
+
+function isFault(err: unknown): boolean {
+  return err instanceof Error && 'status' in err && Number(err.status) >= 500;
+}
+
+/** The exact error behind a fault on the server, for an admin to open under the plain sentence, or ''. */
+export function technicalDetails(err: unknown): string {
+  return isFault(err) && !/^request failed/i.test((err as Error).message) ? (FAULT_DETAILS.exec((err as Error).message)?.[1] ?? '') : '';
+}
+
 /**
  * Turns a raw server error message (often lowercase or developer-oriented, like
  * "invalid username or password" or "validation failed (body.username: expected length >= 2)")
@@ -201,7 +219,7 @@ export function formatServerError(err: unknown, fallback: string, overrides?: Re
   const invalid = /^validation failed \((.*)\)$/i.exec(trimmed);
   if (invalid) return fieldMessage(invalid[1]);
 
-  const text = trimmed.replace(LIST_POSITION, '').replace(CATEGORY_PREFIX, '');
+  const text = withoutTechnical(err, trimmed).replace(LIST_POSITION, '').replace(CATEGORY_PREFIX, '');
   const key = text.toLowerCase().replace(/[.!]+$/, '');
   const mapped = overrides?.[key] ?? KNOWN_MESSAGES[key];
   if (mapped) return mapped;

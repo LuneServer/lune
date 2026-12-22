@@ -60,7 +60,7 @@ func TestStatusHidesKeySavedByOlderVersion(t *testing.T) {
 		MDBListError: `Post "https://mdblist.invalid/imdb/movie?apikey=` + fakeMDBListKey + `": dial tcp: timeout`,
 	})
 	got := svc.Status(ctx).LastSync
-	want := `Post "https://mdblist.invalid/imdb/movie?apikey=[hidden]": dial tcp: timeout`
+	want := `Post "[hidden]": dial tcp: timeout`
 	if got == nil || got.MDBListError != want || got.IMDbMatched != 7 {
 		t.Fatalf("last sync = %+v, want error %q", got, want)
 	}

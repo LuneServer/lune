@@ -26,6 +26,7 @@ import {
 } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { TechnicalDetails } from '../TechnicalDetails';
 import { useDiscardGuard } from './useDiscardGuard';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
@@ -35,6 +36,7 @@ import { MediaFolderInput } from './MediaFolderInput';
 import {
   formatRelativeScanTime,
   ratingsErrorSummary,
+  ratingsProblem,
   ratingsLastWorkedAt,
   ratingsSyncHasError,
 } from './maintenanceFormat';
@@ -590,15 +592,6 @@ export function ConsoleLibraries({
                           ))}
                         </div>
                       )}
-                      {lib.scan && lib.scan.errors > 0 && lib.scan.last_error && !expandedErrors.has(lib.id) && (
-                        <button
-                          type="button"
-                          onClick={() => toggleErrors(lib.id)}
-                          className="mt-1 block max-w-full text-left text-xs font-mono text-danger hover:underline truncate cursor-pointer"
-                        >
-                          {lib.scan.last_error}
-                        </button>
-                      )}
                     </div>
                   </div>
 
@@ -991,11 +984,10 @@ export function ConsoleLibraries({
                 {ratingsLastWorkedAt(ratingsStatus)
                   ? ` · last worked ${formatRelativeScanTime(ratingsLastWorkedAt(ratingsStatus))}`
                   : ''}
-                {ratingsErrorSummary(ratingsStatus?.last_sync)
-                  ? ` (${ratingsErrorSummary(ratingsStatus?.last_sync)})`
-                  : ''}
+                . {ratingsProblem(ratingsStatus?.last_sync)}
               </p>
             )}
+            <TechnicalDetails text={ratingsErrorSummary(ratingsStatus?.last_sync)} className="mt-1" />
           </div>
           <button
             type="button"

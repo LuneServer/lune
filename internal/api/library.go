@@ -22,6 +22,7 @@ import (
 	"github.com/LuneServer/lune/internal/ratings"
 	"github.com/LuneServer/lune/internal/store"
 	"github.com/LuneServer/lune/internal/stream"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 type LibraryDTO struct {
@@ -821,7 +822,7 @@ func registerLibraryRoutes(r chi.Router, api huma.API, st *store.Store, libSvc *
 			if errors.Is(err, metadata.ErrIDKindMismatch) {
 				return nil, huma.Error422UnprocessableEntity(strings.TrimPrefix(err.Error(), metadata.ErrIDKindMismatch.Error()+": "))
 			}
-			return nil, huma.Error502BadGateway("metadata provider search failed", err)
+			return nil, huma.Error502BadGateway("metadata provider search failed", errors.New(urlredact.Address(err.Error())))
 		}
 		out := &SearchMetadataResponse{}
 		out.Body.Configured = configured

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Loader2, Lock, Search, Star, X } from 'lucide-react';
 import { api, type MetadataSearchResult } from '../lib/api';
-import { formatServerError } from '../lib/errorMessage';
+import { formatServerError, technicalDetails } from '../lib/errorMessage';
+import { TechnicalDetails } from './TechnicalDetails';
 import { joinLabels } from '../lib/keptFields';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { FORM_SECONDARY, FormError } from './FormField';
@@ -48,6 +49,8 @@ export function IdentifyModal({
   const [searching, setSearching] = useState(false);
   const [applyingID, setApplyingID] = useState<string | null>(null);
   const [error, setError] = useState('');
+  /** The exact error behind `error`, when the server gave one. */
+  const [details, setDetails] = useState('');
   const latestSearch = useRef(0);
 
   useDialogFocus(panelRef, {
@@ -73,6 +76,7 @@ export function IdentifyModal({
         // Results from an earlier search would look like the answer to this one.
         setResults(null);
         setError(formatServerError(err, 'Couldn’t search. Try again.'));
+        setDetails(technicalDetails(err));
       } finally {
         if (latestSearch.current === mine) setSearching(false);
       }
@@ -102,6 +106,7 @@ export function IdentifyModal({
       onClose();
     } catch (err) {
       setError(formatServerError(err, 'Couldn’t change the match. Try again.'));
+      setDetails(technicalDetails(err));
       setApplyingID(null);
     }
   }
@@ -191,6 +196,7 @@ export function IdentifyModal({
             </p>
           )}
           <FormError className="mt-3">{error}</FormError>
+          {error && <TechnicalDetails text={details} className="mt-1.5 pl-7" />}
         </div>
 
         <div
