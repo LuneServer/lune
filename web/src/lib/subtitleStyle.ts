@@ -42,6 +42,13 @@ export function resolveSubtitleStyle(stored?: SubtitleStyle | null): SubtitleSty
   return { ...DEFAULT_SUBTITLE_STYLE, size };
 }
 
+/** The options that differ between two styles, with their new values. */
+export function changedSubtitleOptions(before: SubtitleStyle, after: SubtitleStyle): Partial<SubtitleStyle> {
+  return Object.fromEntries(
+    Object.entries(after).filter(([key, value]) => before[key as keyof SubtitleStyle] !== value),
+  ) as Partial<SubtitleStyle>;
+}
+
 export function subtitleSizeClass(size: SubtitleSize): string {
   if (size === 'small') return 'text-base sm:text-lg';
   if (size === 'large') return 'text-2xl sm:text-3xl';
