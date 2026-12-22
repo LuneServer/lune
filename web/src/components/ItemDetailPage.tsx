@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Play,
@@ -45,6 +45,7 @@ import {
   type SeriesDetail,
   type SeriesSummary,
   type SimilarMediaResponse,
+  type UpdateSeriesTrackPreferenceInput,
 } from '../lib/api';
 import { formatEpisodeCode } from '../lib/episodeFormat';
 import { actionErrorMessage, formatServerError, watchedErrorMessage } from '../lib/errorMessage';
@@ -353,6 +354,10 @@ function EpisodeStepper({
   );
 }
 
+type SeriesTrackChoice = Omit<UpdateSeriesTrackPreferenceInput, 'library_id' | 'series_title'>;
+
+const NO_TRACKS_ERROR = { audio: '', subtitles: '' };
+
 export function ItemDetailPage({
   itemId,
   initialItem,
@@ -425,6 +430,10 @@ export function ItemDetailPage({
   // The art the hero actually shows (after any load failures), so the ambient wash matches it.
   const [heroArt, setHeroArt] = useState<string | undefined>();
 
+  // The audio and the subtitles are saved for the series one at a time, so each can fail by itself.
+  const [tracksError, setTracksError] = useState(NO_TRACKS_ERROR);
+  const tracksSaveRef = useRef({ audio: 0, subtitles: 0 });
+
   const [refreshing, setRefreshing] = useState(false);
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'watched' | null>(null);
 
@@ -438,6 +447,9 @@ export function ItemDetailPage({
     setSimilar(cachedSim);
     setLoading(!cached && !initialItem);
     setError('');
+    setTracksError(NO_TRACKS_ERROR);
+    tracksSaveRef.current.audio += 1;
+    tracksSaveRef.current.subtitles += 1;
     if (cached) {
       setSelectedAudioIdx(cached.selected_audio_index ?? cached.audio_tracks?.[0]?.index);
       setSelectedSubIdx(
@@ -755,6 +767,28 @@ export function ItemDetailPage({
     };
   }
 
+  /** For an episode, the choice is kept for the whole series. This title plays with it either way. */
+  function saveSeriesTracks(what: 'audio' | 'subtitles', choice: SeriesTrackChoice) {
+    if (detail?.kind !== 'episode' || !detail.series_title) return;
+    const libId = detail.library_id;
+    const sTitle = detail.series_title;
+    const turn = ++tracksSaveRef.current[what];
+    const say = (message: string) => {
+      // An answer about an earlier choice, or another title, is old news.
+      if (tracksSaveRef.current[what] === turn) setTracksError((cur) => ({ ...cur, [what]: message }));
+    };
+    say('');
+    api
+      .setSeriesTrackPreference({ library_id: libId, series_title: sTitle, ...choice })
+      .then((pref) => {
+        viewCache.setSeriesTrackPref(libId, sTitle, pref);
+      })
+      .catch((err: unknown) => {
+        viewCache.deleteSeriesTrackPref(libId, sTitle);
+        say(actionErrorMessage(`Couldn’t save the ${what} for this series.`, err));
+      });
+  }
+
   function launchPlayback(startOverrideMS?: number) {
     if (!activeItem) return;
     onPlay(activeItem, launchOptions(startOverrideMS));
@@ -776,6 +810,7 @@ export function ItemDetailPage({
   }
 
   const activeItem = detail ?? initialItem;
+  const tracksProblem = [tracksError.audio, tracksError.subtitles].filter(Boolean).join(' ');
 
   if (loading && !activeItem) {
     return <DetailHeroSkeleton backLabel={backLabel} onBack={onBack} />;
@@ -1079,26 +1114,8 @@ export function ItemDetailPage({
                         onChange={(e) => {
                           const nextIdx = Number(e.target.value);
                           setSelectedAudioIdx(nextIdx);
-                          if (detail?.kind === 'episode' && detail.series_title) {
-                            const tr = audioTracks.find((t) => t.index === nextIdx);
-                            if (tr) {
-                              const libId = detail.library_id;
-                              const sTitle = detail.series_title;
-                              api
-                                .setSeriesTrackPreference({
-                                  library_id: libId,
-                                  series_title: sTitle,
-                                  audio_language: tr.language ?? '',
-                                  audio_title: tr.title ?? '',
-                                })
-                                .then((pref) => {
-                                  viewCache.setSeriesTrackPref(libId, sTitle, pref);
-                                })
-                                .catch(() => {
-                                  viewCache.deleteSeriesTrackPref(libId, sTitle);
-                                });
-                            }
-                          }
+                          const tr = audioTracks.find((t) => t.index === nextIdx);
+                          if (tr) saveSeriesTracks('audio', { audio_language: tr.language ?? '', audio_title: tr.title ?? '' });
                         }}
                         className={trackSelectClass}
                       >
@@ -1121,42 +1138,15 @@ export function ItemDetailPage({
                         onChange={(e) => {
                           const nextIdx = e.target.value === '' ? null : Number(e.target.value);
                           setSelectedSubIdx(nextIdx);
-                          if (detail?.kind === 'episode' && detail.series_title) {
-                            const libId = detail.library_id;
-                            const sTitle = detail.series_title;
-                            if (nextIdx === null) {
-                              api
-                                .setSeriesTrackPreference({
-                                  library_id: libId,
-                                  series_title: sTitle,
-                                  subtitle_mode: 'off',
-                                })
-                                .then((pref) => {
-                                  viewCache.setSeriesTrackPref(libId, sTitle, pref);
-                                })
-                                .catch(() => {
-                                  viewCache.deleteSeriesTrackPref(libId, sTitle);
-                                });
-                            } else {
-                              const sub = subtitleTracks.find((s) => s.index === nextIdx);
-                              if (sub) {
-                                api
-                                  .setSeriesTrackPreference({
-                                    library_id: libId,
-                                    series_title: sTitle,
-                                    subtitle_mode: 'track',
-                                    subtitle_language: sub.language ?? '',
-                                    subtitle_title: sub.label ?? '',
-                                    subtitle_forced: Boolean(sub.forced),
-                                  })
-                                  .then((pref) => {
-                                    viewCache.setSeriesTrackPref(libId, sTitle, pref);
-                                  })
-                                  .catch(() => {
-                                    viewCache.deleteSeriesTrackPref(libId, sTitle);
-                                  });
-                              }
-                            }
+                          const sub = subtitleTracks.find((t) => t.index === nextIdx);
+                          if (nextIdx === null) saveSeriesTracks('subtitles', { subtitle_mode: 'off' });
+                          else if (sub) {
+                            saveSeriesTracks('subtitles', {
+                              subtitle_mode: 'track',
+                              subtitle_language: sub.language ?? '',
+                              subtitle_title: sub.label ?? '',
+                              subtitle_forced: Boolean(sub.forced),
+                            });
                           }
                         }}
                         className={trackSelectClass}
@@ -1172,6 +1162,11 @@ export function ItemDetailPage({
                       <ChevronDown className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                     </span>
                   </label>
+                )}
+                {tracksProblem && (
+                  <p role="alert" className="text-sm font-medium text-danger">
+                    {tracksProblem}
+                  </p>
                 )}
               </div>
             </DetailMenu>
@@ -1258,9 +1253,9 @@ export function ItemDetailPage({
           )}
         </div>
 
-        {error && (
+        {(error || (!showTracks && tracksProblem)) && (
           <p role="alert" className="text-sm font-medium text-[#ff8a80]">
-            {error}
+            {error || tracksProblem}
           </p>
         )}
       </DetailHero>
