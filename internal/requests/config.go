@@ -58,7 +58,12 @@ func maskArrSlot(slot ArrInstanceConfig) ArrInstanceConfig {
 	return slot
 }
 
+// sameOrigin reports whether a saved API key for one address may be used for the other: the same
+// scheme, host and port, with a scheme's usual port the same as none.
 func sameOrigin(a, b string) bool {
+	if a = strings.TrimSpace(a); a != "" && a == strings.TrimSpace(b) {
+		return true
+	}
 	ua, err := url.Parse(strings.TrimSpace(a))
 	if err != nil || ua.Scheme == "" || ua.Host == "" {
 		return false
@@ -67,7 +72,20 @@ func sameOrigin(a, b string) bool {
 	if err != nil || ub.Scheme == "" || ub.Host == "" {
 		return false
 	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && portOf(ua) == portOf(ub)
+}
+
+func portOf(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	}
+	return ""
 }
 
 func normalizeArrSlot(incoming, existing ArrInstanceConfig, isRadarr, isAnime bool) ArrInstanceConfig {

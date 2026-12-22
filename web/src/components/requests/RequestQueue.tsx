@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Ban, Check, ExternalLink, FileText, Loader2, MoreHorizontal, RotateCcw, Send, Trash2 } from 'lucide-react';
 import type { MediaRequest } from '../../lib/api';
-import { adminStatus, mediaTypeLabel, serviceName, timeAgo } from '../../lib/requestStatus';
+import { adminStatus, isBeingSent, mediaTypeLabel, serviceName, timeAgo } from '../../lib/requestStatus';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { PRIMARY_BUTTON, RequestPoster, RequestTitle, StatusLine, TEXT_BUTTON, TONAL_BUTTON } from './parts';
@@ -74,7 +74,7 @@ export function RequestQueue({ requests, actions, surface, onOpen, label }: Queu
         tone="danger"
         title={`Delete the request for ${deleting?.title ?? ''}?`}
         description={
-          deleting && ['approved', 'processing'].includes(deleting.status) && deleting.external_id
+          deleting && ['approved', 'processing', 'declined'].includes(deleting.status) && deleting.external_id
             ? `${personName(deleting)} won’t see it any more. ${serviceName(deleting)} keeps looking for it.`
             : `${deleting ? personName(deleting) : ''} won’t see it any more, and won’t be told.`
         }
@@ -114,12 +114,14 @@ function QueueRow({
   const status = adminStatus(req);
   const busy = actions.busy[req.id];
   const service = serviceName(req);
-  const canSend = req.status === 'approved' && !req.external_id;
+  // Another admin's approval, or the person's own, is on its way: it can still be turned down.
+  const sending = isBeingSent(req);
+  const canSend = req.status === 'approved' && !req.external_id && !sending;
   const name = personName(req);
   const kind = mediaTypeLabel(req.media_type, req.is_anime);
   const meta = [req.year, kind].filter(Boolean).join(' · ');
   // "To approve" says who asked in place of a status every row there shares.
-  const askedLine = page && req.status === 'pending';
+  const askedLine = page && req.status === 'pending' && !sending;
 
   const approve = async () => {
     await actions.approve(req);
@@ -127,28 +129,32 @@ function QueueRow({
   };
   const closeDecline = () => {
     setDeclining(false);
-    window.setTimeout(() => declineButton.current?.focus(), 0);
+    // A failed request is declined from its menu, so there is no button of its own to go back to.
+    if (declineButton.current) window.setTimeout(() => declineButton.current?.focus(), 0);
+    else onSettled();
   };
 
   const grow = 'flex-1 @xl:flex-none';
   let buttons = null;
-  if (req.status === 'pending') {
+  if (req.status === 'pending' || sending) {
     buttons = (
       <>
-        <button
-          type="button"
-          aria-disabled={busy ? true : undefined}
-          onClick={busy ? undefined : () => void approve()}
-          className={`${PRIMARY_BUTTON} ${grow}`}
-        >
-          {busy === 'approve' ? (
-            <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
-          ) : (
-            page && <Check className="w-4 h-4" aria-hidden="true" />
-          )}
-          {busy === 'approve' ? 'Approving…' : 'Approve'}
-          <span className="sr-only"> {req.title}</span>
-        </button>
+        {!sending && (
+          <button
+            type="button"
+            aria-disabled={busy ? true : undefined}
+            onClick={busy ? undefined : () => void approve()}
+            className={`${PRIMARY_BUTTON} ${grow}`}
+          >
+            {busy === 'approve' ? (
+              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
+            ) : (
+              page && <Check className="w-4 h-4" aria-hidden="true" />
+            )}
+            {busy === 'approve' ? 'Approving…' : 'Approve'}
+            <span className="sr-only"> {req.title}</span>
+          </button>
+        )}
         <button
           ref={declineButton}
           type="button"
@@ -221,7 +227,7 @@ function QueueRow({
         >
           {details ? 'Hide details' : 'Show details'}
         </MenuItem>
-        {req.status === 'failed' && (
+        {req.status === 'failed' && !sending && (
           <MenuItem
             icon={<Ban />}
             onSelect={() => {
@@ -233,17 +239,19 @@ function QueueRow({
           </MenuItem>
         )}
       </MenuGroup>
-      <MenuGroup>
-        <MenuItem
-          icon={<Trash2 />}
-          onSelect={() => {
-            setMenuOpen(false);
-            onDelete();
-          }}
-        >
-          Delete request
-        </MenuItem>
-      </MenuGroup>
+      {!sending && (
+        <MenuGroup>
+          <MenuItem
+            icon={<Trash2 />}
+            onSelect={() => {
+              setMenuOpen(false);
+              onDelete();
+            }}
+          >
+            Delete request
+          </MenuItem>
+        </MenuGroup>
+      )}
     </DetailMenu>
   );
 
@@ -253,7 +261,7 @@ function QueueRow({
     <>
       <StatusLine status={status} />
       {status.detail && <p className={`${under} break-words`}>{status.detail}</p>}
-      {req.status === 'failed' && (
+      {req.status === 'failed' && !sending && (
         <p className={under}>
           <button
             type="button"

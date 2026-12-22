@@ -17,6 +17,7 @@ import {
   serviceName,
   timeAgo,
   withoutReplaced,
+  isBeingSent,
   needsApiKey,
 } from '../src/lib/requestStatus.ts';
 
@@ -222,4 +223,28 @@ test('a new address needs its API key typed again', () => {
   assert.equal(needsApiKey(saved, 'https://radarr:7878'), true);
   assert.equal(needsApiKey(saved, ''), false);
   assert.equal(needsApiKey({ url: '', has_api_key: false }, 'http://radarr:7878'), true);
+});
+
+test('a request being sent says so, and one declined meanwhile says where it still is', () => {
+  const sending = req({ status: 'pending', sending: true });
+  assert.equal(isBeingSent(sending), true);
+  assert.equal(adminStatus(sending, NOW).label, 'Being sent to Radarr');
+  assert.equal(requesterStatus(sending, NOW).label, 'Approved');
+
+  const declined = req({ status: 'declined', sending: true, status_note: 'No', external_service: 'sonarr', external_id: 88 });
+  assert.equal(isBeingSent(declined), false);
+  assert.equal(
+    adminStatus(declined, NOW).detail,
+    '“No” Sonarr already has it and may still download it. To stop that, remove it in Sonarr.',
+  );
+  assert.equal(adminStatus(req({ status: 'declined', status_note: 'No' }), NOW).detail, '“No”');
+});
+
+test('the key is asked for exactly when the server would drop the saved one', () => {
+  const saved = (url: string) => ({ url, has_api_key: true });
+  assert.equal(needsApiKey(saved('http://radarr:80'), 'http://radarr'), false);
+  assert.equal(needsApiKey(saved('https://radarr'), 'https://radarr:443/x'), false);
+  assert.equal(needsApiKey(saved('radarr:7878'), 'radarr:7878'), false);
+  assert.equal(needsApiKey(saved('radarr:7878'), 'other:7878'), true);
+  assert.equal(needsApiKey(saved('http://radarr'), 'https://radarr'), true);
 });

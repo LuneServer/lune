@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -186,10 +187,38 @@ func (c *ArrClient) AddMovie(ctx context.Context, cfg ArrInstanceConfig, tmdbID 
 	var created struct {
 		ID int `json:"id"`
 	}
-	if err := c.doJSON(ctx, http.MethodPost, baseURL+"/api/v3/movie", cfg.APIKey, lookup, &created); err != nil {
-		return 0, fmt.Errorf("radarr add movie failed: %w", err)
+	err = c.doJSON(ctx, http.MethodPost, baseURL+"/api/v3/movie", cfg.APIKey, lookup, &created)
+	if err == nil && created.ID > 0 {
+		return created.ID, nil
 	}
-	return created.ID, nil
+	if id := c.findAdded(ctx, baseURL+"/api/v3/movie", "tmdbId", tmdbID, cfg.APIKey); id > 0 {
+		return id, nil
+	}
+	if err == nil {
+		err = errNotAdded
+	}
+	return 0, fmt.Errorf("radarr add movie failed: %w", err)
+}
+
+var errNotAdded = errors.New("it answered, but the title isn't in its list")
+
+// findAdded returns the ID of the title Radarr or Sonarr already has under idField (tmdbId or
+// tvdbId), or 0. Adding one that is there already is refused, and an answer can be lost after the
+// title was added; both are a success for the request.
+func (c *ArrClient) findAdded(ctx context.Context, endpoint, idField string, id int, apiKey string) int {
+	if id <= 0 {
+		return 0
+	}
+	var list []map[string]any
+	if err := c.doJSON(ctx, http.MethodGet, endpoint+"?"+idField+"="+strconv.Itoa(id), apiKey, nil, &list); err != nil {
+		return 0
+	}
+	for _, t := range list {
+		if intFromAny(t[idField]) == id {
+			return intFromAny(t["id"])
+		}
+	}
+	return 0
 }
 
 // AddSeries looks up a TV/anime series in Sonarr (by TVDB ID if available, falling back to TMDB ID)
@@ -262,10 +291,20 @@ func (c *ArrClient) AddSeries(ctx context.Context, cfg ArrInstanceConfig, tmdbID
 	var created struct {
 		ID int `json:"id"`
 	}
-	if err := c.doJSON(ctx, http.MethodPost, baseURL+"/api/v3/series", cfg.APIKey, target, &created); err != nil {
-		return 0, fmt.Errorf("sonarr add series failed: %w", err)
+	err = c.doJSON(ctx, http.MethodPost, baseURL+"/api/v3/series", cfg.APIKey, target, &created)
+	if err == nil && created.ID > 0 {
+		return created.ID, nil
 	}
-	return created.ID, nil
+	if found := intFromAny(target["tvdbId"]); found > 0 {
+		tvdbID = found
+	}
+	if id := c.findAdded(ctx, baseURL+"/api/v3/series", "tvdbId", tvdbID, cfg.APIKey); id > 0 {
+		return id, nil
+	}
+	if err == nil {
+		err = errNotAdded
+	}
+	return 0, fmt.Errorf("sonarr add series failed: %w", err)
 }
 
 // ActiveQueueIDs returns the set of external Radarr movieIds or Sonarr seriesIds

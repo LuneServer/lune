@@ -230,8 +230,14 @@ func (s *Store) CountPendingRequests(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// ErrRequestChanged means a request no longer has the status an update was meant for.
+var ErrRequestChanged = errors.New("media request status changed")
+
 // MediaRequestStatusUpdate specifies fields to update on a media request.
 type MediaRequestStatusUpdate struct {
+	// From limits the update to a request that still has one of these statuses; otherwise nothing is
+	// written and the answer is ErrRequestChanged. Empty updates it whatever its status.
+	From            []string
 	Status          string
 	StatusNote      string
 	ExternalService string
@@ -276,8 +282,15 @@ func (s *Store) UpdateMediaRequestStatus(ctx context.Context, id string, upd Med
 		args = append(args, v)
 	}
 
+	where := " WHERE id = ?"
 	args = append(args, id)
-	res, err := s.db.ExecContext(ctx, "UPDATE media_requests SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...)
+	if len(upd.From) > 0 {
+		where += " AND status IN (?" + strings.Repeat(",?", len(upd.From)-1) + ")"
+		for _, st := range upd.From {
+			args = append(args, st)
+		}
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE media_requests SET "+strings.Join(sets, ", ")+where, args...)
 	if err != nil {
 		if containsUnique(err.Error()) {
 			return ErrAlreadyExists
@@ -285,9 +298,43 @@ func (s *Store) UpdateMediaRequestStatus(ctx context.Context, id string, upd Med
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		if len(upd.From) > 0 {
+			return ErrRequestChanged
+		}
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetMediaRequestExternal records where a request was sent, leaving its status alone.
+func (s *Store) SetMediaRequestExternal(ctx context.Context, id, service string, externalID int) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE media_requests SET external_service = ?, external_id = ? WHERE id = ?
+	`, service, externalID, id)
+	return err
+}
+
+// ListOpenMediaRequests returns every open request (see openRequestStatuses), oldest first.
+func (s *Store) ListOpenMediaRequests(ctx context.Context) ([]MediaRequest, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT `+mediaRequestColumnsR+`
+		FROM media_requests r
+		WHERE r.status IN (`+openRequestStatuses+`)
+		ORDER BY r.created_at, r.id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaRequest
+	for rows.Next() {
+		req, err := scanMediaRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, req)
+	}
+	return out, rows.Err()
 }
 
 // DeleteMediaRequest permanently removes a media request by ID.

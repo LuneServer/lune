@@ -5,7 +5,7 @@ import { LoadError } from '../library/GridPage';
 import { ShowMore } from '../requests/MyRequests';
 import { ListEmpty, RowsSkeleton, TEXT_BUTTON } from '../requests/parts';
 import { RequestQueue } from '../requests/RequestQueue';
-import { useRequestActions, useRequestList } from '../requests/useRequests';
+import { useFollowSending, useRequestActions, useRequestList } from '../requests/useRequests';
 import { RequestSettings } from './RequestSettings';
 import { PANEL } from './ui';
 
@@ -64,7 +64,8 @@ function RequestsList({ enabled, refreshCount, onOpen, onOpenSettings, onPending
     const next = moveCount(counts ?? {}, before.status, after?.status);
     setCounts(next);
     onPendingCountChange?.(next.pending ?? 0);
-  });
+  }, () => list.reload());
+  useFollowSending(list, actions);
 
   const { reload } = list;
   const seenRefresh = useRef(refreshCount);
