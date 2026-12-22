@@ -106,7 +106,7 @@ function RoomDetails({
     <div className="mx-2.5 mt-4 rounded-2xl bg-white/[0.06] px-4 py-4">
       <div className="text-[13px] font-semibold text-white/70">Room code</div>
       <div className="mt-1 flex items-center justify-between gap-3">
-        <span className="text-[28px] font-semibold tracking-[0.12em] tabular-nums select-all">
+        <span className="whitespace-nowrap text-[28px] short:text-[22px] font-semibold tracking-[0.12em] tabular-nums select-all">
           {formatTogetherCode(room.code)}
         </span>
         <button
@@ -117,7 +117,7 @@ function RoomDetails({
               window.setTimeout(() => setCopied(false), 2000);
             }
           }}
-          className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-white/[0.12] hover:bg-white/[0.18] text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+          className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-white/[0.12] hover:bg-white/[0.18] text-[13px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
           {copied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy link'}
