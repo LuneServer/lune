@@ -2061,15 +2061,22 @@ export function TheaterPlayer({
     }
   }, [lastTogetherAction, activeTogether, showTogetherNotice]);
 
-  // Say once when the video stops working for someone else. The lobby shows it beside their name.
-  const failedNames = formatNames(
-    (togetherRoom?.members ?? [])
-      .filter((m) => m.playback_failed && m.status !== 'away' && m.id !== activeTogether?.memberId)
-      .map((m) => m.display_name),
+  // Say once per title when the video stops working for someone else. The lobby shows it beside their name.
+  const failedMembers = (togetherRoom?.members ?? []).filter(
+    (m) => m.playback_failed && m.status !== 'away' && m.id !== activeTogether?.memberId,
   );
+  const failedMembersRef = useRef(failedMembers);
+  failedMembersRef.current = failedMembers;
+  const failedMemberIds = failedMembers.map((m) => m.id).join(' ');
+  const toldFailedRef = useRef<{ itemId: string; ids: Set<string> }>({ itemId: '', ids: new Set() });
   useEffect(() => {
-    if (failedNames) showTogetherNotice(`The video won’t play for ${failedNames}`, 6000);
-  }, [failedNames, showTogetherNotice]);
+    if (toldFailedRef.current.itemId !== itemId) toldFailedRef.current = { itemId, ids: new Set() };
+    const told = toldFailedRef.current.ids;
+    const news = failedMembersRef.current.filter((m) => !told.has(m.id));
+    if (news.length === 0) return;
+    news.forEach((m) => told.add(m.id));
+    showTogetherNotice(`The video won’t play for ${formatNames(news.map((m) => m.display_name))}`, 6000);
+  }, [failedMemberIds, itemId, showTogetherNotice]);
 
   useEffect(() => {
     if (!togetherClosed) return;
