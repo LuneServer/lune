@@ -21,6 +21,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'library or media item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'media item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
+  'subtitle track not found': 'That subtitle file isn’t there any more. Close this and open it again.',
+  'subtitle files have changed': 'The subtitle files have changed since you opened this. Close it and open it again.',
   'series not found': 'This series couldn’t be found.',
   'library path already registered': 'This folder is already in a library.',
   'library not found': 'This library couldn’t be found.',

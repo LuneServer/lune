@@ -301,8 +301,33 @@ func TestSubtitleUploadAndDeleteAPI(t *testing.T) {
 		t.Fatalf("expected 422 for unsupported format, got %d", rec.Code)
 	}
 
-	// 4. Delete the first sidecar subtitle -> 1 track remains.
-	rec = doJSON(t, h, http.MethodDelete, "/api/v1/items/"+item.ID+"/subtitles/0", nil, adminCookie, "")
+	// 4. An admin sees each file's name, without its folder; other people don't see it at all.
+	first := uploadRes2.Subtitles[0]
+	if first.FileName == "" || strings.ContainsAny(first.FileName, `/\`) {
+		t.Fatalf("file_name for an admin = %q; want a bare file name", first.FileName)
+	}
+	member := store.User{ID: "someone-else", Role: "user", AllLibraries: true}
+	current, err := db.GetMediaItem(ctx, item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range streamSvc.InspectItemTracks(ctx, member, current).Subtitles {
+		if tr.FileName != "" {
+			t.Fatalf("file_name shown to a member: %q", tr.FileName)
+		}
+	}
+
+	// 5. A delete that names another file is refused and leaves both files.
+	rec = doJSON(t, h, http.MethodDelete, "/api/v1/items/"+item.ID+"/subtitles/0?file_name=other.srt", nil, adminCookie, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete naming another file: status=%d; want 409", rec.Code)
+	}
+	if current, err = db.GetMediaItem(ctx, item.ID); err != nil || len(streamSvc.InspectItemTracks(ctx, member, current).Subtitles) != 2 {
+		t.Fatalf("a refused delete changed the subtitles (err=%v)", err)
+	}
+
+	// 6. Delete the first sidecar subtitle -> 1 track remains.
+	rec = doJSON(t, h, http.MethodDelete, "/api/v1/items/"+item.ID+"/subtitles/0?file_name="+url.QueryEscape(first.FileName), nil, adminCookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete subtitle status=%d body=%s", rec.Code, rec.Body.String())
 	}

@@ -1193,6 +1193,8 @@ export interface SubtitleStream {
   requires_burn_in?: boolean;
   stream_index?: number;
   url: string;
+  /** A sidecar's file name, without its folder. Only item details for admins have it. */
+  file_name?: string;
 }
 
 export interface SeriesTrackPreference {
@@ -2270,10 +2272,12 @@ export const api = {
       headers: { 'Content-Type': 'application/octet-stream' },
     });
   },
-  deleteItemSubtitle: (id: string, index: number) =>
-    request<ItemSubtitlesMutation>(`/api/v1/items/${encodeURIComponent(id)}/subtitles/${index}`, {
-      method: 'DELETE',
-    }),
+  /** With `fileName`, the server refuses if a different file is at that index now. */
+  deleteItemSubtitle: (id: string, index: number, fileName?: string) =>
+    request<ItemSubtitlesMutation>(
+      `/api/v1/items/${encodeURIComponent(id)}/subtitles/${index}${fileName ? `?file_name=${encodeURIComponent(fileName)}` : ''}`,
+      { method: 'DELETE' },
+    ),
   getSeriesTrackPreference: (libraryId: string, title: string, signal?: AbortSignal) => {
     const q = new URLSearchParams({ library_id: libraryId, title });
     return request<SeriesTrackPreference>(
