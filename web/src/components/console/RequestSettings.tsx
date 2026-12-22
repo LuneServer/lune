@@ -60,14 +60,20 @@ export function RequestSettings({
   const [switchError, setSwitchError] = useState('');
   const editButtons = useRef<Partial<Record<Editing, HTMLButtonElement | null>>>({});
 
+  /** The newest check of each line: a server that takes long to fail may answer after a later one. */
+  const checks = useRef<Partial<Record<ArrSlot, number>>>({});
   const check = useCallback((cfg: RequestsConfig, slots: ArrSlot[]) => {
     for (const slot of slots) {
       const inst = cfg[slot];
+      const id = (checks.current[slot] ?? 0) + 1;
+      checks.current[slot] = id;
       if (!inst.url.trim() || !inst.has_api_key) continue;
       api
         .adminTestArrConnection({ service: serviceOf(slot), slot, url: inst.url.trim(), api_key: '' })
         .catch((): ArrTestResponse => ({ ok: false }))
-        .then((res) => setTests((prev) => ({ ...prev, [slot]: res })));
+        .then((res) => {
+          if (checks.current[slot] === id) setTests((prev) => ({ ...prev, [slot]: res }));
+        });
     }
   }, []);
 
@@ -436,12 +442,16 @@ function ConnectionFields({
   const lastGood = useRef<ArrTestResponse>(undefined);
   if (test?.ok) lastGood.current = test;
   const lists = lastGood.current;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   const run = async () => {
     setTesting(true);
     setTested({ url: draft.url, key: draft.api_key });
     try {
       const res = await api.adminTestArrConnection({ service, slot, url: draft.url.trim(), api_key: draft.api_key.trim() });
+      // Typed over while it was being tested: its folders and qualities aren't this server's.
+      if (draftRef.current.url !== draft.url || draftRef.current.api_key !== draft.api_key) return;
       onTest(res);
       if (res.ok) {
         // A connection that works is meant to be used: turn it on, with the first choices filled in.
