@@ -44,7 +44,7 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { formatServerError } from './lib/errorMessage';
-import { holdBack } from './lib/leaveGuard';
+import { askToLeave, holdBack, holdLink } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
@@ -601,6 +601,8 @@ export function App() {
 
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
   const navigateTo = useCallback((nextView: View) => {
+    setPaletteOpen(false);
+    if (holdLink(() => navigateTo(nextView))) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
@@ -617,7 +619,6 @@ export function App() {
       currentEntryIdRef.current = nextEntryId;
       setHistoryDepth((d) => d + 1);
     }
-    setPaletteOpen(false);
     // Kick off the route chunk download, then commit the filter resets, the view and (in a layout
     // effect on `view`) the scroll reset together in one transition: the old view never renders
     // or re-fetches with cleared filters, and nothing jumps while a lazy chunk is still loading.
@@ -771,6 +772,17 @@ export function App() {
     if (togetherClosed) clearTogether();
   }, [togetherClosed, clearTogether]);
 
+  // The room and the player go together, so ask about anything unsaved before either.
+  const openTogether = useCallback(
+    (res: TogetherRoomResponse, watch: View) => {
+      const session = new WatchTogetherSession(res);
+      askToLeave(
+        () => enterTogether(session, () => navigateTo(watch)),
+        () => void session.leave(),
+      );
+    },
+    [enterTogether, navigateTo],
+  );
   const joinTogether = useCallback(
     (res: TogetherRoomResponse) => enterTogether(new WatchTogetherSession(res)),
     [enterTogether],
@@ -781,11 +793,9 @@ export function App() {
   const startTogether = useCallback(
     async (item: MediaItemSummary, opts: PlaybackLaunchOptions) => {
       const res = await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 });
-      enterTogether(new WatchTogetherSession(res), () =>
-        navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
-      );
+      openTogether(res, { kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts });
     },
-    [enterTogether, navigateTo],
+    [openTogether],
   );
 
   // Invites waiting for this user, refreshed by the `together.invites` live event.
@@ -801,17 +811,17 @@ export function App() {
 
   const acceptTogetherInvite = useCallback(
     async (invite: TogetherInvite) => {
+      // Ask first: accepting tells everyone in the room.
+      if (!(await new Promise<boolean>((done) => askToLeave(() => done(true), () => done(false))))) return;
       const res = await api.acceptTogetherInvite(invite.room_id);
       setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
-      enterTogether(new WatchTogetherSession(res), () =>
-        navigateTo({
-          kind: 'watch',
-          itemId: res.room.item_id,
-          launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
-        }),
-      );
+      openTogether(res, {
+        kind: 'watch',
+        itemId: res.room.item_id,
+        launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
+      });
     },
-    [enterTogether, navigateTo],
+    [openTogether],
   );
   const declineTogetherInvite = useCallback(async (invite: TogetherInvite) => {
     await api.declineTogetherInvite(invite.room_id);
@@ -1993,9 +2003,9 @@ export function App() {
     },
     onOpenProfileSwitcher: () => {
       warmChunk(chunkLoaders.profileSwitcher);
-      setShowProfileSwitcher(true);
+      askToLeave(() => setShowProfileSwitcher(true));
     },
-    onSignOut: handleLogout,
+    onSignOut: () => askToLeave(() => void handleLogout()),
     consoleNav:
       view.kind === 'console' && user.role === 'admin'
         ? { section: view.section, badges: consoleBadges }
@@ -2060,7 +2070,7 @@ export function App() {
       detail: 'Change household profile',
       keywords: 'profile user account kids household pin',
       icon: <Users className={iconClass} />,
-      run: () => setShowProfileSwitcher(true),
+      run: () => askToLeave(() => setShowProfileSwitcher(true)),
     },
     {
       id: 'settings',
@@ -2861,16 +2871,18 @@ export function App() {
           onSelectCollection={(collectionId) =>
             navigateTo({ kind: 'collection', collectionId })
           }
-          onShowAllResults={(q, libraryId) => {
-            if (libraryId) {
-              if (view.kind !== 'library' || view.libraryId !== libraryId) {
-                navigateTo({ kind: 'library', libraryId });
+          onShowAllResults={(q, libraryId) =>
+            askToLeave(() => {
+              if (libraryId) {
+                if (view.kind !== 'library' || view.libraryId !== libraryId) {
+                  navigateTo({ kind: 'library', libraryId });
+                }
+              } else if (view.kind !== 'home') {
+                navigateTo({ kind: 'home' });
               }
-            } else if (view.kind !== 'home') {
-              navigateTo({ kind: 'home' });
-            }
-            setSearch(q);
-          }}
+              setSearch(q);
+            })
+          }
         />
       )}
 
@@ -2934,7 +2946,7 @@ export function App() {
             }}
             onOpenProfiles={() => {
               setShowPrefs(false);
-              setShowProfileSwitcher(true);
+              askToLeave(() => setShowProfileSwitcher(true));
             }}
             watchTogetherEnabled={watchTogetherEnabled}
             onOpenWatchTogether={() => {
