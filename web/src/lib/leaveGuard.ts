@@ -120,14 +120,14 @@ export function holdBack(): boolean {
   const hold = holds[holds.length - 1];
   if (!hold) return false;
   const steps = stepsBetween(hold.at, here());
-  if (hold.close) {
-    hold.close();
-    // Forward was asked for by name, so it still goes there.
-    if (steps > 0) return false;
-  }
+  hold.close?.();
+  // Back only closes a sheet. Forward was asked for by name, so it still goes there, unless the page
+  // under the sheet has something to lose.
+  const question = hold.close && steps <= 0 ? undefined : asking();
+  if (hold.close && steps > 0 && !question) return false;
   if (steps === 0) return true;
   steppingBack = true;
   window.history.go(-steps);
-  if (hold.ask) put(hold as Hold & { ask: Ask }, () => window.history.go(steps), () => {});
+  if (question) put(question, () => window.history.go(steps), () => {});
   return true;
 }

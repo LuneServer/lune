@@ -9,6 +9,7 @@ import {
   pagesToLoad,
   placePage,
   refreshSlots,
+  sortOnReturn,
   stripLetters,
   visibleRows,
 } from '../src/lib/libraryWall.ts';
@@ -90,4 +91,10 @@ test('a page that loses a title to another page is fetched again', () => {
   assert.deepEqual(slots.items.map((m) => m?.id ?? null), ['a', null, 'b', 'c']);
   assert.deepEqual(slots.pages, [1]);
   assert.deepEqual(pagesToLoad(slots, 0, 4, 2), [0]);
+});
+
+test('Back brings back the sort of a list, and nothing else changes the one chosen since', () => {
+  assert.equal(sortOnReturn('library', 'title', 'rating'), 'title');
+  assert.equal(sortOnReturn('discover', 'title', 'rating'), 'title');
+  for (const page of ['home', 'item', 'series', 'console', 'recent']) assert.equal(sortOnReturn(page, 'title', 'rating'), 'rating');
 });

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LuneServer/lune/internal/urlredact"
 	"github.com/LuneServer/lune/internal/version"
 )
 
@@ -106,7 +107,7 @@ func authenticateJellyfin(ctx context.Context, client *http.Client, source, base
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+"/Users/AuthenticateByName", bytes.NewReader(payload))
 	if err != nil {
-		return "", nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return "", nil, fmt.Errorf("%w: %v", ErrInvalidInput, urlredact.Query(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -118,7 +119,7 @@ func authenticateJellyfin(ctx context.Context, client *http.Client, source, base
 		if errors.Is(err, ErrAddressNotAllowed) {
 			return "", nil, fmt.Errorf("%w: %v", ErrInvalidInput, ErrAddressNotAllowed)
 		}
-		return "", nil, fmt.Errorf("%w: %s auth request failed: %v", ErrUpstream, source, err)
+		return "", nil, fmt.Errorf("%w: %s auth request failed: %v", ErrUpstream, source, urlredact.Query(err))
 	}
 	defer resp.Body.Close()
 
@@ -337,7 +338,7 @@ func fetchJellyfinItemsAll(ctx context.Context, client *http.Client, source, bas
 func jellyfinGetJSON(ctx context.Context, client *http.Client, source, baseURL, path, accessToken string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+path, nil)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return fmt.Errorf("%w: %v", ErrInvalidInput, urlredact.Query(err))
 	}
 	req.Header.Set("Accept", "application/json")
 	authHeader := jellyfinAuthHeader(accessToken)
@@ -352,7 +353,7 @@ func jellyfinGetJSON(ctx context.Context, client *http.Client, source, baseURL, 
 		if errors.Is(err, ErrAddressNotAllowed) {
 			return fmt.Errorf("%w: %v", ErrInvalidInput, ErrAddressNotAllowed)
 		}
-		return fmt.Errorf("%w: %s request failed: %v", ErrUpstream, source, err)
+		return fmt.Errorf("%w: %s request failed: %v", ErrUpstream, source, urlredact.Query(err))
 	}
 	defer resp.Body.Close()
 

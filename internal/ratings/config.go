@@ -115,6 +115,7 @@ func (s *Service) loadLastSync(ctx context.Context) *RatingsSyncReport {
 	if json.Unmarshal([]byte(raw), &rep) != nil {
 		return nil
 	}
+	hideSavedSecrets(&rep)
 	return &rep
 }
 

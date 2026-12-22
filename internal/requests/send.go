@@ -72,6 +72,8 @@ type sendResult struct {
 	// recorded is false when the request was declined, or its title added, while it was being sent.
 	// That stands, and what the send led to isn't news to anyone.
 	recorded bool
+	// sent is false when nothing is connected for it, so it waits to be added by hand.
+	sent bool
 }
 
 // send sends req to the Radarr or Sonarr it belongs to and records the outcome, unless req no longer
@@ -123,5 +125,5 @@ func (s *Service) send(ctx context.Context, req store.MediaRequest, reviewerID s
 		return sendResult{}, err
 	}
 	saved, err := s.getRequest(ctx, req.ID)
-	return sendResult{saved: saved, recorded: recorded}, err
+	return sendResult{saved: saved, recorded: recorded, sent: upd.ExternalService != ""}, err
 }

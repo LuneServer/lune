@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,8 +82,12 @@ type Service struct {
 	watcher  *Watcher
 	logger   *slog.Logger
 
-	mu          sync.Mutex
-	scans       map[string]*ScanStatus
+	mu    sync.Mutex
+	scans map[string]*ScanStatus
+	// finishedScans keeps each library's last finished scan, also while a new one is running.
+	finishedScans map[string]ScanStatus
+	// persistMu keeps saved scan statuses in order: the newest snapshot is written last.
+	persistMu   sync.Mutex
 	warnedNoFFP bool
 	// onMediaChanged runs after a scan that indexed new or modified media files.
 	onMediaChanged func(itemIDs []string)
@@ -112,10 +117,11 @@ func NewService(s *store.Store, prober metadata.Prober, logger *slog.Logger) *Se
 		logger = slog.Default()
 	}
 	svc := &Service{
-		store:  s,
-		prober: prober,
-		logger: logger,
-		scans:  make(map[string]*ScanStatus),
+		store:         s,
+		prober:        prober,
+		logger:        logger,
+		scans:         make(map[string]*ScanStatus),
+		finishedScans: make(map[string]ScanStatus),
 	}
 	svc.loadPersistedScans()
 	return svc
@@ -145,6 +151,7 @@ func (s *Service) loadPersistedScans() {
 		cp.LibraryID = id
 		cp.Running = false
 		s.scans[id] = &cp
+		s.finishedScans[id] = cp
 	}
 }
 
@@ -152,20 +159,10 @@ func (s *Service) persistScans(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
 	s.mu.Lock()
-	snapshot := make(map[string]ScanStatus, len(s.scans))
-	for id, st := range s.scans {
-		if st == nil || st.Running || st.FinishedAt == nil || st.FinishedAt.IsZero() {
-			continue
-		}
-		cp := *st
-		cp.LibraryID = id
-		cp.Running = false
-		if len(st.ErrorSamples) > 0 {
-			cp.ErrorSamples = append([]ScanError(nil), st.ErrorSamples...)
-		}
-		snapshot[id] = cp
-	}
+	snapshot := maps.Clone(s.finishedScans)
 	s.mu.Unlock()
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
@@ -499,6 +496,7 @@ func (s *Service) DeleteLibrary(ctx context.Context, id string) error {
 		s.mu.Lock()
 		if st, ok := s.scans[id]; ok && !st.Running {
 			delete(s.scans, id)
+			delete(s.finishedScans, id)
 			removed = true
 		}
 		s.mu.Unlock()
@@ -812,6 +810,8 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 			st.Running = false
 			st.FinishedAt = &now
 			finalStatus = *st
+			finalStatus.ErrorSamples = slices.Clone(st.ErrorSamples)
+			s.finishedScans[lib.ID] = finalStatus
 			hasStatus = true
 		}
 		hook := s.onMediaChanged
@@ -823,6 +823,13 @@ func (s *Service) runScan(ctx context.Context, lib store.Library, force bool, ta
 		addedSample := addedItems
 		changedMu.Unlock()
 		if hasStatus {
+			// The library may have been deleted while it was being scanned.
+			if _, err := s.store.GetLibrary(context.WithoutCancel(ctx), lib.ID); errors.Is(err, store.ErrNotFound) {
+				s.mu.Lock()
+				delete(s.scans, lib.ID)
+				delete(s.finishedScans, lib.ID)
+				s.mu.Unlock()
+			}
 			s.persistScans(ctx)
 		}
 		if hook != nil && len(ids) > 0 {

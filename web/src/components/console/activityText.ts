@@ -1,5 +1,6 @@
-import type { AuditEvent, AuditPerson } from '../../lib/api';
+import type { AuditEvent, AuditPerson, MaintenanceTask } from '../../lib/api';
 import { formatEpisodeCode } from '../../lib/episodeFormat.ts';
+import { TASK_NAMES } from './maintenanceFormat.ts';
 
 /**
  * Turns audit log entries into sentences.
@@ -44,7 +45,8 @@ function strong(text: string): SentencePart {
 
 /** Outside text: quoted, plain and kept to a readable length. The full text is in the detail. */
 function outside(text: string): string {
-  const shown = visibleText(text.trim());
+  // Quotation marks inside it become straight ones, so it can't end the quotation early.
+  const shown = visibleText(text.trim()).replace(/[“”„‟«»‹›〝〞〟＂]/g, '"');
   const chars = Array.from(shown);
   return `“${chars.length > 64 ? `${chars.slice(0, 63).join('')}…` : shown}”`;
 }
@@ -59,9 +61,9 @@ function quoted(ev: AuditEvent): string | null {
   return m ? unquote(m[1]) : null;
 }
 
-/** A key=value field in the detail. */
+/** A key=value field in the detail. Quoted values are stepped over: a name can contain "enabled=true". */
 function field(ev: AuditEvent, key: string): string | null {
-  const m = match(ev, `(?:^|[\\s(])${key}=(?:${QUOTED}|([^\\s)]*))`);
+  const m = match(ev, `^(?:"(?:[^"\\\\]|\\\\.)*"|[^"])*?(?:^|[\\s(])${key}=(?:${QUOTED}|([^\\s)]*))`);
   return m ? (m[1] !== undefined ? unquote(m[1]) : m[2]) : null;
 }
 
@@ -69,8 +71,11 @@ export function personName(p: AuditPerson): string {
   return p.display_name.trim() || p.username;
 }
 
-function actor(ev: AuditEvent, otherwise = 'Someone'): Words {
-  return ev.actor ? strong(personName(ev.actor)) : otherwise;
+/** Who did it. An ID without a name is an account that has been deleted since. */
+function actor(ev: AuditEvent, otherwise: 'Someone' | 'someone' = 'Someone'): Words {
+  if (ev.actor) return strong(personName(ev.actor));
+  if (ev.actor_id) return otherwise === 'Someone' ? 'A deleted account' : 'a deleted account';
+  return otherwise;
 }
 
 /** The account an event is about: its name today, else the account name the server wrote down. */
@@ -134,6 +139,21 @@ const MAINTENANCE_RESULTS: Record<string, string> = {
   skipped: 'It was skipped',
   canceled: 'It was stopped before the end',
 };
+
+/** The fields that say whether a task worked, for entries written before errors were counted. */
+const WORKED_FIELD: Record<string, string> = { optimize_db: 'db_opt', ratings: 'ratings', backup: 'db_backup' };
+
+function maintenanceNote(ev: AuditEvent, oneTask: boolean): string | undefined {
+  const outcome = field(ev, 'outcome');
+  if (!outcome) return undefined;
+  if (outcome === 'completed' || outcome === 'partial') {
+    const errors = field(ev, 'errors');
+    const worked = field(ev, WORKED_FIELD[field(ev, 'task') ?? ''] ?? '');
+    if (oneTask && (errors === null ? worked === 'false' : Number(errors) > 0)) return 'It failed';
+    if (outcome === 'completed' && Number(errors) > 0) return 'Some of it failed';
+  }
+  return MAINTENANCE_RESULTS[outcome] ?? visibleText(outcome);
+}
 
 function lockNote(ev: AuditEvent): string | null {
   const m = match(ev, '; locked for (\\S+)$');
@@ -482,10 +502,11 @@ const EVENTS: Record<string, Builder> = {
   },
   'admin.maintenance_config_updated': say('changed the maintenance settings'),
   'admin.maintenance_run': (ev) => {
-    const outcome = field(ev, 'outcome');
+    const id = field(ev, 'task') ?? '';
+    const task = Object.hasOwn(TASK_NAMES, id) ? TASK_NAMES[id as MaintenanceTask] : null;
     return {
-      say: [actor(ev), ' ran maintenance'],
-      note: outcome ? (MAINTENANCE_RESULTS[outcome] ?? visibleText(outcome)) : undefined,
+      say: task ? [actor(ev), ' ran the maintenance task ', strong(task)] : [actor(ev), ' ran maintenance'],
+      note: maintenanceNote(ev, task !== null),
     };
   },
   'admin.maintenance_canceled': say('stopped maintenance'),
@@ -534,6 +555,7 @@ export function describeEvent(ev: AuditEvent): ActivityText {
   if (!built) {
     const parts: SentencePart[] = [{ text: humanizeEvent(ev.event_type) }];
     if (ev.actor) parts.push({ text: ', by ' }, strong(personName(ev.actor)));
+    else if (ev.actor_id) parts[0].text += ', by a deleted account';
     return { parts, note: ev.detail ? visibleText(ev.detail) : undefined };
   }
   const parts: SentencePart[] = [];

@@ -183,11 +183,15 @@ func TestAuthFlowsEndToEnd(t *testing.T) {
 	if len(auditResp.Events) < 4 {
 		t.Fatalf("expected audit trail entries, got %d", len(auditResp.Events))
 	}
+	admin, err := db.GetUserByUsername(ctx, "dan")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, ev := range auditResp.Events {
 		switch ev.EventType {
 		case "setup.completed", "auth.login":
-			if ev.Actor == nil || ev.Actor.DisplayName != "Dan" {
-				t.Fatalf("%s actor = %+v, want Dan", ev.EventType, ev.Actor)
+			if ev.Actor == nil || ev.Actor.DisplayName != admin.DisplayName {
+				t.Fatalf("%s actor = %+v, want the admin", ev.EventType, ev.Actor)
 			}
 		case "auth.failed", "auth.rate_limited":
 			if ev.Actor != nil || ev.Target != nil {

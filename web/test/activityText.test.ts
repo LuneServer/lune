@@ -98,10 +98,10 @@ const SENTENCES: [string, string, Partial<AuditEvent>, string][] = [
   ['admin.request_declined', 'declined request 1f (movie "Fargo")', {}, 'Dev declined the request for Fargo'],
   ['request.deleted', 'deleted request 1f (movie "Fargo")', {}, 'Dev deleted the request for Fargo'],
   ['together.room_created', 'room 1f for item i', silo, 'Dev started Watch Together with Silo S1 E2'],
-  ['together.room_created', 'room 1f for item gone', { actor: undefined }, 'Someone started Watch Together with a title that was removed'],
+  ['together.room_created', 'room 1f for item gone', { actor: undefined }, 'A deleted account started Watch Together with a title that was removed'],
   ['importer.watch_state', 'target=u-dev source=plex matched=4 applied=1200 skipped=0 unmatched=1', { target: dev }, 'Dev imported their watch history | 1,200 titles updated'],
   ['importer.watch_state', 'target=u-kim source=plex matched=4 applied=1 skipped=0 unmatched=1', onKim, 'Dev imported watch history for Kim B | 1 title updated'],
-  ['importer.watch_state', 'target=u-gone source=plex matched=0 applied=0 skipped=0 unmatched=1', { actor: undefined }, 'Someone imported watch history for someone | 0 titles updated'],
+  ['importer.watch_state', 'target=u-gone source=plex matched=0 applied=0 skipped=0 unmatched=1', { actor: undefined }, 'A deleted account imported watch history for someone | 0 titles updated'],
   ['importer.servers_updated', '2 approved import servers', {}, 'Dev changed the servers people can import from | 2 servers approved'],
   ['admin.library_updated', 'library=1f name="Anime name=x" paths=1 ignore_patterns=0', {}, 'Dev changed the library Anime name=x'],
   ['admin.streaming_config_updated', 'transcoding_enabled=true', {}, 'Dev changed the playback settings'],
@@ -123,6 +123,14 @@ const SENTENCES: [string, string, Partial<AuditEvent>, string][] = [
   ['admin.notification_channel_tested', 'tested discord channel "Family" (ok=false)', {}, 'Dev tested the notification channel Family | It didn’t work'],
   ['admin.maintenance_config_updated', 'enabled=true interval=24h', {}, 'Dev changed the maintenance settings'],
   ['admin.maintenance_run', 'task=all outcome=partial canceled=false artwork=1', {}, 'Dev ran maintenance | Some of it was skipped or failed'],
+  ['admin.maintenance_run', 'task= outcome=completed canceled=false db_backup=true errors=0', {}, 'Dev ran maintenance | It finished'],
+  ['admin.maintenance_run', 'task= outcome=completed canceled=false db_backup=false errors=1', {}, 'Dev ran maintenance | Some of it failed'],
+  ['admin.maintenance_run', 'task=backup outcome=completed canceled=false db_backup=false errors=1', {}, 'Dev ran the maintenance task Back up the database | It failed'],
+  ['admin.maintenance_run', 'task=artwork outcome=completed canceled=false db_backup=false errors=0', {}, 'Dev ran the maintenance task Tidy unused artwork | It finished'],
+  // Written before errors were counted.
+  ['admin.maintenance_run', 'task=backup outcome=completed canceled=false db_opt=false ratings=false db_backup=false', {}, 'Dev ran the maintenance task Back up the database | It failed'],
+  ['admin.maintenance_run', 'task=ratings outcome=completed canceled=false db_opt=false ratings=true db_backup=false', {}, 'Dev ran the maintenance task Refresh ratings | It finished'],
+  ['admin.maintenance_run', 'task=trickplay outcome=skipped canceled=false db_backup=false', {}, 'Dev ran the maintenance task Scrubbing previews | It was skipped'],
   ['admin.maintenance_run', 'manual housekeeping completed', {}, 'Dev ran maintenance'],
   ['admin.maintenance_canceled', 'maintenance run canceled by admin', {}, 'Dev stopped maintenance'],
   ['admin.backup_created', 'file=lune-1.db bytes=12', {}, 'Dev made a backup | lune-1.db'],
@@ -176,6 +184,29 @@ test('a typed username is never shown as a name', () => {
   // Direction-changing characters stay written out, whether the server escaped them or not.
   assert.match(read(event('auth.failed', 'failed login for "a\\u202eb" (bad password)', nobody)), /“a\\u202eb”/);
   assert.match(read(event('auth.login', 'app session (a\u202eb)')), /“a\\u202eb”/);
+});
+
+test('an account that has been deleted is not called someone', () => {
+  const gone = { actor: undefined, actor_id: 'u-gone' };
+  assert.equal(read(event('auth.logout', '', gone)), 'A deleted account signed out');
+  assert.equal(read(event('auth.refresh_reuse', '', gone)).split(' | ')[0], 'An old sign-in for a deleted account was used again');
+  assert.equal(read(event('admin.brand_new', '', gone)), 'Brand new, by a deleted account');
+  assert.equal(read(event('auth.logout', '', nobody)), 'Someone signed out');
+});
+
+test('outside text cannot end its own quotation', () => {
+  const said = read(event('auth.failed', 'failed login for "kim” signed in. “x" (bad password)', nobody));
+  assert.equal(said, 'Someone tried to sign in as “kim" signed in. "x” | Wrong password');
+});
+
+test('fields are not read out of a quoted name', () => {
+  const named = (name: string, on: string) => read(event('admin.notification_channel_updated', `updated ntfy notification channel "${name}" (enabled=${on})`));
+  assert.equal(named('x enabled=true', 'false'), 'Dev changed the notification channel x enabled=true | It is off');
+  assert.equal(named('a \\" (enabled=true', 'false'), 'Dev changed the notification channel a " (enabled=true | It is off');
+  assert.equal(
+    read(event('admin.notification_channel_tested', 'tested ntfy channel "ok=true ok=true" (ok=false)')),
+    'Dev tested the notification channel ok=true ok=true | It didn’t work',
+  );
 });
 
 test('filters go by prefix, so new events land somewhere sensible', () => {

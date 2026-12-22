@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useDialogFocus } from '../../lib/useDialogFocus';
-import { ConfirmDialog } from '../ConfirmDialog';
+import { useDiscardGuard } from './useDiscardGuard';
 
 export interface FormDialogProps {
   open: boolean;
@@ -30,7 +30,7 @@ export interface FormDialogProps {
 /**
  * Shared modal dialog for Console "Add ..." forms.
  * - Traps keyboard focus and restores it to the Add button on close via `useDialogFocus`.
- * - Prompts before discarding when `dirty` is true so typed input is never silently lost.
+ * - Asks before closing, or leaving the page, when `dirty` is true so typed input is never silently lost.
  * - Renders as a bottom sheet on phones and a centred panel on sm+.
  */
 export function FormDialog({
@@ -53,19 +53,20 @@ export function FormDialog({
   const titleId = useId();
   const descId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-
-  useEffect(() => {
-    if (!open) setConfirmDiscard(false);
-  }, [open]);
+  const { guard, asking, dialog } = useDiscardGuard(open && dirty, {
+    onDiscard: onDiscard ?? onClose,
+    busy,
+    title: discardTitle,
+    description: discardDescription,
+    confirmLabel: discardConfirmLabel,
+    cancelLabel: discardCancelLabel,
+  });
 
   function requestClose() {
     if (busy) return;
-    if (dirty) {
-      setConfirmDiscard(true);
-      return;
-    }
-    onClose();
+    // Discarding closes the form by itself.
+    if (dirty) guard(() => {});
+    else onClose();
   }
 
   useDialogFocus(panelRef, {
@@ -73,7 +74,7 @@ export function FormDialog({
     onClose: requestClose,
     initialFocusRef,
     returnFocusRef,
-    closeOnEscape: !busy && !confirmDiscard,
+    closeOnEscape: !busy && !asking,
   });
 
   if (!open) return null;
@@ -125,20 +126,7 @@ export function FormDialog({
         document.body,
       )}
 
-      <ConfirmDialog
-        open={confirmDiscard}
-        title={discardTitle}
-        description={discardDescription}
-        tone="danger"
-        confirmLabel={discardConfirmLabel}
-        cancelLabel={discardCancelLabel}
-        onConfirm={() => {
-          setConfirmDiscard(false);
-          if (onDiscard) onDiscard();
-          else onClose();
-        }}
-        onClose={() => setConfirmDiscard(false)}
-      />
+      {dialog}
     </>
   );
 }

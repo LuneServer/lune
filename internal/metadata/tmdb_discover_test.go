@@ -96,4 +96,7 @@ func TestTMDBErrorsLeaveOutTheAPIKey(t *testing.T) {
 	if strings.Contains(err.Error(), "very-secret-key") || strings.Contains(err.Error(), "api_key") {
 		t.Fatalf("error carries the API key: %v", err)
 	}
+	if !strings.Contains(err.Error(), strings.TrimPrefix(base, "http://")) {
+		t.Fatalf("error should still name the server: %v", err)
+	}
 }

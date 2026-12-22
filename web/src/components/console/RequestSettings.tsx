@@ -138,6 +138,8 @@ export function RequestSettings({
     return () => {
       window.removeEventListener('beforeunload', warn);
       stopGuarding();
+      // Saved while the question was open: there is nothing left to ask about.
+      setAsking(null);
     };
   }, [dirty]);
 

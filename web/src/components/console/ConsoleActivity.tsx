@@ -109,8 +109,9 @@ export function ConsoleActivity({ events, loading = false, failed = false, onRet
                 : 'Nothing of this kind yet.'}
         </p>
       ) : (
-        days.map((day) => (
-          <section key={day.key} aria-label={day.label}>
+        days.map((day, i) => (
+          // A day comes up twice if the server's clock went back, so its turn is part of the key.
+          <section key={`${day.key}:${days.slice(0, i).filter((d) => d.key === day.key).length}`} aria-label={day.label}>
             <h2 className="mt-7 mb-1 text-lg font-semibold tracking-[-0.02em] text-ink">{day.label}</h2>
             <ul className="divide-y divide-tone/[0.08]">
               {day.items.map((ev) => (

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -98,6 +99,71 @@ func TestHiddenHistoryItems(t *testing.T) {
 		if err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%s: hidden = %v, want %v (%v)", c.name, got, c.want, err)
 		}
+	}
+}
+
+// A deleted film is matched to what is left by kind, title and year, folding only A to Z.
+func TestHiddenHistoryMatchesDeletedFilms(t *testing.T) {
+	ctx := context.Background()
+	film := func(id, title string, year int) MediaItem {
+		f := histFilm(id, "open", title, "R")
+		f.Year = nil
+		if year != 0 {
+			f.Year = &year
+		}
+		return f
+	}
+	gone := []MediaItem{
+		film("same-year", "Solaris", 1972), film("other-year", "Dune", 1984), film("no-year", "Ran", 0),
+		film("left-no-year", "Heat", 1995), film("accent", "ÉLAN", 0), film("nothing-left", "Alone", 1990),
+	}
+	s := historyViewerStore(t, gone)
+	var ids []string
+	for _, g := range gone {
+		ids = append(ids, g.ID)
+	}
+	if _, err := s.DeleteMediaItemsByIDs(ctx, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertMediaItemsBatch(ctx, []MediaItem{
+		film("a", "SOLARIS", 1972), film("b", "Dune", 2021), film("c", "ran", 1985), film("d", "Heat", 0), film("e", "élan", 0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.HiddenHistoryItems(ctx, HistoryViewer{UserID: "u", MaxContentRating: "PG"})
+	slices.Sort(got)
+	if want := []string{"left-no-year", "no-year", "same-year"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("hidden = %v, want %v (%v)", got, want, err)
+	}
+}
+
+// The time taken must not grow with deleted films times films in the catalog: compared pair by pair,
+// this many take far longer than the deadline.
+func TestHiddenHistoryItemsInALargeLibrary(t *testing.T) {
+	ctx := context.Background()
+	const films, deleted = 6000, 1500
+	var old, left []MediaItem
+	var ids []string
+	for i := range films {
+		title := fmt.Sprintf("Film %d", i)
+		if i < deleted {
+			old = append(old, histFilm(fmt.Sprintf("old%d", i), "open", title, "R"))
+			ids = append(ids, old[i].ID)
+		}
+		left = append(left, histFilm(fmt.Sprintf("new%d", i), "open", title, "R"))
+	}
+	s := historyViewerStore(t, old)
+	if _, err := s.DeleteMediaItemsByIDs(ctx, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertMediaItemsBatch(ctx, left); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	got, err := s.HiddenHistoryItems(ctx, HistoryViewer{UserID: "u", MaxContentRating: "PG"})
+	if err != nil || len(got) != deleted {
+		t.Errorf("hidden %d of %d (%v)", len(got), deleted, err)
 	}
 }
 

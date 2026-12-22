@@ -23,6 +23,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/LuneServer/lune/internal/urlredact"
 	"github.com/LuneServer/lune/internal/version"
 )
 
@@ -134,7 +135,7 @@ func deliverDiscord(ctx context.Context, client *http.Client, cfg ChannelConfig,
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.WebhookURL, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, urlredact.Path(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgentString())
@@ -165,7 +166,7 @@ func deliverNtfy(ctx context.Context, client *http.Client, cfg ChannelConfig, ev
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(bodyBuf.String()))
 	if err != nil {
-		return 0, err
+		return 0, urlredact.Path(err)
 	}
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	req.Header.Set("User-Agent", userAgentString())
@@ -256,7 +257,7 @@ func deliverPushover(ctx context.Context, client *http.Client, endpoint string, 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return 0, err
+		return 0, urlredact.Path(err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", userAgentString())
@@ -302,7 +303,7 @@ func deliverWebhook(ctx context.Context, client *http.Client, cfg ChannelConfig,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, urlredact.Path(err)
 	}
 	for k, v := range cfg.Headers {
 		req.Header.Set(k, v)
@@ -322,7 +323,7 @@ func deliverWebhook(ctx context.Context, client *http.Client, cfg ChannelConfig,
 func doHTTPDelivery(client *http.Client, req *http.Request, provider string) (int, error) {
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, &deliveryError{retryable: true, msg: fmt.Sprintf("%s request failed: %v", provider, err)}
+		return 0, &deliveryError{retryable: true, msg: fmt.Sprintf("%s request failed: %v", provider, urlredact.Path(err))}
 	}
 	defer resp.Body.Close()
 

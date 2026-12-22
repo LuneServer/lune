@@ -151,7 +151,7 @@ func registerMaintenanceAdminRoutes(r chi.Router, api huma.API, maintSvc *mainte
 		if db != nil {
 			detail := "manual housekeeping completed"
 			if st.LastRun != nil {
-				detail = fmt.Sprintf("task=%s outcome=%s canceled=%t artwork=%d transcode=%d audit_pruned=%d chapters=%d trickplay=%d db_opt=%t ratings=%t db_backup=%t",
+				detail = fmt.Sprintf("task=%s outcome=%s canceled=%t artwork=%d transcode=%d audit_pruned=%d chapters=%d trickplay=%d db_opt=%t ratings=%t db_backup=%t errors=%d",
 					in.Task,
 					st.LastRun.Outcome,
 					st.LastRun.Canceled,
@@ -162,7 +162,8 @@ func registerMaintenanceAdminRoutes(r chi.Router, api huma.API, maintSvc *mainte
 					st.LastRun.TrickplayGenerated,
 					st.LastRun.DatabaseOptimized,
 					st.LastRun.RatingsSynced,
-					st.LastRun.DatabaseBackedUp)
+					st.LastRun.DatabaseBackedUp,
+					len(st.LastRun.Errors))
 			}
 			_ = db.InsertAuditEvent(ctx, store.AuditEvent{
 				EventType: "admin.maintenance_run",

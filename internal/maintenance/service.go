@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 const (
@@ -247,6 +248,12 @@ type RunReport struct {
 	Skipped []SkippedTask `json:"skipped,omitempty"`
 }
 
+// isFullPass reports whether the run covered every enabled task. A new-media pass has no task
+// name either, but only builds chapter stills and trickplay.
+func (r *RunReport) isFullPass() bool {
+	return r.Task == "" && r.Trigger != TriggerNewMedia
+}
+
 // SkippedTask records a housekeeping task that could not run or yielded part-way, with a
 // human-readable reason (e.g. "Library scan in progress").
 type SkippedTask struct {
@@ -318,7 +325,7 @@ func seedTaskResultsFromReport(rep *RunReport) map[string]TaskResult {
 			Reason:     reason,
 		}
 	}
-	if rep.Task == "" || rep.Task == TaskArtwork {
+	if rep.isFullPass() || rep.Task == TaskArtwork {
 		if _, skipped := out[TaskArtwork]; !skipped && (rep.Task == TaskArtwork || rep.ArtworkFilesRemoved > 0 || rep.ArtworkBytesFreed > 0 || rep.Outcome == OutcomeCompleted) {
 			out[TaskArtwork] = TaskResult{
 				FinishedAt:   rep.FinishedAt,
@@ -328,7 +335,7 @@ func seedTaskResultsFromReport(rep *RunReport) map[string]TaskResult {
 			}
 		}
 	}
-	if rep.Task == "" || rep.Task == TaskTranscodeCache {
+	if rep.isFullPass() || rep.Task == TaskTranscodeCache {
 		if _, skipped := out[TaskTranscodeCache]; !skipped && (rep.Task == TaskTranscodeCache || rep.TranscodeItemsRemoved > 0 || rep.TranscodeBytesFreed > 0 || rep.Outcome == OutcomeCompleted) {
 			out[TaskTranscodeCache] = TaskResult{
 				FinishedAt:   rep.FinishedAt,
@@ -338,7 +345,7 @@ func seedTaskResultsFromReport(rep *RunReport) map[string]TaskResult {
 			}
 		}
 	}
-	if rep.Task == "" || rep.Task == TaskAudit {
+	if rep.isFullPass() || rep.Task == TaskAudit {
 		if _, skipped := out[TaskAudit]; !skipped && (rep.Task == TaskAudit || rep.AuditEventsPruned > 0 || rep.Outcome == OutcomeCompleted) {
 			out[TaskAudit] = TaskResult{
 				FinishedAt:   rep.FinishedAt,
@@ -557,16 +564,18 @@ func (s *Service) loadPersisted(ctx context.Context) {
 	if raw, err := s.store.GetSetting(ctx, LastRunSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		var rep RunReport
 		if err := json.Unmarshal([]byte(raw), &rep); err == nil && !rep.StartedAt.IsZero() {
+			hideSavedSecrets(rep.Errors)
 			s.lastRun = &rep
 		}
 	}
 	if raw, err := s.store.GetSetting(ctx, LastFullRunSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		var rep RunReport
 		if err := json.Unmarshal([]byte(raw), &rep); err == nil && !rep.StartedAt.IsZero() {
+			hideSavedSecrets(rep.Errors)
 			s.lastFullRun = &rep
 		}
 	}
-	if s.lastFullRun == nil && s.lastRun != nil && s.lastRun.Task == "" {
+	if s.lastFullRun == nil && s.lastRun != nil && s.lastRun.isFullPass() {
 		cp := *s.lastRun
 		s.lastFullRun = &cp
 	}
@@ -583,11 +592,23 @@ func (s *Service) loadPersisted(ctx context.Context) {
 	if raw, err := s.store.GetSetting(ctx, TaskRunsSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		var saved map[string]TaskResult
 		if err := json.Unmarshal([]byte(raw), &saved); err == nil && len(saved) > 0 {
+			for task, tr := range saved {
+				tr.Error = urlredact.Text(tr.Error)
+				saved[task] = tr
+			}
 			s.taskResults = saved
 		}
 	}
 	if len(s.taskResults) == 0 && s.lastRun != nil {
 		s.taskResults = seedTaskResultsFromReport(s.lastRun)
+	}
+}
+
+// hideSavedSecrets cleans errors saved by older versions, which can hold a service's key inside a
+// failed request's address.
+func hideSavedSecrets(errs []string) {
+	for i, e := range errs {
+		errs[i] = urlredact.Text(e)
 	}
 }
 
@@ -1068,12 +1089,14 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 				ItemsRemoved: removed + thumbsRemoved,
 				BytesFreed:   freed + thumbsFreed,
 			}
-			if runCtx.Err() != nil {
+			if err == nil && thumbErr == nil {
+				// Finished, even if a stop arrived just afterwards.
+			} else if runCtx.Err() != nil {
 				tr.Outcome = OutcomeCanceled
 			} else if err != nil {
 				tr.Outcome = OutcomeFailed
 				tr.Error = err.Error()
-			} else if thumbErr != nil {
+			} else {
 				tr.Outcome = OutcomeFailed
 				tr.Error = thumbErr.Error()
 			}
@@ -1097,7 +1120,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 			ItemsRemoved: removed,
 			BytesFreed:   freed,
 		}
-		if runCtx.Err() != nil {
+		if err != nil && runCtx.Err() != nil {
 			tr.Outcome = OutcomeCanceled
 		} else if err != nil {
 			report.Errors = append(report.Errors, "transcode cache cleanup: "+err.Error())
@@ -1120,7 +1143,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 			Outcome:      OutcomeCompleted,
 			EventsPruned: pruned,
 		}
-		if runCtx.Err() != nil {
+		if err != nil && runCtx.Err() != nil {
 			tr.Outcome = OutcomeCanceled
 		} else if err != nil {
 			report.Errors = append(report.Errors, "audit log pruning: "+err.Error())
@@ -1231,7 +1254,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		optErr := s.store.Optimize(runCtx)
 		cpErr := s.store.CheckpointPassive(runCtx)
 		tr := TaskResult{Outcome: OutcomeCompleted}
-		if runCtx.Err() != nil {
+		if (optErr != nil || cpErr != nil) && runCtx.Err() != nil {
 			tr.Outcome = OutcomeCanceled
 		} else {
 			if optErr != nil {
@@ -1269,14 +1292,14 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 			IMDbMatched:  res.IMDbMatched,
 			MDBListCount: res.MDBListFetched,
 		}
-		if runCtx.Err() != nil {
+		if err != nil && runCtx.Err() != nil {
 			tr.Outcome = OutcomeCanceled
 		} else if err != nil {
 			report.Errors = append(report.Errors, "external ratings: "+err.Error())
 			tr.Outcome = OutcomeFailed
 			tr.Error = err.Error()
 		}
-		report.RatingsSynced = err == nil && runCtx.Err() == nil
+		report.RatingsSynced = err == nil
 		passTasks[TaskRatings] = tr
 		setProgress("ratings", "Syncing external ratings", "", 1, 1, 1)
 	}
@@ -1288,7 +1311,7 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 		ran++
 		created, pruned, totalBytes, err := s.createBackupAndPrune(runCtx, cfg.BackupRetentionCount)
 		tr := TaskResult{Outcome: OutcomeCompleted}
-		if runCtx.Err() != nil {
+		if err != nil && runCtx.Err() != nil {
 			tr.Outcome = OutcomeCanceled
 		} else if err != nil {
 			report.Errors = append(report.Errors, "database backup: "+err.Error())
@@ -1309,7 +1332,16 @@ func (s *Service) runOnce(ctx context.Context, trigger, task string) (RunReport,
 	}
 
 	if runCtx.Err() != nil {
-		report.Canceled = true
+		// A stop that arrives once every task has finished cut nothing short.
+		for name, planned := range map[string]bool{
+			TaskArtwork: runArtwork, TaskTranscodeCache: runTranscode, TaskAudit: runAudit,
+			TaskChapterThumbnails: runChapters, TaskTrickplay: runTrickplay,
+			TaskOptimizeDB: runOptimize, TaskRatings: runRatings, TaskBackup: runBackup,
+		} {
+			if tr, reached := passTasks[name]; planned && (!reached || tr.Outcome == OutcomeCanceled) {
+				report.Canceled = true
+			}
+		}
 	}
 	report.Skipped = skipped
 	switch {

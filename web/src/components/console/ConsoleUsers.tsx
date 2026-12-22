@@ -31,6 +31,8 @@ import { QUALITY_LADDER, formatMbps } from '../../lib/autoQuality';
 import { copyText } from '../../lib/clipboard';
 import { formatServerError } from '../../lib/errorMessage';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { deletedProfilesText } from './accountText';
+import { useDiscardGuard } from './useDiscardGuard';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
 import { ProfileAvatar } from '../ProfileAvatar';
@@ -102,6 +104,7 @@ export function ConsoleUsers({
 
   // Inline Edit panel
   const [editUserId, setEditUserId] = useState('');
+  const [editSnapshot, setEditSnapshot] = useState('');
   const [editDisplay, setEditDisplay] = useState('');
   const [editRole, setEditRole] = useState<'member' | 'admin'>('member');
   const [editAllLibs, setEditAllLibs] = useState(true);
@@ -128,6 +131,8 @@ export function ConsoleUsers({
   const [userSessions, setUserSessions] = useState<SessionInfo[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [sessionsErr, setSessionsErr] = useState('');
+  // Grows each time the panel opens or closes, so a late reply for another account is dropped.
+  const sessionsTurnRef = useRef(0);
 
   // Airlock per-user device admission panel
   const [airlockActive, setAirlockActive] = useState(false);
@@ -270,28 +275,77 @@ export function ConsoleUsers({
     }
   }
 
-  function openEdit(u: AdminUser) {
-    if (editUserId === u.id) {
-      setEditUserId('');
-      return;
-    }
+  const editFields = JSON.stringify([
+    editDisplay,
+    editRole,
+    editAllLibs,
+    [...editLibIds].sort(),
+    editCanRequest,
+    editAutoApprove,
+    editRequireTOTP,
+    editMaxRating,
+    editIsKids,
+    editHouseholdVisible,
+    editRemoteCap,
+  ]);
+  const isListed = (id: string) => users.some((u) => u.id === id);
+  const { guard: beforeLeavingForm, dialog: discardDialog } = useDiscardGuard(
+    (isListed(editUserId) && editFields !== editSnapshot) || (isListed(resetUserId) && resetPassword !== ''),
+    { onDiscard: closePanels },
+  );
+
+  function closePanels() {
+    setEditUserId('');
     setResetUserId('');
-    setSessionsUserId('');
+    setResetPassword('');
     setAdmitUserId('');
+    setSessionsUserId('');
+    sessionsTurnRef.current += 1;
+  }
+
+  function openEdit(u: AdminUser) {
+    const wasOpen = editUserId === u.id;
+    closePanels();
+    if (wasOpen) return;
+    const display = u.display_name;
+    const role = u.role;
+    const libIds = u.library_ids ?? [];
+    const canRequest = u.can_request ?? true;
+    const autoApprove = u.auto_approve_requests ?? false;
+    const requireTOTP = Boolean(u.totp_required);
+    const maxRating = u.max_content_rating ?? '';
+    const isKids = Boolean(u.is_kids);
+    const householdVisible = u.household_visible !== false;
+    const remoteCap = u.remote_max_bitrate ?? 0;
     setEditDisplayErr('');
     setEditErr('');
     setEditUserId(u.id);
-    setEditDisplay(u.display_name);
-    setEditRole(u.role);
+    setEditDisplay(display);
+    setEditRole(role);
     setEditAllLibs(u.all_libraries);
-    setEditLibIds(u.library_ids ?? []);
-    setEditCanRequest(u.can_request ?? true);
-    setEditAutoApprove(u.auto_approve_requests ?? false);
-    setEditRequireTOTP(Boolean(u.totp_required));
-    setEditMaxRating(u.max_content_rating ?? '');
-    setEditIsKids(Boolean(u.is_kids));
-    setEditHouseholdVisible(u.household_visible !== false);
-    setEditRemoteCap(u.remote_max_bitrate ?? 0);
+    setEditLibIds(libIds);
+    setEditCanRequest(canRequest);
+    setEditAutoApprove(autoApprove);
+    setEditRequireTOTP(requireTOTP);
+    setEditMaxRating(maxRating);
+    setEditIsKids(isKids);
+    setEditHouseholdVisible(householdVisible);
+    setEditRemoteCap(remoteCap);
+    setEditSnapshot(
+      JSON.stringify([
+        display,
+        role,
+        u.all_libraries,
+        [...libIds].sort(),
+        canRequest,
+        autoApprove,
+        requireTOTP,
+        maxRating,
+        isKids,
+        householdVisible,
+        remoteCap,
+      ]),
+    );
   }
 
   async function handleSaveEdit(e: FormEvent, u: AdminUser) {
@@ -316,7 +370,7 @@ export function ConsoleUsers({
         household_visible: editHouseholdVisible,
         remote_max_bitrate: editRemoteCap,
       });
-      setEditUserId('');
+      setEditUserId((open) => (open === u.id ? '' : open));
       onChanged();
     } catch (err) {
       setEditErr(
@@ -326,35 +380,36 @@ export function ConsoleUsers({
   }
 
   async function openSessions(u: AdminUser) {
-    if (sessionsUserId === u.id) {
-      setSessionsUserId('');
-      return;
-    }
-    setEditUserId('');
-    setResetUserId('');
-    setAdmitUserId('');
+    const wasOpen = sessionsUserId === u.id;
+    closePanels();
+    if (wasOpen) return;
+    const turn = sessionsTurnRef.current;
     setSessionsErr('');
+    setUserSessions([]);
     setSessionsUserId(u.id);
     setLoadingSessions(true);
     try {
       const res = await api.listUserSessions(u.id);
-      setUserSessions(res.sessions);
+      if (sessionsTurnRef.current === turn) setUserSessions(res.sessions);
     } catch (err) {
+      if (sessionsTurnRef.current !== turn) return;
       setSessionsErr(
         err instanceof ApiError ? formatServerError(err.message, 'Couldn’t load sessions.') : 'Couldn’t load sessions.',
       );
     } finally {
-      setLoadingSessions(false);
+      if (sessionsTurnRef.current === turn) setLoadingSessions(false);
     }
   }
 
   async function handleRevokeAllSessions(u: AdminUser) {
+    const turn = sessionsTurnRef.current;
     setSessionsErr('');
     try {
       await api.revokeUserSessions(u.id);
-      setUserSessions([]);
+      if (sessionsTurnRef.current === turn) setUserSessions([]);
       onChanged();
     } catch (err) {
+      if (sessionsTurnRef.current !== turn) return;
       setSessionsErr(
         err instanceof ApiError ? formatServerError(err.message, 'Couldn’t sign out sessions.') : 'Couldn’t sign out sessions.',
       );
@@ -436,6 +491,9 @@ export function ConsoleUsers({
   }
 
   const ownerById = new Map(users.map((u) => [u.id, u]));
+  const deletedProfiles = confirmDeleteUser
+    ? deletedProfilesText(users.filter((u) => u.owner_id === confirmDeleteUser.id).map((u) => u.display_name || u.username))
+    : '';
 
   return (
     <div className="space-y-6">
@@ -553,7 +611,7 @@ export function ConsoleUsers({
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEdit(u)}
+                        onClick={() => beforeLeavingForm(() => openEdit(u))}
                         className={`${TONAL_PILL} ${editUserId === u.id ? 'bg-tone/16' : ''}`}
                       >
                         <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
@@ -561,7 +619,7 @@ export function ConsoleUsers({
                       </button>
                       <button
                         type="button"
-                        onClick={() => openSessions(u)}
+                        onClick={() => beforeLeavingForm(() => void openSessions(u))}
                         className={`${TONAL_PILL} ${sessionsUserId === u.id ? 'bg-tone/16' : ''}`}
                       >
                         <Laptop className="w-3.5 h-3.5" aria-hidden="true" />
@@ -592,12 +650,11 @@ export function ConsoleUsers({
                               icon={<KeyRound className="w-4 h-4" />}
                               onSelect={() => {
                                 setMenuFor('');
-                                setEditUserId('');
-                                setSessionsUserId('');
-                                setAdmitUserId('');
-                                setResetErr('');
-                                setResetPassword('');
-                                setResetUserId(resetUserId === u.id ? '' : u.id);
+                                beforeLeavingForm(() => {
+                                  closePanels();
+                                  setResetErr('');
+                                  setResetUserId(resetUserId === u.id ? '' : u.id);
+                                });
                               }}
                             >
                               Reset password
@@ -608,13 +665,13 @@ export function ConsoleUsers({
                               icon={<Tv className="w-4 h-4" />}
                               onSelect={() => {
                                 setMenuFor('');
-                                setEditUserId('');
-                                setSessionsUserId('');
-                                setResetUserId('');
-                                setAdmitPair(null);
-                                setAdmitKnock('');
-                                setAdmitErr('');
-                                setAdmitUserId(admitUserId === u.id ? '' : u.id);
+                                beforeLeavingForm(() => {
+                                  closePanels();
+                                  setAdmitPair(null);
+                                  setAdmitKnock('');
+                                  setAdmitErr('');
+                                  setAdmitUserId(admitUserId === u.id ? '' : u.id);
+                                });
                               }}
                             >
                               Admit device
@@ -929,7 +986,7 @@ export function ConsoleUsers({
                       {loadingSessions ? (
                         <p className="text-sm text-ink-secondary">Loading sessions…</p>
                       ) : userSessions.length === 0 ? (
-                        <p className="text-sm text-ink-secondary">No active sessions.</p>
+                        sessionsErr ? null : <p className="text-sm text-ink-secondary">No active sessions.</p>
                       ) : (
                         <div className="space-y-1.5">
                           {userSessions.map((s) => (
@@ -1315,16 +1372,21 @@ export function ConsoleUsers({
         )}
       </FormDialog>
 
+      {discardDialog}
+
       {/* Confirm Delete Account Dialog */}
       <ConfirmDialog
         open={confirmDeleteUser !== null}
         title={confirmDeleteUser ? `Delete ${confirmDeleteUser.display_name}?` : 'Delete account?'}
         description={
           confirmDeleteUser ? (
-            <p>
-              This permanently deletes <span className="font-medium text-ink">{confirmDeleteUser.display_name}</span>{' '}
-              (@{confirmDeleteUser.username}), along with their watch history, watchlist, and active sessions.
-            </p>
+            <>
+              <p>
+                This permanently deletes <span className="font-medium text-ink">{confirmDeleteUser.display_name}</span>{' '}
+                (@{confirmDeleteUser.username}), along with their watch history, watchlist, and active sessions.
+              </p>
+              {deletedProfiles && <p className="text-ink">{deletedProfiles}</p>}
+            </>
           ) : null
         }
         tone="danger"

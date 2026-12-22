@@ -73,6 +73,54 @@ export const TASK_NAMES: Record<MaintenanceTask, string> = Object.fromEntries(
   MAINTENANCE_TASKS.map((t) => [t.id, t.name]),
 ) as Record<MaintenanceTask, string>;
 
+export function taskEnabledInConfig(task: MaintenanceTask, cfg: MaintenanceConfig): boolean {
+  switch (task) {
+    case 'artwork':
+      return cfg.cleanup_orphaned_artwork;
+    case 'transcode_cache':
+      return cfg.cleanup_transcode_cache;
+    case 'audit':
+      return cfg.prune_audit_logs;
+    case 'chapter_thumbnails':
+      return cfg.generate_chapter_thumbnails;
+    case 'trickplay':
+      return Boolean(cfg.generate_trickplay);
+    case 'ratings':
+      return cfg.sync_external_ratings ?? true;
+    case 'optimize_db':
+      return cfg.optimize_database;
+    case 'backup':
+      return cfg.backup_database ?? true;
+  }
+}
+
+/** The line shown after someone ran one task, or all of them, by hand. */
+export function describeManualRun(
+  label: string,
+  run: MaintenanceRunReport | undefined,
+): { text: string; warn: boolean } {
+  if (!run) return { text: `${label} finished.`, warn: false };
+  if (run.canceled || run.outcome === 'canceled') return { text: `${label} cancelled.`, warn: true };
+  const skipped = run.skipped ?? [];
+  const errors = (run.errors ?? []).filter((e) => !isDailyLimitOnly(e)).join('; ');
+  if (skipped.length === 0) {
+    return errors
+      ? { text: `${label} finished with errors: ${errors}`, warn: true }
+      : { text: `${label} finished.`, warn: false };
+  }
+  const reasons = skipped
+    .map((s) => `${s.task in TASK_NAMES ? TASK_NAMES[s.task as MaintenanceTask] : s.task}: ${s.reason}`)
+    .join('; ');
+  if (errors) {
+    return { text: `${label} finished with errors: ${errors}. Some tasks paused (${reasons}).`, warn: true };
+  }
+  const allSkipped = run.outcome ? run.outcome === 'skipped' : Boolean(run.task);
+  return {
+    text: allSkipped ? `${label} paused (${reasons}).` : `${label} finished with paused tasks (${reasons}).`,
+    warn: true,
+  };
+}
+
 const MONTHS = [
   'January',
   'February',
@@ -90,6 +138,12 @@ const MONTHS = [
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+/** Whole calendar days from `now` to `d`, whatever the time of day: 1 is tomorrow, -1 yesterday. */
+function calendarDaysFrom(now: Date, d: Date): number {
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  return Math.round((start(d) - start(now)) / 86400000);
 }
 
 function sameCalendarDay(a: Date, b: Date): boolean {
@@ -177,7 +231,7 @@ export function formatRelativeExpiry(iso?: string, now: Date = new Date()): stri
   const diffMs = d.getTime() - now.getTime();
   const absMin = Math.floor(Math.abs(diffMs) / 60000);
   const absHr = Math.round(Math.abs(diffMs) / 3600000);
-  const absDays = Math.round(Math.abs(diffMs) / 86400000);
+  const absDays = Math.abs(calendarDaysFrom(now, d));
   const dateLabel =
     d.getFullYear() === now.getFullYear()
       ? `${d.getDate()} ${MONTHS[d.getMonth()]}`
@@ -189,9 +243,7 @@ export function formatRelativeExpiry(iso?: string, now: Date = new Date()): stri
     if (Math.abs(diffMs) < 24 * 3600000) {
       return `Expires in ${absHr} ${absHr === 1 ? 'hour' : 'hours'}`;
     }
-    const tomorrow = new Date(now);
-    tomorrow.setDate(now.getDate() + 1);
-    if (sameCalendarDay(d, tomorrow) || absDays === 1) return 'Expires tomorrow';
+    if (absDays === 1) return 'Expires tomorrow';
     if (absDays <= 60) return `Expires in ${absDays} days`;
     return `Expires ${dateLabel}`;
   }
@@ -201,9 +253,7 @@ export function formatRelativeExpiry(iso?: string, now: Date = new Date()): stri
   if (Math.abs(diffMs) < 24 * 3600000 && sameCalendarDay(d, now)) {
     return `Expired ${absHr} ${absHr === 1 ? 'hour' : 'hours'} ago`;
   }
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (sameCalendarDay(d, yesterday) || absDays === 1) return 'Expired yesterday';
+  if (absDays === 1) return 'Expired yesterday';
   if (absDays <= 60) return `Expired ${absDays} days ago`;
   return `Expired ${dateLabel}`;
 }
@@ -216,18 +266,26 @@ export function formatExactDateTime(iso?: string): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-/** True when a ratings sync report ended with any provider failure or rate limit. */
+/** True when a provider failed. Stopping at MDBList's daily limit is normal on a free key, not a failure. */
 export function ratingsSyncHasError(sync?: RatingsSyncReport | null): boolean {
-  if (!sync) return false;
-  return Boolean(sync.imdb_error || sync.mdblist_error || sync.mdblist_rate_limited);
+  return Boolean(sync && (sync.imdb_error || sync.mdblist_error));
+}
+
+const DAILY_LIMIT_NOTE = 'Reached MDBList’s daily limit. The rest will be refreshed next time.';
+
+/** Older servers saved the daily limit as an error. */
+function isDailyLimitOnly(error?: string): boolean {
+  return (error ?? '').replace(/^external ratings: /, '').trim() === 'mdblist rate limit reached';
 }
 
 /** Returns the timestamp of the last ratings sync that actually worked, never a failed attempt. */
 export function ratingsLastWorkedAt(ratings?: RatingsStatus | null): string | undefined {
   if (!ratings) return undefined;
   if (ratings.last_successful_at) return ratings.last_successful_at;
-  if (ratings.last_sync?.finished_at && !ratingsSyncHasError(ratings.last_sync)) {
-    return ratings.last_sync.finished_at;
+  const sync = ratings.last_sync;
+  if (sync?.finished_at && !ratingsSyncHasError(sync)) {
+    const didNothing = sync.mdblist_rate_limited && !sync.mdblist_fetched && !sync.imdb_matched;
+    if (!didNothing) return sync.finished_at;
   }
   return undefined;
 }
@@ -238,7 +296,6 @@ export function ratingsErrorSummary(sync?: RatingsSyncReport | null): string {
   const parts: string[] = [];
   if (sync.imdb_error) parts.push(`IMDb: ${sync.imdb_error}`);
   if (sync.mdblist_error) parts.push(`MDBList: ${sync.mdblist_error}`);
-  if (sync.mdblist_rate_limited && !sync.mdblist_error) parts.push('MDBList daily limit reached');
   return parts.join(' · ');
 }
 
@@ -251,6 +308,11 @@ export interface TaskDisplayState {
   detailNote?: string;
 }
 
+/** A pass over every task. A new-media pass names no task either, but only builds pictures. */
+function isFullPass(run: MaintenanceRunReport): boolean {
+  return !run.task && run.trigger !== 'new_media';
+}
+
 /** Derive a per-task result from `status.task_results`, falling back to `status.last_run` for older servers. */
 export function resolveTaskResult(
   task: MaintenanceTask,
@@ -258,7 +320,11 @@ export function resolveTaskResult(
 ): MaintenanceTaskResult | undefined {
   if (!status) return undefined;
   const direct = status.task_results?.[task];
-  if (direct) return direct;
+  if (direct) {
+    return task === 'ratings' && isDailyLimitOnly(direct.error)
+      ? { ...direct, outcome: 'completed', error: undefined }
+      : direct;
+  }
   const run = status.last_run;
   if (!run || !run.finished_at) return undefined;
 
@@ -277,7 +343,8 @@ export function resolveTaskResult(
   }
 
   const singleTaskMatches = run.task === task;
-  const fullPass = !run.task;
+  const fullPass =
+    isFullPass(run) || (!run.task && (task === 'chapter_thumbnails' || task === 'trickplay'));
   if (!singleTaskMatches && !fullPass) return undefined;
 
   if (run.canceled || run.outcome === 'canceled') {
@@ -369,6 +436,24 @@ export function resolveTaskResult(
   }
 }
 
+/**
+ * Whether a task needs attention now: its latest try failed, it is still switched on, and for
+ * ratings, no later refresh (from Libraries, for example) has worked.
+ */
+export function isTaskFailing(
+  task: MaintenanceTask,
+  status: MaintenanceStatus | null,
+  enabled: boolean,
+  ratingsStatus?: RatingsStatus | null,
+): boolean {
+  if (!enabled) return false;
+  if (task === 'ratings' && ratingsSyncHasError(ratingsStatus?.last_sync)) return true;
+  const res = resolveTaskResult(task, status);
+  if (!res || (res.outcome !== 'failed' && !res.error)) return false;
+  const workedAt = task === 'ratings' ? ratingsLastWorkedAt(ratingsStatus) : undefined;
+  return !(workedAt && new Date(workedAt).getTime() > new Date(res.finished_at).getTime());
+}
+
 function plainSkipReason(reason?: string): string {
   const raw = (reason ?? '').trim();
   if (!raw) return 'Paused';
@@ -412,49 +497,43 @@ export function describeTaskState(
     };
   }
 
-  if (task === 'ratings' && ratingsStatus) {
-    const workedAt = ratingsLastWorkedAt(ratingsStatus);
+  const res = resolveTaskResult(task, status);
+  const resFailed = Boolean(res && (res.outcome === 'failed' || res.error));
+  const failing = isTaskFailing(task, status, enabled, ratingsStatus);
+  const workedAt = task === 'ratings' ? ratingsLastWorkedAt(ratingsStatus) : undefined;
+  const limitNote = task === 'ratings' && ratingsStatus?.last_sync?.mdblist_rate_limited ? DAILY_LIMIT_NOTE : undefined;
+
+  if (failing && task === 'ratings' && ratingsStatus) {
     const workedWhen = formatPastDay(workedAt, now);
-    if (ratingsSyncHasError(ratingsStatus.last_sync)) {
-      return {
-        tone: 'danger',
-        summary: workedWhen
-          ? `Latest try failed · last worked ${workedWhen === 'Last night' || workedWhen === 'Today' || workedWhen === 'Yesterday' ? workedWhen.toLowerCase() : workedWhen}`
-          : 'Latest try failed',
-        detailNote: ratingsErrorSummary(ratingsStatus.last_sync),
-      };
-    }
-    const res = resolveTaskResult('ratings', status);
-    if (!res && workedAt) {
-      const matched = ratingsStatus.stats?.imdb ?? 0;
-      return {
-        tone: 'healthy',
-        summary: matched > 0 ? `${workedWhen}, ${matched} matched` : workedWhen || 'Up to date',
-      };
-    }
+    return {
+      tone: 'danger',
+      summary: workedWhen
+        ? `Latest try failed · last worked ${workedWhen === 'Last night' || workedWhen === 'Today' || workedWhen === 'Yesterday' ? workedWhen.toLowerCase() : workedWhen}`
+        : 'Latest try failed',
+      detailNote: ratingsErrorSummary(ratingsStatus.last_sync) || res?.error,
+    };
   }
 
-  const res = resolveTaskResult(task, status);
-  if (!res) {
-    if (!enabled) {
-      return { tone: 'idle', summary: 'Off' };
-    }
-    return { tone: 'idle', summary: 'Not run yet' };
+  if (!enabled && (!res || resFailed)) {
+    return { tone: 'idle', summary: 'Off', ...(res?.error ? { detailNote: `The last try failed: ${res.error}` } : {}) };
   }
+
+  // Ratings are also refreshed outside maintenance, which can be the only or the latest news.
+  if (workedAt && (!res || resFailed)) {
+    const workedWhen = formatPastDay(workedAt, now);
+    const matched = ratingsStatus?.stats?.imdb ?? 0;
+    return {
+      tone: 'healthy',
+      summary: matched > 0 ? `${workedWhen}, ${matched} matched` : workedWhen || 'Up to date',
+      detailNote: limitNote,
+    };
+  }
+
+  if (!res) return { tone: 'idle', summary: 'Not run yet' };
 
   const when = formatPastDay(res.finished_at, now);
 
-  if (res.outcome === 'failed' || res.error) {
-    if (task === 'ratings' && ratingsStatus) {
-      const workedWhen = formatPastDay(ratingsLastWorkedAt(ratingsStatus), now);
-      return {
-        tone: 'danger',
-        summary: workedWhen
-          ? `Latest try failed · last worked ${workedWhen === 'Last night' || workedWhen === 'Today' || workedWhen === 'Yesterday' ? workedWhen.toLowerCase() : workedWhen}`
-          : 'Latest try failed',
-        detailNote: res.error || ratingsErrorSummary(ratingsStatus.last_sync),
-      };
-    }
+  if (failing) {
     return {
       tone: 'danger',
       summary: when ? `Failed (${when.toLowerCase()})` : 'Failed',
@@ -530,9 +609,9 @@ export function describeTaskState(
     case 'ratings': {
       const matched = res.imdb_matched ?? 0;
       if (matched > 0) {
-        return { tone: 'healthy', summary: `${when}, ${matched} matched` };
+        return { tone: 'healthy', summary: `${when}, ${matched} matched`, detailNote: limitNote };
       }
-      return { tone: 'healthy', summary: when || 'Up to date' };
+      return { tone: 'healthy', summary: when || 'Up to date', detailNote: limitNote };
     }
     case 'optimize_db':
       return { tone: 'healthy', summary: when || 'Completed' };
@@ -578,7 +657,7 @@ export function describeMaintenanceHeadline(
   }
 
   const fullRun: MaintenanceRunReport | undefined =
-    status?.last_full_run ?? (status?.last_run && !status.last_run.task ? status.last_run : undefined);
+    status?.last_full_run ?? (status?.last_run && isFullPass(status.last_run) ? status.last_run : undefined);
   const fullWhen = fullRun ? formatPastDay(fullRun.finished_at, now) : '';
   const fullWhenLower = lowerWhen(fullWhen);
 
@@ -590,18 +669,10 @@ export function describeMaintenanceHeadline(
       ? `Last full run ${fullWhenLower} · Automatic schedule is off`
       : 'Automatic schedule is off · run tasks by hand whenever you need';
 
-  // Count tasks whose latest recorded state failed (including a failed ratings sync).
-  const failedTasks = new Set<string>();
-  for (const [taskId, tr] of Object.entries(status?.task_results ?? {})) {
-    if (tr && (tr.outcome === 'failed' || Boolean(tr.error))) {
-      failedTasks.add(taskId);
-    }
-  }
-  if (ratingsStatus && ratingsSyncHasError(ratingsStatus.last_sync)) {
-    failedTasks.add('ratings');
-  }
-  if (failedTasks.size > 0) {
-    const count = failedTasks.size;
+  const count = MAINTENANCE_TASKS.filter((t) =>
+    isTaskFailing(t.id, status, taskEnabledInConfig(t.id, cfg), ratingsStatus),
+  ).length;
+  if (count > 0) {
     return {
       tone: 'danger',
       title: count === 1 ? '1 task failed' : `${count} tasks failed`,
@@ -609,9 +680,10 @@ export function describeMaintenanceHeadline(
     };
   }
 
-  if (fullRun && fullRun.errors && fullRun.errors.length > 0) {
+  if (fullRun?.errors?.some((e) => !isDailyLimitOnly(e))) {
     return {
-      tone: 'danger',
+      // With results for each task, what failed then has worked since or is switched off.
+      tone: status?.task_results ? 'warning' : 'danger',
       title: fullWhenLower ? `Last full run had a problem ${fullWhenLower}` : 'Last full run had a problem',
       subtitle: nextLine,
     };

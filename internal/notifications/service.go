@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 const (
@@ -440,6 +441,14 @@ func (s *Service) deliverOnce(ctx context.Context, provider string, cfg ChannelC
 
 func toChannelDTO(r store.NotificationChannel, mask bool) Channel {
 	cfg := decodeChannelConfig(r.ConfigJSON)
+	// Errors saved by older versions can hold the webhook's address, which is itself the secret.
+	lastError := r.LastError
+	for _, address := range []string{cfg.WebhookURL, cfg.URL} {
+		if address != "" {
+			lastError = strings.ReplaceAll(lastError, address, "[hidden]")
+		}
+	}
+	lastError = urlredact.Text(lastError)
 	if mask {
 		cfg = cfg.Masked(r.Provider)
 	}
@@ -452,7 +461,7 @@ func toChannelDTO(r store.NotificationChannel, mask bool) Channel {
 		Config:     cfg,
 		LastEvent:  r.LastEvent,
 		LastSentAt: r.LastSentAt,
-		LastError:  r.LastError,
+		LastError:  lastError,
 		CreatedAt:  r.CreatedAt,
 		UpdatedAt:  r.UpdatedAt,
 	}

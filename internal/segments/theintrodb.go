@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/LuneServer/lune/internal/store"
+	"github.com/LuneServer/lune/internal/urlredact"
 )
 
 // DefaultTheIntroDBBaseURL is the public TheIntroDB v4 API (https://theintrodb.org). Reads need
@@ -172,7 +173,7 @@ func (c *TheIntroDBClient) Media(ctx context.Context, q theIntroDBQuery) (TheInt
 	params.Set("details", "true")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+"/media?"+params.Encode(), nil)
 	if err != nil {
-		return TheIntroDBResponse{}, err
+		return TheIntroDBResponse{}, urlredact.Query(err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if c.UserAgent != "" {
@@ -184,7 +185,7 @@ func (c *TheIntroDBClient) Media(ctx context.Context, q theIntroDBQuery) (TheInt
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return TheIntroDBResponse{}, err
+		return TheIntroDBResponse{}, urlredact.Query(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
