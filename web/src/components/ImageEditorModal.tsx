@@ -200,7 +200,7 @@ export function ImageEditorModal({
                 }`}
               >
                 {k.label}
-                {locked[k.kind] && <Lock className="w-3.5 h-3.5" aria-label="locked" />}
+                {locked[k.kind] && <Lock className="w-3.5 h-3.5" aria-label="kept" />}
               </button>
             );
           })}
@@ -232,8 +232,8 @@ export function ImageEditorModal({
             <div className="space-y-3">
               <p className="text-sm text-ink-secondary max-w-md leading-relaxed">
                 {isLocked
-                  ? `This ${kind} is locked: library scans and refreshes keep it.`
-                  : `This ${kind} comes from the files or TMDB and can change on the next refresh. Choosing one locks it.`}
+                  ? `This ${kind} is kept: Lune leaves it as it is.`
+                  : `This ${kind} comes from the files or TMDB and can change when Lune next looks this up. Choosing one keeps it.`}
               </p>
               <div className="flex flex-wrap items-center gap-2.5">
                 <input

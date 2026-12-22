@@ -95,13 +95,13 @@ import {
 
 const ITEM_EDITOR_FIELDS: MetadataFieldDef<ItemEditableField>[] = [
   { key: 'title', label: 'Title', kind: 'text' },
-  { key: 'sort_title', label: 'Sort title', kind: 'text', placeholder: 'Derived from the title' },
+  { key: 'sort_title', label: 'Title for sorting', kind: 'text', placeholder: 'Worked out from the title' },
   { key: 'original_title', label: 'Original title', kind: 'text' },
-  { key: 'edition', label: 'Edition', kind: 'text', placeholder: "e.g. Director's Cut, Extended, IMAX" },
+  { key: 'edition', label: 'Edition', kind: 'text', placeholder: 'Such as Director’s Cut or IMAX' },
   { key: 'year', label: 'Year', kind: 'year' },
-  { key: 'release_date', label: 'Release date', kind: 'date', placeholder: 'YYYY-MM-DD' },
-  { key: 'content_rating', label: 'Content rating', kind: 'text', placeholder: 'e.g. PG-13' },
-  { key: 'rating', label: 'Rating (0–10)', kind: 'rating' },
+  { key: 'release_date', label: 'Release date', kind: 'date', placeholder: 'Such as 2017-10-04' },
+  { key: 'content_rating', label: 'Age rating', kind: 'text', placeholder: 'Such as 15' },
+  { key: 'rating', label: 'Score out of 10', kind: 'rating' },
   { key: 'tagline', label: 'Tagline', kind: 'text' },
   { key: 'overview', label: 'Overview', kind: 'textarea' },
   { key: 'genres', label: 'Genres', kind: 'list' },
@@ -1160,18 +1160,18 @@ export function ItemDetailPage({
                     Refresh metadata
                   </MenuItem>
                   <MenuItem icon={<Search />} onSelect={closeMenuThen(() => setShowRematch(true))}>
-                    Re-match metadata
+                    Fix match
                   </MenuItem>
                   <MenuItem
                     icon={<Pencil />}
-                    trailing={lockedMeta > 0 ? `${lockedMeta} locked` : undefined}
+                    trailing={lockedMeta > 0 ? `${lockedMeta} kept` : undefined}
                     onSelect={closeMenuThen(() => setShowEditor(true))}
                   >
-                    Edit metadata
+                    Edit details
                   </MenuItem>
                   <MenuItem
                     icon={<ImageIcon />}
-                    trailing={lockedImages > 0 ? `${lockedImages} locked` : undefined}
+                    trailing={lockedImages > 0 ? `${lockedImages} kept` : undefined}
                     onSelect={closeMenuThen(() => setShowImages(true))}
                   >
                     Edit images
@@ -1382,13 +1382,9 @@ export function ItemDetailPage({
           <IdentifyModal
             kind={activeItem.kind === 'episode' ? 'tv' : 'movie'}
             heading={activeItem.series_title || activeItem.title}
-            subtitle={
-              activeItem.kind === 'episode'
-                ? 'Choose the exact TV or Anime series from TMDB to re-match this episode.'
-                : 'Choose the exact movie from TMDB to update metadata and artwork.'
-            }
+            question={activeItem.kind === 'episode' ? 'Which series is this episode from?' : 'Which film is this file?'}
+            fileName={detail?.file_path?.split(/[\\/]/).pop()}
             initialQuery={activeItem.series_title || activeItem.title}
-            initialYear={activeItem.year}
             currentTMDBID={detail?.tmdb_id}
             lockedFields={detail?.locked_fields}
             onSelectCandidate={handleSelectIdentifyCandidate}
@@ -1436,9 +1432,9 @@ export function ItemDetailPage({
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal
-          eyebrow="Edit metadata"
           heading={detail.kind === 'episode' && detail.series_title ? `${detail.series_title} · ${detail.title}` : detail.title}
-          subtitle="Edited fields are locked so library scans and TMDB refreshes keep your values."
+          noun={detail.kind === 'episode' ? 'episode' : detail.kind === 'movie' ? 'film' : 'title'}
+          moreHint="Genres, cast, people, dates, other titles"
           fields={ITEM_EDITOR_FIELDS}
           initial={itemEditorValues(detail)}
           initialLocked={(detail.locked_fields ?? []).filter((f): f is ItemEditableField => !isImageLock(f))}

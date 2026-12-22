@@ -70,14 +70,14 @@ import { CastPanel, DetailBlock, ExternalChip, FactList, DiscoverLinks, SOFT_CHI
 const SERIES_EDITOR_FIELDS: MetadataFieldDef<SeriesEditableField>[] = [
   {
     key: 'title',
-    label: 'Series title',
+    label: 'Title',
     kind: 'text',
-    unlockNote: 'Unlocking renames the series back to the title it had before. Releases spelled differently keep merging into it either way.',
+    releaseNote: 'The series goes back to the title it had before. Files that spell it differently stay in it either way.',
   },
   { key: 'original_title', label: 'Original title', kind: 'text' },
   { key: 'year', label: 'Year', kind: 'year' },
-  { key: 'content_rating', label: 'Content rating', kind: 'text', placeholder: 'e.g. TV-14' },
-  { key: 'rating', label: 'Rating (0–10)', kind: 'rating' },
+  { key: 'content_rating', label: 'Age rating', kind: 'text', placeholder: 'Such as 15' },
+  { key: 'rating', label: 'Score out of 10', kind: 'rating' },
   { key: 'tagline', label: 'Tagline', kind: 'text' },
   { key: 'overview', label: 'Overview', kind: 'textarea' },
   { key: 'genres', label: 'Genres', kind: 'list' },
@@ -659,18 +659,18 @@ export function SeriesDetailPage({
                     Refresh series metadata
                   </MenuItem>
                   <MenuItem icon={<Search />} onSelect={closeMenuThen(() => setShowRematch(true))}>
-                    Re-match series
+                    Fix match
                   </MenuItem>
                   <MenuItem
                     icon={<Pencil />}
-                    trailing={lockedMeta > 0 ? `${lockedMeta} locked` : undefined}
+                    trailing={lockedMeta > 0 ? `${lockedMeta} kept` : undefined}
                     onSelect={closeMenuThen(() => setShowEditor(true))}
                   >
-                    Edit series metadata
+                    Edit details
                   </MenuItem>
                   <MenuItem
                     icon={<ImageIcon />}
-                    trailing={lockedImages > 0 ? `${lockedImages} locked` : undefined}
+                    trailing={lockedImages > 0 ? `${lockedImages} kept` : undefined}
                     onSelect={closeMenuThen(() => setShowImages(true))}
                   >
                     Edit series images
@@ -842,9 +842,8 @@ export function SeriesDetailPage({
           <IdentifyModal
             kind="tv"
             heading={displayTitle}
-            subtitle={`Choose the exact TV or Anime series from TMDB to apply across all ${episodeCount} episodes.`}
+            question={`Which series is this? It changes all ${episodeCount} episodes.`}
             initialQuery={displayTitle}
-            initialYear={displayYear}
             currentTMDBID={detail?.tmdb_id}
             lockedFields={detail?.locked_fields}
             onSelectCandidate={handleSelectIdentifyCandidate}
@@ -871,9 +870,9 @@ export function SeriesDetailPage({
 
       {showEditor && isAdmin && detail && (
         <MetadataEditorModal
-          eyebrow="Edit series metadata"
           heading={detail.title}
-          subtitle={`Applies to the series across all ${episodeCount} episodes. Locked fields replace TMDB's values and survive scans and re-matches.`}
+          noun="series"
+          moreHint="Genres, studios, cast, score, original title"
           fields={SERIES_EDITOR_FIELDS}
           initial={seriesEditorValues(detail)}
           initialLocked={(detail.locked_fields ?? []).filter((f): f is SeriesEditableField => !isImageLock(f))}
