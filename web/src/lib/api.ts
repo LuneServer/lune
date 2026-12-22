@@ -3198,22 +3198,11 @@ export function detectBrowserCapabilities() {
   };
 }
 
-export function formatDuration(ms: number): string {
-  if (!ms || ms <= 0) return '';
-  const totalSec = Math.floor(ms / 1000);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s.toString().padStart(2, '0')}s`;
-  return `${s}s`;
-}
-
 /** Compact runtime in whole minutes ("1h 12m", "42m"); clips under a minute show seconds ("45s"), never "0m". */
 export function formatRuntime(ms: number): string {
   if (!ms || ms <= 0) return '';
+  if (ms < 60000) return `${Math.max(1, Math.floor(ms / 1000))}s`;
   const totalMin = Math.round(ms / 60000);
-  if (totalMin < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;

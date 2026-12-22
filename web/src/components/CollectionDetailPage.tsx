@@ -14,7 +14,7 @@ import {
 import {
   api,
   ApiError,
-  formatDuration,
+  formatRuntime,
   type CollectionDetail,
   type MediaItemSummary,
 } from '../lib/api';
@@ -57,7 +57,7 @@ function yearSpan(items: MediaItemSummary[]): string | null {
 
 function totalRuntime(items: MediaItemSummary[]): string | null {
   const ms = items.reduce((sum, it) => sum + (it.duration_ms > 0 ? it.duration_ms : 0), 0);
-  return ms >= 60_000 ? formatDuration(ms) : null;
+  return ms >= 60_000 ? formatRuntime(ms) : null;
 }
 
 export function CollectionDetailPage({

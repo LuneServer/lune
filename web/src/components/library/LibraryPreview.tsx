@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, ChevronRight, Play, Plus } from 'lucide-react';
 import {
   api,
-  formatDuration,
+  formatRuntime,
   formatTimeLeft,
   type MediaItemDetail,
   type MediaItemSummary,
@@ -181,7 +181,7 @@ export function LibraryPreview({
   }
 
   const genres = (s.genres ?? []).slice(0, 2).join(', ');
-  const runtime = entry.type === 'item' && entry.item.duration_ms >= 60_000 ? formatDuration(entry.item.duration_ms) : '';
+  const runtime = entry.type === 'item' && entry.item.duration_ms >= 60_000 ? formatRuntime(entry.item.duration_ms) : '';
   const seasons =
     entry.type === 'series' && entry.series.season_count > 0
       ? `${entry.series.season_count} ${entry.series.season_count === 1 ? 'season' : 'seasons'}`

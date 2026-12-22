@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
-  formatDuration,
+  formatRuntime,
   formatResolution,
   type MediaItemSummary,
   type PlaybackProgress,
@@ -126,7 +126,7 @@ export function MediaListRow({
   const episodeTag = item.series_title && epCode ? `${epCode} · ${item.title}` : '';
   const facts = [
     episodeTag || (item.genres ?? []).slice(0, 2).join(', '),
-    item.duration_ms >= 60_000 ? formatDuration(item.duration_ms) : '',
+    item.duration_ms >= 60_000 ? formatRuntime(item.duration_ms) : '',
   ]
     .filter(Boolean)
     .join(' · ');

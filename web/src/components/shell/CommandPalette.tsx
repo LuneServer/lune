@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { ArrowRight, Search } from 'lucide-react';
 import {
   api,
-  formatDuration,
+  formatRuntime,
   type CollectionSummary,
   type Library,
   type MediaItemSummary,
@@ -192,7 +192,7 @@ function PaletteDialog({
           title: it.title,
           detail: withKind(it.kind === 'movie' ? 'Movie' : undefined, libraryName(it.library_id), [
             it.year ? String(it.year) : undefined,
-            it.duration_ms > 0 ? formatDuration(it.duration_ms) : undefined,
+            it.duration_ms > 0 ? formatRuntime(it.duration_ms) : undefined,
           ]),
           thumb: { urls: thumbUrls(it.poster_url), shape: 'poster' },
           run: close(() => onSelectItem(it)),

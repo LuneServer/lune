@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { ChevronLeft, ChevronRight, Info, Play, X } from 'lucide-react';
 import {
-  formatDuration,
+  formatRuntime,
   type ExternalRatings,
   type Library,
   type MediaItemSummary,
@@ -281,7 +281,7 @@ function contentFor(e: StageEntry): CardContent {
     episodeTitle: isEpisode && item.title && item.title !== title && !isDuplicateEpisodeTitle(item.title, code) ? item.title : undefined,
     meta: [
       !isEpisode && item.year ? String(item.year) : '',
-      e.resumable ? timeLabelFor(item, progress) : item.duration_ms > 0 ? formatDuration(item.duration_ms) : '',
+      e.resumable ? timeLabelFor(item, progress) : item.duration_ms > 0 ? formatRuntime(item.duration_ms) : '',
     ].filter(Boolean),
     tmdbRating: item.rating,
     tmdbVotes: item.rating_votes,
