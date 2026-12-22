@@ -268,7 +268,11 @@ export function LibraryPage({
   const focusAt = useRef<number | null>(null);
   function leaveLetters() {
     const at = jumped.current?.index ?? topIndex.current;
-    if (!wall.current?.focus(at)) focusAt.current = at;
+    if (wall.current?.focus(at)) return true;
+    // Nothing is coming: let Tab reach Try again.
+    if (pagesFailed) return false;
+    focusAt.current = at;
+    return true;
   }
   useEffect(() => {
     const at = focusAt.current;
