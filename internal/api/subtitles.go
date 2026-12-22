@@ -60,8 +60,9 @@ type ItemSubtitlesMutationResponse struct {
 }
 
 type DeleteItemSubtitleInput struct {
-	ID    string `path:"id"`
-	Index int    `path:"index" minimum:"0"`
+	ID       string `path:"id"`
+	Index    int    `path:"index" minimum:"0"`
+	FileName string `query:"file_name" doc:"Delete only if this is still the file at that index; otherwise 409"`
 }
 
 func toSeriesTrackPrefDTO(p store.SeriesTrackPreference, hasOverride bool) SeriesTrackPrefDTO {
@@ -83,6 +84,8 @@ func mapSubtitleError(err error) error {
 	switch {
 	case errors.Is(err, library.ErrNotFound), errors.Is(err, library.ErrSubtitleNotFound):
 		return huma.Error404NotFound(err.Error())
+	case errors.Is(err, library.ErrSubtitleChanged):
+		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, library.ErrInvalidSubtitle):
 		return huma.Error422UnprocessableEntity(err.Error())
 	default:
@@ -186,7 +189,7 @@ func registerSubtitleAndTrackRoutes(r chi.Router, api huma.API, libSvc *library.
 		if err != nil {
 			return nil, err
 		}
-		item, err := libSvc.DeleteSidecarSubtitle(ctx, in.ID, in.Index)
+		item, err := libSvc.DeleteSidecarSubtitle(ctx, in.ID, in.Index, in.FileName)
 		if err != nil {
 			return nil, mapSubtitleError(err)
 		}

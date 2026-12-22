@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, withCacheBust, type ProfileSummary, type User } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { clearAllCaches } from '../lib/cache';
 import { DEFAULT_PROFILE_ICON, resolveProfileIcon } from '../lib/profileIcons';
 import { useDialogFocus } from '../lib/useDialogFocus';
@@ -112,7 +113,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof ApiError ? err.message : 'Failed to load household profiles');
+        setError(formatServerError(err, 'Couldn’t load the profiles. Try again.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -186,7 +187,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       clearAllCaches();
       onSwitched(res.user);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to switch profile';
+      const msg = formatServerError(err, 'Couldn’t switch profile. Try again.');
       // The profile list may be out of date: if the server asks for a PIN or the owner's
       // approval we didn't expect, open the matching prompt instead of showing an error.
       const challenge = !secret ? switchAuthModeFromError(err) : null;
@@ -258,7 +259,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       await refreshProfiles();
       returnToGrid();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Failed to create profile');
+      setFormError(formatServerError(err, 'Couldn’t add this profile. Try again.'));
     } finally {
       setFormBusy(false);
     }
@@ -305,7 +306,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       await refreshProfiles();
       returnToGrid();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Failed to update profile');
+      setFormError(formatServerError(err, 'Couldn’t save this profile. Try again.'));
     } finally {
       setFormBusy(false);
     }
@@ -353,7 +354,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         setView({ kind: 'edit', profile: { ...updated, avatar_url: nextUrl } });
       }
     } catch (err) {
-      setPhotoError(err instanceof ApiError ? err.message : 'Failed to upload photo');
+      setPhotoError(formatServerError(err, 'Couldn’t upload this photo. Try again.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -399,7 +400,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
         setView({ kind: 'edit', profile: { ...updated, avatar_url: undefined } });
       }
     } catch (err) {
-      setPhotoError(err instanceof ApiError ? err.message : 'Failed to remove photo');
+      setPhotoError(formatServerError(err, 'Couldn’t remove the photo. Try again.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -418,7 +419,7 @@ export function ProfileSwitcherModal({ currentUser, onClose, onSwitched, onUserU
       }
       returnToGrid();
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Failed to delete profile');
+      setFormError(formatServerError(err, 'Couldn’t delete this profile. Try again.'));
     } finally {
       setDeleting(false);
     }

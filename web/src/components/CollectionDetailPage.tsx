@@ -133,7 +133,7 @@ export function CollectionDetailPage({
       setDetail(next);
       viewCache.upsertCollectionDetail(next);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to remove item');
+      setError(formatServerError(err, 'Couldn’t remove that. Try again.'));
     }
   }
 
@@ -175,7 +175,7 @@ export function CollectionDetailPage({
       viewCache.upsertCollectionDetail(updated);
       setReordering(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to save order');
+      setError(formatServerError(err, 'Couldn’t save the new order. Try again.'));
     } finally {
       setSavingOrder(false);
     }
@@ -470,7 +470,7 @@ function EditCollectionModal({
       });
       onSaved(updated);
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to update collection');
+      setErr(formatServerError(error, 'Couldn’t save this collection. Try again.'));
     } finally {
       setSaving(false);
     }
@@ -627,7 +627,7 @@ function AddCollectionItemsModal({
       const updated = await api.addCollectionItems(collectionId, [item.id]);
       onAdded(updated);
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to add item');
+      setErr(formatServerError(error, 'Couldn’t add that. Try again.'));
     } finally {
       setAddingId('');
     }
