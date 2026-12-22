@@ -565,6 +565,7 @@ func (s *Service) loadPersisted(ctx context.Context) {
 	if raw, err := s.store.GetSetting(ctx, LastFullRunSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		var rep RunReport
 		if err := json.Unmarshal([]byte(raw), &rep); err == nil && !rep.StartedAt.IsZero() {
+			hideSavedSecrets(rep.Errors)
 			s.lastFullRun = &rep
 		}
 	}
@@ -585,6 +586,10 @@ func (s *Service) loadPersisted(ctx context.Context) {
 	if raw, err := s.store.GetSetting(ctx, TaskRunsSettingKey); err == nil && strings.TrimSpace(raw) != "" {
 		var saved map[string]TaskResult
 		if err := json.Unmarshal([]byte(raw), &saved); err == nil && len(saved) > 0 {
+			for task, tr := range saved {
+				tr.Error = urlredact.Text(tr.Error)
+				saved[task] = tr
+			}
 			s.taskResults = saved
 		}
 	}
