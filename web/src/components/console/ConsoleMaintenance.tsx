@@ -20,7 +20,6 @@ import {
   formatBytes,
   type BackupList,
   type MaintenanceConfig,
-  type MaintenanceRunReport,
   type MaintenanceStatus,
   type MaintenanceTask,
   type RatingsStatus,
@@ -31,12 +30,14 @@ import {
   MAINTENANCE_TASKS,
   TASK_NAMES,
   describeMaintenanceHeadline,
+  describeManualRun,
   describeTaskState,
   formatPastDay,
   ratingsErrorSummary,
   ratingsLastWorkedAt,
   ratingsSyncHasError,
   resolveTaskResult,
+  taskEnabledInConfig,
 } from './maintenanceFormat';
 import { PANEL, StatusDot, TONAL_PILL } from './ui';
 
@@ -86,45 +87,24 @@ function formatTimestamp(iso?: string): string {
   });
 }
 
-function taskEnabledInConfig(task: MaintenanceTask, cfg: MaintenanceConfig): boolean {
+function taskSwitch(task: MaintenanceTask, enabled: boolean): Partial<MaintenanceConfig> {
   switch (task) {
     case 'artwork':
-      return cfg.cleanup_orphaned_artwork;
+      return { cleanup_orphaned_artwork: enabled };
     case 'transcode_cache':
-      return cfg.cleanup_transcode_cache;
+      return { cleanup_transcode_cache: enabled };
     case 'audit':
-      return cfg.prune_audit_logs;
+      return { prune_audit_logs: enabled };
     case 'chapter_thumbnails':
-      return cfg.generate_chapter_thumbnails;
+      return { generate_chapter_thumbnails: enabled };
     case 'trickplay':
-      return Boolean(cfg.generate_trickplay);
+      return { generate_trickplay: enabled };
     case 'ratings':
-      return cfg.sync_external_ratings ?? true;
+      return { sync_external_ratings: enabled };
     case 'optimize_db':
-      return cfg.optimize_database;
+      return { optimize_database: enabled };
     case 'backup':
-      return cfg.backup_database ?? true;
-  }
-}
-
-function withTaskEnabled(task: MaintenanceTask, cfg: MaintenanceConfig, enabled: boolean): MaintenanceConfig {
-  switch (task) {
-    case 'artwork':
-      return { ...cfg, cleanup_orphaned_artwork: enabled };
-    case 'transcode_cache':
-      return { ...cfg, cleanup_transcode_cache: enabled };
-    case 'audit':
-      return { ...cfg, prune_audit_logs: enabled };
-    case 'chapter_thumbnails':
-      return { ...cfg, generate_chapter_thumbnails: enabled };
-    case 'trickplay':
-      return { ...cfg, generate_trickplay: enabled };
-    case 'ratings':
-      return { ...cfg, sync_external_ratings: enabled };
-    case 'optimize_db':
-      return { ...cfg, optimize_database: enabled };
-    case 'backup':
-      return { ...cfg, backup_database: enabled };
+      return { backup_database: enabled };
   }
 }
 
@@ -137,24 +117,6 @@ function taskSubtitle(task: MaintenanceTask, cfg: MaintenanceConfig): string {
   return MAINTENANCE_TASKS.find((t) => t.id === task)?.shortDescription ?? '';
 }
 
-function describeManualRun(label: string, run: MaintenanceRunReport | undefined): { text: string; warn: boolean } {
-  if (!run) return { text: `${label} finished.`, warn: false };
-  if (run.canceled || run.outcome === 'canceled') return { text: `${label} cancelled.`, warn: true };
-  const skipped = run.skipped ?? [];
-  if (skipped.length === 0 && run.errors?.length) {
-    return { text: `${label} finished with errors: ${run.errors.join('; ')}`, warn: true };
-  }
-  if (skipped.length === 0) return { text: `${label} finished.`, warn: false };
-  const reasons = skipped
-    .map((s) => `${s.task in TASK_NAMES ? TASK_NAMES[s.task as MaintenanceTask] : s.task}: ${s.reason}`)
-    .join('; ');
-  const allSkipped = run.outcome ? run.outcome === 'skipped' : Boolean(run.task);
-  return {
-    text: allSkipped ? `${label} paused (${reasons}).` : `${label} finished with paused tasks (${reasons}).`,
-    warn: true,
-  };
-}
-
 interface Props {
   onStagedRestoreChange?: (pending: boolean) => void;
 }
@@ -164,6 +126,9 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<MaintenanceStatus | null>(null);
   const [cfg, setCfg] = useState<MaintenanceConfig>(DEFAULT_CONFIG);
+  // What the server has. `cfg` can run ahead of it while a change is being saved.
+  const savedCfgRef = useRef<MaintenanceConfig>(DEFAULT_CONFIG);
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const [backups, setBackups] = useState<BackupList | null>(null);
   const [ratingsStatus, setRatingsStatus] = useState<RatingsStatus | null>(null);
 
@@ -217,6 +182,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
   function hydrate(next: MaintenanceStatus) {
     setStatus(next);
     const c: MaintenanceConfig = { ...DEFAULT_CONFIG, ...(next.config ?? {}) };
+    savedCfgRef.current = c;
     setCfg(c);
     setDraftEnabled(c.enabled);
     setIntervalInput(String(c.interval_hours));
@@ -330,14 +296,35 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
     };
   }, [status?.running, runningNow]);
 
-  async function persistConfig(nextCfg: MaintenanceConfig, forTask?: MaintenanceTask): Promise<boolean> {
+  useEffect(() => {
+    if (!status?.running && !runningNow) setCanceling(false);
+  }, [status?.running, runningNow]);
+
+  /**
+   * Saves only the settings in `patch`; other edits on the page are left alone. Saves go one after
+   * another, because the server takes the whole config. A setting that couldn't be saved goes back.
+   */
+  async function persistConfig(patch: Partial<MaintenanceConfig>, forTask?: MaintenanceTask): Promise<boolean> {
+    const fromSaved = () =>
+      Object.fromEntries(
+        Object.keys(patch).map((k) => [k, savedCfgRef.current[k as keyof MaintenanceConfig]]),
+      ) as Partial<MaintenanceConfig>;
     if (forTask) {
       setSavingTask(forTask);
       setTaskErr((prev) => ({ ...prev, [forTask]: '' }));
+      setCfg((cur) => ({ ...cur, ...patch }));
     }
+    const save = saveQueueRef.current.then(() => api.adminSaveMaintenanceConfig({ ...savedCfgRef.current, ...patch }));
+    saveQueueRef.current = save.then(
+      (updated) => {
+        savedCfgRef.current = { ...DEFAULT_CONFIG, ...updated.config };
+      },
+      () => {},
+    );
     try {
-      const updated = await api.adminSaveMaintenanceConfig(nextCfg);
-      hydrate(updated);
+      const updated = await save;
+      setStatus(updated);
+      setCfg((cur) => ({ ...cur, ...fromSaved() }));
       if (forTask) {
         setTaskSaved(forTask);
         window.setTimeout(() => setTaskSaved((cur) => (cur === forTask ? null : cur)), 2000);
@@ -348,11 +335,12 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         error instanceof ApiError
           ? formatServerError(error.message, 'Couldn’t save setting.')
           : 'Couldn’t save setting.';
+      setCfg((cur) => ({ ...cur, ...fromSaved() }));
       if (forTask) setTaskErr((prev) => ({ ...prev, [forTask]: msg }));
       else setScheduleErr(msg);
       return false;
     } finally {
-      if (forTask) setSavingTask(null);
+      if (forTask) setSavingTask((cur) => (cur === forTask ? null : cur));
     }
   }
 
@@ -375,7 +363,6 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
     setSavingSchedule(true);
     try {
       const ok = await persistConfig({
-        ...cfg,
         enabled: draftEnabled,
         interval_hours: intervalHours,
         schedule_time: trimmedTime,
@@ -391,9 +378,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
   }
 
   async function handleToggleTask(task: MaintenanceTask, enabled: boolean) {
-    const nextCfg = withTaskEnabled(task, cfg, enabled);
-    setCfg(nextCfg);
-    await persistConfig(nextCfg, task);
+    await persistConfig(taskSwitch(task, enabled), task);
   }
 
   async function handleSaveTaskNumber(task: MaintenanceTask, e: FormEvent) {
@@ -404,7 +389,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         setTaskErr((prev) => ({ ...prev, artwork: 'Enter between 1 and 168 hours.' }));
         return;
       }
-      await persistConfig({ ...cfg, artwork_grace_hours: parsed }, 'artwork');
+      setGraceInput(String(parsed));
+      await persistConfig({ artwork_grace_hours: parsed }, 'artwork');
       return;
     }
     if (task === 'transcode_cache') {
@@ -413,7 +399,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         setTaskErr((prev) => ({ ...prev, transcode_cache: 'Enter between 1 and 365 days.' }));
         return;
       }
-      await persistConfig({ ...cfg, subtitle_cache_days: parsed }, 'transcode_cache');
+      setSubDaysInput(String(parsed));
+      await persistConfig({ subtitle_cache_days: parsed }, 'transcode_cache');
       return;
     }
     if (task === 'audit') {
@@ -422,7 +409,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         setTaskErr((prev) => ({ ...prev, audit: 'Enter between 7 and 3650 days.' }));
         return;
       }
-      await persistConfig({ ...cfg, audit_retention_days: parsed }, 'audit');
+      setAuditDaysInput(String(parsed));
+      await persistConfig({ audit_retention_days: parsed }, 'audit');
       return;
     }
     if (task === 'backup') {
@@ -431,7 +419,8 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
         setTaskErr((prev) => ({ ...prev, backup: 'Enter between 1 and 90 backups.' }));
         return;
       }
-      await persistConfig({ ...cfg, backup_retention_count: parsed }, 'backup');
+      setBackupRetentionInput(String(parsed));
+      await persistConfig({ backup_retention_count: parsed }, 'backup');
     }
   }
 
@@ -1181,9 +1170,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                               disabled={savingTask === 'trickplay'}
                               value={cfg.trickplay_interval_seconds ?? 10}
                               onChange={(e) => {
-                                const next = { ...cfg, trickplay_interval_seconds: Number(e.target.value) };
-                                setCfg(next);
-                                void persistConfig(next, 'trickplay');
+                                void persistConfig({ trickplay_interval_seconds: Number(e.target.value) }, 'trickplay');
                               }}
                               className="rounded-xl bg-surface border border-tone/12 h-11 px-3 text-sm tabular-nums text-ink cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >
@@ -1201,9 +1188,7 @@ export function ConsoleMaintenance({ onStagedRestoreChange }: Props) {
                               disabled={savingTask === 'trickplay'}
                               value={cfg.trickplay_width ?? 320}
                               onChange={(e) => {
-                                const next = { ...cfg, trickplay_width: Number(e.target.value) };
-                                setCfg(next);
-                                void persistConfig(next, 'trickplay');
+                                void persistConfig({ trickplay_width: Number(e.target.value) }, 'trickplay');
                               }}
                               className="rounded-xl bg-surface border border-tone/12 h-11 px-3 text-sm tabular-nums text-ink cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
                             >

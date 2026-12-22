@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   describeMaintenanceHeadline,
+  describeManualRun,
   describeTaskState,
   formatExactDateTime,
   formatFrequency,
@@ -11,7 +12,13 @@ import {
   formatRelativeScanTime,
   ratingsLastWorkedAt,
 } from '../src/components/console/maintenanceFormat.ts';
-import type { MaintenanceConfig, MaintenanceStatus, RatingsStatus } from '../src/lib/api.ts';
+import type {
+  MaintenanceConfig,
+  MaintenanceRunReport,
+  MaintenanceStatus,
+  RatingsStatus,
+  RatingsSyncReport,
+} from '../src/lib/api.ts';
 
 const BASE_CFG: MaintenanceConfig = {
   enabled: true,
@@ -231,4 +238,127 @@ test('ratings failure shows last time it worked rather than the failed attempt t
   const stateNever = describeTaskState('ratings', { config: BASE_CFG, running: false }, null, true, now, neverWorked);
   assert.equal(stateNever.tone, 'danger');
   assert.equal(stateNever.summary, 'Latest try failed');
+});
+
+const NOW = new Date(2026, 11, 21, 14, 0, 0);
+const AT_3AM = new Date(2026, 11, 21, 3, 0, 0).toISOString();
+const AT_9AM = new Date(2026, 11, 21, 9, 0, 0).toISOString();
+const RUN: MaintenanceRunReport = {
+  started_at: AT_3AM,
+  finished_at: AT_3AM,
+  duration_ms: 420,
+  trigger: 'scheduled',
+  outcome: 'completed',
+  artwork_files_removed: 0,
+  artwork_bytes_freed: 0,
+  transcode_items_removed: 0,
+  transcode_bytes_freed: 0,
+  audit_events_pruned: 0,
+  database_optimized: false,
+  chapter_thumbnails_generated: 0,
+};
+
+function ratings(last_sync: Partial<RatingsSyncReport>, last_successful_at?: string): RatingsStatus {
+  return {
+    config: { imdb_enabled: true, has_mdblist_api_key: true },
+    available_sources: [],
+    running: false,
+    stats: { imdb: 12, rt_critic: 0, metacritic: 0 },
+    last_sync: { started_at: AT_3AM, finished_at: AT_3AM, ...last_sync },
+    last_successful_at,
+  } as unknown as RatingsStatus;
+}
+
+test('a new-media pass is not taken for a full pass', () => {
+  const status: MaintenanceStatus = {
+    config: BASE_CFG,
+    running: false,
+    last_run: { ...RUN, trigger: 'new_media', trickplay_total: 3, trickplay_existing: 2, trickplay_generated: 1 },
+  };
+  assert.equal(describeMaintenanceHeadline(status, BASE_CFG, false, NOW).title, 'Hasn’t run yet');
+  assert.equal(describeTaskState('artwork', status, null, true, NOW).summary, 'Not run yet');
+  assert.equal(describeTaskState('trickplay', status, null, true, NOW).summary, '2 of 3 titles');
+});
+
+test('a ratings failure clears once a later refresh worked', () => {
+  const status: MaintenanceStatus = {
+    config: BASE_CFG,
+    running: false,
+    last_full_run: { ...RUN, errors: ['external ratings: imdb: offline'] },
+    task_results: { ratings: { finished_at: AT_3AM, outcome: 'failed', error: 'imdb: offline' } },
+  };
+  const failing = ratings({ imdb_error: 'offline' });
+  assert.equal(describeMaintenanceHeadline(status, BASE_CFG, false, NOW, failing).title, '1 task failed');
+  assert.equal(describeTaskState('ratings', status, null, true, NOW, failing).tone, 'danger');
+
+  const fixed = ratings({ finished_at: AT_9AM }, AT_9AM);
+  const head = describeMaintenanceHeadline(status, BASE_CFG, false, NOW, fixed);
+  assert.equal(head.title, 'Last full run had a problem last night');
+  assert.equal(head.tone, 'warning');
+  const row = describeTaskState('ratings', status, null, true, NOW, fixed);
+  assert.equal(row.tone, 'healthy');
+  assert.equal(row.summary, 'Today, 12 matched');
+});
+
+test('a task that is switched off does not count as failing', () => {
+  const status: MaintenanceStatus = {
+    config: BASE_CFG,
+    running: false,
+    last_full_run: RUN,
+    task_results: { backup: { finished_at: AT_3AM, outcome: 'failed', error: 'disk full' } },
+  };
+  const off = { ...BASE_CFG, backup_database: false };
+  assert.equal(describeMaintenanceHeadline(status, off, false, NOW).title, 'Everything ran last night');
+  assert.deepEqual(describeTaskState('backup', status, null, false, NOW), {
+    tone: 'idle',
+    summary: 'Off',
+    detailNote: 'The last try failed: disk full',
+  });
+});
+
+test('reaching MDBList’s daily limit is not a failure', () => {
+  const limited = ratings({ mdblist_rate_limited: true, imdb_matched: 12 }, AT_3AM);
+  for (const result of [
+    { finished_at: AT_3AM, outcome: 'completed', imdb_matched: 12 },
+    // As older servers saved it.
+    { finished_at: AT_3AM, outcome: 'failed', error: 'mdblist rate limit reached', imdb_matched: 12 },
+  ]) {
+    const status = {
+      config: BASE_CFG,
+      running: false,
+      last_full_run: { ...RUN, errors: result.error ? [`external ratings: ${result.error}`] : undefined },
+      task_results: { ratings: result },
+    } as MaintenanceStatus;
+    assert.equal(describeMaintenanceHeadline(status, BASE_CFG, false, NOW, limited).title, 'Everything ran last night');
+    const row = describeTaskState('ratings', status, null, true, NOW, limited);
+    assert.equal(row.tone, 'healthy');
+    assert.equal(row.summary, 'Last night, 12 matched');
+    assert.match(row.detailNote ?? '', /daily limit/);
+  }
+  // With IMDb off, a refresh that stopped at once did not update anything.
+  assert.equal(ratingsLastWorkedAt(ratings({ mdblist_rate_limited: true })), undefined);
+});
+
+test('expiry goes by the calendar day', () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0, 0).toISOString();
+  const morning = new Date(2026, 11, 21, 8, 0, 0);
+  const evening = new Date(2026, 11, 21, 22, 0, 0);
+  assert.equal(formatRelativeExpiry(at(22, 9), morning), 'Expires tomorrow');
+  assert.equal(formatRelativeExpiry(at(23, 6), evening), 'Expires in 2 days');
+  assert.equal(formatRelativeExpiry(at(20, 23), morning), 'Expired yesterday');
+  assert.equal(formatRelativeExpiry(at(19, 23), morning), 'Expired 2 days ago');
+});
+
+test('a manual run names what failed as well as what was skipped', () => {
+  const skipped = [{ task: 'trickplay', reason: 'Playback in progress' }];
+  assert.deepEqual(describeManualRun('Maintenance', { ...RUN, outcome: 'partial', skipped, errors: ['database backup: disk full'] }), {
+    text: 'Maintenance finished with errors: database backup: disk full. Some tasks paused (Scrubbing previews: Playback in progress).',
+    warn: true,
+  });
+  assert.equal(
+    describeManualRun('Maintenance', { ...RUN, outcome: 'partial', skipped }).text,
+    'Maintenance finished with paused tasks (Scrubbing previews: Playback in progress).',
+  );
+  assert.equal(describeManualRun('Scrubbing previews', { ...RUN, task: 'trickplay', outcome: 'skipped', skipped }).text, 'Scrubbing previews paused (Scrubbing previews: Playback in progress).');
+  assert.deepEqual(describeManualRun('Maintenance', RUN), { text: 'Maintenance finished.', warn: false });
 });
