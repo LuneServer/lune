@@ -188,7 +188,7 @@ export function CollectionDetailPage({
   if (!detail) {
     return (
       <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-12 py-12 space-y-6">
-        <button type="button" onClick={onBack} className={BAR_PILL}>
+        <button type="button" onClick={onBack} className={`${BAR_PILL} max-md:hidden`}>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           {backLabel}
         </button>
@@ -218,12 +218,9 @@ export function CollectionDetailPage({
     );
   }
 
-  const artCandidates = [
-    detail.backdrop_url,
-    ...detail.items.map((it) => it.backdrop_url),
-    detail.poster_url,
-    ...detail.items.map((it) => it.poster_url),
-  ];
+  // Wide pictures fill the hero; with none that load, a poster stands in it, as on title pages.
+  const wideCandidates = [detail.backdrop_url, ...detail.items.map((it) => it.backdrop_url)];
+  const posterCandidates = [detail.poster_url, ...detail.items.map((it) => it.poster_url)];
   const firstItem = detail.items[0] ?? null;
   const span = yearSpan(detail.items);
   const runtime = totalRuntime(detail.items);
@@ -231,9 +228,15 @@ export function CollectionDetailPage({
 
   return (
     <div className="relative w-full">
-      <Ambient src={[heroArt, ...artCandidates]} />
+      <Ambient src={[heroArt, ...wideCandidates, ...posterCandidates]} />
 
-      <DetailHero art={artCandidates} backLabel={backLabel} onBack={onBack} onArtChange={setHeroArt}>
+      <DetailHero
+        art={wideCandidates}
+        posters={posterCandidates}
+        backLabel={backLabel}
+        onBack={onBack}
+        onArtChange={setHeroArt}
+      >
         <h1 className={heroTitleClass(detail.name)}>{detail.name}</h1>
 
         <MetaLine
@@ -243,7 +246,7 @@ export function CollectionDetailPage({
 
         <HeroSynopsis text={detail.overview} />
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+        <div className="lune-collection-actions flex flex-wrap items-center gap-2.5 pt-1">
           {firstItem && onPlay ? (
             <button
               type="button"

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { formatServerError } from '../src/lib/errorMessage.ts';
+import { formatServerError, watchedErrorMessage } from '../src/lib/errorMessage.ts';
 
 test('maps common raw server errors into plain sentence-case messages', () => {
   assert.equal(formatServerError(new Error('invalid username or password'), 'Fallback'), 
@@ -109,4 +109,9 @@ test('messages from importing name the problem, not the field', () => {
     ),
     /choose whose account/,
   );
+});
+
+test('a failed watched mark says what didn’t change, in plain words', () => {
+  assert.equal(watchedErrorMessage('this', true), 'Couldn’t mark this as watched. Try again.');
+  assert.equal(watchedErrorMessage('the season', false), 'Couldn’t mark the season as unwatched. Try again.');
 });

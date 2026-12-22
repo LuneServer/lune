@@ -1,6 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Bookmark, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
+import { ArrowLeft, Bookmark, Home, Inbox, LayoutGrid, Search, X } from 'lucide-react';
 import { scanPercent } from '../../lib/api';
+import { usePictureUnderHeader } from '../../lib/heroHeader';
+import { backName } from '../../lib/titleBack';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
@@ -11,19 +13,42 @@ import { CollectionsIcon, LibraryIcon, sortLibraries, type ShellNavProps } from 
 /** Room the floating phone tab bar takes (pill, gap below it, home-indicator inset); content pads by this much. */
 export const MOBILE_TAB_BAR_PADDING = 'pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-0';
 
-/** Phone top bar (below md): logo and the account menu. Navigation lives in the tab bar. */
-export function MobileTopBar(props: ShellNavProps) {
+/**
+ * Phone top bar (below md): logo and the account menu. Navigation lives in the tab bar. On title pages
+ * Back takes the logo's place, and the bar is clear while the title's picture is behind it.
+ */
+export function MobileTopBar({ back, ...props }: ShellNavProps & { back?: { label: string; onBack: () => void } }) {
   const { hrefFor, onNavigate } = props;
+  const overPicture = usePictureUnderHeader();
   return (
-    <header className="md:hidden sticky top-0 z-40 h-14 flex items-center justify-between px-4 bg-canvas/60 backdrop-blur-2xl backdrop-saturate-150">
-      <AppLink
-        href={hrefFor({ kind: 'home' })}
-        onNavigate={() => onNavigate({ kind: 'home' })}
-        className="flex items-center gap-2"
-      >
-        <LuneMark alt="Lune" className="w-6 h-6" />
-        <span className="text-[17px] font-semibold tracking-tight text-ink">Lune</span>
-      </AppLink>
+    <header
+      data-theme={overPicture ? 'dark' : undefined}
+      className={`md:hidden sticky top-0 z-40 h-14 flex items-center justify-between px-4 transition-colors duration-200 ${
+        overPicture ? '[&_button]:text-white' : 'bg-canvas/60 backdrop-blur-2xl backdrop-saturate-150'
+      }`}
+    >
+      {back ? (
+        <button
+          type="button"
+          onClick={back.onBack}
+          aria-label={backName(back.label)}
+          title={back.label}
+          className={`grid place-items-center w-11 h-11 rounded-full text-ink cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+            overPicture ? 'lune-glass' : '-ml-2.5'
+          }`}
+        >
+          <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+        </button>
+      ) : (
+        <AppLink
+          href={hrefFor({ kind: 'home' })}
+          onNavigate={() => onNavigate({ kind: 'home' })}
+          className="flex items-center gap-2"
+        >
+          <LuneMark alt="Lune" className="w-6 h-6" />
+          <span className="text-[17px] font-semibold tracking-tight text-ink">Lune</span>
+        </AppLink>
+      )}
       <div className="flex items-center gap-1">
         {props.notifications && <NotificationsMenu variant="topbar" notifications={props.notifications} />}
         <AccountMenu variant="avatar" {...props} />

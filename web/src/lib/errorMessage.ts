@@ -209,3 +209,8 @@ export function formatServerError(err: unknown, fallback: string, overrides?: Re
 
   return text[0].toUpperCase() + text.slice(1);
 }
+
+/** What a title page says when a watched mark couldn't be saved. */
+export function watchedErrorMessage(what: 'this' | 'the season' | 'the series', watched: boolean): string {
+  return `Couldn’t mark ${what} as ${watched ? 'watched' : 'unwatched'}. Try again.`;
+}

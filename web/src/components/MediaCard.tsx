@@ -28,6 +28,8 @@ interface Props {
   onPreview?: (item: MediaItemSummary) => void;
   /** Library wall: this card is the one in the preview. */
   selected?: boolean;
+  /** Library wall: the title may take two lines. */
+  wall?: boolean;
   /** Recently Added: an episode reads "S01E05 · Title" under its poster. */
   recent?: boolean;
 }
@@ -42,6 +44,7 @@ export function MediaCard({
   removeLabel = 'Remove',
   onPreview,
   selected,
+  wall,
   recent,
 }: Props) {
   const badges = usePosterBadges(posterBadges);
@@ -142,9 +145,7 @@ export function MediaCard({
         </div>
 
         <div className="pt-2.5 px-0.5 min-w-0">
-          <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">
-            {item.series_title ? item.series_title : item.title}
-          </div>
+          <div className={wall ? WALL_TITLE : CARD_TITLE}>{item.series_title ? item.series_title : item.title}</div>
           <PosterCaption meta={meta} />
         </div>
       </AppLink>
@@ -166,6 +167,10 @@ export function MediaCard({
     </div>
   );
 }
+
+/** A card's title: one line, or up to two on the library wall. */
+export const CARD_TITLE = 'text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate';
+export const WALL_TITLE = 'text-sm leading-[1.3] font-semibold tracking-[-0.01em] text-ink line-clamp-2';
 
 /** Small dark pill on a poster (resolution, HDR, dual audio). */
 export const POSTER_PILL =

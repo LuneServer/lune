@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { Layers, Sparkles } from 'lucide-react';
-import { POSTER_PILL, PosterCaption, WatchedBadge } from './MediaCard';
+import { CARD_TITLE, POSTER_PILL, PosterCaption, WALL_TITLE, WatchedBadge } from './MediaCard';
 import { formatResolution, type PosterBadge, type SeriesSummary } from '../lib/api';
 import { formatHDRLabel } from '../lib/hdr';
 import { usePosterBadges } from '../lib/posterBadges';
@@ -23,9 +23,11 @@ interface Props {
   onPreview?: (series: SeriesSummary) => void;
   /** Library wall: this card is the one in the preview. */
   selected?: boolean;
+  /** Library wall: the title may take two lines. */
+  wall?: boolean;
 }
 
-export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect, onPreview, selected }: Props) {
+export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onSelect, onPreview, selected, wall }: Props) {
   const isAnime = series.library_kind === 'anime';
   const badges = usePosterBadges(posterBadges);
   const showSeasons = badges.has('seasons');
@@ -118,7 +120,7 @@ export function SeriesCard({ series, posterBadges, newEpisodeCount, watched, onS
       </div>
 
       <div className="pt-2.5 px-0.5 min-w-0">
-        <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink truncate">{series.title}</div>
+        <div className={wall ? WALL_TITLE : CARD_TITLE}>{series.title}</div>
         <PosterCaption meta={meta} tone={newEpisodeCount ? 'primary' : 'secondary'} />
       </div>
     </AppLink>
