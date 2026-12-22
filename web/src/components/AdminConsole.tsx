@@ -149,8 +149,8 @@ const SECTION_META: Record<ConsoleSection, { title: string; subtitle: string }> 
     subtitle: 'Configure periodic housekeeping, retention windows, and run cleanup passes.',
   },
   activity: {
-    title: 'Activity & security',
-    subtitle: 'Full audit trail of sign-ins, security alerts, and administrative actions.',
+    title: 'Activity',
+    subtitle: 'Who did what on this server.',
   },
 };
 
@@ -176,6 +176,7 @@ export function AdminConsole({
   const [streams, setStreams] = useState<ActiveStream[]>(() => cached?.streams ?? []);
   const [transcodingEnabled, setTranscodingEnabled] = useState(() => cached?.transcodingEnabled ?? true);
   const [events, setEvents] = useState<AuditEvent[]>(() => cached?.events ?? []);
+  const [eventsFailed, setEventsFailed] = useState(false);
   const [users, setUsers] = useState<AdminUser[]>(() => cached?.users ?? []);
   const [invites, setInvites] = useState<Invite[]>(() => cached?.invites ?? []);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(() => cached?.pendingRequestsCount ?? 0);
@@ -205,7 +206,7 @@ export function AdminConsole({
       const [h, s, a, u, inv, dis, reqs, maint] = await Promise.all([
         api.getHealth().catch(() => null),
         api.listActiveStreams().catch(() => ({ streams: [] })),
-        api.listAuditEvents(100).catch(() => ({ events: [] })),
+        api.listAuditEvents(100).catch(() => null),
         api.listUsers().catch(() => ({ users: [] })),
         api.listInvites().catch(() => ({ invites: [] })),
         api.getDismissedAlerts().catch(() => null),
@@ -218,7 +219,9 @@ export function AdminConsole({
       setHealth(h);
       setStreams(s.streams);
       setTranscodingEnabled(nextTranscoding);
-      setEvents(a.events);
+      // A failed read keeps the last log on screen: an empty one would look like nothing happened.
+      if (a) setEvents(a.events);
+      setEventsFailed(!a);
       setUsers(u.users);
       setInvites(inv.invites);
       if (reqs) {
@@ -237,20 +240,23 @@ export function AdminConsole({
           return merged;
         });
       }
-      viewCache.setAdminConsole(
-        {
-          health: h,
-          streams: s.streams,
-          transcodingEnabled: nextTranscoding,
-          events: a.events,
-          users: u.users,
-          invites: inv.invites,
-          pendingRequestsCount: nextPendingReqs,
-          restorePending: nextRestorePending,
-          dismissedIds: Array.from(nextDismissed),
-        },
-        epoch,
-      );
+      // Not cached without the log, or coming back would show it as empty instead of failed.
+      if (a) {
+        viewCache.setAdminConsole(
+          {
+            health: h,
+            streams: s.streams,
+            transcodingEnabled: nextTranscoding,
+            events: a.events,
+            users: u.users,
+            invites: inv.invites,
+            pendingRequestsCount: nextPendingReqs,
+            restorePending: nextRestorePending,
+            dismissedIds: Array.from(nextDismissed),
+          },
+          epoch,
+        );
+      }
       setTelemetryLoaded(true);
     } finally {
       setRefreshing(false);
@@ -420,6 +426,7 @@ export function AdminConsole({
               streams={streams}
               transcodingEnabled={transcodingEnabled}
               events={events}
+              eventsFailed={eventsFailed}
               users={users}
               invites={invites}
               alerts={alerts}
@@ -524,7 +531,12 @@ export function AdminConsole({
             )}
 
             {section === 'activity' && (
-              <ConsoleActivity events={events} loading={!telemetryLoaded && events.length === 0} />
+              <ConsoleActivity
+                events={events}
+                loading={!telemetryLoaded && events.length === 0}
+                failed={eventsFailed}
+                onRetry={() => void refreshTelemetry()}
+              />
             )}
             </Suspense>
           </ChunkErrorBoundary>

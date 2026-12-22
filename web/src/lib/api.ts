@@ -1595,6 +1595,13 @@ export interface ActiveStream {
   limited_by?: PlaybackLimitReason;
 }
 
+/** An account that still exists, named in the audit log. */
+export interface AuditPerson {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
 export interface AuditEvent {
   id: number;
   event_type: string;
@@ -1602,6 +1609,19 @@ export interface AuditEvent {
   client_ip: string;
   detail: string;
   created_at: string;
+  /** Who did it. Absent when nobody was signed in, or when the account is gone. */
+  actor?: AuditPerson;
+  /** The account it was done to. */
+  target?: AuditPerson;
+  /** The library item it is about, while it is still in the library. */
+  item?: {
+    id: string;
+    title: string;
+    series_title?: string;
+    season_number?: number;
+    episode_number?: number;
+    absolute_episode_number?: number;
+  };
 }
 
 export interface SeriesSummary {

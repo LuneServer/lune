@@ -1,125 +1,130 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import type { AuditEvent } from '../../lib/api';
-import { getEventMeta, isAlertEvent } from './auditUtils';
+import { groupByDay } from '../../lib/dayGroups';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
+import { LoadError } from '../library/GridPage';
+import { ActivityRow } from './ActivityRow';
+import { TEXT_LINK } from './ui';
+import { ACTIVITY_FILTERS, inFilter, matchesSearch, type ActivityFilter } from './auditUtils';
 
 interface Props {
   events: AuditEvent[];
   loading?: boolean;
+  /** The log couldn't be read just now; `events` may still hold what was read earlier. */
+  failed?: boolean;
+  onRetry: () => void;
 }
 
-type FilterKind = 'all' | 'alerts' | 'auth' | 'admin' | 'user';
-
-export function ConsoleActivity({ events, loading = false }: Props) {
-  const [filter, setFilter] = useState<FilterKind>('all');
+export function ConsoleActivity({ events, loading = false, failed = false, onRetry }: Props) {
+  const [filter, setFilter] = useState<ActivityFilter>('all');
   const [query, setQuery] = useState('');
 
-  const alertCount = events.filter(isAlertEvent).length;
-  const authCount = events.filter(
-    (ev) => ev.event_type.startsWith('auth.') || ev.event_type.startsWith('setup.'),
-  ).length;
-  const adminCount = events.filter((ev) => ev.event_type.startsWith('admin.')).length;
-  const userCount = events.filter((ev) => ev.event_type.startsWith('user.')).length;
+  const alertCount = useMemo(() => events.filter((ev) => inFilter(ev, 'look')).length, [events]);
+  const days = useMemo(
+    () =>
+      groupByDay(
+        events.filter((ev) => inFilter(ev, filter) && matchesSearch(ev, query)),
+        (ev) => ev.created_at,
+      ),
+    [events, filter, query],
+  );
 
-  const filtered = events.filter((ev) => {
-    if (filter === 'alerts' && !isAlertEvent(ev)) return false;
-    if (filter === 'auth' && !ev.event_type.startsWith('auth.') && !ev.event_type.startsWith('setup.'))
-      return false;
-    if (filter === 'admin' && !ev.event_type.startsWith('admin.')) return false;
-    if (filter === 'user' && !ev.event_type.startsWith('user.')) return false;
-
-    const q = query.trim().toLowerCase();
-    if (q) {
-      const hay = `${ev.event_type} ${ev.detail} ${ev.client_ip}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
-  const tabs: { id: FilterKind; label: string }[] = [
-    { id: 'all', label: `All (${events.length})` },
-    { id: 'alerts', label: `Alerts (${alertCount})` },
-    { id: 'auth', label: `Auth (${authCount})` },
-    { id: 'admin', label: `Admin (${adminCount})` },
-    { id: 'user', label: `User (${userCount})` },
-  ];
+  if (failed && events.length === 0) return <LoadError title="Couldn’t load the activity" onRetry={onRetry} />;
 
   return (
-    <div className="rounded-[24px] bg-surface border border-tone/[0.08] p-5 sm:p-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Audit log</h2>
-          <p className="text-sm text-ink-secondary mt-0.5">
-            Authentication events, administrative changes, invitations, and security lockouts.
-          </p>
+    <div className="max-w-[1040px]">
+      <div className="flex flex-col-reverse lg:flex-row lg:items-center gap-4">
+        <div
+          role="group"
+          aria-label="Show"
+          className="flex gap-2 md:gap-0 -mx-4 px-4 py-1 md:mx-0 md:p-1 overflow-x-auto no-scrollbar md:self-start md:rounded-full md:border md:border-tone/[0.14] md:bg-surface/40"
+        >
+          {ACTIVITY_FILTERS.map(({ id, label }) => {
+            const on = filter === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setFilter(id)}
+                className={`inline-flex items-center gap-2 h-10 md:h-9 px-4 shrink-0 rounded-full text-sm whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
+                  on
+                    ? 'bg-ink text-canvas font-semibold'
+                    : 'bg-tone/[0.08] md:bg-transparent text-ink-secondary hover:text-ink font-medium'
+                }`}
+              >
+                {label}
+                {id === 'look' && alertCount > 0 && (
+                  <span
+                    className={`px-1.5 rounded-full text-xs font-semibold leading-5 tabular-nums ${
+                      on ? 'bg-canvas/15' : 'bg-warning/15 text-warning'
+                    }`}
+                  >
+                    {alertCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-ink-secondary absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+        <div className="relative lg:ml-auto lg:w-60">
+          <Search
+            className="w-4 h-4 text-ink-secondary absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
           <input
             type="search"
+            aria-label="Search activity"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter events or IP…"
-            className="w-52 rounded-xl bg-canvas border border-tone/12 h-11 pl-10 pr-3.5 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+            placeholder="Name or address"
+            className="w-full rounded-full bg-tone/[0.06] border border-tone/12 h-11 pl-10 pr-4 text-base sm:text-sm text-ink placeholder:text-ink-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           />
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 flex-wrap">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setFilter(tab.id)}
-            className={`inline-flex items-center h-10 px-4 rounded-full text-sm font-medium tabular-nums whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55 ${
-              filter === tab.id
-                ? 'bg-ink text-canvas'
-                : 'bg-tone/[0.06] text-ink-secondary hover:text-ink hover:bg-tone/[0.1]'
-            }`}
-          >
-            {tab.label}
+      {failed && (
+        <p role="alert" className="mt-5 text-[13px] text-ink-secondary">
+          Couldn’t load the latest activity, so this may be out of date.{' '}
+          <button type="button" onClick={onRetry} className={TEXT_LINK}>
+            Try again
           </button>
-        ))}
-      </div>
+        </p>
+      )}
 
       {loading && events.length === 0 ? (
-        <CompactRowsSkeleton count={6} />
-      ) : filtered.length === 0 ? (
-        <p className="text-sm text-ink-secondary py-6 text-center">No matching activity events.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm tabular-nums">
-            <thead>
-              <tr className="border-b border-tone/[0.08] text-ink-secondary">
-                <th className="py-2 pr-4 font-medium whitespace-nowrap">Event</th>
-                <th className="py-2 pr-4 font-medium whitespace-nowrap">Client IP</th>
-                <th className="py-2 pr-4 font-medium whitespace-nowrap">Detail</th>
-                <th className="py-2 font-medium text-right whitespace-nowrap">Timestamp</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-tone/[0.06] text-ink-secondary">
-              {filtered.map((ev) => {
-                const meta = getEventMeta(ev.event_type);
-                return (
-                  <tr key={ev.id}>
-                    <td className="py-2 pr-4 whitespace-nowrap">
-                      <span title={ev.event_type} className={`px-2 py-0.5 rounded-md text-xs font-medium ${meta.badgeClass}`}>
-                        {meta.label}
-                      </span>
-                    </td>
-                    <td className="py-2 pr-4 whitespace-nowrap font-mono">{ev.client_ip || 'local'}</td>
-                    <td className="py-2 pr-4 text-ink">{ev.detail}</td>
-                    <td className="py-2 text-right text-ink-secondary whitespace-nowrap">
-                      {new Date(ev.created_at).toLocaleString()}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="mt-6">
+          <CompactRowsSkeleton count={6} />
         </div>
+      ) : days.length === 0 ? (
+        <p role="status" className="mt-10 text-[15px] text-ink-secondary">
+          {events.length === 0
+            ? 'Nothing has happened yet. Sign-ins and changes will be listed here.'
+            : query.trim()
+              ? `Nothing here matches “${query.trim()}”.`
+              : filter === 'look'
+                ? 'Nothing needs a look.'
+                : 'Nothing of this kind yet.'}
+        </p>
+      ) : (
+        days.map((day) => (
+          <section key={day.key} aria-label={day.label}>
+            <h2 className="mt-7 mb-1 text-lg font-semibold tracking-[-0.02em] text-ink">{day.label}</h2>
+            <ul className="divide-y divide-tone/[0.08]">
+              {day.items.map((ev) => (
+                <ActivityRow key={ev.id} ev={ev} />
+              ))}
+            </ul>
+          </section>
+        ))
+      )}
+
+      {events.length >= 100 && (
+        <p className="mt-6 text-[13px] text-ink-secondary">
+          Showing and searching the latest {events.length} entries in the log.
+        </p>
       )}
     </div>
   );
