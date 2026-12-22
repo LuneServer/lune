@@ -33,6 +33,7 @@ import {
 import { copyText } from '../../lib/clipboard';
 import { PANEL, PanelHeader, StatusDot } from './ui';
 import { Switch } from '../Switch';
+import { useDiscardGuard } from './useDiscardGuard';
 
 interface Props {
   onNetworkConfigChange?: (cfg: NetworkConfig) => void;
@@ -165,6 +166,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [knockLabel, setKnockLabel] = useState('');
   const [knockLink, setKnockLink] = useState('');
   const [knockCopied, setKnockCopied] = useState(false);
+  /** The settings as saved, to tell whether anything has changed; '' until they load. */
+  const [savedCfg, setSavedCfg] = useState('');
+  const dirty = savedCfg !== '' && JSON.stringify(cfg) !== savedCfg;
+  const { dialog: leaveDialog } = useDiscardGuard(dirty, { busy: saving });
   const [advancedIPOpen, setAdvancedIPOpen] = useState(false);
 
   async function loadAirlockState() {
@@ -233,7 +238,9 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
     ])
       .then(([res, banRes, crowdsecRes, aSt, aDevs]) => {
         if (!cancelled) {
-          setCfg(normalizeNetworkConfig(res));
+          const loaded = normalizeNetworkConfig(res);
+          setCfg(loaded);
+          setSavedCfg(JSON.stringify(loaded));
           setBans(banRes.bans ?? []);
           setCsStatus(crowdsecRes);
           setAirlockStatus(aSt);
@@ -407,6 +414,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       };
       const saved = normalizeNetworkConfig(await api.adminSaveNetworkConfig(payload));
       setCfg(saved);
+      setSavedCfg(JSON.stringify(saved));
       setSaveState(saved.restart_required ? 'restart' : 'live');
       onNetworkConfigChange?.(saved);
       void loadCrowdSecStatus();
@@ -1393,7 +1401,10 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         </div>
       )}
 
-      {/* One save for the whole page: it floats at the foot of the form so it's always in reach. */}
+      {leaveDialog}
+
+      {/* One save for the whole page: with something to save, it floats at the foot of the form so it's always in reach. */}
+      {(dirty || saving) && (
       <div className="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-6 z-20 flex justify-end pointer-events-none">
         <div className="lune-glass pointer-events-auto rounded-full p-1.5 pl-5 flex items-center gap-4 shadow-[0_18px_40px_-16px_rgba(0,0,0,0.5)]">
           <span className="hidden sm:inline text-[13px] text-ink-secondary">Network changes apply when saved</span>
@@ -1407,6 +1418,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
           </button>
         </div>
       </div>
+      )}
 
       {/* Active IP Bans (Built-in Fail2ban) */}
       {(cfg.edge_mode === 'acme' || cfg.edge_mode === 'proxy' || bans.length > 0) && (
