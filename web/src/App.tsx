@@ -555,10 +555,10 @@ export function App() {
 
   // Per-history-entry scroll position map for instant Back/Forward restoration
   const scrollPositionsRef = useRef<Map<number, number>>(new Map());
-  // A library's filters per history entry, so Back returns to the list that was being looked at.
-  const entryFiltersRef = useRef(new Map<number, { filters: LibraryFilters; animeFilter: typeof animeFilter }>());
-  const libraryFiltersRef = useRef({ filters, animeFilter });
-  libraryFiltersRef.current = { filters, animeFilter };
+  // A library's filters and sort per history entry, so Back returns to the list that was being looked at.
+  const entryFiltersRef = useRef(new Map<number, { filters: LibraryFilters; animeFilter: typeof animeFilter; sort: SortOption }>());
+  const libraryFiltersRef = useRef({ filters, animeFilter, sort });
+  libraryFiltersRef.current = { filters, animeFilter, sort };
   const nextEntryIdRef = useRef(2);
   const currentEntryIdRef = useRef(1);
   // Desktop library wall scrolls inside the viewport frame.
@@ -747,6 +747,7 @@ export function App() {
         setSearch('');
         setFilters(saved?.filters ?? {});
         setAnimeFilter(saved?.animeFilter ?? 'all');
+        if (saved) setSort(saved.sort);
         setHistoryDepth((d) => Math.max(0, d - 1));
         setInviteToken(extractInviteToken(window.location.pathname));
         setView(popView);
@@ -1017,6 +1018,14 @@ export function App() {
       .catch(() => {});
   }, [user, resumeTogether]);
 
+  // The grid on screen. A refresh can answer after the sort, filter or page has changed: its reply is
+  // kept in the cache but must not replace the list being shown now.
+  const gridKeyRef = useRef<string | null>(null);
+  gridKeyRef.current = gridKeyFor(view, search, sort, filters, ratingSource);
+  const showGrid = useCallback((grid: GridViewData & { key: string }) => {
+    if (grid.key === gridKeyRef.current) setGridState(grid);
+  }, []);
+
   const loadData = useCallback(
     async (opts?: { force?: boolean; signal?: AbortSignal }) => {
       if (!user || (user.totp_required && !user.totp_enabled)) return;
@@ -1146,7 +1155,7 @@ export function App() {
           if (isStale()) return;
           const items = iRes.items.filter((m) => m.kind !== 'episode');
           viewCache.setGrid(gKey, { series: sRes.series, items }, epoch);
-          setGridState({ key: gKey, series: sRes.series, items });
+          showGrid({ key: gKey, series: sRes.series, items });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
@@ -1266,7 +1275,7 @@ export function App() {
           const res = await (earlyRecentPromise ?? api.listRecentlyAdded(view.libraryId, 30, signal));
           if (isStale()) return;
           viewCache.setGrid(gKey, { series: [], items: [], recent: res.items }, epoch);
-          setGridState({ key: gKey, series: [], items: [], recent: res.items });
+          showGrid({ key: gKey, series: [], items: [], recent: res.items });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
@@ -1296,7 +1305,7 @@ export function App() {
             itemsOffset: iRes.items.length,
           };
           viewCache.setGrid(gKey, grid, epoch);
-          setGridState({ key: gKey, ...grid });
+          showGrid({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
@@ -1322,14 +1331,14 @@ export function App() {
           const shown = gridStateRef.current;
           const grid = libraryGrid(first, shown.key === gKey ? shown : viewCache.getGrid(gKey));
           viewCache.setGrid(gKey, grid, epoch);
-          setGridState({ key: gKey, ...grid });
+          showGrid({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
           setGridError({ key: gKey, message: formatServerError(err, '') });
         }
       }
     },
-    [user, view, search, sort, filters, ratingSource, navigateTo],
+    [user, view, search, sort, filters, ratingSource, navigateTo, showGrid],
   );
 
   useEffect(() => {
@@ -2796,7 +2805,9 @@ export function App() {
                       ? plural(activeLibrary.item_count, 'film', 'films')
                       : plural(activeLibrary.item_count, 'item', 'items');
             const activeFilterCount = countActiveFilters(filters);
-            const showAnimeSwitch = activeLibrary.kind === 'anime' && libSeries.length > 0 && filmTotal > 0;
+            // Stays while it is narrowing the list, or there would be no way back from an empty one.
+            const showAnimeSwitch =
+              activeLibrary.kind === 'anime' && (animeFilter !== 'all' || (libSeries.length > 0 && filmTotal > 0));
             return (
               <Suspense fallback={<LibraryPageSkeleton />}>
                 <LibraryPage

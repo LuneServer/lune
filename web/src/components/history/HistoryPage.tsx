@@ -5,9 +5,9 @@ import { viewCache } from '../../lib/cache';
 import { historySummary } from '../../lib/historyDiary';
 import { Ambient } from '../detail/Ambient';
 import { BAR_PILL } from '../detail/DetailTabs';
-import { CANVAS_PILL, CustomDates, FilterGroup, FiltersMenu, RangeSwitch, filterChip } from '../insights/HistoryControls';
+import { CANVAS_PILL, CustomDates, FilterGroup, FiltersMenu, RangeSwitch, filterChip, type RangeId } from '../insights/HistoryControls';
 import { TitleHeading, subjectPosterItem, useStableSubject, useSubjectBounds } from '../insights/Subject';
-import { useHistoryControls, useHistoryOptions, useHistoryStats } from '../insights/useHistoryQuery';
+import { INITIAL_CONTROLS, useHistoryControls, useHistoryOptions, useHistoryStats } from '../insights/useHistoryQuery';
 import { LoadError } from '../library/GridPage';
 import { HistoryDiary } from './HistoryDiary';
 import { HistoryInsights } from './HistoryInsights';
@@ -43,6 +43,9 @@ function stateKey(subject?: InsightSubject): string {
   return `${id}:${JSON.stringify(subject ?? null)}`;
 }
 
+/** The range a title's history was opened from, so its page starts out covering the same plays. */
+let openedFrom: { subject: string; range: RangeId; from: string; to: string; showShort: boolean } | undefined;
+
 /**
  * History: a diary of what this profile has watched, a day at a time, to pick up from. The viewer's
  * habits sit beside it, behind a button on narrower screens. Console › Insights is the detailed table.
@@ -55,22 +58,39 @@ export function HistoryPage(props: Props) {
 function History({ subject, onBack, onOpenTitle, onOpen, onOpenInLibrary, onResume }: Props) {
   const [key] = useState(() => stateKey(subject));
   const [left] = useState(() => viewCache.getHistoryState(key));
-  const controls = useHistoryControls(subject, left?.controls);
+  const [opened] = useState(() => (openedFrom?.subject === JSON.stringify(subject) ? openedFrom : undefined));
+  const controls = useHistoryControls(
+    subject,
+    left?.controls ?? (opened && { ...INITIAL_CONTROLS, range: opened.range, from: opened.from, to: opened.to }),
+  );
   const { range, from, to, search, filter } = controls.state;
-  const [showShort, setShowShort] = useState(left?.showShort ?? false);
+  const [showShort, setShowShort] = useState(left?.showShort ?? opened?.showShort ?? false);
   const [insightsOpen, setInsightsOpen] = useState(left?.insightsOpen ?? false);
   const [searchOpen, setSearchOpen] = useState(Boolean(left?.controls.search));
   const options = useHistoryOptions(false);
-  const { stats, loading: statsLoading, error: statsError, retry: retryStats } = useHistoryStats(false, controls.filters, left?.stats);
-  const list = useHistoryList(controls.filters, !showShort, left);
+  const loadedStats = useHistoryStats(false, controls.filters, left?.stats);
+  const { loading: statsLoading, error: statsError, retry: retryStats } = loadedStats;
+  const statsCurrent = loadedStats.of === controls.filters;
+  // Figures for the range before are fine while the new ones load, but not once those have failed.
+  const stats = statsCurrent || !statsError ? loadedStats.stats : null;
+  const list = useHistoryList(controls.filters, !showShort, left?.list);
   const { entries, total, asOf, more, hasMore, loadMore } = list;
+  // The search box runs ahead of the filters while someone types.
+  const settled = list.loaded && list.current && controls.filters.q === search;
 
   useEffect(() => {
-    if (!list.loaded || list.failed) return;
-    viewCache.setHistoryState(key, { controls: controls.state, showShort, insightsOpen, entries, total, asOf, stats });
-  }, [key, controls.state, showShort, insightsOpen, entries, total, asOf, stats, list.loaded, list.failed]);
+    viewCache.setHistoryState(key, {
+      controls: controls.state,
+      showShort,
+      insightsOpen,
+      list: settled ? { entries, total, asOf } : undefined,
+      stats: settled && statsCurrent ? stats : null,
+    });
+  }, [key, controls.state, showShort, insightsOpen, entries, total, asOf, stats, settled, statsCurrent]);
 
-  const daily = useMemo(() => new Map(stats?.daily.map((d) => [d.day, d.watched_ms])), [stats]);
+  // A day's total counts plays that haven't loaded, but only goes with rows for the same filters.
+  const dailyStats = loadedStats.of === list.filters ? stats?.daily : undefined;
+  const daily = useMemo(() => new Map(dailyStats?.map((d) => [d.day, d.watched_ms])), [dailyStats]);
 
   // Further back loads as the end comes near.
   const sentinel = useRef<HTMLDivElement>(null);
@@ -96,7 +116,19 @@ function History({ subject, onBack, onOpenTitle, onOpen, onOpenInLibrary, onResu
 
   const empty = list.loaded && !list.loading && !list.failed && entries.length === 0;
   const refreshing = list.loading && list.loaded;
-  const summary = stats && stats.plays > 0 ? historySummary(stats, range, subject?.kind === 'item') : '';
+  // Words about the range change together with the figures they describe.
+  const words = useRef({ summary: '', prior: '' });
+  if (statsCurrent)
+    words.current = {
+      summary: stats && stats.plays > 0 ? historySummary(stats, range, subject?.kind === 'item') : '',
+      prior: controls.prior,
+    };
+  const summary = stats ? words.current.summary : '';
+
+  const openTitle = (s: InsightSubject) => {
+    openedFrom = { subject: JSON.stringify(s), range, from, to, showShort };
+    onOpenTitle(s);
+  };
 
   return (
     <div className="relative">
@@ -255,7 +287,7 @@ function History({ subject, onBack, onOpenTitle, onOpen, onOpenInLibrary, onResu
                 subject={subject}
                 onOpen={onOpen}
                 onResume={onResume}
-                onOpenPlays={(e) => onOpenTitle({ kind: 'item', itemId: e.item_id })}
+                onOpenPlays={(e) => openTitle({ kind: 'item', itemId: e.item_id })}
               />
             ) : (
               <DiarySkeleton />
@@ -277,7 +309,7 @@ function History({ subject, onBack, onOpenTitle, onOpen, onOpenInLibrary, onResu
             className={`min-w-0 xl:block ${insightsOpen ? 'order-first xl:order-none' : 'hidden'} transition-opacity ${statsLoading && stats ? 'opacity-60' : ''}`}
           >
             {stats && stats.plays > 0 ? (
-              <HistoryInsights stats={stats} prior={controls.prior} subject={subject} onOpenTitle={onOpenTitle} />
+              <HistoryInsights stats={stats} prior={words.current.prior} subject={subject} onOpenTitle={openTitle} />
             ) : (
               statsError && (
                 <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-ink-secondary">

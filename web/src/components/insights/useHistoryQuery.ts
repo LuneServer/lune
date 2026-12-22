@@ -28,10 +28,10 @@ export interface HistoryControlsState {
   filter: FilterState;
 }
 
-const INITIAL: HistoryControlsState = { range: '30', from: '', to: '', search: '', filter: NO_FILTERS };
+export const INITIAL_CONTROLS: HistoryControlsState = { range: '30', from: '', to: '', search: '', filter: NO_FILTERS };
 
 /** The controls' state and the API filters it stands for. */
-export function useHistoryControls(subject: InsightSubject | undefined, initial: HistoryControlsState = INITIAL) {
+export function useHistoryControls(subject: InsightSubject | undefined, initial: HistoryControlsState = INITIAL_CONTROLS) {
   const [state, setState] = useState(initial);
   const q = useDebounced(state.search, 300);
   const { range, from, to, filter } = state;
@@ -55,7 +55,7 @@ export function useHistoryControls(subject: InsightSubject | undefined, initial:
     prior: range === 'custom' && !(from && to) ? '' : rangeInfo.prior,
     active: Boolean(q.trim()) || Object.values(filter).some(Boolean),
     set: (patch: Partial<HistoryControlsState>) => setState((s) => ({ ...s, ...patch })),
-    showEverything: () => setState({ ...INITIAL, range: 'all' }),
+    showEverything: () => setState({ ...INITIAL_CONTROLS, range: 'all' }),
   };
 }
 
@@ -71,9 +71,12 @@ export function useHistoryOptions(admin: boolean): HistoryOptions | null {
   return options;
 }
 
-/** Statistics for the filters; the last ones stay while new ones load. */
+/**
+ * Statistics for the filters. The last ones stay while new ones load, or if they can't be: `of` is the
+ * filters they are for.
+ */
 export function useHistoryStats(admin: boolean, filters: HistoryFilters, initial: PlaybackStats | null = null) {
-  const [stats, setStats] = useState<PlaybackStats | null>(initial);
+  const [{ stats, of }, setStats] = useState({ stats: initial, of: filters });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -82,12 +85,12 @@ export function useHistoryStats(admin: boolean, filters: HistoryFilters, initial
     setLoading(true);
     setError('');
     (admin ? api.adminGetPlaybackStats : api.getPlaybackStats)(filters)
-      .then((s) => !cancelled && setStats(s))
+      .then((s) => !cancelled && setStats({ stats: s, of: filters }))
       .catch((e) => !cancelled && setError(e instanceof ApiError ? e.message : 'Failed to load statistics'))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
   }, [filters, admin, attempt]);
-  return { stats, loading, error, retry: () => setAttempt((n) => n + 1) };
+  return { stats, of, loading, error, retry: () => setAttempt((n) => n + 1) };
 }
