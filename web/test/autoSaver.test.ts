@@ -96,9 +96,25 @@ test('clearing a setting is a change too', async () => {
   assert.equal(saver.getState().values.language, undefined);
 });
 
-test('a change from another tab comes in without undoing what is being saved here', () => {
+test('a change from another tab comes in when nothing is being saved', () => {
   const { saver } = fakeServer();
+  assert.equal(saver.refresh({ autoplay: true, language: 'de', badges: ['hdr'] }, saver.mark()), true);
+  assert.deepEqual(saver.getState().values, { autoplay: true, language: 'de', badges: ['hdr'] });
+});
+
+test('an answer that a save overlapped is ignored, however slow it is', async () => {
+  const old = { ...START };
+  const { saver, calls, tick } = fakeServer();
+
+  const before = saver.mark();
   saver.set({ autoplay: false });
-  saver.refresh({ autoplay: true, language: 'de', badges: ['hdr'] });
-  assert.deepEqual(saver.getState().values, { autoplay: false, language: 'de', badges: ['hdr'] });
+  assert.equal(saver.refresh(old, before), false, 'while the save runs');
+  const during = saver.mark();
+  calls[0].ok();
+  await tick();
+  assert.equal(saver.refresh(old, before), false, 'asked before the save, answered after it');
+  assert.equal(saver.refresh(old, during), false, 'asked during the save, answered after it');
+  assert.equal(saver.getState().values.autoplay, false);
+  assert.equal(saver.refresh({ ...old, autoplay: false, language: 'de' }, saver.mark()), true);
+  assert.equal(saver.getState().values.language, 'de');
 });

@@ -41,6 +41,7 @@ import { AUTO_SKIP_DEFAULTS, SKIP_COUNTDOWN_SECONDS, normalizeAutoSkip } from '.
 import { resolveSubtitleStyle } from '../lib/subtitleStyle';
 import { useTheme } from '../lib/theme';
 import { useDialogFocus } from '../lib/useDialogFocus';
+import { useWarnBeforeUnload } from '../lib/useWarnBeforeUnload';
 import { FormError } from './FormField';
 import { LuneMark } from './LuneMark';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -115,6 +116,16 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: 'account', label: 'Account', icon: UserRound },
   { id: 'about', label: 'About', icon: Info },
 ];
+
+/** Settings that aren't under Playback, to show where one couldn't be saved. */
+const SECTION_SETTINGS: Partial<Record<SectionId, string[]>> = {
+  languages: ['anime_audio', 'audio_language', 'subtitle_language', 'subtitles_enabled', 'subtitle_style'],
+  appearance: ['combine_next_up', 'notifications_enabled', 'rating_sources', 'poster_badges'],
+};
+
+function sectionOf(setting: string): SectionId {
+  return SECTIONS.find((s) => SECTION_SETTINGS[s.id]?.includes(setting))?.id ?? 'playback';
+}
 
 const DEFAULT_PREFERENCES: UserPreferences = { subtitles_enabled: false, autoplay_next: true };
 const SAVE_FAILED = 'Couldn’t save this, so it’s back to how it was. Try again.';
@@ -230,19 +241,35 @@ export function PreferencesModal({
     };
   }, [saving]);
 
-  // Closing waits for a save that is still going, so a failure is seen. A second press closes at once.
+  // Closing, or going on to something else, waits for a save that is still going, so a failure is
+  // seen. A second press goes at once.
   const closing = useRef(false);
-  const requestClose = useCallback(async () => {
-    if (closing.current || !(prefsSaver.getState().saving || policySaver.getState().saving)) {
-      onClose();
-      return;
-    }
-    closing.current = true;
-    const results = await Promise.all([prefsSaver.settled(), policySaver.settled()]);
-    if (!closing.current) return;
-    closing.current = false;
-    if (results.every(Boolean)) onClose();
-  }, [onClose, prefsSaver, policySaver]);
+  const leaveFor = useCallback(
+    async (next: () => void) => {
+      if (closing.current || !(prefsSaver.getState().saving || policySaver.getState().saving)) {
+        closing.current = false;
+        next();
+        return;
+      }
+      closing.current = true;
+      const results = await Promise.all([prefsSaver.settled(), policySaver.settled()]);
+      if (!closing.current) return;
+      closing.current = false;
+      if (results.every(Boolean)) {
+        next();
+        return;
+      }
+      // The reason is beside the setting, which may be in another section by now.
+      const failed = Object.keys({ ...prefsSaver.getState().errors, ...policySaver.getState().errors }).pop();
+      if (failed) {
+        setForm(null);
+        setSection(sectionOf(failed));
+      }
+    },
+    [prefsSaver, policySaver],
+  );
+  const requestClose = useCallback(() => leaveFor(onClose), [leaveFor, onClose]);
+  useWarnBeforeUnload(saving);
   useEffect(
     () => () => {
       closing.current = false;
@@ -255,10 +282,11 @@ export function PreferencesModal({
     let cancelled = false;
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
+      const mark = prefsSaver.mark();
       loadOwnProfile(userId)
         .then((profile) => {
           if (cancelled) return;
-          if (!prefsSaver.getState().saving) prefsSaver.refresh(profile.preferences);
+          const current = prefsSaver.refresh(profile.preferences, mark);
           const changes: Partial<User> = {
             display_name: profile.display_name,
             avatar_icon: profile.avatar_icon,
@@ -267,7 +295,7 @@ export function PreferencesModal({
             is_managed: profile.is_managed,
             totp_enabled: profile.totp_enabled,
             totp_required: profile.totp_required,
-            preferences: prefsSaver.getState().saving ? userRef.current.preferences : profile.preferences,
+            preferences: current ? profile.preferences : userRef.current.preferences,
           };
           const differs = (Object.keys(changes) as (keyof User)[]).some(
             (key) => JSON.stringify(changes[key]) !== JSON.stringify(userRef.current[key]),
@@ -287,10 +315,11 @@ export function PreferencesModal({
   useEffect(() => {
     if (!watchTogetherEnabled) return;
     let cancelled = false;
+    const mark = policySaver.mark();
     api
       .getTogetherPeople()
       .then((res) => {
-        if (!cancelled) policySaver.refresh({ policy: res.invite_policy });
+        if (!cancelled) policySaver.refresh({ policy: res.invite_policy }, mark);
       })
       .catch(() => {
         if (!cancelled) setPolicyLoadFailed(true);
@@ -588,7 +617,7 @@ export function PreferencesModal({
                         control={
                           <button
                             type="button"
-                            onClick={onOpenWatchTogether}
+                            onClick={() => void leaveFor(onOpenWatchTogether)}
                             aria-label="Open Watch Together"
                             className={ROW_BUTTON}
                           >
@@ -769,7 +798,7 @@ export function PreferencesModal({
                       control={
                         <button
                           type="button"
-                          onClick={onOpenProfiles}
+                          onClick={() => void leaveFor(onOpenProfiles)}
                           aria-label="Manage people on this account"
                           className={ROW_BUTTON}
                         >

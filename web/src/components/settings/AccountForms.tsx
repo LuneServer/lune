@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, withCacheBust, type User } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
 import { loadOwnProfile } from '../../lib/ownProfile';
+import { useWarnBeforeUnload } from '../../lib/useWarnBeforeUnload';
 import { FORM_LINK, FORM_PRIMARY, FormError, PasswordField, TextField } from '../FormField';
 import { ProfileIconPicker } from '../ProfileAvatar';
 import { RECOVERY_INTRO, RecoveryCodes, TwoStepSetup, WRONG_OWN_PASSWORD } from '../TwoStep';
@@ -29,6 +30,7 @@ interface FormProps {
 function useSubmit(userId: string, fallback: string, overrides?: Record<string, string>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useWarnBeforeUnload(busy);
   async function submit(e: FormEvent, action: () => Promise<void>) {
     e.preventDefault();
     if (busy) return;
@@ -94,6 +96,7 @@ export function PictureForm({ user, onSaved }: { user: User; onSaved: (changes: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [icon, setIcon] = useState(user.avatar_icon ?? '');
+  useWarnBeforeUnload(busy);
 
   async function run(action: () => Promise<Partial<User>>, fallback: string) {
     setBusy(true);

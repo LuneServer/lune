@@ -20,6 +20,7 @@ export class AutoSaver<T extends object> {
   private sending: Partial<T> = {};
   private state: AutoSaverState<T>;
   private failures = 0;
+  private started = 0;
   private listeners = new Set<() => void>();
   private idle: Promise<void> = Promise.resolve();
   private readonly save: (changes: Partial<T>) => Promise<T>;
@@ -40,10 +41,18 @@ export class AutoSaver<T extends object> {
 
   getState = (): AutoSaverState<T> => this.state;
 
-  /** Newer stored values, such as a change made in another tab. Unsaved changes stay on top. */
-  refresh(stored: T): void {
+  /** Take one before asking for the stored values, and hand it to `refresh` with the answer. */
+  mark = (): number => (this.state.saving ? -1 : this.started);
+
+  /**
+   * Newer stored values, such as a change made in another tab. An answer that a save has overlapped
+   * may be from before it, so that one is ignored (false).
+   */
+  refresh(stored: T, mark: number): boolean {
+    if (this.state.saving || mark !== this.started) return false;
     this.stored = stored;
     this.publish({});
+    return true;
   }
 
   set(changes: Partial<T>): void {
@@ -63,6 +72,7 @@ export class AutoSaver<T extends object> {
 
   private async run(): Promise<void> {
     while (Object.keys(this.pending).length > 0) {
+      this.started += 1;
       this.sending = this.pending;
       this.pending = {};
       this.publish({ saving: true });
