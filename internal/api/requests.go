@@ -43,6 +43,8 @@ type MediaRequestDTO struct {
 	LibraryItemID      string `json:"library_item_id,omitempty"`
 	LibraryID          string `json:"library_id,omitempty"`
 	LibrarySeriesTitle string `json:"library_series_title,omitempty"`
+
+	Sending bool `json:"sending,omitempty" doc:"The request is on its way to Radarr or Sonarr this moment; its status is still the one from before"`
 }
 
 type DiscoverInput struct {
@@ -405,6 +407,8 @@ func toMediaRequestDTO(r requests.ListedRequest, isAdmin bool) MediaRequestDTO {
 		LibraryItemID:      r.Library.ItemID,
 		LibraryID:          r.Library.LibraryID,
 		LibrarySeriesTitle: r.Library.SeriesTitle,
+
+		Sending: r.Sending,
 	}
 }
 
@@ -418,7 +422,8 @@ func mapRequestError(err error) error {
 		return huma.Error404NotFound(err.Error())
 	case errors.Is(err, requests.ErrAlreadyInLibrary),
 		errors.Is(err, requests.ErrAlreadyRequested),
-		errors.Is(err, requests.ErrConflict):
+		errors.Is(err, requests.ErrConflict),
+		errors.Is(err, requests.ErrSending):
 		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, requests.ErrValidation):
 		return huma.Error422UnprocessableEntity(err.Error())
