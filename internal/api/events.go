@@ -86,6 +86,10 @@ func filterEventForUser(ctx interface {
 }, authSvc *auth.Service, userID, role string, allLibraries bool, ev events.Event) (events.Event, bool) {
 	switch ev.Type {
 	case events.TypeLibraryUpdated, events.TypeLibraryCreated:
+		// The numbers would tell someone with a content-rating cap about titles hidden from them.
+		if u, _, ok := currentPrincipal(ctx); ok && u.EffectiveMaxContentRating() != "" {
+			ev.Added, ev.Updated, ev.Removed = 0, 0, 0
+		}
 		if ev.LibraryID == "" || role == "admin" || allLibraries {
 			return ev, true
 		}
