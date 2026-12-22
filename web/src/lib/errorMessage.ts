@@ -61,6 +61,7 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'server is busy; try again shortly': 'The server is busy. Try again in a moment.',
   'internal authentication error': SERVER_FAULT,
   'access to this library is restricted': 'You don’t have access to this library.',
+  'content is restricted by parental controls': 'This isn’t available on this profile.',
   'forbidden': NOT_ALLOWED,
   'insufficient permissions': NOT_ALLOWED,
   'administrator privileges required': 'Only an admin can do that.',
