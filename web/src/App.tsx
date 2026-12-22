@@ -1,7 +1,6 @@
 import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FolderKanban,
-  FolderOpen,
   Home,
   Smartphone,
   ChevronRight,
@@ -125,6 +124,8 @@ const WatchTogetherPendingInvites = lazy(() =>
 const WatchTogetherInviteToasts = lazy(() =>
   import('./components/WatchTogetherInviteToasts').then((m) => ({ default: m.WatchTogetherInviteToasts })),
 );
+const HomeStart = lazy(() => import('./components/home/HomeStart').then((m) => ({ default: m.HomeStart })));
+const HomeFilling = lazy(() => import('./components/home/HomeStart').then((m) => ({ default: m.HomeFilling })));
 const PreferencesModal = lazy(() =>
   chunkLoaders.preferencesModal().then((m) => ({ default: m.PreferencesModal })),
 );
@@ -2655,27 +2656,25 @@ export function App() {
                 !librariesLoaded || homeLoading ? (
                   <HomePageSkeleton />
                 ) : (
-                  <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center flex flex-col items-center">
-                    <div className="w-12 h-12 rounded-2xl bg-elevated flex items-center justify-center text-ink mb-4">
-                      <FolderOpen className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-base font-semibold text-ink">Your universe is ready</h3>
-                    <p className="text-xs text-ink-secondary mt-1 max-w-sm">
-                      Register a media folder in the Console to scan your movies, shows, anime, or music.
-                    </p>
-                    {user.role === 'admin' && (
-                      <button
-                        type="button"
-                        onClick={() => navigateTo({ kind: 'console', section: 'libraries' })}
-                        className="mt-5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
-                      >
-                        Configure libraries
-                      </button>
-                    )}
-                  </div>
+                  <Suspense fallback={null}>
+                    <HomeStart
+                      isAdmin={user.role === 'admin'}
+                      onChanged={handleCatalogMutated}
+                      onOpenConsole={() => navigateTo({ kind: 'console', section: 'libraries' })}
+                    />
+                  </Suspense>
                 )
               ) : homeShelves.length === 0 && (!homeLoaded || homeLoading) ? (
                 <HomePageSkeleton />
+              ) : homeLoaded && !showHomeStage ? (
+                <Suspense fallback={null}>
+                  <HomeFilling
+                    libraries={libraries}
+                    isAdmin={user.role === 'admin'}
+                    onChanged={handleCatalogMutated}
+                    onOpenConsole={() => navigateTo({ kind: 'console', section: 'libraries' })}
+                  />
+                </Suspense>
               ) : (
                 homeRows.recent.map(({ library, entries }) => {
                   const count = entries.length;

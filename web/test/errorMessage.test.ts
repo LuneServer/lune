@@ -82,3 +82,14 @@ test('hides status codes and browser wording', () => {
     'Lune couldn’t get an answer from Jellyfin. Check the address, and that the server is on.',
   );
 });
+
+test('names the folder the server couldn’t use', () => {
+  assert.equal(
+    formatServerError(new Error('invalid library root path: directory does not exist: /media/Filmz'), 'Fallback'),
+    'There’s no folder at /media/Filmz on the server. Check the path and try again.',
+  );
+  assert.equal(
+    formatServerError(new Error('invalid library root path: directory is not readable: /media/films'), 'Fallback'),
+    'Lune isn’t allowed to open /media/films. Change who can read that folder, then try again.',
+  );
+});

@@ -22,6 +22,7 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'media item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'item not found': 'This title couldn’t be found. It may have been removed or you may no longer have access to it.',
   'series not found': 'This series couldn’t be found.',
+  'library path already registered': 'This folder is already in a library.',
   'library not found': 'This library couldn’t be found.',
   'resource not found': 'This couldn’t be found. It may have been removed.',
   'invite not found': DEAD_INVITE,
@@ -123,6 +124,15 @@ function waitText(message: string): string {
   return `${Math.ceil(minutes)} minutes`;
 }
 
+/** A folder the server couldn't use for a library, named so a typing slip is easy to spot. */
+function folderMessage(text: string): string {
+  const m = /^invalid library root path: directory (does not exist|is not readable): (.+)$/i.exec(text);
+  if (!m) return '';
+  return m[1].toLowerCase() === 'does not exist'
+    ? `There’s no folder at ${m[2]} on the server. Check the path and try again.`
+    : `Lune isn’t allowed to open ${m[2]}. Change who can read that folder, then try again.`;
+}
+
 function remoteServerMessage(text: string): string {
   const m = /^(plex|jellyfin|emby) (.+)$/.exec(text);
   if (!m) return '';
@@ -169,6 +179,8 @@ export function formatServerError(err: unknown, fallback: string, overrides?: Re
   }
   if (/^request failed \(\d+\)$/.test(key)) return fallback;
 
+  const folder = folderMessage(text);
+  if (folder) return folder;
   const remote = remoteServerMessage(key);
   if (remote) return remote;
 
