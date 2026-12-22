@@ -774,7 +774,8 @@ func (s *Service) ApproveRequest(ctx context.Context, admin store.User, id strin
 		ClientIP:  clientIP,
 		Detail:    fmt.Sprintf("approved request %s (%s %q)", id, req.MediaType, req.Title),
 	})
-	if res.recorded {
+	// Approving it again with still nothing to send it to changes nothing for the person who asked.
+	if res.recorded && (res.sent || req.Status != store.RequestStatusApproved) {
 		s.emitEvent("request.approved", res.saved, admin, false)
 	}
 	return res.saved, nil
