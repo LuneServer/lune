@@ -191,6 +191,8 @@ export function AdminConsole({
   const [events, setEvents] = useState<AuditEvent[]>(() => cached?.events ?? []);
   const [eventsFailed, setEventsFailed] = useState(false);
   const [users, setUsers] = useState<AdminUser[]>(() => cached?.users ?? []);
+  const [usersFailed, setUsersFailed] = useState(false);
+  const [invitesFailed, setInvitesFailed] = useState(false);
   const [invites, setInvites] = useState<Invite[]>(() => cached?.invites ?? []);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(() => cached?.pendingRequestsCount ?? 0);
   const [restorePending, setRestorePending] = useState(() => cached?.restorePending ?? false);
@@ -219,8 +221,8 @@ export function AdminConsole({
         api.getHealth().catch(() => null),
         api.listActiveStreams().catch(() => ({ streams: [] })),
         api.listAuditEvents(100).catch(() => null),
-        api.listUsers().catch(() => ({ users: [] })),
-        api.listInvites().catch(() => ({ invites: [] })),
+        api.listUsers().catch(() => null),
+        api.listInvites().catch(() => null),
         api.getDismissedAlerts().catch(() => null),
         api.listRequests({ scope: 'all', status: 'pending', limit: 1 }).catch(() => null),
         api.adminGetMaintenance().catch(() => null),
@@ -231,11 +233,13 @@ export function AdminConsole({
       setHealth(h);
       setStreams(s.streams);
       setTranscodingEnabled(nextTranscoding);
-      // A failed read keeps the last log on screen: an empty one would look like nothing happened.
+      // A failed read keeps the last list on screen: an empty one would look like there was nothing.
       if (a) setEvents(a.events);
       setEventsFailed(!a);
-      setUsers(u.users);
-      setInvites(inv.invites);
+      if (u) setUsers(u.users);
+      setUsersFailed(!u);
+      if (inv) setInvites(inv.invites);
+      setInvitesFailed(!inv);
       if (reqs) {
         setPendingRequestsCount(nextPendingReqs);
       }
@@ -252,8 +256,8 @@ export function AdminConsole({
           return merged;
         });
       }
-      // Not cached without the log, or coming back would show it as empty instead of failed.
-      if (a) {
+      // Only cached whole, or coming back would show a list as empty instead of failed.
+      if (a && u && inv) {
         viewCache.setAdminConsole(
           {
             health: h,
@@ -340,7 +344,7 @@ export function AdminConsole({
   if (streams.length > 0) badges.overview = { text: `${streams.length} live`, tone: 'default' };
   badges.libraries = { text: String(libraries.length), tone: 'default' };
   if (pendingRequestsCount > 0) badges.requests = { text: String(pendingRequestsCount), tone: 'warn' };
-  badges.users = { text: String(users.length), tone: 'default' };
+  if (users.length > 0) badges.users = { text: String(users.length), tone: 'default' };
   if (activeInvitesCount > 0) badges.invites = { text: String(activeInvitesCount), tone: 'default' };
   if (restorePending) badges.maintenance = { text: 'Restart', tone: 'warn' };
   if (alertCount > 0) badges.activity = { text: String(alertCount), tone: 'warn' };
@@ -511,12 +515,14 @@ export function AdminConsole({
                 addOpen={addModalSection === 'users'}
                 onCloseAdd={() => setAddModalSection(null)}
                 addTriggerRef={addTriggerRef}
+                failed={usersFailed}
                 onChanged={refreshTelemetry}
               />
             )}
 
             {section === 'invites' && (
               <ConsoleInvites
+                failed={invitesFailed}
                 invites={invites}
                 loading={!telemetryLoaded && invites.length === 0}
                 libraries={libraries}

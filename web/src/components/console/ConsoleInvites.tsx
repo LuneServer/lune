@@ -6,11 +6,13 @@ import { formatServerError } from '../../lib/errorMessage';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
 import { FormDialog } from './FormDialog';
 import { formatExactDateTime, formatRelativeExpiry } from './maintenanceFormat';
-import { PANEL, StatusDot, SwitchRow, TONAL_PILL } from './ui';
+import { PANEL, StaleNote, StatusDot, SwitchRow, TEXT_LINK, TONAL_PILL } from './ui';
 
 interface Props {
   invites: Invite[];
   loading?: boolean;
+  /** The list couldn't be read just now; `invites` may still hold what was read earlier. */
+  failed?: boolean;
   libraries: Library[];
   publicUrl?: string;
   addOpen?: boolean;
@@ -38,6 +40,7 @@ function inviteStatusLabel(status: Invite['status']): string {
 export function ConsoleInvites({
   invites,
   loading = false,
+  failed = false,
   libraries,
   publicUrl,
   addOpen = false,
@@ -228,7 +231,7 @@ export function ConsoleInvites({
       <div className={`${PANEL} p-5 sm:p-6`}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
           <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
-            {loading && invites.length === 0 ? 'Invite links' : `Invite links (${invites.length})`}
+            {(loading || failed) && invites.length === 0 ? 'Invite links' : `Invite links (${invites.length})`}
           </h2>
           {inactiveCount > 0 && (
             <button
@@ -249,7 +252,15 @@ export function ConsoleInvites({
           </div>
         )}
 
-        {loading && invites.length === 0 ? (
+        {failed && invites.length > 0 && <StaleNote what="these links" onRetry={onChanged} />}
+        {failed && invites.length === 0 ? (
+          <p role="alert" className="py-8 text-center text-sm text-ink-secondary">
+            Couldn’t load the invite links.{' '}
+            <button type="button" onClick={onChanged} className={TEXT_LINK}>
+              Try again
+            </button>
+          </p>
+        ) : loading && invites.length === 0 ? (
           <CompactRowsSkeleton count={3} />
         ) : invites.length === 0 ? (
           <div className="py-8 text-center space-y-3">

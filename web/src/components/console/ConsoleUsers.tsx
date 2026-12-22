@@ -32,6 +32,7 @@ import { copyText } from '../../lib/clipboard';
 import { formatServerError } from '../../lib/errorMessage';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { deletedProfilesText } from './accountText';
+import { LoadError } from '../library/GridPage';
 import { useDiscardGuard } from './useDiscardGuard';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { CompactRowsSkeleton } from '../LoadingSkeleton';
@@ -39,7 +40,7 @@ import { ProfileAvatar } from '../ProfileAvatar';
 import { WatchStateImportModal } from '../WatchStateImportModal';
 import { FormDialog } from './FormDialog';
 import { ImportServersCard } from './ImportServersCard';
-import { PANEL, SwitchRow, TONAL_PILL } from './ui';
+import { PANEL, StaleNote, SwitchRow, TONAL_PILL } from './ui';
 
 const CONTENT_RATINGS: { value: string; label: string }[] = [
   { value: '', label: 'Unrestricted' },
@@ -59,6 +60,8 @@ interface Props {
   currentUserId: string;
   users: AdminUser[];
   loading?: boolean;
+  /** The list couldn't be read just now; `users` may still hold what was read earlier. */
+  failed?: boolean;
   libraries: Library[];
   publicUrl?: string;
   addOpen?: boolean;
@@ -71,6 +74,7 @@ export function ConsoleUsers({
   currentUserId,
   users,
   loading = false,
+  failed = false,
   libraries,
   publicUrl,
   addOpen = false,
@@ -498,6 +502,10 @@ export function ConsoleUsers({
   return (
     <div className="space-y-6">
       {/* Existing Accounts (first) */}
+      {failed && users.length > 0 && <StaleNote what="these accounts" onRetry={onChanged} />}
+      {failed && users.length === 0 ? (
+        <LoadError title="Couldn’t load the accounts" onRetry={onChanged} />
+      ) : (
       <div className={`${PANEL} px-5 sm:px-6 py-2.5`}>
         {loading && users.length === 0 ? (
           <div className="py-3">
@@ -1175,6 +1183,7 @@ export function ConsoleUsers({
           </div>
         )}
       </div>
+      )}
 
       <ImportServersCard />
 
