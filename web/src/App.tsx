@@ -44,6 +44,7 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { formatServerError } from './lib/errorMessage';
+import { holdBack } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
@@ -726,6 +727,7 @@ export function App() {
   // Sync view when user clicks browser Back/Forward or swipes back.
   useEffect(() => {
     const onPopState = (e: PopStateEvent) => {
+      if (holdBack()) return;
       saveEntry();
       const state = (e.state ?? window.history.state) as LuneHistoryState | null;
       let targetEntryId = typeof state?.entryId === 'number' ? state.entryId : undefined;

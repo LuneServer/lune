@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ImageIcon, Loader2, Lock, Plus, Trash2
 import type { CastEdit } from '../lib/api';
 import { formatServerError } from '../lib/errorMessage';
 import { joinLabels, keepSummary, lostChanges } from '../lib/keptFields';
+import { guardBack } from '../lib/leaveGuard';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormError } from './FormField';
@@ -259,12 +260,25 @@ export function MetadataEditorModal<K extends string>({
 
   useDialogFocus(panelRef, { onClose: () => leave(onClose), closeOnEscape: !saving });
 
-  // Reloading or closing the tab gets the browser's own warning.
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  // The browser's Back button asks too. Reloading or closing the tab gets the browser's own warning.
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    const stopGuarding = guardBack((goBack) =>
+      leaveRef.current(() => {
+        onCloseRef.current();
+        goBack();
+      }),
+    );
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      stopGuarding();
+    };
   }, [dirty]);
 
   function setValue(key: K, v: string) {
