@@ -30,7 +30,7 @@ interface Props {
   selected?: boolean;
   /** Library wall: the title may take two lines. */
   wall?: boolean;
-  /** Recently Added: an episode reads "S01E05 · Title" under its poster. */
+  /** Recently Added: an episode reads "S1 E5 · Title" under its poster. */
   recent?: boolean;
 }
 

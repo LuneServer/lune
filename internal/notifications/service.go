@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -822,12 +824,12 @@ func formatSingleMediaLabel(it store.MediaItem) string {
 	if it.Kind == "episode" && strings.TrimSpace(it.SeriesTitle) != "" {
 		code := ""
 		if it.SeasonNumber != nil && it.EpisodeNumber != nil {
-			code = fmt.Sprintf("S%02dE%02d", *it.SeasonNumber, *it.EpisodeNumber)
+			code = fmt.Sprintf("S%d E%d", *it.SeasonNumber, *it.EpisodeNumber)
 		} else if it.EpisodeNumber != nil {
-			code = fmt.Sprintf("E%02d", *it.EpisodeNumber)
+			code = fmt.Sprintf("E%d", *it.EpisodeNumber)
 		}
 		if code != "" {
-			if strings.TrimSpace(it.Title) != "" && !strings.EqualFold(it.Title, code) {
+			if strings.TrimSpace(it.Title) != "" && !repeatsEpisodeCode(it.Title, code) {
 				return fmt.Sprintf("%s — %s (%s)", it.SeriesTitle, code, it.Title)
 			}
 			return fmt.Sprintf("%s — %s", it.SeriesTitle, code)
@@ -838,6 +840,24 @@ func formatSingleMediaLabel(it store.MediaItem) string {
 		return fmt.Sprintf("%s (%d)", it.Title, *it.Year)
 	}
 	return it.Title
+}
+
+var episodeCodeZeros = regexp.MustCompile(`([SE])0+(\d)`)
+
+// repeatsEpisodeCode reports whether an episode's title only repeats its code, as
+// the placeholder "S01E02" does for "S1 E2". Case, spaces, punctuation and leading
+// zeros are ignored.
+func repeatsEpisodeCode(title, code string) bool {
+	normalize := func(s string) string {
+		s = strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToUpper(r)
+			}
+			return -1
+		}, s)
+		return episodeCodeZeros.ReplaceAllString(s, "$1$2")
+	}
+	return normalize(title) == normalize(code)
 }
 
 // BuildScanErrorEvent builds a notification event when a library scan finishes with errors.

@@ -1982,7 +1982,7 @@ export function App() {
     navigateTo({ kind: 'series', libraryId: ser.library_id, title: ser.title, initialSeries: ser });
   const openItem = (it: MediaItemSummary) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it });
   // A series card for a batch of new episodes, otherwise the single item (an episode added on its own
-  // shows its S01E05 · title line).
+  // shows its S1 E5 · title line).
   const renderRecentCard = (entry: RecentlyAddedEntry) =>
     entry.type === 'series' ? (
       <SeriesCard
