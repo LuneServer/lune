@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Play } from 'lucide-react';
 import type { InsightSubject, PlaybackHistoryEntry } from '../../lib/api';
-import { dayHeading, diaryDays, outcomeOf, type DiaryRow } from '../../lib/historyDiary';
+import { diaryDays, outcomeOf, type DiaryRow } from '../../lib/historyDiary';
 import { MODE_LABEL, episodeLabel, formatWatched, mbps, videoSummary } from '../../lib/playbackFormat';
 import { artworkSrcSet, artworkThumbUrl, prefetchPlayer } from '../../lib/prefetch';
 import { AppLink, itemPath } from '../AppLink';
@@ -35,10 +35,10 @@ export function HistoryDiary({
   const days = useMemo(() => diaryDays(entries, !subject), [entries, subject]);
   return (
     <div className="space-y-9">
-      {days.map(({ day, rows }) => (
+      {days.map(({ key: day, label, items: rows }) => (
         <section key={day} aria-labelledby={`day-${day}`}>
           <h2 id={`day-${day}`} className="flex items-baseline gap-2.5 text-lg font-semibold tracking-[-0.02em] text-ink">
-            {dayHeading(day)}
+            {label}
             <span className="text-[13px] font-normal tracking-normal text-ink-secondary tabular-nums">
               {formatWatched(daily.get(day) || rows.reduce((n, r) => n + r.watched_ms, 0))}
             </span>

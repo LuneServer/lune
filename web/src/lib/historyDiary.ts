@@ -1,4 +1,5 @@
 import type { PlaybackHistoryEntry } from './api';
+import { groupByDay, type DayGroup } from './dayGroups.ts';
 
 /** One line of the diary: a title on one day, however many times it was played. */
 export interface DiaryRow {
@@ -9,51 +10,25 @@ export interface DiaryRow {
   watched_ms: number;
 }
 
-export interface DiaryDay {
-  /** YYYY-MM-DD on the viewer's calendar. */
-  day: string;
-  rows: DiaryRow[];
-}
-
-/** The calendar day a moment falls on, on this device's clock. */
-export function localDay(at: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
-}
-
 /**
  * Groups plays (newest first) by the day each one started, so a film begun before midnight stays on
  * that day. With `merge`, a title played several times in a day is one row.
  */
-export function diaryDays(entries: PlaybackHistoryEntry[], merge = true): DiaryDay[] {
-  const days: DiaryDay[] = [];
-  const byKey = new Map<string, DiaryRow>();
-  for (const entry of entries) {
-    const day = localDay(new Date(entry.started_at));
-    const key = merge ? `${day}:${entry.item_id}` : entry.id;
-    const row = byKey.get(key);
-    if (row) {
-      row.plays += 1;
-      row.watched_ms += entry.watched_ms;
-      continue;
+export function diaryDays(entries: PlaybackHistoryEntry[], merge = true, now?: Date, locale?: string): DayGroup<DiaryRow>[] {
+  return groupByDay(entries, (e) => e.started_at, now, locale).map(({ key: day, label, items }) => {
+    const rows = new Map<string, DiaryRow>();
+    for (const entry of items) {
+      const key = merge ? `${day}:${entry.item_id}` : entry.id;
+      const row = rows.get(key);
+      if (row) {
+        row.plays += 1;
+        row.watched_ms += entry.watched_ms;
+      } else {
+        rows.set(key, { key, entry, plays: 1, watched_ms: entry.watched_ms });
+      }
     }
-    const added: DiaryRow = { key, entry, plays: 1, watched_ms: entry.watched_ms };
-    byKey.set(key, added);
-    if (days[days.length - 1]?.day !== day) days.push({ day, rows: [] });
-    days[days.length - 1].rows.push(added);
-  }
-  return days;
-}
-
-/** "Today", "Yesterday", "Saturday 19 December"; the year too when it isn't this one. */
-export function dayHeading(day: string, now = new Date(), locale?: string): string {
-  if (day === localDay(now)) return 'Today';
-  if (day === localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return 'Yesterday';
-  const [y, m, d] = day.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  const named = date.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' });
-  // en-GB writes "Saturday, 19 December" in some browsers and not in others.
-  return [named.replace(/^(\p{L}+),/u, '$1'), y === now.getFullYear() ? '' : String(y)].filter(Boolean).join(' ');
+    return { key: day, label, items: [...rows.values()] };
+  });
 }
 
 export type Outcome =
