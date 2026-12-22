@@ -28,8 +28,9 @@ func TestVerdict(t *testing.T) {
 	}()
 	failed := &processExit{waitErr: errors.New("exit status 1")}
 	clean := &processExit{}
-	complete := mediaExtent{shape: shapeComplete, firstVideo: 0, endSec: map[int]float64{0: 60, 1: 60}}
-	cut := mediaExtent{shape: shapeCutOff, firstVideo: 0, endSec: map[int]float64{0: 100}}
+	complete := mediaExtent{shape: shapeComplete, firstVideo: 0, firstAudio: 1, endSec: map[int]float64{0: 60, 1: 60}}
+	unstated := mediaExtent{shape: shapeComplete, firstVideo: 0, firstAudio: 1}
+	cut := mediaExtent{shape: shapeCutOff, firstVideo: 0, firstAudio: -1, endSec: map[int]float64{0: 100}}
 
 	for _, tc := range []struct {
 		name      string
@@ -37,25 +38,27 @@ func TestVerdict(t *testing.T) {
 		want      string
 		wantEnded bool
 	}{
-		{"no index", failureEvidence{stderr: "[mov @ 0x1] moov atom not found\nError opening input", exit: failed, atStart: true}, failureUnreadable, false},
-		{"not a video", failureEvidence{stderr: "[in#0 @ 0x1] Error opening input: Invalid data found when processing input", exit: failed, atStart: true}, failureUnreadable, false},
-		{"not a video, older FFmpeg", failureEvidence{stderr: path + ": Invalid data found when processing input", exit: failed, atStart: true}, failureUnreadable, false},
+		{"no index", failureEvidence{stderr: "[mov @ 0x1] moov atom not found\nError opening input", exit: failed}, failureUnreadable, false},
+		{"not a video", failureEvidence{stderr: "[in#0 @ 0x1] Error opening input: Invalid data found when processing input", exit: failed}, failureUnreadable, false},
+		{"not a video, older FFmpeg", failureEvidence{stderr: path + ": Invalid data found when processing input", exit: failed}, failureUnreadable, false},
 		{"gone", failureEvidence{readErr: fs.ErrNotExist, stderr: "No such file or directory", exit: failed}, failureMissing, false},
 		{"drive can't be read", failureEvidence{readErr: syscall.EIO, stderr: "moov atom not found", exit: failed}, failureServer, false},
-		{"permission", failureEvidence{stderr: "Error opening input: Permission denied", exit: failed, atStart: true}, failureServer, false},
-		{"read error", failureEvidence{stderr: "Error opening input: Input/output error", exit: failed, atStart: true}, failureServer, false},
-		{"stale share", failureEvidence{stderr: "Error opening input: Stale NFS file handle", exit: failed, atStart: true}, failureServer, false},
-		{"read error part way, FFmpeg carries on to a clean exit", failureEvidence{stderr: path + ": Input/output error", exit: clean, extent: complete, startSec: 30, durationSec: 60}, failureServer, false},
+		{"permission", failureEvidence{stderr: "Error opening input: Permission denied", exit: failed}, failureServer, false},
+		{"read error", failureEvidence{stderr: "Error opening input: Input/output error", exit: failed}, failureServer, false},
+		{"stale share", failureEvidence{stderr: "Error opening input: Stale NFS file handle", exit: failed}, failureServer, false},
+		{"read error part way, FFmpeg carries on to a clean exit", failureEvidence{stderr: path + ": Input/output error", exit: clean, extent: cut, atSec: 30}, failureServer, false},
 		{"disk full", failureEvidence{stderr: "Error while decoding: Invalid data found when processing input\nNo space left on device", exit: failed}, failureServer, false},
-		{"disk full while repackaging", failureEvidence{exit: &processExit{segErr: &fs.PathError{Op: "write", Err: syscall.ENOSPC}, waitErr: killed.waitErr}, extent: complete, startSec: 30, durationSec: 60}, failureServer, false},
-		{"FFmpeg killed", failureEvidence{exit: killed, extent: complete, startSec: 30, durationSec: 60}, failureServer, false},
-		{"FFmpeg killed near the end of a cut-off file", failureEvidence{exit: killed, extent: cut, startSec: 60, durationSec: 100}, failureServer, false},
-		{"encoder", failureEvidence{stderr: "[h264_nvenc @ 0x1] No capable devices found", exit: failed, atStart: true}, failureConversion, false},
-		{"words in the title", failureEvidence{stderr: path + ": Unknown encoder", exit: failed, atStart: true}, failureConversion, false},
-		{"no output, no reason", failureEvidence{exit: clean, extent: complete, startSec: 30, durationSec: 60}, failureInterrupted, false},
-		{"cut off", failureEvidence{exit: clean, extent: cut, startSec: 60, durationSec: 100}, failureUnreadable, false},
-		{"over before the stated length", failureEvidence{exit: clean, extent: complete, startSec: 60, durationSec: 100}, "", true},
-		{"crash past the end is still a crash", failureEvidence{stderr: "Conversion failed!", exit: failed, extent: complete, startSec: 60, durationSec: 100}, failureConversion, false},
+		{"disk full while repackaging", failureEvidence{exit: &processExit{segErr: &fs.PathError{Op: "write", Err: syscall.ENOSPC}}, extent: complete, atSec: 30}, failureServer, false},
+		{"FFmpeg killed", failureEvidence{exit: killed, extent: complete, atSec: 30}, failureServer, false},
+		{"FFmpeg killed in a cut-off file", failureEvidence{exit: killed, extent: cut, atSec: 60}, failureServer, false},
+		{"encoder", failureEvidence{stderr: "[h264_nvenc @ 0x1] No capable devices found", exit: failed}, failureConversion, false},
+		{"encoder, in a cut-off file", failureEvidence{stderr: "Error while opening encoder", exit: failed, extent: cut, atSec: 5}, failureConversion, false},
+		{"words in the title", failureEvidence{stderr: path + ": Unknown encoder", exit: failed}, failureConversion, false},
+		{"no output, no reason", failureEvidence{exit: clean, extent: complete, atSec: 30}, failureInterrupted, false},
+		{"no output, no stated lengths", failureEvidence{exit: clean, extent: unstated, atSec: 60}, failureInterrupted, false},
+		{"cut off", failureEvidence{exit: clean, extent: cut, atSec: 60}, failureUnreadable, false},
+		{"cut off, but FFmpeg is still busy", failureEvidence{extent: cut, atSec: 60}, failureInterrupted, false},
+		{"over before the stated length", failureEvidence{exit: clean, extent: complete, atSec: 60}, "", true},
 	} {
 		tc.ev.inputPath = path
 		if got, ended := tc.ev.verdict(); got != tc.want || ended != tc.wantEnded {
@@ -96,7 +99,9 @@ func TestServeHLSNamesDamagedFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()
-		svc.ServeHLS(rec, httptest.NewRequest(http.MethodGet, "/stream/hls/"+tok+"/index.m3u8", nil), tok, "index.m3u8")
+		req := httptest.NewRequest(http.MethodGet, "/stream/hls/"+tok+"/index.m3u8", nil)
+		req.Header.Set(ExplainHeader, "1")
+		svc.ServeHLS(rec, req, tok, "index.m3u8")
 		return rec
 	}
 

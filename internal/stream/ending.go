@@ -15,9 +15,11 @@ import (
 	"time"
 )
 
-// A segment can come out empty because the film is over (a subtitle or a rounded length makes the
-// file look longer than its picture and sound) or because the rest of the file is missing. Both look
-// the same to FFmpeg, so the container is asked whether all of the bytes it describes are there.
+// Nothing coming out at some point of a film can mean that the film is over (a subtitle or a rounded
+// length makes the file look longer than its picture and sound), that the rest of the file is missing,
+// or that something else went wrong. All three look the same to FFmpeg. Only two things settle it:
+// the lengths the file states for its own tracks, and whether the bytes it describes are there.
+// Anything less is endingUnsure.
 
 // fileShape is what the container's own structure says about the file on disk.
 type fileShape int
@@ -28,43 +30,34 @@ const (
 	shapeCutOff                    // it describes data past the end of the file
 )
 
-// maxBoxesAtStart is the same limit while someone is waiting for playback to begin.
-const maxBoxesAtStart = 32
-
-// maxTopLevelBoxes bounds the walk over an MP4's top level. A plain file has a handful; a long
-// fragmented one can have thousands and is then left as shapeUnknown.
-const maxTopLevelBoxes = 4096
-
-// zeroTailBytes at the end of a file being all zeros means space set aside for a download that
-// hasn't finished, whatever the structure says.
-const zeroTailBytes = 64 << 10
+// maxTopLevelBoxes bounds the walk over an MP4's top level. A plain file has a handful.
+const maxTopLevelBoxes = 64
 
 // mediaExtent is where a file's picture and sound stop, and whether the file is all there.
 type mediaExtent struct {
 	shape fileShape
-	// fragmented MP4s are complete at every fragment, so shapeComplete proves nothing alone.
-	fragmented bool
-	// endSec holds the stated length of each playable stream by index; 0 when the file doesn't say.
+	// endSec holds the stated length of each playable stream by index.
 	endSec map[int]float64
-	// firstVideo is the stream index of the picture, or -1.
-	firstVideo int
+	// firstVideo and firstAudio are the streams FFmpeg is given unless told otherwise, or -1.
+	firstVideo, firstAudio int
 }
 
 // statedEnd returns the later of the picture's and the chosen sound's stated lengths. known is false
-// when neither is stated.
+// unless every one of them is stated. audioIndex is nil for the first sound track.
 func (m mediaExtent) statedEnd(audioIndex *int) (end float64, known bool) {
-	take := func(i int) {
-		if d := m.endSec[i]; d > 0 {
-			end, known = max(end, d), true
-		}
-	}
-	take(m.firstVideo)
+	audio := m.firstAudio
 	if audioIndex != nil {
-		take(*audioIndex)
-		return end, known
+		audio = *audioIndex
 	}
-	for i := range m.endSec {
-		take(i)
+	for _, i := range []int{m.firstVideo, audio} {
+		if i < 0 {
+			continue
+		}
+		d := m.endSec[i]
+		if d <= 0 {
+			return 0, false
+		}
+		end, known = max(end, d), true
 	}
 	return end, known
 }
@@ -78,118 +71,97 @@ const (
 )
 
 // endToleranceSec absorbs rounding between a stream's stated length and its last frame.
-const endToleranceSec = 1.0
+const endToleranceSec = 2.0
 
-// judgeEnding says why nothing came out at startSec. durationSec is the length the player was given.
-func (m mediaExtent) judgeEnding(startSec, durationSec float64, audioIndex *int) ending {
-	if startSec <= 0 {
+// judge says what the file itself has to say about nothing more coming at atSec.
+func (m mediaExtent) judge(atSec float64, audioIndex *int) ending {
+	if atSec <= 0 {
 		return endingUnsure
 	}
-	// Less than one segment is missing: a rounded length, never half a film.
-	if durationSec > 0 && durationSec-startSec < hlsSegmentSeconds {
-		return endingReached
-	}
-	switch m.shape {
-	case shapeCutOff:
+	if m.shape == shapeCutOff {
 		return endingCutOff
-	case shapeComplete:
-		end, known := m.statedEnd(audioIndex)
-		if known && startSec >= end-endToleranceSec {
-			return endingReached
-		}
-		if !known && !m.fragmented {
-			return endingReached
-		}
+	}
+	if end, known := m.statedEnd(audioIndex); m.shape == shapeComplete && known && atSec >= end-endToleranceSec {
+		return endingReached
 	}
 	return endingUnsure
 }
 
-// readShape reads the container's structure. An error means the file could not be read.
-func readShape(path string, maxBoxes int) (shape fileShape, fragmented bool, err error) {
+// readShape reads the container's structure in a few small reads. An error means the file could not
+// be read.
+func readShape(path string) (fileShape, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return shapeUnknown, false, err
+		return shapeUnknown, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return shapeUnknown, false, err
+		return shapeUnknown, err
 	}
-	size := info.Size()
 	head := make([]byte, 16)
 	if n, err := f.ReadAt(head, 0); err != nil && !errors.Is(err, io.EOF) {
-		return shapeUnknown, false, err
+		return shapeUnknown, err
 	} else if n < len(head) {
-		return shapeUnknown, false, nil
+		return shapeUnknown, nil
 	}
-
 	switch {
 	case slices.Contains([]string{"ftyp", "moov", "mdat", "wide", "free", "skip"}, string(head[4:8])):
-		shape, fragmented, err = mp4Shape(f, size, maxBoxes)
+		return mp4Shape(f, info.Size())
 	case bytes.Equal(head[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}):
-		shape, err = matroskaShape(f, size)
+		return matroskaShape(f, info.Size())
 	}
-	if err != nil || shape != shapeComplete {
-		return shape, fragmented, err
-	}
-	tail := make([]byte, min(size, zeroTailBytes))
-	if _, err := f.ReadAt(tail, size-int64(len(tail))); err != nil && !errors.Is(err, io.EOF) {
-		return shapeUnknown, fragmented, err
-	}
-	if len(bytes.TrimLeft(tail, "\x00")) == 0 {
-		return shapeUnknown, fragmented, nil
-	}
-	return shape, fragmented, nil
+	return shapeUnknown, nil
 }
 
-func mp4Shape(r io.ReaderAt, size int64, maxBoxes int) (shape fileShape, fragmented bool, err error) {
+// mp4Shape walks the top-level boxes. A fragmented file is whole after every fragment, so it can't show
+// whether more should follow and stays shapeUnknown.
+func mp4Shape(r io.ReaderAt, size int64) (fileShape, error) {
 	var hasIndex, hasMedia bool
 	pos := int64(0)
 	for n := 0; pos < size; n++ {
-		if n >= maxBoxes {
-			return shapeUnknown, fragmented, nil
+		if n >= maxTopLevelBoxes {
+			return shapeUnknown, nil
 		}
 		hdr := make([]byte, 16)
 		got, err := r.ReadAt(hdr, pos)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return shapeUnknown, fragmented, err
+			return shapeUnknown, err
 		}
 		if got < 8 {
-			return shapeUnknown, fragmented, nil
+			return shapeUnknown, nil
 		}
-		boxSize := int64(binary.BigEndian.Uint32(hdr[:4]))
 		switch string(hdr[4:8]) {
 		case "moov":
 			hasIndex = true
 		case "mdat":
 			hasMedia = true
-		case "moof":
-			fragmented = true
-		case "ftyp", "free", "skip", "wide", "uuid", "sidx", "ssix", "styp", "mfra", "meta", "udta", "pnot", "prft", "emsg", "pdin":
+		case "ftyp", "free", "skip", "wide", "uuid", "meta", "udta", "pnot", "pdin":
 		default:
-			return shapeUnknown, fragmented, nil // not a box: anything read from here is a guess
+			return shapeUnknown, nil // a fragment, or not a box at all
 		}
+		boxSize := int64(binary.BigEndian.Uint32(hdr[:4]))
 		if boxSize == 1 {
 			if got < 16 {
-				return shapeUnknown, fragmented, nil
+				return shapeUnknown, nil
 			}
 			large := binary.BigEndian.Uint64(hdr[8:16])
 			if large < 16 || large > 1<<62 {
-				return shapeUnknown, fragmented, nil
+				return shapeUnknown, nil
 			}
 			boxSize = int64(large)
 		} else if boxSize < 8 {
-			return shapeUnknown, fragmented, nil // 0 means "to the end of the file"
+			return shapeUnknown, nil // 0 means "to the end of the file"
 		}
 		pos += boxSize
 	}
 	switch {
 	case pos > size:
-		return shapeCutOff, fragmented, nil
+		return shapeCutOff, nil
 	case hasIndex && hasMedia:
-		return shapeComplete, fragmented, nil
+		return shapeComplete, nil
 	}
-	return shapeUnknown, fragmented, nil
+	return shapeUnknown, nil
 }
 
 // matroskaShape compares the Segment's stated size (Matroska and WebM keep everything in one) with
@@ -238,21 +210,15 @@ func ebmlSize(b []byte) (value int64, length int, ok bool) {
 	return value, length, value != 1<<(7*length)-1
 }
 
-// isCutOff reports a file that describes more data than it has, from a few small reads.
-func isCutOff(path string) bool {
-	shape, _, err := readShape(path, maxBoxesAtStart)
-	return err == nil && shape == shapeCutOff
-}
-
-// readExtent examines a file. An error means it could not be read at all.
-func (t *Transcoder) readExtent(ctx context.Context, path string) (mediaExtent, error) {
-	m := mediaExtent{firstVideo: -1}
-	var err error
-	if m.shape, m.fragmented, err = readShape(path, maxTopLevelBoxes); err != nil {
-		return m, err
+// readExtent examines a file. An error means it could not be read at all; settled is false when the
+// lengths could not be asked for this time, so the answer is worth asking for again.
+func (t *Transcoder) readExtent(ctx context.Context, path string) (m mediaExtent, settled bool, err error) {
+	m = mediaExtent{firstVideo: -1, firstAudio: -1}
+	if m.shape, err = readShape(path); err != nil {
+		return m, false, err
 	}
-	if t.ffprobeBin == "" {
-		return m, nil
+	if m.shape != shapeComplete || t.ffprobeBin == "" {
+		return m, true, nil // the lengths wouldn't settle anything, or can't be had
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -264,18 +230,14 @@ func (t *Transcoder) readExtent(ctx context.Context, path string) (mediaExtent, 
 		path,
 	).Output()
 	if err != nil {
-		// Without the stated lengths a complete file can't be told from a stopped one.
-		if m.shape == shapeComplete {
-			m.shape = shapeUnknown
-		}
-		return m, nil
+		return m, false, nil
 	}
-	m.firstVideo, m.endSec = parseStreamEnds(out)
-	return m, nil
+	m.readStreams(out)
+	return m, true, nil
 }
 
-func parseStreamEnds(raw []byte) (firstVideo int, ends map[int]float64) {
-	firstVideo = -1
+// readStreams takes the tracks and their stated lengths from ffprobe's answer.
+func (m *mediaExtent) readStreams(raw []byte) {
 	var doc struct {
 		Streams []struct {
 			Index       int               `json:"index"`
@@ -288,30 +250,40 @@ func parseStreamEnds(raw []byte) (firstVideo int, ends map[int]float64) {
 		} `json:"streams"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
-		return firstVideo, nil
+		return
 	}
-	ends = make(map[int]float64)
+	m.endSec = make(map[int]float64)
 	for _, s := range doc.Streams {
-		if s.Disposition.AttachedPic == 1 || (s.CodecType != "video" && s.CodecType != "audio") {
+		switch {
+		case s.Disposition.AttachedPic == 1:
 			continue
-		}
-		if s.CodecType == "video" && firstVideo < 0 {
-			firstVideo = s.Index
+		case s.CodecType == "video" && m.firstVideo < 0:
+			m.firstVideo = s.Index
+		case s.CodecType == "audio" && m.firstAudio < 0:
+			m.firstAudio = s.Index
 		}
 		if d, err := strconv.ParseFloat(s.Duration, 64); err == nil && d > 0 {
-			ends[s.Index] = d
-			continue
-		}
-		// Matroska keeps each track's length in a tag: "DURATION", or "DURATION-eng".
-		for k, v := range s.Tags {
-			if strings.HasPrefix(strings.ToUpper(k), "DURATION") {
-				if d, ok := parseClock(v); ok {
-					ends[s.Index] = d
-				}
-			}
+			m.endSec[s.Index] = d
+		} else if d, ok := taggedLength(s.Tags); ok {
+			m.endSec[s.Index] = d
 		}
 	}
-	return firstVideo, ends
+}
+
+// taggedLength reads the length Matroska keeps in a tag: "DURATION", or "DURATION-eng" from other
+// tools. Copying a file to a new one writes the first and can leave an outdated one of the second kind.
+func taggedLength(tags map[string]string) (sec float64, ok bool) {
+	for k, v := range tags {
+		name := strings.ToUpper(k)
+		if name == "DURATION" {
+			return parseClock(v)
+		}
+		if d, valid := parseClock(v); valid && strings.HasPrefix(name, "DURATION-") {
+			// Of several, the longest: being told the film is over too early is the worse mistake.
+			sec, ok = max(sec, d), true
+		}
+	}
+	return sec, ok
 }
 
 // parseClock reads "01:32:05.120000000" as seconds.

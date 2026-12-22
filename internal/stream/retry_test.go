@@ -42,7 +42,7 @@ func faultyFFmpeg(t *testing.T) (tr *Transcoder, src string, starts func() int, 
 	return tr, src, starts, setFault
 }
 
-var retryOpts = TranscodeOptions{Mode: "transcode", DurationMS: 30_000, VideoCodec: "h264"}
+var retryOpts = TranscodeOptions{StartAgain: true, Mode: "transcode", DurationMS: 30_000, VideoCodec: "h264"}
 
 func TestAskingAgainStartsFFmpegAgain(t *testing.T) {
 	tr, src, starts, setFault := faultyFFmpeg(t)
@@ -72,30 +72,38 @@ func TestFailedStartsAreLimited(t *testing.T) {
 	if starts() != maxFailedStarts {
 		t.Fatalf("FFmpeg started %d times, want %d", starts(), maxFailedStarts)
 	}
-	if !(failedStart{fileName: "a", count: maxFailedStarts, at: time.Now()}).exhausted("a", time.Now()) ||
-		(failedStart{fileName: "a", count: maxFailedStarts, at: time.Now()}).exhausted("a", time.Now().Add(failedStartRest)) {
-		t.Fatal("the limit should lift after a rest")
+	// Another segment in between doesn't start the count over.
+	before := starts()
+	for i := range 4 * maxFailedStarts {
+		_, _ = tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, fmt.Sprintf("seg_%05d.m4s", 5+i%2))
+	}
+	if n := starts() - before; n != 2*maxFailedStarts {
+		t.Fatalf("FFmpeg started %d times for two segments, want %d", n, 2*maxFailedStarts)
+	}
+	// The limit lifts after a rest.
+	tr.mu.Lock()
+	f := tr.sessions["s1"].failed["index.m3u8"]
+	f.at = f.at.Add(-failedStartRest)
+	tr.sessions["s1"].failed["index.m3u8"] = f
+	tr.mu.Unlock()
+	setFault(false)
+	if _, err := tr.EnsureSession(t.Context(), "s1", "u", src, retryOpts, "index.m3u8"); err != nil {
+		t.Fatalf("after a rest it should be tried again: %v", err)
 	}
 }
 
-func TestDeadSessionHoldsNoSlot(t *testing.T) {
+func TestAskingAgainTriesTheGraphicsCardAgain(t *testing.T) {
 	tr, src, _, setFault := faultyFFmpeg(t)
-	tr.UpdateConfig(StreamingConfig{MaxUserTranscodes: 1, TranscodingEnabled: true, IdleTimeoutMinutes: 10})
+	tr.hwAccel = HWAccelVideoToolbox
+	opts := retryOpts
 	setFault(true)
-	_, _ = tr.EnsureSession(t.Context(), "dead", "u", src, retryOpts, "index.m3u8")
-	setFault(false)
-	if _, err := tr.EnsureSession(t.Context(), "live", "u", src, retryOpts, "index.m3u8"); err != nil {
-		t.Fatalf("a failed session must not take the only slot: %v", err)
+	_, _ = tr.EnsureSession(t.Context(), "s1", "u", src, opts, "index.m3u8")
+	if hw := tr.SessionHWAccel("s1"); hw != HWAccelNone {
+		t.Fatalf("converter %q, want the software fallback to have been tried last", hw)
 	}
-	if _, err := tr.EnsureSession(t.Context(), "dead", "u", src, retryOpts, "index.m3u8"); !errors.Is(err, ErrTooManyTranscodes) {
-		t.Fatalf("coming back needs a free slot, got %v", err)
-	}
-	tr.Stop("live")
-	if _, err := tr.EnsureSession(t.Context(), "dead", "u", src, retryOpts, "index.m3u8"); err != nil {
-		t.Fatalf("with a slot free it should start: %v", err)
-	}
-	if err := tr.CheckLimits("u"); !errors.Is(err, ErrTooManyTranscodes) {
-		t.Fatalf("started again, it counts again: %v", err)
+	restarted, err := tr.restartFailedStart(tr.sessions["s1"], opts)
+	if err != nil || !restarted || tr.SessionHWAccel("s1") != HWAccelVideoToolbox {
+		t.Fatalf("restarted=%v converter=%q err=%v, want the graphics card first", restarted, tr.SessionHWAccel("s1"), err)
 	}
 }
 

@@ -9,14 +9,26 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
-// HLS answers that a player can't explain from the status alone carry these headers, next to the
-// usual 502 or, for a segment with nothing in it, a 200. A 502 with no header is a transcode that is
-// still starting, one that was replaced, or a proxy answering for a server that is down.
+// Lune's own web player asks why a stream has nothing more to give, by sending one of the two request
+// headers below. The answer is in the three response headers.
+//
+// Every other player gets the plain answer: the status and body FFmpeg's output leads to, unexplained
+// and unchanged. The Apple and Android apps hand the stream to the system's player, which can't read
+// these headers and takes a different status for a broken stream.
 const (
+	// ExplainHeader is "1" on the web player's requests for HLS files. A file FFmpeg failed to produce,
+	// or a segment with nothing in it, is then answered with a 502 that says why, and asking again
+	// starts FFmpeg again. A 502 without a reason is a transcode that was replaced or is still starting.
+	ExplainHeader = "X-Lune-Explain"
+	// ExplainAtHeader asks, on the stream's own address, about a position in the film, in milliseconds:
+	// is that where it ends? The answer is a 204.
+	ExplainAtHeader = "X-Lune-Explain-At"
+
 	// StreamFailureHeader is one of the failure* values below.
 	StreamFailureHeader = "X-Lune-Stream-Failure"
 	// StreamFailureDetailHeader is FFmpeg's own first error line, percent-encoded. It can name
@@ -50,7 +62,7 @@ func (e *processExit) killed() bool {
 	return e != nil && errors.As(e.waitErr, &exit) && exit.ExitCode() == -1
 }
 
-func (e *processExit) clean() bool { return e == nil || (e.waitErr == nil && e.segErr == nil) }
+func (e *processExit) clean() bool { return e.waitErr == nil && e.segErr == nil }
 
 // ffmpegExitError means FFmpeg finished without producing the requested file.
 type ffmpegExitError struct {
@@ -66,33 +78,21 @@ func (e *ffmpegExitError) Error() string {
 	return fmt.Sprintf("transcode process exited before producing %s: %s", e.fileName, e.stderr)
 }
 
-// serverErrMarkers are system errors in FFmpeg's output: the disk, the network share, permissions or
-// memory, whichever file they were about.
+// serverErrMarkers are the system's own words in FFmpeg's output for trouble with a disk, a network
+// share, permissions or memory, whichever file it was about.
 var serverErrMarkers = []string{
 	"permission denied",
 	"operation not permitted",
 	"input/output error",
-	"i/o error",
-	"stale",
-	"no space left",
+	"stale nfs file handle",
+	"stale file handle",
+	"no space left on device",
 	"disk quota exceeded",
 	"read-only file system",
 	"cannot allocate memory",
-	"out of memory",
-	"too many open files",
-	"resource temporarily unavailable",
-	"timed out",
-	"timeout",
-	"host is down",
-	"no route to host",
-	"network is",
-	"connection reset",
-	"transport endpoint",
-	"device not configured",
-	"no such device",
 	"no such file or directory",
-	"socket is not connected",
-	"bad file descriptor",
+	"operation timed out",
+	"connection timed out",
 }
 
 // damageMarkers are FFmpeg's words for a file it opened and could not make sense of.
@@ -115,54 +115,50 @@ func containsAny(s string, markers []string) bool {
 
 // failureEvidence is everything known about a request that produced nothing.
 type failureEvidence struct {
-	readErr   error // from reading the file directly
-	stderr    string
-	inputPath string
-	exit      *processExit
-	extent    mediaExtent
-	atStart   bool // nothing at all has come out of this FFmpeg (the playlist or init file)
-
-	startSec    float64
-	durationSec float64
-	audioIndex  *int
+	readErr    error // from reading the file directly
+	stderr     string
+	inputPath  string
+	exit       *processExit // nil when FFmpeg hasn't finished
+	extent     mediaExtent
+	atSec      float64
+	audioIndex *int
 }
 
-// verdict names the failure, or reports that the film was simply over. Trouble with the server is
-// ruled out first: it can make a sound file look like anything.
+// verdict names the failure, or reports that the film was simply over. Without evidence for anything
+// else it is failureInterrupted.
 func (e failureEvidence) verdict() (kind string, ended bool) {
+	if errors.Is(e.readErr, fs.ErrNotExist) {
+		return failureMissing, false
+	}
 	if e.readErr != nil {
-		if errors.Is(e.readErr, fs.ErrNotExist) {
-			return failureMissing, false
-		}
 		return failureServer, false
 	}
-	// A title may contain any of these words.
+	fromFile := e.extent.judge(e.atSec, e.audioIndex)
+	if fromFile == endingReached {
+		return "", true
+	}
+	if e.exit == nil {
+		return failureInterrupted, false
+	}
+	// Trouble with the server is ruled out before the file is blamed: it can make a sound file look
+	// like anything. A title may contain any of these words.
 	text := "\n" + strings.ToLower(strings.ReplaceAll(e.stderr, e.inputPath, ""))
 	var pathErr *fs.PathError
 	var linkErr *os.LinkError
-	if e.exit != nil && (errors.As(e.exit.segErr, &pathErr) || errors.As(e.exit.segErr, &linkErr)) {
-		return failureServer, false
-	}
-	if containsAny(text, serverErrMarkers) || (e.exit.killed() && e.exit.segErr == nil) {
+	if errors.As(e.exit.segErr, &pathErr) || errors.As(e.exit.segErr, &linkErr) || e.exit.killed() || containsAny(text, serverErrMarkers) {
 		return failureServer, false
 	}
 	if containsAny(text, damageMarkers) {
 		return failureUnreadable, false
 	}
-	if e.exit.clean() || !e.atStart || e.extent.shape == shapeCutOff {
-		switch e.extent.judgeEnding(e.startSec, e.durationSec, e.audioIndex) {
-		case endingReached:
-			if e.exit.clean() {
-				return "", true
-			}
-		case endingCutOff:
+	if e.exit.clean() {
+		// FFmpeg read as far as it could and found nothing here.
+		if fromFile == endingCutOff {
 			return failureUnreadable, false
 		}
+		return failureInterrupted, false
 	}
-	if strings.TrimSpace(e.stderr) != "" && !e.exit.clean() {
-		return failureConversion, false
-	}
-	return failureInterrupted, false
+	return failureConversion, false
 }
 
 // maxEmptySegmentBytes is above the lone file-type box FFmpeg writes when it seeks past the last
@@ -194,28 +190,49 @@ func requestStartSec(opts TranscodeOptions, fileName string) float64 {
 }
 
 // explain works out why a request produced nothing.
-func (t *Transcoder) explain(ctx context.Context, sessionID, inputPath string, opts TranscodeOptions, fileName, stderr string, exit *processExit) (kind string, ended bool) {
-	_, isSegment := parseHLSSegmentIndex(fileName)
+func (t *Transcoder) explain(ctx context.Context, sessionID, inputPath string, opts TranscodeOptions, failure *ffmpegExitError) (kind string, ended bool) {
 	extent, err := t.sessionExtent(ctx, sessionID, inputPath)
 	kind, ended = failureEvidence{
-		readErr:     err,
-		stderr:      stderr,
-		inputPath:   inputPath,
-		exit:        exit,
-		extent:      extent,
-		atStart:     !isSegment,
-		startSec:    requestStartSec(opts, fileName),
-		durationSec: float64(opts.DurationMS) / 1000,
-		audioIndex:  opts.AudioStreamIndex,
+		readErr:    err,
+		stderr:     failure.stderr,
+		inputPath:  inputPath,
+		exit:       failure.exit,
+		extent:     extent,
+		atSec:      requestStartSec(opts, failure.fileName),
+		audioIndex: opts.AudioStreamIndex,
 	}.verdict()
-	if !ended && (kind == failureInterrupted || kind == failureConversion) && !canWriteTo(filepath.Join(t.baseDir, sessionID)) {
+	if !ended && err == nil && kind != failureServer && !t.hasRoom(sessionID) {
+		// FFmpeg can fill a disk, leave empty segments behind and still report success.
 		kind = failureServer
 	}
 	return kind, ended
 }
 
-// canWriteTo reports whether there is room for a little more video in dir. FFmpeg can fill a disk,
-// leave empty segments behind and still report success.
+// roomCheckEvery is how long hasRoom trusts its last answer: a player asks again every few seconds.
+const roomCheckEvery = 30 * time.Second
+
+// hasRoom reports whether a little more video can be written for this session.
+func (t *Transcoder) hasRoom(sessionID string) bool {
+	t.mu.Lock()
+	sess := t.sessions[sessionID]
+	if sess == nil {
+		t.mu.Unlock()
+		return true
+	}
+	if time.Since(sess.roomAt) < roomCheckEvery {
+		defer t.mu.Unlock()
+		return sess.room
+	}
+	dir := sess.dir
+	t.mu.Unlock()
+	room := canWriteTo(dir)
+	t.mu.Lock()
+	sess.room, sess.roomAt = room, time.Now()
+	t.mu.Unlock()
+	return room
+}
+
+// canWriteTo writes 1 MB in dir and removes it again.
 func canWriteTo(dir string) bool {
 	f, err := os.CreateTemp(dir, "check-*.tmp")
 	if err != nil {
@@ -227,8 +244,8 @@ func canWriteTo(dir string) bool {
 	return errors.Join(err, f.Close()) == nil
 }
 
-// sessionExtent examines the file once per session: a player can ask for every segment past the end.
-// A failed read is not kept, because the drive may come back.
+// sessionExtent examines the file once per session. An answer that wasn't settled is not kept: the
+// drive may have been slow or away.
 func (t *Transcoder) sessionExtent(ctx context.Context, sessionID, inputPath string) (mediaExtent, error) {
 	if _, err := os.Stat(inputPath); err != nil {
 		return mediaExtent{}, err
@@ -236,13 +253,12 @@ func (t *Transcoder) sessionExtent(ctx context.Context, sessionID, inputPath str
 	t.mu.Lock()
 	sess := t.sessions[sessionID]
 	if sess != nil && sess.extent != nil {
-		m := *sess.extent
-		t.mu.Unlock()
-		return m, nil
+		defer t.mu.Unlock()
+		return *sess.extent, nil
 	}
 	t.mu.Unlock()
-	m, err := t.readExtent(ctx, inputPath)
-	if err == nil && ctx.Err() == nil && sess != nil {
+	m, settled, err := t.readExtent(ctx, inputPath)
+	if settled && sess != nil {
 		t.mu.Lock()
 		sess.extent = &m
 		t.mu.Unlock()
@@ -250,30 +266,69 @@ func (t *Transcoder) sessionExtent(ctx context.Context, sessionID, inputPath str
 	return m, err
 }
 
-// explainEmptySegment does the same for a segment FFmpeg wrote with nothing in it. One that may still
-// come out is deleted, so that asking again starts FFmpeg again.
-func (t *Transcoder) explainEmptySegment(ctx context.Context, sessionID, inputPath string, opts TranscodeOptions, fileName, path string) (kind, stderr string, ended bool) {
+// emptySegment turns a segment FFmpeg wrote with nothing in it into the failure it is, and removes it
+// so that asking again starts FFmpeg again.
+func (t *Transcoder) emptySegment(ctx context.Context, sessionID, fileName, path string) *ffmpegExitError {
+	failure := &ffmpegExitError{fileName: fileName}
 	t.mu.Lock()
-	if sess := t.sessions[sessionID]; sess != nil && sess.stderr != nil {
-		stderr = sess.stderr.String()
+	sess := t.sessions[sessionID]
+	if sess == nil {
+		t.mu.Unlock()
+		return failure
 	}
+	done, exit, stderr := sess.done, sess.exit, sess.stderr
 	t.mu.Unlock()
-	kind, ended = t.explain(ctx, sessionID, inputPath, opts, fileName, stderr, nil)
-	if !ended && kind != failureUnreadable {
-		_ = os.Remove(path)
+	// An empty segment is the last thing FFmpeg writes, so it is about to finish.
+	select {
+	case <-done:
+		failure.exit, failure.stderr = exit, stderr.String()
+	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
 	}
-	return kind, stderr, ended
+	_ = os.Remove(path)
+	t.mu.Lock()
+	failed := sess.failed
+	t.mu.Unlock()
+	t.noteStart(sessionID, failed, fileName, path, failure)
+	return failure
 }
 
-// writeStreamFailure answers an HLS request that FFmpeg could not satisfy.
-func (s *Service) writeStreamFailure(ctx context.Context, w http.ResponseWriter, claims TokenClaims, inputPath string, opts TranscodeOptions, fileName string, err error) {
-	var exit *ffmpegExitError
-	if errors.As(err, &exit) {
-		kind, ended := s.transcoder.explain(ctx, claims.SessionID, inputPath, opts, fileName, exit.stderr, exit.exit)
-		s.setFailureHeaders(ctx, w, claims.UserID, kind, exit.stderr, ended)
+// writeStreamFailure answers the web player's request for an HLS file that didn't come out.
+func (s *Service) writeStreamFailure(ctx context.Context, w http.ResponseWriter, claims TokenClaims, inputPath string, opts TranscodeOptions, err error) {
+	var failure *ffmpegExitError
+	if errors.As(err, &failure) {
+		kind, ended := s.transcoder.explain(ctx, claims.SessionID, inputPath, opts, failure)
+		s.setFailureHeaders(ctx, w, claims.UserID, kind, failure.stderr, ended)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Error(w, "stream unavailable", http.StatusBadGateway)
+}
+
+// explainAt answers ExplainAtHeader from the file alone. It reports false when that wasn't asked.
+func (s *Service) explainAt(w http.ResponseWriter, r *http.Request, claims TokenClaims, inputPath string) bool {
+	raw := r.Header.Get(ExplainAtHeader)
+	if raw == "" {
+		return false
+	}
+	atMS, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || atMS < 0 {
+		http.Error(w, "invalid position", http.StatusBadRequest)
+		return true
+	}
+	s.mu.Lock()
+	var audioIndex *int
+	if act := s.active[claims.SessionID]; act != nil {
+		audioIndex = act.AudioStreamIndex
+	}
+	s.mu.Unlock()
+	extent, err := s.transcoder.sessionExtent(r.Context(), claims.SessionID, inputPath)
+	kind, ended := failureEvidence{
+		readErr: err, exit: &processExit{}, extent: extent, atSec: float64(atMS) / 1000, audioIndex: audioIndex,
+	}.verdict()
+	s.setFailureHeaders(r.Context(), w, claims.UserID, kind, "", ended)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 func (s *Service) setFailureHeaders(ctx context.Context, w http.ResponseWriter, userID, kind, stderr string, ended bool) {

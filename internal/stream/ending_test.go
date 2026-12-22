@@ -9,29 +9,48 @@ import (
 	"testing"
 )
 
-func TestJudgeEnding(t *testing.T) {
-	audio := 1
+func TestJudge(t *testing.T) {
+	extent := func(shape fileShape, ends map[int]float64) mediaExtent {
+		return mediaExtent{shape: shape, endSec: ends, firstVideo: 0, firstAudio: 1}
+	}
 	both := map[int]float64{0: 60, 1: 60.02}
+	third := 2
 	for _, tc := range []struct {
-		name            string
-		m               mediaExtent
-		start, duration float64
-		want            ending
+		name  string
+		m     mediaExtent
+		at    float64
+		audio *int
+		want  ending
 	}{
-		{"late subtitle", mediaExtent{shape: shapeComplete, endSec: both}, 60, 100, endingReached},
-		{"no stated lengths, but all there", mediaExtent{shape: shapeComplete}, 60, 100, endingReached},
-		{"rounded length", mediaExtent{shape: shapeUnknown}, 60, 60.05, endingReached},
-		{"cut off half way", mediaExtent{shape: shapeCutOff, endSec: both}, 30, 60, endingCutOff},
-		{"cut off, asked past the stated end", mediaExtent{shape: shapeCutOff, endSec: both}, 63, 100, endingCutOff},
-		{"complete, but silent half way", mediaExtent{shape: shapeComplete, endSec: both}, 30, 100, endingUnsure},
-		{"fragments stop early", mediaExtent{shape: shapeComplete, fragmented: true}, 30, 60, endingUnsure},
-		{"unknown layout", mediaExtent{shape: shapeUnknown, endSec: both}, 60, 100, endingUnsure},
-		{"nothing from the very start", mediaExtent{shape: shapeCutOff}, 0, 2, endingUnsure},
-		{"a longer track that isn't playing", mediaExtent{shape: shapeComplete, endSec: map[int]float64{0: 60, 1: 60, 2: 90}}, 63, 100, endingReached},
+		{"late subtitle", extent(shapeComplete, both), 60, nil, endingReached},
+		{"a longer track that isn't playing", extent(shapeComplete, map[int]float64{0: 60, 1: 60, 2: 90}), 63, nil, endingReached},
+		{"the longer track is playing", extent(shapeComplete, map[int]float64{0: 60, 1: 60, 2: 90}), 63, &third, endingUnsure},
+		{"no stated lengths", extent(shapeComplete, nil), 60, nil, endingUnsure},
+		{"only the picture's length is stated", extent(shapeComplete, map[int]float64{0: 60}), 60, nil, endingUnsure},
+		{"complete, but silent half way", extent(shapeComplete, both), 30, nil, endingUnsure},
+		{"cut off half way", extent(shapeCutOff, both), 30, nil, endingCutOff},
+		{"cut off, without stated lengths", extent(shapeCutOff, nil), 30, nil, endingCutOff},
+		{"cut off, asked near the stated end", extent(shapeCutOff, both), 59, nil, endingCutOff},
+		{"unknown layout", extent(shapeUnknown, both), 60, nil, endingUnsure},
+		{"nothing from the very start", extent(shapeCutOff, nil), 0, nil, endingUnsure},
 	} {
-		if got := tc.m.judgeEnding(tc.start, tc.duration, &audio); got != tc.want {
+		if got := tc.m.judge(tc.at, tc.audio); got != tc.want {
 			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestTaggedLength(t *testing.T) {
+	for range 50 { // maps are read in a random order
+		if d, _ := taggedLength(map[string]string{"DURATION": "00:01:00.0", "DURATION-eng": "01:30:00.0"}); d != 60 {
+			t.Fatalf("got %v, want the file's own tag over the one copied along", d)
+		}
+		if d, _ := taggedLength(map[string]string{"DURATION-eng": "00:01:00.0", "DURATION-fre": "00:02:00.0"}); d != 120 {
+			t.Fatalf("got %v, want the longest", d)
+		}
+	}
+	if _, ok := taggedLength(map[string]string{"title": "00:01:00.0"}); ok {
+		t.Fatal("a title is not a length")
 	}
 }
 
@@ -71,29 +90,19 @@ func TestReadExtentOfRealFiles(t *testing.T) {
 	for _, name := range []string{"whole.mp4", "late.mp4", "whole.mkv"} {
 		cutFile(t, p(name), p("cut-"+name), 0.5)
 	}
-	// A download that has set its space aside: the right size, with nothing in the second half.
-	b, err := os.ReadFile(p("whole.mp4"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	clear(b[len(b)/2:])
-	if err := os.WriteFile(p("reserved.mp4"), append(b, make([]byte, zeroTailBytes)...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	tr := NewTranscoder(filepath.Join(dir, "data"), slog.New(slog.DiscardHandler))
 	defer tr.Close()
 	for name, want := range map[string]fileShape{
-		"whole.mp4": shapeComplete, "late.mp4": shapeComplete, "frag.mp4": shapeComplete, "whole.mkv": shapeComplete,
+		"whole.mp4": shapeComplete, "late.mp4": shapeComplete, "frag.mp4": shapeUnknown, "whole.mkv": shapeComplete,
 		"cut-whole.mp4": shapeCutOff, "cut-late.mp4": shapeCutOff, "cut-whole.mkv": shapeCutOff,
-		"live.mkv": shapeUnknown, "whole.ts": shapeUnknown, "reserved.mp4": shapeUnknown,
+		"live.mkv": shapeUnknown, "whole.ts": shapeUnknown,
 	} {
-		m, err := tr.readExtent(t.Context(), p(name))
+		m, settled, err := tr.readExtent(t.Context(), p(name))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if m.shape != want || m.fragmented != (name == "frag.mp4") {
-			t.Errorf("%s: shape %d fragmented=%v, want %d", name, m.shape, m.fragmented, want)
+		if m.shape != want || !settled && want == shapeComplete {
+			t.Errorf("%s: shape %d settled=%v, want %d", name, m.shape, settled, want)
 		}
 		if strings.HasPrefix(name, "whole.m") {
 			if end, known := m.statedEnd(nil); !known || end < 7.5 || end > 8.5 {
@@ -101,7 +110,13 @@ func TestReadExtentOfRealFiles(t *testing.T) {
 			}
 		}
 	}
-	if _, err := tr.readExtent(t.Context(), p("absent.mp4")); err == nil {
+	if _, _, err := tr.readExtent(t.Context(), p("absent.mp4")); err == nil {
 		t.Error("a file that isn't there must be an error, not a shape")
+	}
+
+	// A slow drive this time is no reason to remember that the lengths are unknown.
+	tr.ffprobeBin = filepath.Join(dir, "no-such-ffprobe")
+	if m, settled, err := tr.readExtent(t.Context(), p("whole.mkv")); err != nil || settled || m.judge(8, nil) != endingUnsure {
+		t.Errorf("without an answer from ffprobe: settled=%v judge=%d err=%v, want it asked for again", settled, m.judge(8, nil), err)
 	}
 }
