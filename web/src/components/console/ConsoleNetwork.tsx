@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import {
   api,
-  ApiError,
   type CrowdSecStatus,
   type EdgeMode,
   type AirlockDevice,
@@ -30,6 +29,7 @@ import {
   type IPBan,
   type NetworkConfig,
 } from '../../lib/api';
+import { formatServerError } from '../../lib/errorMessage';
 import { copyText } from '../../lib/clipboard';
 import { PANEL, PanelHeader, StatusDot } from './ui';
 import { Switch } from '../Switch';
@@ -209,7 +209,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
     } catch (error) {
       setCsTestResult({
         ok: false,
-        message: error instanceof ApiError ? error.message : 'Failed to test CrowdSec connection',
+        message: formatServerError(error, 'Couldn’t test the connection to CrowdSec.'),
       });
     } finally {
       setCsTesting(false);
@@ -249,7 +249,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       })
       .catch((error) => {
         if (!cancelled) {
-          setErr(error instanceof ApiError ? error.message : 'Failed to load network settings');
+          setErr(formatServerError(error, 'Couldn’t load the network settings.'));
         }
       })
       .finally(() => {
@@ -276,7 +276,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       setBanReason('');
       await loadBans();
     } catch (error) {
-      setBanErr(error instanceof ApiError ? error.message : 'Failed to ban IP');
+      setBanErr(formatServerError(error, 'Couldn’t block that address.'));
     } finally {
       setBanBusy(false);
     }
@@ -288,7 +288,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       await api.adminUnbanIP(ip);
       await loadBans();
     } catch (error) {
-      setBanErr(error instanceof ApiError ? error.message : 'Failed to unban IP');
+      setBanErr(formatServerError(error, 'Couldn’t unblock that address.'));
     }
   }
 
@@ -330,7 +330,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       setKnockLabel('');
       setKnockCopied(false);
     } catch (error) {
-      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to create knock link');
+      setAirlockErr(formatServerError(error, 'Couldn’t create the link.'));
     } finally {
       setAirlockBusy(false);
     }
@@ -342,7 +342,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       await api.adminApproveAirlockDevice(id);
       await loadAirlockState();
     } catch (error) {
-      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to approve device');
+      setAirlockErr(formatServerError(error, 'Couldn’t approve that device.'));
     }
   }
 
@@ -352,7 +352,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       await api.adminRevokeAirlockDevice(id);
       await loadAirlockState();
     } catch (error) {
-      setAirlockErr(error instanceof ApiError ? error.message : 'Failed to revoke device');
+      setAirlockErr(formatServerError(error, 'Couldn’t remove that device.'));
     }
   }
 
@@ -420,7 +420,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
       void loadCrowdSecStatus();
       void loadAirlockState();
     } catch (error) {
-      setErr(error instanceof ApiError ? error.message : 'Failed to save network settings');
+      setErr(formatServerError(error, 'Couldn’t save the network settings.'));
     } finally {
       setSaving(false);
     }
