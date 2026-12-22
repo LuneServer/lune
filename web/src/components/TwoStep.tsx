@@ -173,6 +173,12 @@ export function TwoStepSetup({
       <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
       <ol className="space-y-6">
         <Step number={1} title="Add Lune to your authenticator app">
+          {setup.replaces_previous && (
+            <p className="mt-1.5 text-sm leading-relaxed text-ink">
+              This is a new key. If you’ve already added Lune to your app, delete that entry and add this one: the old
+              one’s codes don’t work.
+            </p>
+          )}
           {scanning ? (
             <div className="mt-3 flex flex-col min-[420px]:flex-row min-[420px]:items-center gap-4 sm:gap-6">
               <QRCode url={setup.otpauth_url} />

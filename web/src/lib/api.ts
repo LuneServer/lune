@@ -193,6 +193,8 @@ export interface TOTPSetupResponse {
   otpauth_url: string;
   issuer: string;
   account: string;
+  /** An earlier key that was never confirmed has just stopped working. */
+  replaces_previous: boolean;
 }
 
 export interface TOTPEnableResponse {
