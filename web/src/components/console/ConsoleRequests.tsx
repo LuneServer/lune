@@ -16,10 +16,6 @@ interface Props {
   enabled: boolean;
   /** Goes up when Refresh is pressed. */
   refreshCount: number;
-  /** The way back from the settings was pressed: go, or ask about unsaved changes first. */
-  leaving: boolean;
-  onStay: () => void;
-  onLeave: () => void;
   onOpen: (req: MediaRequest) => void;
   onOpenSettings: () => void;
   onOpenUsers: () => void;
@@ -41,9 +37,6 @@ export function ConsoleRequests(props: Props) {
   if (props.settings) {
     return (
       <RequestSettings
-        leaving={props.leaving}
-        onStay={props.onStay}
-        onLeave={props.onLeave}
         onOpenUsers={props.onOpenUsers}
         onEnabledChange={props.onRequestsConfigChange}
       />

@@ -45,7 +45,7 @@ import {
   type InsightSubject,
 } from './lib/api';
 import { formatServerError } from './lib/errorMessage';
-import { holdBack } from './lib/leaveGuard';
+import { holdBack, holdLink } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
@@ -607,6 +607,8 @@ export function App() {
 
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
   const navigateTo = useCallback((nextView: View) => {
+    setPaletteOpen(false);
+    if (holdLink(() => navigateTo(nextView))) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
@@ -623,7 +625,6 @@ export function App() {
       currentEntryIdRef.current = nextEntryId;
       setHistoryDepth((d) => d + 1);
     }
-    setPaletteOpen(false);
     // Kick off the route chunk download, then commit the filter resets, the view and (in a layout
     // effect on `view`) the scroll reset together in one transition: the old view never renders
     // or re-fetches with cleared filters, and nothing jumps while a lazy chunk is still loading.
@@ -726,6 +727,7 @@ export function App() {
   // into the episode.
   const goToTargetOrBack = useCallback(
     (target: View) => {
+      if (holdLink(() => goToTargetOrBack(target))) return;
       const normalize = (p: string) => p.replace(/\/+$/, '') || '/';
       const state = window.history.state as LuneHistoryState | null;
       const prevPath = state?.prevPath;

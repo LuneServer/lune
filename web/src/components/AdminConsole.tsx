@@ -204,8 +204,6 @@ export function AdminConsole({
   const [stoppingStreamId, setStoppingStreamId] = useState('');
   /** Counts presses of Refresh, for sections that load their own data. */
   const [refreshCount, setRefreshCount] = useState(0);
-  /** "Requests" was pressed above its settings, which ask first if something isn't saved. */
-  const [leavingSettings, setLeavingSettings] = useState(false);
   const [addModalSection, setAddModalSection] = useState<'libraries' | 'users' | 'invites' | null>(null);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -387,7 +385,7 @@ export function AdminConsole({
           {inRequestSettings && (
             <button
               type="button"
-              onClick={() => setLeavingSettings(true)}
+              onClick={() => onRequestSettings(false)}
               className="inline-flex items-center gap-2 mb-2.5 rounded-full text-sm font-medium text-ink-secondary hover:text-ink transition-colors cursor-pointer lune-hit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
@@ -495,12 +493,6 @@ export function AdminConsole({
                 settings={requestSettings}
                 enabled={requestsEnabled}
                 refreshCount={refreshCount}
-                leaving={leavingSettings}
-                onStay={() => setLeavingSettings(false)}
-                onLeave={() => {
-                  setLeavingSettings(false);
-                  onRequestSettings(false);
-                }}
                 onOpen={onOpenRequested}
                 onOpenSettings={() => onRequestSettings(true)}
                 onOpenUsers={() => onSectionChange('users')}

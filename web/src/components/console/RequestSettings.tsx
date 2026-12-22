@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CircleCheck, Loader2, PlugZap, XCircle } from 'lucide-react';
 import { api, formatBytes, type ArrInstanceConfig, type ArrTestResponse, type RequestsConfig } from '../../lib/api';
+import { guardLeave } from '../../lib/leaveGuard';
 import { animeSummary, connectionSummary, failureReason, needsApiKey, type ArrSlot } from '../../lib/requestStatus';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { LoadError } from '../library/GridPage';
@@ -42,15 +43,9 @@ const DOT = { healthy: 'bg-healthy', warning: 'bg-warning', danger: 'bg-danger',
 
 /** Request settings: one switch, and one line for each place approved requests go. */
 export function RequestSettings({
-  leaving,
-  onStay,
-  onLeave,
   onOpenUsers,
   onEnabledChange,
 }: {
-  leaving: boolean;
-  onStay: () => void;
-  onLeave: () => void;
   onOpenUsers: () => void;
   onEnabledChange?: (enabled: boolean) => void;
 }) {
@@ -60,7 +55,7 @@ export function RequestSettings({
   const [editing, setEditing] = useState<Editing | null>(null);
   const [dirty, setDirty] = useState(false);
   /** Where to go once the unsaved changes are let go: another line, or out. */
-  const [asking, setAsking] = useState<{ next: Editing | null; leave?: boolean } | null>(null);
+  const [asking, setAsking] = useState<{ next: Editing | null; leave?: () => void } | null>(null);
   const [switching, setSwitching] = useState<boolean | null>(null);
   const [switchError, setSwitchError] = useState('');
   const editButtons = useRef<Partial<Record<Editing, HTMLButtonElement | null>>>({});
@@ -128,16 +123,16 @@ export function RequestSettings({
     else close(next, editing);
   };
 
-  useEffect(() => {
-    if (!leaving) return;
-    if (dirty) setAsking({ next: null, leave: true });
-    else onLeave();
-  }, [leaving, dirty, onLeave]);
+  // Every way off this page asks. Reloading or closing the tab gets the browser's own warning.
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    const stopGuarding = guardLeave((leave) => setAsking({ next: null, leave }));
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      stopGuarding();
+    };
   }, [dirty]);
 
   if (failed) return <LoadError title="Request settings couldn’t be loaded" onRetry={load} />;
@@ -278,12 +273,9 @@ export function RequestSettings({
           const to = asking;
           setAsking(null);
           close(to?.next ?? null, editing);
-          if (to?.leave) onLeave();
+          to?.leave?.();
         }}
-        onClose={() => {
-          setAsking(null);
-          onStay();
-        }}
+        onClose={() => setAsking(null)}
       />
     </div>
   );
