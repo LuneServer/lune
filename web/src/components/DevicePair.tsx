@@ -122,11 +122,11 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
 
   return (
     <div className="max-w-lg mx-auto space-y-6">
-      <header className="space-y-1">
-        <h1 className="text-[26px] sm:text-[32px] font-bold tracking-[-0.025em] leading-tight text-ink">
+      <header className="space-y-2">
+        <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
           Pair a device
         </h1>
-        <p className="text-sm text-ink-secondary">
+        <p className="text-[15px] text-ink-secondary">
           Approve a sign-in code shown on a TV or mobile app.
         </p>
       </header>
