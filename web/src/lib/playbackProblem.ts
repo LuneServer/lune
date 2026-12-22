@@ -28,13 +28,17 @@ export interface StreamResponse {
   hls?: boolean;
   /** `X-Lune-Stream-Ended`: nothing here because the picture and sound are over. */
   ended?: boolean;
-  /** `X-Lune-Stream-Failure`: why nothing came out. Also comes with a 200 whose segment is empty,
-   *  past the point where a file breaks off. */
+  /** `X-Lune-Stream-Failure`: why nothing came out. */
   failure?: string | null;
   /** `X-Lune-Stream-Failure-Detail`, percent-encoded; admins only. */
   failureDetail?: string | null;
 }
 
+/** Sent with HLS requests. Without it the server answers as it does other players: no reasons, and a
+ *  segment with nothing in it is a 200. */
+export const EXPLAIN_HEADER = 'X-Lune-Explain';
+/** Asks the stream's own address whether the film ends at this position, in milliseconds. */
+export const EXPLAIN_AT_HEADER = 'X-Lune-Explain-At';
 export const STREAM_FAILURE_HEADER = 'X-Lune-Stream-Failure';
 export const STREAM_FAILURE_DETAIL_HEADER = 'X-Lune-Stream-Failure-Detail';
 export const STREAM_ENDED_HEADER = 'X-Lune-Stream-Ended';
@@ -42,12 +46,11 @@ export const STREAM_ENDED_HEADER = 'X-Lune-Stream-Ended';
 /**
  * How many times in a row the server may say why it has nothing before the player stops asking. A
  * damaged file gets one retry. Anything else may pass (a drive waking up, a full disk being cleared):
- * at the start the viewer is told after a few tries, and once a film is playing there is video in
- * hand, so hls.js and the player's own limited recovery run their course.
+ * a few tries at the start, and about a minute's worth once a film is playing and has video in hand.
  */
 export function refusalLimit(failure: string, playing: boolean): number {
   if (failure === 'unreadable') return 2;
-  return playing ? Number.POSITIVE_INFINITY : 4;
+  return playing ? 12 : 4;
 }
 
 const FAILURE_KINDS: Record<string, PlaybackProblemKind> = {
@@ -106,24 +109,8 @@ export function nextStreamStep(res: StreamResponse, refusals: number, playing: b
   const problem = problemFromResponse(res);
   if (!problem) return { do: 'retry' };
   if (!res.failure) return { do: 'stop', problem, now: true };
-  // An empty segment that was sent as it is has already been checked against the file itself.
-  if (res.status < 400 || refusals >= refusalLimit(res.failure, playing)) return { do: 'stop', problem, now: false };
+  if (refusals >= refusalLimit(res.failure, playing)) return { do: 'stop', problem, now: false };
   return { do: 'retry' };
-}
-
-/**
- * Whether the browser reaching the end of the data is the file breaking off, not the film ending.
- * Browsers play what there is and then report an ordinary end.
- */
-export function brokeOff(fileIncomplete: boolean | undefined, reachedSec: number, durationSec: number): boolean {
-  return Boolean(fileIncomplete) && durationSec - reachedSec > 3;
-}
-
-const NO_CAUSE_KNOWN: ReadonlySet<PlaybackProblemKind> = new Set(['interrupted', 'unknown', 'unsupported', 'no_conversion']);
-
-/** Names the file as the cause when the server knows it is incomplete and nothing else explains the failure. */
-export function withFileState(problem: PlaybackProblem, fileIncomplete: boolean | undefined): PlaybackProblem {
-  return fileIncomplete && NO_CAUSE_KNOWN.has(problem.kind) ? { ...problem, kind: 'unreadable' } : problem;
 }
 
 /** What to say once every retry is used up. */
@@ -137,15 +124,15 @@ const MEDIA_ERR_DECODE = 3;
 
 /**
  * The problem behind an error from the video element, which only says that it failed. `res` is what
- * the stream answers when asked again. Browsers raise the same errors for formats they can't decode,
- * so none of this is ever proof against the file.
+ * the server says when asked about it. Browsers raise the same errors for formats they can't decode,
+ * so an incomplete file is only the reason once some of it has played.
  */
 export function problemFromVideoError(
   { code, detail, playing, canConvert }: { code?: number; detail: string; playing: boolean; canConvert: boolean },
   res: StreamResponse,
 ): PlaybackProblem {
   const found = problemFromResponse(res);
-  if (found) return found;
+  if (found && found.kind !== 'interrupted' && (found.kind !== 'unreadable' || playing)) return found;
   if (res.status === 0) return { kind: 'connection', detail };
   if (res.status >= 500 || code === MEDIA_ERR_NETWORK || (code === MEDIA_ERR_DECODE && playing)) {
     return { kind: 'interrupted', detail };

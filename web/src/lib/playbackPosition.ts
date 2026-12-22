@@ -53,6 +53,99 @@ export class PlaybackPosition {
   }
 }
 
+/** How close to the stated length counts as the end of a film. Lengths are rounded. */
+export const END_SLACK_SEC = 3;
+
+/** How far ahead of the clock the element may move, for late events and small gaps it skips. */
+const JUMP_SLACK_SEC = 1;
+
+/**
+ * The last moment that was really watched, in the element's own seconds. Seeking somewhere doesn't
+ * count, and neither does the jump browsers make to the stated length when a file breaks off.
+ */
+export class WatchedTo {
+  private lastSec: number;
+  private lastAtMs: number;
+  /** Where the stream began or a seek went, until something plays there. */
+  private targetSec: number | null;
+  private watchedSec = Number.NEGATIVE_INFINITY;
+
+  constructor(startSec: number, nowMs: number) {
+    this.lastSec = startSec;
+    this.lastAtMs = nowMs;
+    this.targetSec = startSec;
+  }
+
+  /** The element's time while playing. A page that was frozen comes back with a long but honest step. */
+  note(localSec: number, nowMs: number, rate: number): void {
+    const step = localSec - this.lastSec;
+    const possible = Math.max(0, (nowMs - this.lastAtMs) / 1000) * Math.max(1, rate) + JUMP_SLACK_SEC;
+    if (step > 0 && step <= possible) {
+      this.watchedSec = localSec;
+      this.targetSec = null;
+    }
+    this.lastSec = localSec;
+    this.lastAtMs = nowMs;
+  }
+
+  /** A seek has begun. Where it lands is reported with `landed`, and may be somewhere else. */
+  seek(localSec: number, nowMs: number): void {
+    this.targetSec = localSec;
+    this.watchedSec = Math.min(this.watchedSec, localSec);
+    this.landed(localSec, nowMs);
+  }
+
+  landed(localSec: number, nowMs: number): void {
+    this.lastSec = localSec;
+    this.lastAtMs = nowMs;
+  }
+
+  /** Minus infinity until something has played. */
+  get sec(): number {
+    return this.watchedSec;
+  }
+
+  /** Where the viewer wanted to be: where it began or a seek went, or else the last moment watched. */
+  get wantedSec(): number {
+    return this.targetSec ?? this.watchedSec;
+  }
+
+  /** Where the viewer is, given the element's time: that, unless the element jumped there by itself. */
+  place(localSec: number): number {
+    return Math.abs(localSec - this.wantedSec) <= JUMP_SLACK_SEC ? localSec : this.wantedSec;
+  }
+
+  /** Whether the film really played up to here. */
+  reached(localSec: number): boolean {
+    return localSec <= this.watchedSec + JUMP_SLACK_SEC;
+  }
+}
+
+/** Whether a position is the end of the film as far as the stated length goes. */
+export function isNearEnd(positionSec: number, durationSec: number): boolean {
+  return durationSec > 0 && positionSec >= durationSec - END_SLACK_SEC;
+}
+
+export type EndOfStream =
+  | 'finished'
+  /** The file breaks off here. */
+  | 'broken'
+  /** Nothing more to play, and nothing says that was the whole film: it isn't marked as watched. */
+  | 'unsure';
+
+/**
+ * What the end of a stream means. `watchedSec` is the last moment really watched, and `answer` what
+ * the server says about the file where the stream stopped.
+ */
+export function endOfStream(
+  watchedSec: number,
+  durationSec: number,
+  answer: { ended?: boolean; failure?: string | null },
+): EndOfStream {
+  if (isNearEnd(watchedSec, durationSec) || answer.ended) return 'finished';
+  return answer.failure === 'unreadable' ? 'broken' : 'unsure';
+}
+
 /**
  * Whether someone who has reached the end of their stream should stay there. A film's stated length
  * can run past its picture and sound, so the room's clock may go on after it.

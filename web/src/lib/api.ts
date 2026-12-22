@@ -1332,8 +1332,6 @@ export interface PlaybackPlan {
   limit_bitrate?: number;
   /** What lowered quality below the source; absent when the source plays as is. */
   limited_by?: PlaybackLimitReason;
-  /** The file describes more data than it has, so it breaks off part way. */
-  file_incomplete?: boolean;
 }
 
 export type PlaybackLimitReason = 'client' | 'auto' | 'auto_step_down' | 'user_cap' | 'budget';

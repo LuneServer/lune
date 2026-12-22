@@ -2,14 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  brokeOff,
   describeProblem,
   nextStreamStep,
   problemAfterRetries,
   problemFromResponse,
   problemFromSetup,
   problemFromVideoError,
-  withFileState,
 } from '../src/lib/playbackProblem.ts';
 
 test('only the server calling a file unreadable blames the file', () => {
@@ -31,21 +29,16 @@ test('a damaged file gets one retry, and what has loaded is watched first', () =
   assert.ok(step.do === 'stop' && !step.now && step.problem.kind === 'unreadable');
 });
 
-test('an empty segment the server has checked settles it at once', () => {
-  const step = nextStreamStep({ status: 200, failure: 'unreadable' }, 1, true);
-  assert.ok(step.do === 'stop' && step.problem.kind === 'unreadable');
-});
-
-test('the end of the film is the end, however it is answered', () => {
-  assert.deepEqual(nextStreamStep({ status: 200, ended: true }, 0, true), { do: 'end' });
+test('the end of the film is the end', () => {
   assert.deepEqual(nextStreamStep({ status: 502, ended: true }, 0, true), { do: 'end' });
 });
 
-test('trouble that may pass is tried a few times at the start and left to run its course later', () => {
+test('trouble that may pass is tried a few times at the start and for about a minute later', () => {
   for (const failure of ['server', 'missing', 'interrupted', 'conversion']) {
     assert.equal(nextStreamStep({ status: 502, failure }, 3, false).do, 'retry');
     assert.equal(nextStreamStep({ status: 502, failure }, 4, false).do, 'stop');
-    assert.equal(nextStreamStep({ status: 502, failure }, 20, true).do, 'retry');
+    assert.equal(nextStreamStep({ status: 502, failure }, 11, true).do, 'retry');
+    assert.equal(nextStreamStep({ status: 502, failure }, 12, true).do, 'stop');
   }
 });
 
@@ -63,7 +56,7 @@ test('running out of retries says whether the server answered', () => {
   assert.equal(problemAfterRetries({ status: 502, failure: 'server' }, '').kind, 'server');
 });
 
-test('an error from the video element never blames the file', () => {
+test('an error from the video element blames the file only with proof, once some of it has played', () => {
   const ok = { status: 206 };
   const base = { detail: '', playing: false, canConvert: false };
   assert.equal(problemFromVideoError({ ...base, code: 3 }, ok).kind, 'no_conversion', 'can’t decode it');
@@ -72,19 +65,12 @@ test('an error from the video element never blames the file', () => {
   assert.equal(problemFromVideoError({ ...base, code: 2, playing: true }, ok).kind, 'interrupted', 'a network drop');
   assert.equal(problemFromVideoError({ ...base, code: 2 }, { status: 0 }).kind, 'connection');
   assert.equal(problemFromVideoError({ ...base, code: 4 }, { status: 404 }).kind, 'missing');
-});
-
-test('a file that breaks off has not ended, unless only the last moments are missing', () => {
-  assert.equal(brokeOff(true, 30, 60), true);
-  assert.equal(brokeOff(true, 58, 60), false);
-  assert.equal(brokeOff(undefined, 60, 100), false, 'a late subtitle in a whole file');
-});
-
-test('a file known to be incomplete explains a failure nothing else does', () => {
-  assert.equal(withFileState({ kind: 'unknown' }, true).kind, 'unreadable');
-  assert.equal(withFileState({ kind: 'unknown' }, undefined).kind, 'unknown');
-  assert.equal(withFileState({ kind: 'server' }, true).kind, 'server');
-  assert.equal(withFileState({ kind: 'connection' }, true).kind, 'connection');
+  const cutOff = { status: 204, failure: 'unreadable' };
+  assert.equal(problemFromVideoError({ ...base, code: 3, playing: true }, cutOff).kind, 'unreadable');
+  assert.equal(problemFromVideoError({ ...base, code: 3 }, cutOff).kind, 'no_conversion');
+  const unsure = { status: 204, failure: 'interrupted' };
+  assert.equal(problemFromVideoError({ ...base, code: 3, playing: true }, unsure).kind, 'interrupted');
+  assert.equal(problemFromVideoError({ ...base, code: 4, canConvert: true }, unsure).kind, 'unsupported');
 });
 
 test('only a damaged file is described as damaged', () => {

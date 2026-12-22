@@ -91,21 +91,21 @@ import { formatServerError } from '../lib/errorMessage';
 import { converterName, playbackMethod, playbackReason, toneMapName } from '../lib/playbackDetails';
 import { channelsLabel } from '../lib/playbackFormat';
 import {
+  EXPLAIN_AT_HEADER,
+  EXPLAIN_HEADER,
   STREAM_ENDED_HEADER,
   STREAM_FAILURE_DETAIL_HEADER,
   STREAM_FAILURE_HEADER,
   describeProblem,
-  brokeOff,
   nextStreamStep,
   problemAfterRetries,
   problemFromSetup,
   problemFromVideoError,
   refusalLimit,
-  withFileState,
   type PlaybackProblem,
   type StreamResponse,
 } from '../lib/playbackProblem';
-import { PlaybackPosition, staysAtEnd } from '../lib/playbackPosition';
+import { PlaybackPosition, WatchedTo, endOfStream, isNearEnd, staysAtEnd } from '../lib/playbackPosition';
 import { audioTrackLabels, formatName, subtitleTrackLabels } from '../lib/trackLabels';
 import { formatNames } from '../lib/lobbyStatus';
 import { WatchTogetherLobby } from './WatchTogetherLobby';
@@ -334,6 +334,8 @@ export function TheaterPlayer({
 
   const markedCompletedItemRef = useRef<string | null>(null);
   const creditsStartRef = useRef<{ itemId: string; startSec: number } | null>(null);
+  /** Whether the current stream really played up to a moment of the film, rather than being moved there. */
+  const reachedRef = useRef<(sec: number) => boolean>(() => true);
 
   /** Changes item: in a room, for everyone (the app follows the room); otherwise just here. */
   const selectItem = useCallback(
@@ -354,7 +356,7 @@ export function TheaterPlayer({
 
   /** Marks the current item completed once (e.g. when advancing from closing credits). */
   const markCurrentCompleted = useCallback(() => {
-    if (markedCompletedItemRef.current === itemId) return;
+    if (markedCompletedItemRef.current === itemId || !reachedRef.current(currentTimeRef.current)) return;
     markedCompletedItemRef.current = itemId;
     const totalSec = durationRef.current || currentTimeRef.current;
     const finalMs = Math.floor(totalSec * 1000);
@@ -774,8 +776,11 @@ export function TheaterPlayer({
     let silentAudioChecked = false;
     let pendingResumeSeek = false;
     let lastTimeUpdate = 0;
-    /** The last moment the picture really got to. At the end of a cut-off file the browser jumps to the stated length. */
-    let lastPlayed = 0;
+    const durationSec = plan.duration_ms / 1000;
+    const watched = new WatchedTo(plan.mode === 'direct' ? plan.resume_position_ms / 1000 : 0, performance.now());
+    reachedRef.current = (sec) => watched.reached(sec - offsetSec);
+    /** Counts questions to the server about the end of the stream, so a late answer can be dropped. */
+    let endQuestion = 0;
     // Times in a row the server has said why it has nothing, and what it said last.
     let refusals = 0;
     let lastFailure = '';
@@ -816,11 +821,19 @@ export function TheaterPlayer({
     finishedAtRef.current = null;
     setDecodedResolution(null);
 
-    const getAbsoluteTime = () => position.read(video.currentTime);
+    /** Where the viewer is in this stream. Browsers jump to the stated length when a file breaks off. */
+    const placeSec = () => (position.started ? watched.place(video.currentTime) : video.currentTime);
+    const getAbsoluteTime = () => position.read(placeSec());
+
+    /** The server takes a position near the end as having watched the film. Not one that was only sought to. */
+    const completedAt = (absSec: number) =>
+      absSec >= durationSec * 0.9 && !watched.reached(absSec - offsetSec) ? false : undefined;
+    const saveProgress = (absSec: number, paused?: boolean) =>
+      api.updateProgress(itemId, Math.floor(absSec * 1000), completedAt(absSec), plan.session_id, paused);
 
     /** Keeps the position before the stream is taken away, for Try again, Back and the next save. */
-    const holdPosition = (localSec = video.currentTime) => {
-      const at = position.hold(localSec);
+    const holdPosition = () => {
+      const at = position.hold(placeSec());
       currentTimeRef.current = at;
       setCurrentTime(at);
       video.pause();
@@ -834,20 +847,26 @@ export function TheaterPlayer({
       return 0;
     };
 
-    const failPlayback = (next: PlaybackProblem, localSec?: number) => {
+    /** Whether everything up to the end of the film has loaded, and it is really playing towards it. */
+    const loadedToEnd = () =>
+      position.started &&
+      watched.reached(video.currentTime) &&
+      isNearEnd(offsetSec + video.currentTime + bufferedAheadSec(), durationSec);
+
+    const failPlayback = (next: PlaybackProblem) => {
       pendingProblem = null;
       pendingEnd = false;
-      holdPosition(localSec);
+      holdPosition();
       // Taking the stream away drops the pause event that would have saved this.
       const at = currentTimeRef.current;
       if (at > 0 && position.started && markedCompletedItemRef.current !== itemId) {
-        api
-          .updateProgress(itemId, Math.floor(at * 1000), undefined, plan.session_id, true)
+        saveProgress(at, true)
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }
       setBuffering(false);
-      setProblem(withFileState(next, plan.file_incomplete));
+      setUpNextCountdown(null);
+      setProblem(next);
       destroyHlsInstance(hls);
     };
 
@@ -908,8 +927,9 @@ export function TheaterPlayer({
     /** Acts on an answer that settles things, instead of letting hls.js keep asking. */
     const takeStep = (answer: StreamResponse): boolean => {
       const step = nextStreamStep(answer, refusals, position.started);
-      if (step.do === 'retry') return false;
-      if (step.do === 'end') finishWhenPlayedOut();
+      // The last moments of a rounded length often have nothing in them.
+      if (step.do === 'end' || (answer.failure && loadedToEnd())) finishWhenPlayedOut();
+      else if (step.do === 'retry') return false;
       else if (step.now) failPlayback(step.problem);
       else stopWhenPlayedOut(step.problem);
       return true;
@@ -947,7 +967,9 @@ export function TheaterPlayer({
           manifestLoadingMaxRetryTimeout: 10000,
           startFragPrefetch: true,
           // hls.js retries inside its loader without saying so; this listener runs before its own.
-          xhrSetup: (xhr) => {
+          xhrSetup: (xhr, url) => {
+            xhr.open('GET', url, true);
+            xhr.setRequestHeader(EXPLAIN_HEADER, '1');
             xhr.addEventListener('readystatechange', () => {
               if (xhr.readyState !== XMLHttpRequest.HEADERS_RECEIVED) return;
               if (xhr.getResponseHeader(STREAM_ENDED_HEADER)) lastFailure = 'ended';
@@ -966,7 +988,10 @@ export function TheaterPlayer({
           const { errorRetry } = hlsInstance.config[policy].default;
           if (errorRetry) {
             errorRetry.shouldRetry = (_config, _count, _timedOut, _response, retry) =>
-              retry && lastFailure !== 'ended' && refusals < refusalLimit(lastFailure, position.started);
+              retry &&
+              lastFailure !== 'ended' &&
+              !(lastFailure && loadedToEnd()) &&
+              refusals < refusalLimit(lastFailure, position.started);
           }
         }
         hlsRef.current = hlsInstance;
@@ -1011,9 +1036,8 @@ export function TheaterPlayer({
           }
         });
 
-        hlsInstance.on(HlsCtor.Events.FRAG_LOADED, (_event, data) => {
+        hlsInstance.on(HlsCtor.Events.FRAG_LOADED, () => {
           if (isStaleSession() || hlsRef.current !== hlsInstance) return;
-          if (takeStep(streamAnswer(data.networkDetails, 200))) return;
           refusals = 0;
           lastFailure = '';
           networkRecoveryAttempts = 0;
@@ -1078,19 +1102,20 @@ export function TheaterPlayer({
     const onSeeked = () => {
       if (isStaleSession() || problemRef.current) return;
       position.release();
-      lastPlayed = video.currentTime;
+      watched.landed(video.currentTime, performance.now());
       const abs = getAbsoluteTime();
       currentTimeRef.current = abs;
       setCurrentTime(abs);
       // A seek moves the position immediately; report it so live views don't wait for the timer.
       if (abs > 0 && markedCompletedItemRef.current !== itemId) {
-        api
-          .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, video.paused)
-          .catch(() => {});
+        saveProgress(abs, video.paused).catch(() => {});
       }
       if (pendingResumeSeek) {
         pendingResumeSeek = false;
-        if (shouldAutoPlayRef.current && !activeTogetherRef.current) {
+        if (video.ended) {
+          // Nothing is there, and playing would start over. `ended` only comes to a film that was playing.
+          void onVideoEnded();
+        } else if (shouldAutoPlayRef.current && !activeTogetherRef.current) {
           video.play().catch(() => {});
         } else {
           setBuffering(false);
@@ -1115,7 +1140,7 @@ export function TheaterPlayer({
       ) {
         setBuffering(false);
       }
-      if (localTime - lastPlayed < 2) lastPlayed = localTime;
+      watched.note(localTime, performance.now(), video.playbackRate);
       lastTimeUpdate = localTime;
       if (draggingRef.current) return;
       const abs = getAbsoluteTime();
@@ -1167,6 +1192,7 @@ export function TheaterPlayer({
     };
 
     const onPlay = () => {
+      endQuestion += 1;
       if (finishedEarly) {
         finishedEarly = false;
         seekToLocalRef.current(0, true);
@@ -1176,6 +1202,7 @@ export function TheaterPlayer({
     };
     const onPlaying = () => {
       clearStall();
+      watched.note(video.currentTime, performance.now(), video.playbackRate);
       if (!problemRef.current) position.release();
       position.markStarted();
       networkRecoveryAttempts = 0;
@@ -1186,7 +1213,7 @@ export function TheaterPlayer({
       if (!isStaleSession()) {
         const abs = getAbsoluteTime();
         if (abs > 0 && markedCompletedItemRef.current !== itemId) {
-          api.updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id).catch(() => {});
+          saveProgress(abs).catch(() => {});
         }
       }
     };
@@ -1200,6 +1227,7 @@ export function TheaterPlayer({
         shouldAutoPlayRef.current &&
         !activeTogetherRef.current &&
         video.paused &&
+        !video.ended &&
         !pendingResumeSeek &&
         !isStaleSession()
       ) {
@@ -1212,7 +1240,9 @@ export function TheaterPlayer({
     // buffer is full, and on Direct Play when the browser pauses a range download.
     const onWaiting = () => {
       if ((pendingProblem || pendingEnd) && !isStaleSession()) {
-        if (pendingEnd) finish();
+        // What has loaded is still to be watched when this is only a hiccup.
+        if (bufferedAheadSec() > 0.5) setBuffering(true);
+        else if (pendingEnd) finish();
         else if (pendingProblem) failPlayback(pendingProblem);
         return;
       }
@@ -1239,6 +1269,8 @@ export function TheaterPlayer({
     };
     // Seeking rebuffers by design: start the stall count over with a fresh grace period.
     const onSeeking = () => {
+      endQuestion += 1;
+      watched.seek(video.currentTime, performance.now());
       if (!problemRef.current) finishedAtRef.current = null;
       if (pendingProblem || pendingEnd || finishedEarly) {
         // Another part of the file may still be fine.
@@ -1263,8 +1295,7 @@ export function TheaterPlayer({
       setOsdVisible(true);
       const abs = getAbsoluteTime();
       if (abs > 0 && position.started && !video.ended && markedCompletedItemRef.current !== itemId) {
-        api
-          .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, true)
+        saveProgress(abs, true)
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }
@@ -1283,41 +1314,71 @@ export function TheaterPlayer({
       void explainVideoError();
     };
 
-    /** The video element only says that it failed, so ask the stream itself why. */
-    const explainVideoError = async () => {
-      const code = video.error?.code;
-      const detail = video.error?.message || (code ? `MediaError ${code}` : '');
-      const cause = { code, detail, playing: position.started, canConvert: plan.transcode_enabled };
-      if (hls) {
-        failPlayback(problemFromVideoError(cause, { status: 200, hls: true }));
-        return;
-      }
-      const isHls = plan.mode !== 'direct';
-      let res: StreamResponse = { status: 0, hls: isHls };
+    /** Asks the server what the file says about the film stopping here. */
+    const askAbout = async (absSec: number): Promise<StreamResponse> => {
+      const hlsStream = plan.mode !== 'direct';
       try {
-        const answer = await fetch(isHls ? plan.stream_url.replace('master.m3u8', 'index.m3u8') : plan.stream_url, {
-          headers: isHls ? undefined : { Range: 'bytes=0-0' },
+        const answer = await fetch(plan.stream_url, {
+          headers: { [EXPLAIN_AT_HEADER]: String(Math.max(0, Math.round(absSec * 1000))) },
+          signal: AbortSignal.timeout(5000),
         });
         void answer.body?.cancel();
-        res = {
-          hls: isHls,
+        return {
+          hls: hlsStream,
           status: answer.status,
+          ended: answer.headers.has(STREAM_ENDED_HEADER),
           failure: answer.headers.get(STREAM_FAILURE_HEADER),
           failureDetail: answer.headers.get(STREAM_FAILURE_DETAIL_HEADER),
         };
       } catch {
-        // No answer: the connection is the problem.
+        return { hls: hlsStream, status: 0 };
       }
-      if (isStaleSession()) return;
-      failPlayback(problemFromVideoError(cause, res));
     };
 
-    const onVideoEnded = () => {
-      if (!isStaleSession() && brokeOff(plan.file_incomplete, offsetSec + lastPlayed, plan.duration_ms / 1000)) {
-        failPlayback({ kind: 'unreadable' }, lastPlayed);
+    /** The video element only says that it failed, so ask the server about it. */
+    const explainVideoError = async () => {
+      const code = video.error?.code;
+      const detail = video.error?.message || (code ? `MediaError ${code}` : '');
+      const cause = { code, detail, playing: position.started, canConvert: plan.transcode_enabled };
+      const answer = hls ? { status: 200, hls: true } : await askAbout(getAbsoluteTime());
+      if (isStaleSession()) return;
+      failPlayback(problemFromVideoError(cause, answer));
+    };
+
+    /** The browser has played all it was given. That is the end of the film only if something says so. */
+    const onVideoEnded = async () => {
+      if (isStaleSession() || problemRef.current) return;
+      const at = getAbsoluteTime();
+      // Set before asking, so that a room doesn't start the film again meanwhile.
+      finishedAtRef.current = at;
+      if (isNearEnd(offsetSec + watched.sec, durationSec)) {
+        onEnded();
         return;
       }
-      onEnded();
+      setPlaying(false);
+      setBuffering(false);
+      setOsdVisible(true);
+      endQuestion += 1;
+      const question = endQuestion;
+      const answer = await askAbout(at);
+      if (question !== endQuestion || isStaleSession() || problemRef.current) return;
+      switch (endOfStream(offsetSec + watched.sec, durationSec, answer)) {
+        case 'finished':
+          onEnded();
+          break;
+        case 'broken':
+          failPlayback({ kind: 'unreadable' });
+          break;
+        case 'unsure':
+          // Stopped where it is, not marked as watched and not followed by the next episode.
+          currentTimeRef.current = at;
+          setCurrentTime(at);
+          if (at > 0 && markedCompletedItemRef.current !== itemId) {
+            saveProgress(at, true)
+              .then(() => onProgressUpdatedRef.current())
+              .catch(() => {});
+          }
+      }
     };
 
     const onEnded = () => {
@@ -1358,8 +1419,7 @@ export function TheaterPlayer({
       if (!video.paused && !isStaleSession() && markedCompletedItemRef.current !== itemId) {
         const abs = getAbsoluteTime();
         if (abs > 0) {
-          api
-            .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id)
+          saveProgress(abs)
             .then((prog) => {
               if (isStaleSession()) return;
               if (prog.session_stopped) {
@@ -1409,11 +1469,11 @@ export function TheaterPlayer({
         markedCompletedItemRef.current !== itemId
       ) {
         const credits = creditsStartRef.current;
-        const inClosingCredits = credits !== null && credits.itemId === itemId && abs >= credits.startSec;
+        const inClosingCredits = credits !== null && credits.itemId === itemId && offsetSec + watched.sec >= credits.startSec;
         const posMs = Math.floor((inClosingCredits ? durationRef.current || abs : abs) * 1000);
         if (inClosingCredits) markedCompletedItemRef.current = itemId;
         api
-          .updateProgress(itemId, posMs, inClosingCredits ? true : undefined)
+          .updateProgress(itemId, posMs, inClosingCredits ? true : completedAt(abs))
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }
@@ -2812,7 +2872,7 @@ export function TheaterPlayer({
     creditsStartRef.current = creditsStartSec !== null ? { itemId, startSec: creditsStartSec } : null;
   }, [itemId, creditsStartSec]);
   useEffect(() => {
-    if (creditsStartSec === null || !nextItem || upNextDismissed) return;
+    if (creditsStartSec === null || !nextItem || upNextDismissed || problem) return;
     if (userPreferences?.autoplay_next === false) return;
     const inCredits = currentTime >= creditsStartSec && currentTime < duration - 1;
     if (inCredits && upNextCountdown === null) {
@@ -2822,7 +2882,7 @@ export function TheaterPlayer({
       // Seeking back out of the credits puts the episode back full screen.
       setUpNextCountdown(null);
     }
-  }, [creditsStartSec, currentTime, duration, nextItem, upNextDismissed, upNextCountdown, userPreferences?.autoplay_next]);
+  }, [creditsStartSec, currentTime, duration, nextItem, problem, upNextDismissed, upNextCountdown, userPreferences?.autoplay_next]);
 
   // Season episodes for the Episodes panel, fetched the first time it opens on an episode.
   const seasonKey = isEpisode
