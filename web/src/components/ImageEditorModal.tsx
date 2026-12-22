@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronDown, ImageOff, Loader2, Lock, RotateCcw, Star, Upload, X } from 'lucide-react';
 import type { ImageCandidate, ImageLockField, ImageOptions } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { useDialogFocus } from '../lib/useDialogFocus';
 
 interface Props {
@@ -71,7 +72,7 @@ export function ImageEditorModal({
     loadRef
       .current()
       .then((o) => active && setOptions(o))
-      .catch((err) => active && setError(err instanceof Error ? err.message : 'Failed to load TMDB images'))
+      .catch((err) => active && setError(formatServerError(err, 'Couldn’t load images from TMDB. Try again.')))
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
@@ -95,7 +96,7 @@ export function ImageEditorModal({
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update image');
+      setError(formatServerError(err, 'Couldn’t change the image. Try again.'));
     } finally {
       setBusy(null);
     }
@@ -199,7 +200,7 @@ export function ImageEditorModal({
                 }`}
               >
                 {k.label}
-                {locked[k.kind] && <Lock className="w-3.5 h-3.5" aria-label="locked" />}
+                {locked[k.kind] && <Lock className="w-3.5 h-3.5" aria-label="kept" />}
               </button>
             );
           })}
@@ -231,8 +232,8 @@ export function ImageEditorModal({
             <div className="space-y-3">
               <p className="text-sm text-ink-secondary max-w-md leading-relaxed">
                 {isLocked
-                  ? `This ${kind} is locked: library scans and refreshes keep it.`
-                  : `This ${kind} comes from the files or TMDB and can change on the next refresh. Choosing one locks it.`}
+                  ? `This ${kind} is kept: Lune leaves it as it is.`
+                  : `This ${kind} comes from the files or TMDB and can change when Lune next looks this up. Choosing one keeps it.`}
               </p>
               <div className="flex flex-wrap items-center gap-2.5">
                 <input

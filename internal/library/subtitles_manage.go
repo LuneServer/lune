@@ -19,6 +19,7 @@ const MaxSubtitleUploadBytes = 5 << 20 // 5 MiB
 var (
 	ErrInvalidSubtitle  = errors.New("invalid subtitle file")
 	ErrSubtitleNotFound = errors.New("subtitle track not found")
+	ErrSubtitleChanged  = errors.New("subtitle files have changed")
 	reValidSubtitleLang = regexp.MustCompile(`^[a-z]{2,3}$`)
 )
 
@@ -228,7 +229,9 @@ func (s *Service) SaveSidecarSubtitle(ctx context.Context, itemID, format, langu
 }
 
 // DeleteSidecarSubtitle removes a sidecar subtitle file belonging to itemID and updates SQLite.
-func (s *Service) DeleteSidecarSubtitle(ctx context.Context, itemID string, trackIndex int) (store.MediaItem, error) {
+// Track indexes move when files are added or removed, so a caller that showed someone a file name
+// passes it as fileName: another file at that index is left alone. Empty skips the check.
+func (s *Service) DeleteSidecarSubtitle(ctx context.Context, itemID string, trackIndex int, fileName string) (store.MediaItem, error) {
 	item, err := s.store.GetMediaItem(ctx, itemID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -250,6 +253,9 @@ func (s *Service) DeleteSidecarSubtitle(ctx context.Context, itemID string, trac
 	}
 	if target == nil || target.Path == "" {
 		return store.MediaItem{}, ErrSubtitleNotFound
+	}
+	if fileName != "" && filepath.Base(target.Path) != fileName {
+		return store.MediaItem{}, ErrSubtitleChanged
 	}
 
 	cleanPath := filepath.Clean(target.Path)

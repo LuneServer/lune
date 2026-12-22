@@ -105,7 +105,7 @@ func TestSidecarSubtitleSaveAndDeleteStayInsideItemDirs(t *testing.T) {
 	if err := db.UpdateMediaItemSubtitles(ctx, item.ID, string(tampered), ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.DeleteSidecarSubtitle(ctx, item.ID, 7); !errors.Is(err, ErrInvalidSubtitle) {
+	if _, err := svc.DeleteSidecarSubtitle(ctx, item.ID, 7, ""); !errors.Is(err, ErrInvalidSubtitle) {
 		t.Fatalf("DeleteSidecarSubtitle outside item dir: err = %v; want ErrInvalidSubtitle", err)
 	}
 	if _, err := os.Stat(victim); err != nil {

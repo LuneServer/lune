@@ -824,13 +824,53 @@ body {
   );
 }
 
-/* Navigation glass (floating sidebar, phone tab bar): a touch more opaque than control glass so
+/* Navigation glass (floating sidebar): a touch more opaque than control glass so
    labels stay legible over any artwork, with a deeper float shadow. */
 .lune-rail {
   background: color-mix(in srgb, var(--lune-bg-surface) 58%, transparent);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent),
     0 18px 40px -16px rgba(0, 0, 0, 0.5);
+}
+
+/* Phone tab bar: dense, and with less colour boost than other glass, so its labels stay readable over any
+   poster. `.lune-glass` comes earlier in this file, so these win. */
+.lune-tab-bar {
+  background: color-mix(in srgb, var(--lune-bg-surface) 84%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent),
+    0 18px 40px -16px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+}
+
+/* A list that scrolls inside a panel fades at the edge where there is more (`useEdgeFade`). */
+.lune-edge-fade {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  scroll-padding-block: 32px;
+}
+.lune-edge-fade[data-fade-top] {
+  --fade-top: 32px;
+}
+.lune-edge-fade[data-fade-bottom] {
+  --fade-bottom: 32px;
+}
+.lune-edge-fade:is([data-fade-top], [data-fade-bottom]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
 }
 
 /* Floating menus and popovers portaled over artwork/posters: denser frost for crisp legibility. */
@@ -887,6 +927,12 @@ body {
 }
 
 @media (min-width: 1024px) {
+  .lune-detail-art {
+    --cx: 256px;
+  }
+}
+
+@media (min-width: 1280px) {
   .lune-detail-art {
     --cx: 304px;
   }
@@ -1259,15 +1305,20 @@ body {
   }
 }
 
+/* The library draws each list row on its own, so every row but the last asks for its rule. */
+.lune-row-rule > :last-child::after {
+  display: block;
+}
+
 /* Library poster wall. */
 .lune-wall {
   display: grid;
-  gap: 1.5rem 0.875rem;
+  gap: 1.125rem 0.875rem;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
 }
 @media (min-width: 640px) {
   .lune-wall {
-    gap: 1.75rem 1rem;
+    gap: 1.25rem 1rem;
     grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   }
 }
@@ -1283,11 +1334,10 @@ body {
     outline-color: transparent;
   }
 }
-/* Beside the preview card the wall runs denser: five columns at 1440. */
+/* Beside the preview card: four columns at 1440, five on a large monitor. */
 @media (min-width: 1280px) {
   .lune-wall {
-    gap: 1.5rem 0.875rem;
-    grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 
   /* On wide screens the poster wall scrolls inside the viewport frame beside the preview card,
@@ -1307,6 +1357,11 @@ body {
   .lune-wall-scroll[data-fade-bottom]:not([data-fade-top]) {
     -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
     mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 28px), transparent 100%);
+  }
+}
+@media (min-width: 1800px) {
+  .lune-wall {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   }
 }
 

@@ -204,6 +204,9 @@ type TOTPSetupResult struct {
 	OTPAuthURL string
 	Issuer     string
 	Account    string
+	// ReplacesPrevious is true when an earlier unconfirmed secret has just stopped working. The old
+	// one is never handed out again: anyone holding a copy of the session could read it.
+	ReplacesPrevious bool
 }
 
 type AuthResult struct {
@@ -495,6 +498,8 @@ func (s *Service) BeginTOTPSetup(ctx context.Context, user store.User) (TOTPSetu
 		OTPAuthURL: BuildTOTPURI(user.Username, secret),
 		Issuer:     totpIssuer,
 		Account:    user.Username,
+
+		ReplacesPrevious: user.TOTPSecret != "",
 	}, nil
 }
 

@@ -481,7 +481,7 @@ function EditCollectionModal({
       });
       onSaved(updated);
     } catch (error) {
-      setErr(actionErrorMessage('Couldn’t save your changes.', error));
+      setErr(actionErrorMessage('Couldn’t save this collection.', error));
     } finally {
       setSaving(false);
     }

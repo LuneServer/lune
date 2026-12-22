@@ -7,7 +7,7 @@ import { useArtShade } from './Ambient';
 
 const DARK_HERO_SIZES = '100vw';
 const LIGHT_HERO_SIZES =
-  '(min-width: 1024px) calc(100vw - 268px), (min-width: 768px) calc(100vw - 100px), calc(100vw - 16px)';
+  '(min-width: 1280px) calc(100vw - 268px), (min-width: 1024px) calc(100vw - 220px), (min-width: 768px) calc(100vw - 100px), calc(100vw - 16px)';
 
 /*
  * Shared pieces of the title pages (film, episode, series): one big picture with the copy and
@@ -126,7 +126,7 @@ export function DetailHero({ art = [], posters = [], backLabel, onBack, topRight
       }
     >
       {/* The picture runs under the floating rail to the window's left edge. */}
-      <div aria-hidden="true" className="lune-detail-art absolute inset-y-0 right-0 left-0 md:-left-[88px] lg:-left-[256px]">
+      <div aria-hidden="true" className="lune-detail-art absolute inset-y-0 right-0 left-0 md:-left-[88px] lg:-left-[208px] xl:-left-[256px]">
         {wide ? (
           <img
             key={wide}
