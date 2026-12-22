@@ -3,7 +3,6 @@ import { ArrowLeft, ArrowUpDown, ChevronDown, LayoutGrid, List } from 'lucide-re
 import type { SortOption } from '../../lib/api';
 import { DetailMenu, MenuGroup, MenuItem } from '../detail/DetailMenu';
 import { BACK_PILL, BAR_PILL } from '../detail/DetailTabs';
-import { GLASS_CHIP } from '../detail/DetailHero';
 
 /*
  * Shared pieces for the plain title grids (search results, Recently Added, Discover by genre /
