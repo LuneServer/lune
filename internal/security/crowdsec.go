@@ -353,7 +353,7 @@ func (b *CrowdSecBouncer) syncOnce(ctx context.Context, cfg CrowdSecConfig, star
 func (b *CrowdSecBouncer) recordError(msg string) {
 	b.dataMu.Lock()
 	b.connected = false
-	b.lastError = msg
+	b.lastError = urlredact.Address(msg)
 	b.dataMu.Unlock()
 }
 
@@ -492,7 +492,7 @@ func TestCrowdSecConnection(ctx context.Context, rawURL, apiKey, version string)
 
 	resp, err := tryReq(http.MethodHead, baseURL+"/v1/decisions/stream")
 	if err != nil {
-		return false, fmt.Sprintf("could not reach CrowdSec LAPI: %v", err)
+		return false, urlredact.Address(fmt.Sprintf("could not reach CrowdSec LAPI: %v", err))
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
@@ -501,7 +501,7 @@ func TestCrowdSecConnection(ctx context.Context, rawURL, apiKey, version string)
 	if resp.StatusCode == http.StatusMethodNotAllowed {
 		resp, err = tryReq(http.MethodGet, baseURL+"/v1/decisions?ip=127.0.0.1")
 		if err != nil {
-			return false, fmt.Sprintf("could not reach CrowdSec LAPI: %v", err)
+			return false, urlredact.Address(fmt.Sprintf("could not reach CrowdSec LAPI: %v", err))
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()

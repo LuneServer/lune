@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { actionErrorMessage, formatServerError, technicalDetails, watchedErrorMessage } from '../src/lib/errorMessage.ts';
+import { actionErrorMessage, crowdsecProblem, formatServerError, technicalDetails, watchedErrorMessage } from '../src/lib/errorMessage.ts';
 
 test('maps common raw server errors into plain sentence-case messages', () => {
   assert.equal(formatServerError(new Error('invalid username or password'), 'Fallback'), 
@@ -160,4 +160,16 @@ test('a fault keeps its exact error for the details, and one without words gets 
   assert.equal(formatServerError(images, 'Fallback'), 'Couldn’t get images from TMDB. Try again in a moment.');
   assert.equal(technicalDetails(images), 'Get "[hidden]": EOF');
   assert.equal(technicalDetails(fault('not found (x)', 404)), '');
+});
+
+test('CrowdSec problems are said in plain words', () => {
+  for (const [raw, want] of [
+    ['could not reach CrowdSec LAPI: Head "[hidden]": dial tcp: connect: connection refused', /^Couldn’t reach CrowdSec/],
+    ['connection failed: Get "[hidden]": EOF', /^Couldn’t reach CrowdSec/],
+    ['authentication rejected by CrowdSec LAPI (HTTP 403)', /didn’t accept the API key/],
+    ['authentication failed: invalid CrowdSec bouncer API key (HTTP 403)', /didn’t accept the API key/],
+    ['CrowdSec bouncer API key is required', /^Enter the CrowdSec API key/],
+    ['crowdsec_url must include a host', /address isn’t right/],
+    ['CrowdSec LAPI returned HTTP 500', /didn’t answer as expected/],
+  ] as const) assert.match(crowdsecProblem(raw), want);
 });

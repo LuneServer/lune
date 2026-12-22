@@ -29,10 +29,11 @@ import {
   type IPBan,
   type NetworkConfig,
 } from '../../lib/api';
-import { formatServerError } from '../../lib/errorMessage';
+import { crowdsecProblem, formatServerError, technicalDetails } from '../../lib/errorMessage';
 import { copyText } from '../../lib/clipboard';
 import { PANEL, PanelHeader, StatusDot } from './ui';
 import { Switch } from '../Switch';
+import { TechnicalDetails } from '../TechnicalDetails';
 import { useDiscardGuard } from './useDiscardGuard';
 
 interface Props {
@@ -157,7 +158,7 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
   const [banErr, setBanErr] = useState('');
   const [csStatus, setCsStatus] = useState<CrowdSecStatus | null>(null);
   const [csTesting, setCsTesting] = useState(false);
-  const [csTestResult, setCsTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [csTestResult, setCsTestResult] = useState<{ ok: boolean; message: string; details?: string } | null>(null);
   const [csRefreshing, setCsRefreshing] = useState(false);
   const [airlockStatus, setAirlockStatus] = useState<AirlockStatus | null>(null);
   const [airlockDevices, setAirlockDevices] = useState<AirlockDevice[]>([]);
@@ -205,11 +206,16 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
         url: (cfg.crowdsec_url ?? '').trim(),
         api_key: (cfg.crowdsec_api_key ?? '').trim() || undefined,
       });
-      setCsTestResult(res);
+      setCsTestResult(
+        res.ok
+          ? { ok: true, message: 'Connected to CrowdSec.' }
+          : { ok: false, message: crowdsecProblem(res.message), details: res.message },
+      );
     } catch (error) {
       setCsTestResult({
         ok: false,
         message: formatServerError(error, 'Couldn’t test the connection to CrowdSec.'),
+        details: technicalDetails(error),
       });
     } finally {
       setCsTesting(false);
@@ -1363,14 +1369,20 @@ export function ConsoleNetwork({ onNetworkConfigChange }: Props) {
                       ) : (
                         <AlertTriangle className="w-4 h-4 shrink-0" />
                       )}
-                      <span>{csTestResult.message}</span>
+                      <div className="min-w-0">
+                        {csTestResult.message}
+                        <TechnicalDetails text={csTestResult.details} className="mt-1" />
+                      </div>
                     </div>
                   )}
 
                   {csStatus?.enabled && csStatus.last_error && !csStatus.connected && (
                     <div className="rounded-2xl bg-warning/10 border border-warning/30 px-3 py-2 text-sm text-warning flex items-start gap-2">
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>Last sync error: {csStatus.last_error}</span>
+                      <div className="min-w-0">
+                        {crowdsecProblem(csStatus.last_error)}
+                        <TechnicalDetails text={csStatus.last_error} className="mt-1" />
+                      </div>
                     </div>
                   )}
                 </div>

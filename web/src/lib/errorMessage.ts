@@ -274,3 +274,13 @@ export function watchedErrorMessage(
 ): string {
   return actionErrorMessage(`Couldn’t mark ${what} as ${watched ? 'watched' : 'unwatched'}.`, err);
 }
+
+/** Why Lune can't use CrowdSec, in plain words. The server's own text goes behind "Show details". */
+export function crowdsecProblem(raw: string): string {
+  const text = raw.toLowerCase();
+  if (text.includes('api key is required')) return 'Enter the CrowdSec API key first.';
+  if (text.startsWith('authentication')) return 'CrowdSec didn’t accept the API key.';
+  if (text.includes('crowdsec_url')) return 'The CrowdSec address isn’t right. It needs to start with http:// or https://.';
+  if (/^(could not reach|connection failed)/.test(text)) return 'Couldn’t reach CrowdSec. Check the address, and that it’s running.';
+  return 'CrowdSec didn’t answer as expected. Check that the address is right.';
+}
