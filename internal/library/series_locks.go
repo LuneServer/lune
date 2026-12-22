@@ -26,8 +26,8 @@ var SeriesLockableFields = []string{
 }
 
 // SeriesMetadataEdit is an admin's change to a series. Nil fields are left alone; every field
-// set is locked unless LockedFields is given, which replaces the lock list as is. Unlocking a
-// field shows the episode-derived value again; unlocking the title renames the series back to
+// set is locked unless LockedFields is given, which replaces the lock list as is. A field locked
+// without a value (nil) keeps the value shown now; an empty value empties it. Unlocking a field shows the episode-derived value again; unlocking the title renames the series back to
 // the title it had before it was locked.
 type SeriesMetadataEdit struct {
 	Title         *string
@@ -87,6 +87,7 @@ func (s *Service) UpdateSeriesMetadata(ctx context.Context, libraryID, seriesTit
 		o = store.SeriesOverride{LibraryID: libraryID, SeriesTitle: current, TMDBID: majorityTMDBID(eps)}
 	}
 	wasTitleLocked := o.Locked(FieldTitle)
+	lockedBefore := append([]string(nil), o.LockedFields...)
 
 	var edited []string
 	if edit.Title != nil {
@@ -180,6 +181,19 @@ func (s *Service) UpdateSeriesMetadata(ctx context.Context, libraryID, seriesTit
 	}
 	if o.LockedFields, err = normalizeFieldList(keepImageLocks(locks, o.LockedFields), SeriesLockableFields); err != nil {
 		return store.SeriesOverride{}, "", err
+	}
+	// A field locked without a value keeps what is shown now. The override may still hold a
+	// value from an earlier lock, so it is always replaced.
+	var shown *SeriesShown
+	for _, f := range o.LockedFields {
+		if hasLock(lockedBefore, f) || hasLock(edited, f) {
+			continue
+		}
+		if shown == nil {
+			v := s.ShownSeriesFields(ctx, eps)
+			shown = &v
+		}
+		keepShownValue(&o, f, *shown)
 	}
 	titleLocked := o.Locked(FieldTitle)
 	if titleLocked && o.Title == "" {
@@ -304,16 +318,6 @@ func (s *Service) syncSeriesOverrideAfterRefresh(ctx context.Context, o store.Se
 	}
 	_, err := s.store.SaveSeriesOverride(ctx, o)
 	return err
-}
-
-// episodesCastJSON is the cast series detail shows: the first episode's non-empty cast.
-func episodesCastJSON(eps []store.EpisodeWithProgress) string {
-	for _, ep := range eps {
-		if ep.Item.CastJSON != "" && ep.Item.CastJSON != "[]" {
-			return ep.Item.CastJSON
-		}
-	}
-	return "[]"
 }
 
 func majorityTMDBID(eps []store.EpisodeWithProgress) string {

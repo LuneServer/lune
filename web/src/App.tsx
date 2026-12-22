@@ -39,12 +39,13 @@ import {
   type RatingSource,
   type SystemInfo,
   type TogetherInvite,
+  type TogetherRoomResponse,
   type User,
   type UserNotification,
   type InsightSubject,
 } from './lib/api';
 import { formatServerError } from './lib/errorMessage';
-import { holdBack, holdLink } from './lib/leaveGuard';
+import { askToLeave, holdBack, holdLink, mayLeave } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
@@ -824,19 +825,26 @@ export function App() {
     [joinTogether],
   );
 
+  // Something may have been changed while the room was being joined. Staying with it gives the room up.
+  const openRoom = useCallback(
+    async (res: TogetherRoomResponse) => {
+      if (!(await mayLeave())) dropPendingJoins();
+      return new WatchTogetherSession(res);
+    },
+    [dropPendingJoins],
+  );
+
   // Watch Together from a detail page: open a room (in its lobby) and go straight to the player,
   // which loads the title behind the lobby so it's ready when everyone presses Start.
   const startTogether = useCallback(
     async (item: MediaItemSummary, opts: PlaybackLaunchOptions) => {
       await joinTogether(
         async () =>
-          new WatchTogetherSession(
-            await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 }),
-          ),
+          openRoom(await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 })),
         () => navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
       );
     },
-    [joinTogether, navigateTo],
+    [joinTogether, navigateTo, openRoom],
   );
 
   // Invites waiting for this user, refreshed by the `together.invites` live event.
@@ -852,11 +860,13 @@ export function App() {
 
   const acceptTogetherInvite = useCallback(
     async (invite: TogetherInvite) => {
+      // Ask about anything unsaved first: accepting tells everyone in the room.
+      if (!(await mayLeave())) return;
       await joinTogether(
         async () => {
           const res = await api.acceptTogetherInvite(invite.room_id);
           setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
-          return new WatchTogetherSession(res);
+          return openRoom(res);
         },
         ({ room }) =>
           navigateTo({
@@ -866,7 +876,7 @@ export function App() {
           }),
       );
     },
-    [joinTogether, navigateTo],
+    [joinTogether, navigateTo, openRoom],
   );
   const declineTogetherInvite = useCallback(async (invite: TogetherInvite) => {
     await api.declineTogetherInvite(invite.room_id);
@@ -2068,9 +2078,9 @@ export function App() {
     },
     onOpenProfileSwitcher: () => {
       warmChunk(chunkLoaders.profileSwitcher);
-      setShowProfileSwitcher(true);
+      askToLeave(() => setShowProfileSwitcher(true));
     },
-    onSignOut: handleLogout,
+    onSignOut: () => askToLeave(() => void handleLogout()),
     consoleNav:
       view.kind === 'console' && user.role === 'admin'
         ? { section: view.section, badges: consoleBadges }
@@ -2135,7 +2145,7 @@ export function App() {
       detail: 'Change household profile',
       keywords: 'profile user account kids household pin',
       icon: <Users className={iconClass} />,
-      run: () => setShowProfileSwitcher(true),
+      run: () => askToLeave(() => setShowProfileSwitcher(true)),
     },
     {
       id: 'settings',
@@ -2942,16 +2952,18 @@ export function App() {
           onSelectCollection={(collectionId) =>
             navigateTo({ kind: 'collection', collectionId })
           }
-          onShowAllResults={(q, libraryId) => {
-            if (libraryId) {
-              if (view.kind !== 'library' || view.libraryId !== libraryId) {
-                navigateTo({ kind: 'library', libraryId });
+          onShowAllResults={(q, libraryId) =>
+            askToLeave(() => {
+              if (libraryId) {
+                if (view.kind !== 'library' || view.libraryId !== libraryId) {
+                  navigateTo({ kind: 'library', libraryId });
+                }
+              } else if (view.kind !== 'home') {
+                navigateTo({ kind: 'home' });
               }
-            } else if (view.kind !== 'home') {
-              navigateTo({ kind: 'home' });
-            }
-            setSearch(q);
-          }}
+              setSearch(q);
+            })
+          }
         />
       )}
 
@@ -3017,7 +3029,7 @@ export function App() {
             }}
             onOpenProfiles={() => {
               setShowPrefs(false);
-              setShowProfileSwitcher(true);
+              askToLeave(() => setShowProfileSwitcher(true));
             }}
             watchTogetherEnabled={watchTogetherEnabled}
             onOpenWatchTogether={() => {

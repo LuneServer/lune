@@ -32,7 +32,7 @@ export function TotpEnrollmentScreen({ user, onCompleted, onSignOut }: Props) {
         </button>
       }
     >
-      <TwoStepSetup username={user.username} onEnabled={setRecoveryCodes} onAlreadyOn={onCompleted} />
+      <TwoStepSetup username={user.username} required onEnabled={setRecoveryCodes} onAlreadyOn={onCompleted} />
     </AuthLayout>
   );
 }

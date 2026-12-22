@@ -4,7 +4,7 @@ import { encode as encodeQR } from 'uqr';
 import { api, type TOTPSetupResponse } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { formatServerError } from '../lib/errorMessage';
-import { codeDigits, groupKey, recoveryCodesFile } from '../lib/twoStep';
+import { codeDigits, groupKey, missedCodesAdvice, recoveryCodesFile } from '../lib/twoStep';
 import { FIELD_CLASS, FORM_LINK, FORM_PRIMARY, FORM_SECONDARY, FormError, PasswordField } from './FormField';
 
 export const WRONG_OWN_PASSWORD = { 'invalid username or password': 'That isn’t your password. Check it and try again.' };
@@ -84,12 +84,18 @@ function Step({ number, title, children }: { number: number; title: string; chil
  */
 export function TwoStepSetup({
   username,
+  required,
   onEnabled,
   onAlreadyOn,
 }: {
   username: string;
   onEnabled: (recoveryCodes: string[]) => void;
-  /** Another tab or device finished setting it up first. */
+  /** An admin requires it, so this person can't turn it off themselves. */
+  required: boolean;
+  /**
+   * They have read that it was on already: another tab or device finished first, or it was turned on
+   * here and the answer with the recovery codes got lost.
+   */
   onAlreadyOn: () => void;
 }) {
   const [setup, setSetup] = useState<TOTPSetupResponse | null>(null);
@@ -100,8 +106,7 @@ export function TwoStepSetup({
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const onAlreadyOnRef = useRef(onAlreadyOn);
-  onAlreadyOnRef.current = onAlreadyOn;
+  const [alreadyOn, setAlreadyOn] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   const attempt = useRef(0);
 
@@ -115,7 +120,7 @@ export function TwoStepSetup({
       })
       .catch((err) => {
         if (attempt.current !== mine) return;
-        if (/already enabled/i.test(String(err?.message))) onAlreadyOnRef.current();
+        if (/already enabled/i.test(String(err?.message))) setAlreadyOn(true);
         else setLoadError(formatServerError(err, 'Couldn’t start this. Try again.'));
       });
   }, []);
@@ -141,13 +146,24 @@ export function TwoStepSetup({
       const res = await api.enableTOTP({ password, code });
       onEnabled(res.recovery_codes);
     } catch (err) {
-      if (/already enabled/i.test(String((err as Error)?.message))) onAlreadyOnRef.current();
+      if (/already enabled/i.test(String((err as Error)?.message))) setAlreadyOn(true);
       else setError(formatServerError(err, 'Couldn’t turn this on. Try again.', WRONG_OWN_PASSWORD));
     } finally {
       setSubmitting(false);
     }
   }
 
+  if (alreadyOn) {
+    return (
+      <div role="status" className="mt-6">
+        <p className="text-base font-semibold text-ink">Two-step sign-in is on, but you haven’t seen your recovery codes here.</p>
+        <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{missedCodesAdvice(required)}</p>
+        <button type="button" onClick={onAlreadyOn} className={`${FORM_PRIMARY} mt-[22px]`}>
+          Continue
+        </button>
+      </div>
+    );
+  }
   if (loadError) {
     return (
       <div className="mt-6 space-y-4">

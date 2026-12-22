@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { closeOnBack } from '../../lib/leaveGuard';
 import { useDialogFocus } from '../../lib/useDialogFocus';
 import { useEdgeFade } from '../../lib/useEdgeFade';
 import { AppLink } from '../AppLink';
@@ -15,6 +16,7 @@ export function NavSheet({ title, onClose, children }: { title: string; onClose:
   // Turning the phone can bring the sidebar in. The sheet hides then, and must not keep the page locked.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  useEffect(() => closeOnBack(() => onCloseRef.current()), []);
   useEffect(() => {
     const wide = window.matchMedia('(min-width: 768px)');
     const close = () => {

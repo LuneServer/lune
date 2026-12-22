@@ -38,6 +38,7 @@ import {
 import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
 import { formatEpisodeCode } from '../lib/episodeFormat';
 import { actionErrorMessage, formatServerError, watchedErrorMessage } from '../lib/errorMessage';
+import { changesSaved } from '../lib/leaveGuard';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
@@ -481,6 +482,7 @@ export function SeriesDetailPage({
     onMetadataUpdated();
     // A rename (or unlocking a renamed title) moves the series to a new title.
     if (res.title !== detail.title) {
+      changesSaved();
       onSelectSeries(detail.library_id, res.title);
     } else {
       await loadSeries(undefined, true);

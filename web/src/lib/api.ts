@@ -2128,6 +2128,8 @@ export const api = {
     display_name?: string;
     avatar_icon?: string;
     preferences?: UserPreferences;
+    /** Refuse (409) unless this is still who is signed in. */
+    for_user_id?: string;
   }) => request<UserProfile>('/api/v1/users/me', { method: 'PATCH', body: JSON.stringify(body) }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ changed: boolean }>('/api/v1/users/me/password', {
@@ -2603,8 +2605,11 @@ export const api = {
     }),
   deleteTogetherGroup: (groupId: string) =>
     request<void>(`/api/v1/together/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' }),
-  setTogetherInvitePolicy: (policy: TogetherInvitePolicy) =>
-    request<void>('/api/v1/together/settings', { method: 'PUT', body: JSON.stringify({ invite_policy: policy }) }),
+  setTogetherInvitePolicy: (policy: TogetherInvitePolicy, forUserId?: string) =>
+    request<void>('/api/v1/together/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ invite_policy: policy, for_user_id: forUserId }),
+    }),
   /** Leave with `memberId` "me", or (as host) remove another member. */
   removeTogetherMember: (roomId: string, memberId: string) =>
     request<void>(`/api/v1/together/${encodeURIComponent(roomId)}/members/${encodeURIComponent(memberId)}`, {
