@@ -91,15 +91,21 @@ import { formatServerError } from '../lib/errorMessage';
 import { converterName, playbackMethod, playbackReason, toneMapName } from '../lib/playbackDetails';
 import { channelsLabel } from '../lib/playbackFormat';
 import {
-  MAX_STREAM_REFUSALS,
+  STREAM_ENDED_HEADER,
   STREAM_FAILURE_DETAIL_HEADER,
   STREAM_FAILURE_HEADER,
   describeProblem,
-  problemFromResponse,
+  brokeOff,
+  nextStreamStep,
+  problemAfterRetries,
   problemFromSetup,
+  problemFromVideoError,
+  refusalLimit,
+  withFileState,
   type PlaybackProblem,
   type StreamResponse,
 } from '../lib/playbackProblem';
+import { PlaybackPosition, staysAtEnd } from '../lib/playbackPosition';
 import { audioTrackLabels, formatName, subtitleTrackLabels } from '../lib/trackLabels';
 import { formatNames } from '../lib/lobbyStatus';
 import { WatchTogetherLobby } from './WatchTogetherLobby';
@@ -377,7 +383,15 @@ export function TheaterPlayer({
   const [plan, setPlan] = useState<PlaybackPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [buffering, setBuffering] = useState(false);
-  const [problem, setProblem] = useState<PlaybackProblem | null>(null);
+  const [problem, setProblemState] = useState<PlaybackProblem | null>(null);
+  /** The same, for the room's sync loop, which must not act between a failure and the next render. */
+  const problemRef = useRef<PlaybackProblem | null>(null);
+  const setProblem = useCallback((next: PlaybackProblem | null) => {
+    problemRef.current = next;
+    setProblemState(next);
+  }, []);
+  /** Where this item's picture and sound ended, once playback has got there. */
+  const finishedAtRef = useRef<number | null>(null);
   const [playerEngine, setPlayerEngine] = useState<'native' | 'hls.js' | 'safari-hls'>('native');
   const [decodedResolution, setDecodedResolution] = useState<{ width: number; height: number } | null>(null);
   const [directFallbackReason, setDirectFallbackReason] = useState('');
@@ -593,7 +607,7 @@ export function TheaterPlayer({
         }
       }
     },
-    [itemId, stopActiveSession, teardownActiveStream],
+    [itemId, setProblem, stopActiveSession, teardownActiveStream],
   );
 
   // A manual pick forces a transcode at that rung, unless the source already fits under it (then
@@ -629,7 +643,9 @@ export function TheaterPlayer({
     setDirectFallbackReason('');
     shouldAutoPlayRef.current = true;
     const reachedMs = Math.floor(currentTimeRef.current * 1000);
-    const startMs = reachedMs > 0 ? reachedMs : plan?.resume_position_ms || launchOptions?.startPositionMS;
+    const room = activeTogetherRef.current;
+    // In a room, straight to where the others are.
+    const startMs = room ? Math.floor(room.expectedPositionMs()) : reachedMs > 0 ? reachedMs : plan?.resume_position_ms || launchOptions?.startPositionMS;
     void negotiate(
       buildCurrentOpts(startMs !== undefined ? { start_position_ms: startMs } : undefined),
       plan === null,
@@ -758,8 +774,16 @@ export function TheaterPlayer({
     let silentAudioChecked = false;
     let pendingResumeSeek = false;
     let lastTimeUpdate = 0;
-    // Times in a row the server has read this file and given up on it.
+    /** The last moment the picture really got to. At the end of a cut-off file the browser jumps to the stated length. */
+    let lastPlayed = 0;
+    // Times in a row the server has said why it has nothing, and what it said last.
     let refusals = 0;
+    let lastFailure = '';
+    /** The server says the picture and sound are over: finish once what has loaded has played out. */
+    let pendingEnd = false;
+    /** Finished that way. The element itself doesn't know, and play starts over as it would after `ended`. */
+    let finishedEarly = false;
+    const position = new PlaybackPosition(offsetSec, plan.resume_position_ms / 1000);
     // A file that breaks off part-way: shown once what was already loaded has played out.
     let pendingProblem: PlaybackProblem | null = null;
     // Auto step-down: the timer that checks whether the current stall has run long.
@@ -789,9 +813,18 @@ export function TheaterPlayer({
 
     setBuffering(true);
     setProblem(null);
+    finishedAtRef.current = null;
     setDecodedResolution(null);
 
-    const getAbsoluteTime = () => offsetSec + (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+    const getAbsoluteTime = () => position.read(video.currentTime);
+
+    /** Keeps the position before the stream is taken away, for Try again, Back and the next save. */
+    const holdPosition = (localSec = video.currentTime) => {
+      const at = position.hold(localSec);
+      currentTimeRef.current = at;
+      setCurrentTime(at);
+      video.pause();
+    };
 
     const bufferedAheadSec = () => {
       const { buffered, currentTime: at } = video;
@@ -801,10 +834,20 @@ export function TheaterPlayer({
       return 0;
     };
 
-    const failPlayback = (next: PlaybackProblem) => {
+    const failPlayback = (next: PlaybackProblem, localSec?: number) => {
       pendingProblem = null;
+      pendingEnd = false;
+      holdPosition(localSec);
+      // Taking the stream away drops the pause event that would have saved this.
+      const at = currentTimeRef.current;
+      if (at > 0 && position.started && markedCompletedItemRef.current !== itemId) {
+        api
+          .updateProgress(itemId, Math.floor(at * 1000), undefined, plan.session_id, true)
+          .then(() => onProgressUpdatedRef.current())
+          .catch(() => {});
+      }
       setBuffering(false);
-      setProblem(next);
+      setProblem(withFileState(next, plan.file_incomplete));
       destroyHlsInstance(hls);
     };
 
@@ -816,6 +859,21 @@ export function TheaterPlayer({
         return;
       }
       failPlayback(next);
+    };
+
+    const finish = () => {
+      pendingEnd = false;
+      pendingProblem = null;
+      finishedEarly = true;
+      onEnded();
+      video.pause();
+    };
+
+    /** The film is over although its stated length runs on. */
+    const finishWhenPlayedOut = () => {
+      hls?.stopLoad();
+      if (bufferedAheadSec() > 0.5) pendingEnd = true;
+      else finish();
     };
 
     const triggerDirectFallback = (reason: string) => {
@@ -834,6 +892,26 @@ export function TheaterPlayer({
         }),
         false,
       );
+      return true;
+    };
+
+    const streamAnswer = (networkDetails: unknown, status: number): StreamResponse => {
+      const xhr = networkDetails as Partial<XMLHttpRequest> | null | undefined;
+      return {
+        hls: true,
+        status,
+        ended: Boolean(xhr?.getResponseHeader?.(STREAM_ENDED_HEADER)),
+        failure: xhr?.getResponseHeader?.(STREAM_FAILURE_HEADER),
+        failureDetail: xhr?.getResponseHeader?.(STREAM_FAILURE_DETAIL_HEADER),
+      };
+    };
+    /** Acts on an answer that settles things, instead of letting hls.js keep asking. */
+    const takeStep = (answer: StreamResponse): boolean => {
+      const step = nextStreamStep(answer, refusals, position.started);
+      if (step.do === 'retry') return false;
+      if (step.do === 'end') finishWhenPlayedOut();
+      else if (step.now) failPlayback(step.problem);
+      else stopWhenPlayedOut(step.problem);
       return true;
     };
 
@@ -871,8 +949,14 @@ export function TheaterPlayer({
           // hls.js retries inside its loader without saying so; this listener runs before its own.
           xhrSetup: (xhr) => {
             xhr.addEventListener('readystatechange', () => {
-              if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED && xhr.getResponseHeader(STREAM_FAILURE_HEADER)) {
-                refusals += 1;
+              if (xhr.readyState !== XMLHttpRequest.HEADERS_RECEIVED) return;
+              if (xhr.getResponseHeader(STREAM_ENDED_HEADER)) lastFailure = 'ended';
+              else {
+                const failure = xhr.getResponseHeader(STREAM_FAILURE_HEADER);
+                if (failure) {
+                  refusals += 1;
+                  lastFailure = failure;
+                }
               }
             });
           },
@@ -882,32 +966,15 @@ export function TheaterPlayer({
           const { errorRetry } = hlsInstance.config[policy].default;
           if (errorRetry) {
             errorRetry.shouldRetry = (_config, _count, _timedOut, _response, retry) =>
-              retry && refusals < MAX_STREAM_REFUSALS;
+              retry && lastFailure !== 'ended' && refusals < refusalLimit(lastFailure, position.started);
           }
         }
         hlsRef.current = hlsInstance;
 
         hlsInstance.on(HlsCtor.Events.ERROR, (_event, data) => {
           if (isStaleSession() || hlsRef.current !== hlsInstance) return;
-          if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
-            const xhr = data.networkDetails as Partial<XMLHttpRequest> | null | undefined;
-            const found = problemFromResponse({
-              hls: true,
-              status: data.response?.code ?? 0,
-              failure: xhr?.getResponseHeader?.(STREAM_FAILURE_HEADER),
-              failureDetail: xhr?.getResponseHeader?.(STREAM_FAILURE_DETAIL_HEADER),
-            });
-            // Stop as soon as the answer is known to be final instead of letting hls.js keep asking:
-            // a stopped session (e.g. replaced by a second tab), or a file the server can't read.
-            if (found && !found.retryOnce) {
-              failPlayback(found);
-              return;
-            }
-            if (found && refusals >= MAX_STREAM_REFUSALS) {
-              stopWhenPlayedOut(found);
-              return;
-            }
-          }
+          const answer = streamAnswer(data.networkDetails, data.response?.code ?? 0);
+          if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR && takeStep(answer)) return;
           if (!data.fatal) return;
           if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
             // hls.js gives up at once when there is no answer at all, so a dropped connection or a
@@ -925,15 +992,19 @@ export function TheaterPlayer({
               }, noAnswer ? networkRecoveryAttempts * 1000 : 1000);
               return;
             }
-            stopWhenPlayedOut({
-              kind: 'connection',
-              detail: [data.details, data.response?.code ? `HTTP ${data.response.code}` : ''].filter(Boolean).join(' · '),
-            });
+            stopWhenPlayedOut(
+              problemAfterRetries(
+                answer,
+                [data.details, data.response?.code ? `HTTP ${data.response.code}` : ''].filter(Boolean).join(' · '),
+              ),
+            );
           } else if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR && mediaRecoveryAttempts < 2) {
             mediaRecoveryAttempts += 1;
             if (mediaRecoveryAttempts === 2) {
               hlsInstance.swapAudioCodec();
             }
+            // Recovery takes the source away for a moment, which reads as a jump to the start.
+            position.hold(video.currentTime);
             hlsInstance.recoverMediaError();
           } else {
             failPlayback({ kind: 'unknown', detail: data.details || data.type });
@@ -941,14 +1012,10 @@ export function TheaterPlayer({
         });
 
         hlsInstance.on(HlsCtor.Events.FRAG_LOADED, (_event, data) => {
-          const xhr = data.networkDetails as Partial<XMLHttpRequest> | null | undefined;
-          const failure = xhr?.getResponseHeader?.(STREAM_FAILURE_HEADER);
-          if (failure) {
-            const found = problemFromResponse({ hls: true, status: xhr?.status ?? 0, failure });
-            if (found && refusals >= MAX_STREAM_REFUSALS) stopWhenPlayedOut(found);
-            return;
-          }
+          if (isStaleSession() || hlsRef.current !== hlsInstance) return;
+          if (takeStep(streamAnswer(data.networkDetails, 200))) return;
           refusals = 0;
+          lastFailure = '';
           networkRecoveryAttempts = 0;
         });
         hlsInstance.loadSource(plan.stream_url);
@@ -1009,7 +1076,9 @@ export function TheaterPlayer({
     };
 
     const onSeeked = () => {
-      if (isStaleSession()) return;
+      if (isStaleSession() || problemRef.current) return;
+      position.release();
+      lastPlayed = video.currentTime;
       const abs = getAbsoluteTime();
       currentTimeRef.current = abs;
       setCurrentTime(abs);
@@ -1033,7 +1102,7 @@ export function TheaterPlayer({
     const onTime = () => {
       // The torn-down stream still fires a last timeupdate during a renegotiation; it would write
       // the old offset over the new resume position (the 0:00 flash on an auto step-down).
-      if (isStaleSession()) return;
+      if (isStaleSession() || problemRef.current) return;
       // Safety net: the playhead moving forward means playback is not starved, whatever
       // event last turned the spinner on (`playing` does not re-fire if it never stopped).
       const localTime = video.currentTime;
@@ -1046,6 +1115,7 @@ export function TheaterPlayer({
       ) {
         setBuffering(false);
       }
+      if (localTime - lastPlayed < 2) lastPlayed = localTime;
       lastTimeUpdate = localTime;
       if (draggingRef.current) return;
       const abs = getAbsoluteTime();
@@ -1097,11 +1167,17 @@ export function TheaterPlayer({
     };
 
     const onPlay = () => {
+      if (finishedEarly) {
+        finishedEarly = false;
+        seekToLocalRef.current(0, true);
+      }
       shouldAutoPlayRef.current = true;
       setPlaying(true);
     };
     const onPlaying = () => {
       clearStall();
+      if (!problemRef.current) position.release();
+      position.markStarted();
       networkRecoveryAttempts = 0;
       shouldAutoPlayRef.current = true;
       setPlaying(true);
@@ -1135,15 +1211,9 @@ export function TheaterPlayer({
     // idle for ~3s, which Chromium reports on MSE whenever hls.js stops loading because its
     // buffer is full, and on Direct Play when the browser pauses a range download.
     const onWaiting = () => {
-      if (pendingProblem && !isStaleSession()) {
-        // Lengths are rounded, so a last segment with nothing in it is just the end.
-        if (plan.duration_ms > 0 && plan.duration_ms / 1000 - getAbsoluteTime() < 10) {
-          pendingProblem = null;
-          onEnded();
-          video.pause();
-        } else {
-          failPlayback(pendingProblem);
-        }
+      if ((pendingProblem || pendingEnd) && !isStaleSession()) {
+        if (pendingEnd) finish();
+        else if (pendingProblem) failPlayback(pendingProblem);
         return;
       }
       setBuffering(true);
@@ -1169,9 +1239,13 @@ export function TheaterPlayer({
     };
     // Seeking rebuffers by design: start the stall count over with a fresh grace period.
     const onSeeking = () => {
-      if (pendingProblem) {
+      if (!problemRef.current) finishedAtRef.current = null;
+      if (pendingProblem || pendingEnd || finishedEarly) {
         // Another part of the file may still be fine.
         pendingProblem = null;
+        pendingEnd = false;
+        finishedEarly = false;
+        lastFailure = '';
         refusals = 0;
         networkRecoveryAttempts = 0;
         hls?.startLoad(video.currentTime);
@@ -1188,7 +1262,7 @@ export function TheaterPlayer({
       setPlaying(false);
       setOsdVisible(true);
       const abs = getAbsoluteTime();
-      if (abs > 0 && !video.ended && markedCompletedItemRef.current !== itemId) {
+      if (abs > 0 && position.started && !video.ended && markedCompletedItemRef.current !== itemId) {
         api
           .updateProgress(itemId, Math.floor(abs * 1000), undefined, plan.session_id, true)
           .then(() => onProgressUpdatedRef.current())
@@ -1213,8 +1287,9 @@ export function TheaterPlayer({
     const explainVideoError = async () => {
       const code = video.error?.code;
       const detail = video.error?.message || (code ? `MediaError ${code}` : '');
+      const cause = { code, detail, playing: position.started, canConvert: plan.transcode_enabled };
       if (hls) {
-        failPlayback({ kind: 'unsupported', detail });
+        failPlayback(problemFromVideoError(cause, { status: 200, hls: true }));
         return;
       }
       const isHls = plan.mode !== 'direct';
@@ -1234,18 +1309,22 @@ export function TheaterPlayer({
         // No answer: the connection is the problem.
       }
       if (isStaleSession()) return;
-      const found = problemFromResponse(res);
-      if (found) failPlayback(found);
-      else if (res.status === 0 || res.status >= 500) failPlayback({ kind: 'connection', detail });
-      // The server couldn't read its length either, or it broke while playing.
-      else if (plan.duration_ms <= 0 || code === MediaError.MEDIA_ERR_DECODE) failPlayback({ kind: 'unreadable', detail });
-      else failPlayback({ kind: plan.transcode_enabled ? 'unsupported' : 'no_conversion', detail });
+      failPlayback(problemFromVideoError(cause, res));
+    };
+
+    const onVideoEnded = () => {
+      if (!isStaleSession() && brokeOff(plan.file_incomplete, offsetSec + lastPlayed, plan.duration_ms / 1000)) {
+        failPlayback({ kind: 'unreadable' }, lastPlayed);
+        return;
+      }
+      onEnded();
     };
 
     const onEnded = () => {
       setPlaying(false);
       setBuffering(false);
       setOsdVisible(true);
+      finishedAtRef.current = getAbsoluteTime();
       markedCompletedItemRef.current = itemId;
       const totalSec = durationRef.current || getAbsoluteTime();
       const finalMs = Math.floor(totalSec * 1000);
@@ -1273,7 +1352,7 @@ export function TheaterPlayer({
     video.addEventListener('seeking', onSeeking);
     video.addEventListener('pause', onPause);
     video.addEventListener('error', onVideoError);
-    video.addEventListener('ended', onEnded);
+    video.addEventListener('ended', onVideoEnded);
 
     const progressTimer = window.setInterval(() => {
       if (!video.paused && !isStaleSession() && markedCompletedItemRef.current !== itemId) {
@@ -1284,8 +1363,8 @@ export function TheaterPlayer({
             .then((prog) => {
               if (isStaleSession()) return;
               if (prog.session_stopped) {
+                holdPosition();
                 activeSessionIdRef.current = null;
-                video.pause();
                 if (hls) {
                   destroyHlsInstance(hls);
                 } else {
@@ -1319,10 +1398,11 @@ export function TheaterPlayer({
       clearStall();
       video.removeEventListener('pause', onPause);
       video.removeEventListener('error', onVideoError);
-      video.removeEventListener('ended', onEnded);
+      video.removeEventListener('ended', onVideoEnded);
       const abs = getAbsoluteTime();
       if (
         abs > 0 &&
+        position.started &&
         !video.ended &&
         !renegotiatingRef.current &&
         activeSessionIdRef.current === plan.session_id &&
@@ -1815,6 +1895,11 @@ export function TheaterPlayer({
         t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current);
         return;
       }
+      if (problemRef.current) {
+        // Nothing to steer until this person tries again. The others are told.
+        t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current, true);
+        return;
+      }
       if (!v || !activePlan || loadingRef.current) {
         t.report('loading', currentTimeRef.current * 1000, syncedEpochRef.current);
         return;
@@ -1822,6 +1907,12 @@ export function TheaterPlayer({
       const offsetSec = activePlan.mode !== 'direct' ? activePlan.resume_position_ms / 1000 : 0;
       const abs = offsetSec + (Number.isFinite(v.currentTime) ? v.currentTime : 0);
       const expected = t.expectedPositionMs(serverNow) / 1000;
+      if (staysAtEnd(finishedAtRef.current, expected)) {
+        if (!v.paused) v.pause();
+        syncedEpochRef.current = room.epoch;
+        t.report('ready', expected * 1000, room.epoch);
+        return;
+      }
       const drift = abs - expected;
       const wantPlaying = room.state === 'playing' && serverNow >= room.anchor_server_time_ms;
       const hold = togetherHoldRef.current;
@@ -1909,6 +2000,16 @@ export function TheaterPlayer({
         break;
     }
   }, [lastTogetherAction, activeTogether, showTogetherNotice]);
+
+  // Say once when the video stops working for someone else. The lobby shows it beside their name.
+  const failedNames = formatNames(
+    (togetherRoom?.members ?? [])
+      .filter((m) => m.playback_failed && m.status !== 'away' && m.id !== activeTogether?.memberId)
+      .map((m) => m.display_name),
+  );
+  useEffect(() => {
+    if (failedNames) showTogetherNotice(`The video won’t play for ${failedNames}`, 6000);
+  }, [failedNames, showTogetherNotice]);
 
   useEffect(() => {
     if (!togetherClosed) return;
