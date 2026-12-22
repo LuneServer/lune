@@ -17,6 +17,13 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'unauthorized': 'Please sign in to continue.',
   'access to this library is restricted': 'You don’t have access to this library.',
   'forbidden': 'You don’t have permission to view this.',
+  'title is already in your library': 'This is already in your library.',
+  'title already has an active request': 'Someone has already asked for this title.',
+  'request cannot be modified in its current state': 'This request has already been dealt with. Refresh to see where it is now.',
+  'insufficient permissions': 'You don’t have permission to do this.',
+  'request not found': 'This request is no longer there. It may have been deleted.',
+  'media requests are disabled': 'Requests are turned off on this server.',
+  'media request operation failed': 'Something went wrong. Try again in a moment.',
   'too many requests': 'Too many attempts. Please wait a moment and try again.',
 };
 

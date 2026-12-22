@@ -1913,16 +1913,24 @@ export interface MediaRequest {
   status: RequestStatus;
   status_note?: string;
   external_service?: string;
-  external_id?: string;
+  external_id?: number;
   reviewed_by?: string;
+  reviewed_by_name?: string;
   reviewed_at?: string;
   created_at: string;
   updated_at: string;
+  /** Set when the title is in a library this person can open, named as on `DiscoverItem`. */
+  library_item_id?: string;
+  library_id?: string;
+  library_series_title?: string;
 }
 
 export interface MediaRequestsResponse {
   requests: MediaRequest[];
   pending_count: number;
+  /** Requests in scope by stored status, whatever the group filter. */
+  counts?: Partial<Record<RequestStatus, number>>;
+  has_more?: boolean;
 }
 
 export interface ArrInstanceConfig {
@@ -2599,7 +2607,8 @@ export const api = {
 
   discoverRequests: (
     params: DiscoverRequestFilter & {
-      tab?: 'trending' | 'movies' | 'tv' | 'anime';
+      /** `mixed` is `trending` that keeps films and series together once filtered or sorted. */
+      tab?: 'trending' | 'movies' | 'tv' | 'anime' | 'mixed';
       q?: string;
       page?: number;
     },
@@ -2623,13 +2632,22 @@ export const api = {
     );
   },
   listRequests: (
-    params?: { scope?: 'mine' | 'all'; status?: string; limit?: number },
+    params?: {
+      scope?: 'mine' | 'all';
+      status?: string;
+      /** `open` lists failed requests first, then pending ones. */
+      group?: 'open' | 'added' | 'declined';
+      limit?: number;
+      offset?: number;
+    },
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params?.scope) qs.set('scope', params.scope);
     if (params?.status) qs.set('status', params.status);
+    if (params?.group) qs.set('group', params.group);
     if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.offset) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
     return request<MediaRequestsResponse>(
       `/api/v1/requests${qStr ? `?${qStr}` : ''}`,
