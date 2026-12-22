@@ -126,24 +126,24 @@ export function isNearEnd(positionSec: number, durationSec: number): boolean {
   return durationSec > 0 && positionSec >= durationSec - END_SLACK_SEC;
 }
 
-export type EndOfStream =
-  | 'finished'
-  /** The file breaks off here. */
-  | 'broken'
-  /** Nothing more to play, and nothing says that was the whole film: it isn't marked as watched. */
-  | 'unsure';
+/** The share of a film that counts as having watched it. The server uses the same. */
+const WATCHED_SHARE = 0.92;
+
+/** Whether someone who really watched up to `watchedSec` has as good as finished the film. */
+export function isWatchedThrough(watchedSec: number, durationSec: number, creditsStartSec: number | null): boolean {
+  return (
+    (durationSec > 0 && watchedSec >= durationSec * WATCHED_SHARE) ||
+    (creditsStartSec !== null && watchedSec >= creditsStartSec)
+  );
+}
 
 /**
- * What the end of a stream means. `watchedSec` is the last moment really watched, and `answer` what
- * the server says about the file where the stream stopped.
+ * What to save about having watched the film, next to the position. `undefined` leaves it to the
+ * server, which goes by the position. That is only wrong where playback is known to have failed:
+ * someone can have sought there, past a point the film can't be watched beyond.
  */
-export function endOfStream(
-  watchedSec: number,
-  durationSec: number,
-  answer: { ended?: boolean; failure?: string | null },
-): EndOfStream {
-  if (isNearEnd(watchedSec, durationSec) || answer.ended) return 'finished';
-  return answer.failure === 'unreadable' ? 'broken' : 'unsure';
+export function completedFlag(provenFailure: boolean, watchedThrough: boolean): false | undefined {
+  return provenFailure && !watchedThrough ? false : undefined;
 }
 
 /**

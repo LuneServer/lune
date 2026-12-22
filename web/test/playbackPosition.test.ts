@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { PlaybackPosition, WatchedTo, endOfStream, isNearEnd, staysAtEnd } from '../src/lib/playbackPosition.ts';
+import { PlaybackPosition, WatchedTo, completedFlag, isNearEnd, isWatchedThrough, staysAtEnd } from '../src/lib/playbackPosition.ts';
 
 test('a converted stream counts from where it began', () => {
   const p = new PlaybackPosition(480, 480);
@@ -119,12 +119,24 @@ test('going back forgets how far it had played', () => {
   assert.equal(w.sec, 20);
 });
 
-test('a stream that stops has ended only when something shows it', () => {
-  assert.equal(endOfStream(57.5, 60, {}), 'finished', 'watched to its stated length');
-  assert.equal(endOfStream(55, 60, { ended: true }), 'finished', 'the file says it ends here');
-  assert.equal(endOfStream(30, 60, { failure: 'unreadable' }), 'broken');
-  assert.equal(endOfStream(30, 60, { failure: 'interrupted' }), 'unsure');
-  assert.equal(endOfStream(30, 60, {}), 'unsure', 'no answer');
-  assert.equal(endOfStream(30, 0, {}), 'unsure', 'no length at all');
+test('a film is near its end only when its length is known', () => {
+  assert.equal(isNearEnd(57.5, 60), true);
+  assert.equal(isNearEnd(55, 60), false);
   assert.equal(isNearEnd(0, 0), false);
+});
+
+test('a film counts as watched through at 92% or in its credits', () => {
+  assert.equal(isWatchedThrough(552, 600, null), true);
+  assert.equal(isWatchedThrough(551, 600, null), false);
+  assert.equal(isWatchedThrough(500, 600, 500), true);
+  assert.equal(isWatchedThrough(499, 600, 500), false);
+  assert.equal(isWatchedThrough(30, 0, null), false, 'no length at all');
+  assert.equal(isWatchedThrough(Number.NEGATIVE_INFINITY, 600, 0), false, 'nothing has played');
+});
+
+test('only a proven failure keeps a film that was not watched through from being marked', () => {
+  assert.equal(completedFlag(false, false), undefined, 'the server goes by the position');
+  assert.equal(completedFlag(false, true), undefined);
+  assert.equal(completedFlag(true, false), false);
+  assert.equal(completedFlag(true, true), undefined, 'watching it is never undone');
 });

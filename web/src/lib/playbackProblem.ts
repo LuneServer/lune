@@ -44,14 +44,10 @@ export const STREAM_FAILURE_DETAIL_HEADER = 'X-Lune-Stream-Failure-Detail';
 export const STREAM_ENDED_HEADER = 'X-Lune-Stream-Ended';
 
 /**
- * How many times in a row the server may say why it has nothing before the player stops asking. A
- * damaged file gets one retry. Anything else may pass (a drive waking up, a full disk being cleared):
- * a few tries at the start, and about a minute's worth once a film is playing and has video in hand.
+ * How often in a row the server may call a file unreadable before the player stops asking. Anything
+ * else may pass (a drive waking up, a full disk being cleared), so it gets every retry there is.
  */
-export function refusalLimit(failure: string, playing: boolean): number {
-  if (failure === 'unreadable') return 2;
-  return playing ? 12 : 4;
-}
+export const UNREADABLE_TRIES = 2;
 
 const FAILURE_KINDS: Record<string, PlaybackProblemKind> = {
   unreadable: 'unreadable',
@@ -97,19 +93,30 @@ export function problemFromResponse(res: StreamResponse): PlaybackProblem | null
   }
 }
 
+/** Whether a problem is something the server is sure of, rather than the lack of an answer. */
+export function isProven(problem: PlaybackProblem): boolean {
+  return problem.kind === 'unreadable' || problem.kind === 'missing' || problem.kind === 'server';
+}
+
+/** What the server's answer proves went wrong where a stream ended, or null: then it simply ended. */
+export function provenProblem(res: StreamResponse): PlaybackProblem | null {
+  const problem = res.failure ? problemFromResponse(res) : null;
+  return problem && isProven(problem) ? problem : null;
+}
+
 export type StreamStep =
   | { do: 'end' }
   /** `now` leaves what has loaded unplayed: the session is gone. */
   | { do: 'stop'; problem: PlaybackProblem; now: boolean }
   | { do: 'retry' };
 
-/** What to do about a stream answer. `refusals` counts answers with a reason, in a row. */
-export function nextStreamStep(res: StreamResponse, refusals: number, playing: boolean): StreamStep {
+/** What to do about a stream answer. `unreadable` is how often in a row the file was blamed. */
+export function nextStreamStep(res: StreamResponse, unreadable: number): StreamStep {
   if (res.ended) return { do: 'end' };
   const problem = problemFromResponse(res);
   if (!problem) return { do: 'retry' };
   if (!res.failure) return { do: 'stop', problem, now: true };
-  if (refusals >= refusalLimit(res.failure, playing)) return { do: 'stop', problem, now: false };
+  if (unreadable >= UNREADABLE_TRIES) return { do: 'stop', problem, now: false };
   return { do: 'retry' };
 }
 

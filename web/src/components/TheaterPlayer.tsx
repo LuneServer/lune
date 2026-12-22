@@ -96,16 +96,18 @@ import {
   STREAM_ENDED_HEADER,
   STREAM_FAILURE_DETAIL_HEADER,
   STREAM_FAILURE_HEADER,
+  UNREADABLE_TRIES,
   describeProblem,
+  isProven,
   nextStreamStep,
   problemAfterRetries,
   problemFromSetup,
   problemFromVideoError,
-  refusalLimit,
+  provenProblem,
   type PlaybackProblem,
   type StreamResponse,
 } from '../lib/playbackProblem';
-import { PlaybackPosition, WatchedTo, endOfStream, isNearEnd, staysAtEnd } from '../lib/playbackPosition';
+import { PlaybackPosition, WatchedTo, completedFlag, isNearEnd, isWatchedThrough, staysAtEnd } from '../lib/playbackPosition';
 import { audioTrackLabels, formatName, subtitleTrackLabels } from '../lib/trackLabels';
 import { formatNames } from '../lib/lobbyStatus';
 import { WatchTogetherLobby } from './WatchTogetherLobby';
@@ -334,8 +336,8 @@ export function TheaterPlayer({
 
   const markedCompletedItemRef = useRef<string | null>(null);
   const creditsStartRef = useRef<{ itemId: string; startSec: number } | null>(null);
-  /** Whether the current stream really played up to a moment of the film, rather than being moved there. */
-  const reachedRef = useRef<(sec: number) => boolean>(() => true);
+  /** The item that has been watched as good as to its end, now or before: a failure never undoes that. */
+  const watchedThroughRef = useRef<string | null>(null);
 
   /** Changes item: in a room, for everyone (the app follows the room); otherwise just here. */
   const selectItem = useCallback(
@@ -356,7 +358,7 @@ export function TheaterPlayer({
 
   /** Marks the current item completed once (e.g. when advancing from closing credits). */
   const markCurrentCompleted = useCallback(() => {
-    if (markedCompletedItemRef.current === itemId || !reachedRef.current(currentTimeRef.current)) return;
+    if (markedCompletedItemRef.current === itemId) return;
     markedCompletedItemRef.current = itemId;
     const totalSec = durationRef.current || currentTimeRef.current;
     const finalMs = Math.floor(totalSec * 1000);
@@ -697,6 +699,7 @@ export function TheaterPlayer({
       .then((d) => {
         if (!active) return;
         setDetail(d);
+        if (d.progress?.completed) watchedThroughRef.current = itemId;
         if (d.kind === 'episode') {
           api
             .getNextEpisode(itemId)
@@ -778,12 +781,13 @@ export function TheaterPlayer({
     let lastTimeUpdate = 0;
     const durationSec = plan.duration_ms / 1000;
     const watched = new WatchedTo(plan.mode === 'direct' ? plan.resume_position_ms / 1000 : 0, performance.now());
-    reachedRef.current = (sec) => watched.reached(sec - offsetSec);
-    /** Counts questions to the server about the end of the stream, so a late answer can be dropped. */
-    let endQuestion = 0;
-    // Times in a row the server has said why it has nothing, and what it said last.
-    let refusals = 0;
+    /** The question to the server about the end of the stream, until it is answered. */
+    let endQuestion: object | null = null;
+    // What the server last said about having nothing, and how often in a row it blamed the file.
     let lastFailure = '';
+    let unreadable = 0;
+    /** Playback stopped on something the server is sure of. */
+    let provenFailure = false;
     /** The server says the picture and sound are over: finish once what has loaded has played out. */
     let pendingEnd = false;
     /** Finished that way. The element itself doesn't know, and play starts over as it would after `ended`. */
@@ -825,11 +829,14 @@ export function TheaterPlayer({
     const placeSec = () => (position.started ? watched.place(video.currentTime) : video.currentTime);
     const getAbsoluteTime = () => position.read(placeSec());
 
-    /** The server takes a position near the end as having watched the film. Not one that was only sought to. */
-    const completedAt = (absSec: number) =>
-      absSec >= durationSec * 0.9 && !watched.reached(absSec - offsetSec) ? false : undefined;
     const saveProgress = (absSec: number, paused?: boolean) =>
-      api.updateProgress(itemId, Math.floor(absSec * 1000), completedAt(absSec), plan.session_id, paused);
+      api.updateProgress(
+        itemId,
+        Math.floor(absSec * 1000),
+        completedFlag(provenFailure, watchedThroughRef.current === itemId),
+        plan.session_id,
+        paused,
+      );
 
     /** Keeps the position before the stream is taken away, for Try again, Back and the next save. */
     const holdPosition = () => {
@@ -856,6 +863,7 @@ export function TheaterPlayer({
     const failPlayback = (next: PlaybackProblem) => {
       pendingProblem = null;
       pendingEnd = false;
+      provenFailure = isProven(next);
       holdPosition();
       // Taking the stream away drops the pause event that would have saved this.
       const at = currentTimeRef.current;
@@ -864,6 +872,7 @@ export function TheaterPlayer({
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }
+      endQuestion = null;
       setBuffering(false);
       setUpNextCountdown(null);
       setProblem(next);
@@ -926,7 +935,7 @@ export function TheaterPlayer({
     };
     /** Acts on an answer that settles things, instead of letting hls.js keep asking. */
     const takeStep = (answer: StreamResponse): boolean => {
-      const step = nextStreamStep(answer, refusals, position.started);
+      const step = nextStreamStep(answer, unreadable);
       // The last moments of a rounded length often have nothing in them.
       if (step.do === 'end' || (answer.failure && loadedToEnd())) finishWhenPlayedOut();
       else if (step.do === 'retry') return false;
@@ -976,7 +985,7 @@ export function TheaterPlayer({
               else {
                 const failure = xhr.getResponseHeader(STREAM_FAILURE_HEADER);
                 if (failure) {
-                  refusals += 1;
+                  unreadable = failure === 'unreadable' ? unreadable + 1 : 0;
                   lastFailure = failure;
                 }
               }
@@ -991,7 +1000,7 @@ export function TheaterPlayer({
               retry &&
               lastFailure !== 'ended' &&
               !(lastFailure && loadedToEnd()) &&
-              refusals < refusalLimit(lastFailure, position.started);
+              unreadable < UNREADABLE_TRIES;
           }
         }
         hlsRef.current = hlsInstance;
@@ -1038,7 +1047,7 @@ export function TheaterPlayer({
 
         hlsInstance.on(HlsCtor.Events.FRAG_LOADED, () => {
           if (isStaleSession() || hlsRef.current !== hlsInstance) return;
-          refusals = 0;
+          unreadable = 0;
           lastFailure = '';
           networkRecoveryAttempts = 0;
         });
@@ -1141,6 +1150,10 @@ export function TheaterPlayer({
         setBuffering(false);
       }
       watched.note(localTime, performance.now(), video.playbackRate);
+      const credits = creditsStartRef.current;
+      if (isWatchedThrough(offsetSec + watched.sec, durationSec, credits?.itemId === itemId ? credits.startSec : null)) {
+        watchedThroughRef.current = itemId;
+      }
       lastTimeUpdate = localTime;
       if (draggingRef.current) return;
       const abs = getAbsoluteTime();
@@ -1192,7 +1205,7 @@ export function TheaterPlayer({
     };
 
     const onPlay = () => {
-      endQuestion += 1;
+      dropEndQuestion();
       if (finishedEarly) {
         finishedEarly = false;
         seekToLocalRef.current(0, true);
@@ -1269,7 +1282,7 @@ export function TheaterPlayer({
     };
     // Seeking rebuffers by design: start the stall count over with a fresh grace period.
     const onSeeking = () => {
-      endQuestion += 1;
+      dropEndQuestion();
       watched.seek(video.currentTime, performance.now());
       if (!problemRef.current) finishedAtRef.current = null;
       if (pendingProblem || pendingEnd || finishedEarly) {
@@ -1278,7 +1291,7 @@ export function TheaterPlayer({
         pendingEnd = false;
         finishedEarly = false;
         lastFailure = '';
-        refusals = 0;
+        unreadable = 0;
         networkRecoveryAttempts = 0;
         hls?.startLoad(video.currentTime);
       }
@@ -1345,7 +1358,7 @@ export function TheaterPlayer({
       failPlayback(problemFromVideoError(cause, answer));
     };
 
-    /** The browser has played all it was given. That is the end of the film only if something says so. */
+    /** The browser has played all it was given. That is the end of the film unless the server knows better. */
     const onVideoEnded = async () => {
       if (isStaleSession() || problemRef.current) return;
       const at = getAbsoluteTime();
@@ -1358,34 +1371,19 @@ export function TheaterPlayer({
       setPlaying(false);
       setBuffering(false);
       setOsdVisible(true);
-      endQuestion += 1;
-      const question = endQuestion;
+      const question = {};
+      endQuestion = question;
       const answer = await askAbout(at);
-      if (question !== endQuestion || isStaleSession() || problemRef.current) return;
-      switch (endOfStream(offsetSec + watched.sec, durationSec, answer)) {
-        case 'finished':
-          onEnded();
-          break;
-        case 'broken':
-          failPlayback({ kind: 'unreadable' });
-          break;
-        case 'unsure':
-          // Stopped where it is, not marked as watched and not followed by the next episode.
-          currentTimeRef.current = at;
-          setCurrentTime(at);
-          if (at > 0 && markedCompletedItemRef.current !== itemId) {
-            saveProgress(at, true)
-              .then(() => onProgressUpdatedRef.current())
-              .catch(() => {});
-          }
-      }
+      if (question !== endQuestion) return;
+      const proven = provenProblem(answer);
+      if (isStaleSession()) dropEndQuestion();
+      else if (problemRef.current) endQuestion = null;
+      else if (proven) failPlayback(proven);
+      else onEnded();
     };
 
-    const onEnded = () => {
-      setPlaying(false);
-      setBuffering(false);
-      setOsdVisible(true);
-      finishedAtRef.current = getAbsoluteTime();
+    const markWatched = () => {
+      endQuestion = null;
       markedCompletedItemRef.current = itemId;
       const totalSec = durationRef.current || getAbsoluteTime();
       const finalMs = Math.floor(totalSec * 1000);
@@ -1393,6 +1391,19 @@ export function TheaterPlayer({
         .updateProgress(itemId, finalMs, true)
         .then(() => onProgressUpdatedRef.current())
         .catch(() => {});
+    };
+
+    /** The viewer moved on before the server answered, so nothing says that wasn't the end. */
+    const dropEndQuestion = () => {
+      if (endQuestion) markWatched();
+    };
+
+    const onEnded = () => {
+      setPlaying(false);
+      setBuffering(false);
+      setOsdVisible(true);
+      finishedAtRef.current = getAbsoluteTime();
+      markWatched();
       if (
         nextItemRef.current &&
         !upNextDismissedRef.current &&
@@ -1459,6 +1470,7 @@ export function TheaterPlayer({
       video.removeEventListener('pause', onPause);
       video.removeEventListener('error', onVideoError);
       video.removeEventListener('ended', onVideoEnded);
+      dropEndQuestion();
       const abs = getAbsoluteTime();
       if (
         abs > 0 &&
@@ -1469,11 +1481,13 @@ export function TheaterPlayer({
         markedCompletedItemRef.current !== itemId
       ) {
         const credits = creditsStartRef.current;
-        const inClosingCredits = credits !== null && credits.itemId === itemId && offsetSec + watched.sec >= credits.startSec;
+        const completed = completedFlag(provenFailure, watchedThroughRef.current === itemId);
+        const inClosingCredits =
+          completed !== false && credits !== null && credits.itemId === itemId && abs >= credits.startSec;
         const posMs = Math.floor((inClosingCredits ? durationRef.current || abs : abs) * 1000);
         if (inClosingCredits) markedCompletedItemRef.current = itemId;
         api
-          .updateProgress(itemId, posMs, inClosingCredits ? true : completedAt(abs))
+          .updateProgress(itemId, posMs, inClosingCredits ? true : completed)
           .then(() => onProgressUpdatedRef.current())
           .catch(() => {});
       }

@@ -8,6 +8,7 @@ import {
   problemFromResponse,
   problemFromSetup,
   problemFromVideoError,
+  provenProblem,
 } from '../src/lib/playbackProblem.ts';
 
 test('only the server calling a file unreadable blames the file', () => {
@@ -24,30 +25,39 @@ test('only the server calling a file unreadable blames the file', () => {
 
 test('a damaged file gets one retry, and what has loaded is watched first', () => {
   const res = { status: 502, failure: 'unreadable' };
-  assert.deepEqual(nextStreamStep(res, 1, true), { do: 'retry' });
-  const step = nextStreamStep(res, 2, true);
+  assert.deepEqual(nextStreamStep(res, 1), { do: 'retry' });
+  const step = nextStreamStep(res, 2);
   assert.ok(step.do === 'stop' && !step.now && step.problem.kind === 'unreadable');
 });
 
 test('the end of the film is the end', () => {
-  assert.deepEqual(nextStreamStep({ status: 502, ended: true }, 0, true), { do: 'end' });
+  assert.deepEqual(nextStreamStep({ status: 502, ended: true }, 0), { do: 'end' });
 });
 
-test('trouble that may pass is tried a few times at the start and for about a minute later', () => {
+test('trouble that may pass gets every retry there is', () => {
   for (const failure of ['server', 'missing', 'interrupted', 'conversion']) {
-    assert.equal(nextStreamStep({ status: 502, failure }, 3, false).do, 'retry');
-    assert.equal(nextStreamStep({ status: 502, failure }, 4, false).do, 'stop');
-    assert.equal(nextStreamStep({ status: 502, failure }, 11, true).do, 'retry');
-    assert.equal(nextStreamStep({ status: 502, failure }, 12, true).do, 'stop');
+    assert.equal(nextStreamStep({ status: 502, failure }, 0).do, 'retry');
   }
 });
 
+test('a stream that ends is the end of the film unless something is proven', () => {
+  for (const kind of ['unreadable', 'missing', 'server'] as const) {
+    assert.equal(provenProblem({ status: 204, failure: kind })?.kind, kind);
+  }
+  assert.equal(provenProblem({ status: 204, failure: 'interrupted' }), null, 'not sure');
+  assert.equal(provenProblem({ status: 204, failure: 'conversion' }), null);
+  assert.equal(provenProblem({ status: 204, ended: true }), null);
+  assert.equal(provenProblem({ status: 0 }), null, 'no answer, or none in time');
+  assert.equal(provenProblem({ status: 401 }), null, 'the session is gone');
+  assert.equal(provenProblem({ status: 404 }), null);
+});
+
 test('a stopped session is final at once, and a slow start is not a problem', () => {
-  const step = nextStreamStep({ status: 401 }, 0, true);
+  const step = nextStreamStep({ status: 401 }, 0);
   assert.ok(step.do === 'stop' && step.now && step.problem.kind === 'stopped');
-  assert.equal(nextStreamStep({ status: 502 }, 0, false).do, 'retry');
-  assert.equal(nextStreamStep({ status: 0 }, 0, true).do, 'retry');
-  assert.equal(nextStreamStep({ status: 200 }, 0, true).do, 'retry');
+  assert.equal(nextStreamStep({ status: 502 }, 0).do, 'retry');
+  assert.equal(nextStreamStep({ status: 0 }, 0).do, 'retry');
+  assert.equal(nextStreamStep({ status: 200 }, 0).do, 'retry');
 });
 
 test('running out of retries says whether the server answered', () => {
