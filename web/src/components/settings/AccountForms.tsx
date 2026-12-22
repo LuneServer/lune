@@ -68,7 +68,7 @@ export function NameForm({ user, onDone }: FormProps) {
       className="space-y-4"
       onSubmit={(e) =>
         submit(e, async () => {
-          const updated = await api.updateUserProfile({ display_name: name.trim() || user.username });
+          const updated = await api.updateUserProfile({ display_name: name.trim() || user.username, for_user_id: user.id });
           onDone({ display_name: updated.display_name }, 'Saved');
         })
       }
@@ -120,7 +120,7 @@ export function PictureForm({ user, onSaved }: { user: User; onSaved: (changes: 
       onChange={(next) => {
         setIcon(next);
         void run(async () => {
-          const updated = await api.updateUserProfile({ avatar_icon: next });
+          const updated = await api.updateUserProfile({ avatar_icon: next, for_user_id: user.id });
           return { avatar_icon: updated.avatar_icon };
         }, 'Couldn’t change your picture. Try again.');
       }}
@@ -221,6 +221,7 @@ export function TwoStepOnForm({
           setCodes(next);
           onShowingCodes();
         }}
+        required={user.totp_required === true}
         onAlreadyOn={() => onDone({ totp_enabled: true }, 'Two-step sign-in is on')}
       />
     </>

@@ -24,3 +24,10 @@ export function recoveryCodesFile(codes: readonly string[], account: string, ser
     '',
   ].join('\n');
 }
+
+/** For someone whose recovery codes were made but never reached them: how to get new ones. */
+export function missedCodesAdvice(required: boolean): string {
+  return required
+    ? 'If you didn’t save them somewhere else, ask an admin to reset your two-step sign-in. Then set it up again, and Lune gives you new codes.'
+    : 'If you didn’t save them somewhere else, turn two-step sign-in off in Settings and then on again. Lune gives you new codes each time.';
+}
