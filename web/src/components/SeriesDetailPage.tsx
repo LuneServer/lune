@@ -37,7 +37,7 @@ import {
 } from '../lib/api';
 import { dedupeInFlight, getCacheEpoch, seriesCacheKey, viewCache } from '../lib/cache';
 import { formatEpisodeCode } from '../lib/episodeFormat';
-import { formatServerError, watchedErrorMessage } from '../lib/errorMessage';
+import { actionErrorMessage, formatServerError, watchedErrorMessage } from '../lib/errorMessage';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { useActiveRatingSources } from '../lib/ratingSources';
@@ -187,7 +187,6 @@ export function SeriesDetailPage({
   const loadSeq = useRef(0);
   const [togglingMark, setTogglingMark] = useState<'watchlist' | 'favorite' | 'series-watched' | 'season-watched' | null>(null);
   const [togetherBusy, setTogetherBusy] = useState(false);
-  const [togetherErr, setTogetherErr] = useState('');
   const [error, setError] = useState('');
   // Why the series couldn't be fetched: the server says it is gone (or off limits), or anything else, worth a retry.
   const [loadFailure, setLoadFailure] = useState<'missing' | 'failed' | null>(null);
@@ -221,6 +220,7 @@ export function SeriesDetailPage({
     return cached?.has_override ? cached : null;
   });
   const [clearingTrackPref, setClearingTrackPref] = useState(false);
+  const [trackPrefError, setTrackPrefError] = useState('');
 
   useEffect(() => {
     const cached = viewCache.getSeriesTrackPref(libraryId, title);
@@ -243,12 +243,13 @@ export function SeriesDetailPage({
   async function handleResetTrackPref() {
     if (clearingTrackPref) return;
     setClearingTrackPref(true);
+    setTrackPrefError('');
     try {
       await api.clearSeriesTrackPreference(libraryId, title);
       viewCache.deleteSeriesTrackPref(libraryId, title);
       setTrackPref(null);
-    } catch {
-      // ignore
+    } catch (err) {
+      setTrackPrefError(actionErrorMessage('Couldn’t forget these tracks.', err));
     } finally {
       setClearingTrackPref(false);
     }
@@ -346,8 +347,8 @@ export function SeriesDetailPage({
       await api.updateProgress(ep.id, nextCompleted ? ep.duration_ms || 1 : 0, nextCompleted);
       await loadSeries(undefined, true);
       onMetadataUpdated();
-    } catch {
-      setEpisodeErrors((errors) => ({ ...errors, [ep.id]: watchedErrorMessage('this', nextCompleted) }));
+    } catch (err) {
+      setEpisodeErrors((errors) => ({ ...errors, [ep.id]: watchedErrorMessage('this', nextCompleted, err) }));
     } finally {
       setTogglingIds((ids) => {
         const next = new Set(ids);
@@ -360,6 +361,7 @@ export function SeriesDetailPage({
   async function handleToggleSeriesMark(kind: 'watchlist' | 'favorite') {
     if (!detail?.representative_item_id || togglingMark) return;
     setTogglingMark(kind);
+    setError('');
     try {
       const id = detail.representative_item_id;
       let next: SeriesDetail;
@@ -384,7 +386,11 @@ export function SeriesDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update list');
+      const list = kind === 'watchlist' ? 'watchlist' : 'favourites';
+      const listed = kind === 'watchlist' ? detail.in_watchlist : detail.is_favorite;
+      setError(
+        actionErrorMessage(`Couldn’t ${listed ? 'remove this series from' : 'add this series to'} your ${list}.`, err),
+      );
     } finally {
       setTogglingMark(null);
     }
@@ -405,10 +411,10 @@ export function SeriesDetailPage({
       });
       await loadSeries(undefined, true);
       onMetadataUpdated();
-    } catch {
+    } catch (err) {
       // The season button is down by the episodes, so its message goes there; the series one is in the menu above.
-      if (seasonNumber === undefined) setError(watchedErrorMessage('the series', completed));
-      else setSeasonError({ season: seasonNumber, message: watchedErrorMessage('the season', completed) });
+      if (seasonNumber === undefined) setError(watchedErrorMessage('the series', completed, err));
+      else setSeasonError({ season: seasonNumber, message: watchedErrorMessage('the season', completed, err) });
     } finally {
       setTogglingMark(null);
     }
@@ -436,7 +442,7 @@ export function SeriesDetailPage({
         await loadSeries(undefined, true);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to refresh series metadata');
+      setError(actionErrorMessage('Couldn’t refresh the series metadata.', err));
       throw err;
     } finally {
       setRefreshing(false);
@@ -633,12 +639,10 @@ export function SeriesDetailPage({
               onClick={() => {
                 if (togetherBusy) return;
                 setTogetherBusy(true);
-                setTogetherErr('');
+                setError('');
                 const startPositionMS = playResuming && playProgress ? playProgress.position_ms : 0;
                 void onWatchTogether(playTarget, { startPositionMS })
-                  .catch((e: unknown) =>
-                    setTogetherErr(e instanceof Error ? e.message : 'Couldn’t start Watch Together. Try again.'),
-                  )
+                  .catch((e: unknown) => setError(actionErrorMessage('Couldn’t start Watch Together.', e)))
                   .finally(() => setTogetherBusy(false));
               }}
               title="Watch in sync with other people on this server"
@@ -725,9 +729,9 @@ export function SeriesDetailPage({
           )}
         </div>
 
-        {(togetherErr || error) && (
+        {error && (
           <p role="alert" className="text-sm font-medium text-[#ff8a80]">
-            {togetherErr || error}
+            {error}
           </p>
         )}
       </DetailHero>
@@ -877,6 +881,11 @@ export function SeriesDetailPage({
                       <RotateCcw className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                       Forget these tracks
                     </button>
+                    {trackPrefError && (
+                      <p role="alert" className="text-sm font-medium text-danger">
+                        {trackPrefError}
+                      </p>
+                    )}
                   </DetailBlock>
                 )}
                 {(detail?.imdb_id || detail?.tmdb_id) && (

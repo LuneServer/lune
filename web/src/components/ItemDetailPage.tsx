@@ -47,7 +47,7 @@ import {
   type SimilarMediaResponse,
 } from '../lib/api';
 import { formatEpisodeCode } from '../lib/episodeFormat';
-import { formatServerError, watchedErrorMessage } from '../lib/errorMessage';
+import { actionErrorMessage, formatServerError, watchedErrorMessage } from '../lib/errorMessage';
 import { dedupeInFlight, getCacheEpoch, viewCache } from '../lib/cache';
 import { prefetchPlayer } from '../lib/prefetch';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
@@ -562,7 +562,7 @@ export function ItemDetailPage({
       setArtBust(Date.now());
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to refresh metadata');
+      setError(actionErrorMessage('Couldn’t refresh the metadata.', err));
     } finally {
       setRefreshing(false);
     }
@@ -626,7 +626,12 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update watchlist');
+      setError(
+        actionErrorMessage(
+          detail.in_watchlist ? 'Couldn’t remove this from your watchlist.' : 'Couldn’t add this to your watchlist.',
+          err,
+        ),
+      );
     } finally {
       setTogglingMark(null);
     }
@@ -643,7 +648,12 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update favourite');
+      setError(
+        actionErrorMessage(
+          detail.is_favorite ? 'Couldn’t remove this from your favourites.' : 'Couldn’t add this to your favourites.',
+          err,
+        ),
+      );
     } finally {
       setTogglingMark(null);
     }
@@ -667,8 +677,8 @@ export function ItemDetailPage({
       viewCache.setItemDetail(detail.id, next);
       setDetail(next);
       onMetadataUpdated();
-    } catch {
-      setError(watchedErrorMessage('this', !currentlyWatched));
+    } catch (err) {
+      setError(watchedErrorMessage('this', !currentlyWatched, err));
     } finally {
       setTogglingMark(null);
     }
@@ -684,7 +694,7 @@ export function ItemDetailPage({
       setDetail(next);
       onMetadataUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to clear resume position');
+      setError(actionErrorMessage('Couldn’t reset your watch progress.', err));
     }
   }
 
@@ -701,7 +711,7 @@ export function ItemDetailPage({
       a.click();
       a.remove();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start download');
+      setError(actionErrorMessage('Couldn’t start the download.', err));
     } finally {
       setBusyAction(null);
     }
@@ -713,14 +723,16 @@ export function ItemDetailPage({
     try {
       const link = await api.createDirectLink(detail.id);
       const fullURL = new URL(link.stream_url, window.location.origin).toString();
-      if (!(await copyText(fullURL))) throw new Error('Your browser blocked copying the stream URL');
+      if (!(await copyText(fullURL))) throw new Error('Your browser blocked it');
       setCopiedStreamURL(true);
       window.setTimeout(() => {
         setCopiedStreamURL(false);
         setShowMoreMenu(false);
       }, 1200);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to copy stream URL');
+      // The menu stays open while copying; close it so the message isn't behind it.
+      setShowMoreMenu(false);
+      setError(actionErrorMessage('Couldn’t copy the stream URL.', err));
     } finally {
       setBusyAction(null);
     }
@@ -749,15 +761,14 @@ export function ItemDetailPage({
   }
 
   const [togetherBusy, setTogetherBusy] = useState(false);
-  const [togetherErr, setTogetherErr] = useState('');
   async function launchTogether(startMS: number) {
     if (!activeItem || !onWatchTogether) return;
     setTogetherBusy(true);
-    setTogetherErr('');
+    setError('');
     try {
       await onWatchTogether(activeItem, launchOptions(startMS));
     } catch (e) {
-      setTogetherErr(e instanceof Error ? e.message : 'Couldn’t start Watch Together. Try again.');
+      setError(actionErrorMessage('Couldn’t start Watch Together.', e));
       setTogetherBusy(false);
     }
   }
@@ -1245,9 +1256,9 @@ export function ItemDetailPage({
           )}
         </div>
 
-        {(togetherErr || error) && (
+        {error && (
           <p role="alert" className="text-sm font-medium text-[#ff8a80]">
-            {togetherErr || error}
+            {error}
           </p>
         )}
       </DetailHero>
