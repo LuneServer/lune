@@ -58,6 +58,7 @@ import {
   type GridViewData,
 } from './lib/cache';
 import { fetchLibraryFirstPage, fetchLibraryItems, libraryGrid, libraryGridKey } from './lib/libraryGrid';
+import { HOME_OK, allOfHomeFailed, type HomeFailed } from './lib/homeProblems';
 import { placePage, sortOnReturn } from './lib/libraryWall';
 import { useLibraryPages } from './lib/useLibraryPages';
 import {
@@ -105,8 +106,6 @@ import {
   RouteFallback,
 } from './components/LoadingSkeleton';
 import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
-
-const HOME_OK = { upNext: false, watchlist: false, shelves: [] as string[] };
 
 const AuthScreen = lazy(() => chunkLoaders.authScreen().then((m) => ({ default: m.AuthScreen })));
 const TotpEnrollmentScreen = lazy(() =>
@@ -520,8 +519,8 @@ export function App() {
   /** Which of the saved lists couldn't be loaded last time. */
   const [myListFailed, setMyListFailed] = useState({ watchlist: false, favorites: false });
   const [homeLoading, setHomeLoading] = useState(false);
-  /** The parts of Home that couldn't be loaded last time; `shelves` holds library ids. */
-  const [homeFailed, setHomeFailed] = useState<{ upNext: boolean; watchlist: boolean; shelves: string[] }>(HOME_OK);
+  /** What couldn't be loaded last time. */
+  const [homeFailed, setHomeFailed] = useState<HomeFailed>(HOME_OK);
   // Read by loadData without making it re-run whenever a shelf lands.
   const homeShelvesRef = useRef(homeShelves);
   homeShelvesRef.current = homeShelves;
@@ -1164,7 +1163,8 @@ export function App() {
         return true;
       };
       if (needsBlockingLibs) {
-        setLibrariesFailed(false);
+        // Home keeps saying what failed until the new try has an answer.
+        if (view.kind !== 'home') setLibrariesFailed(false);
         const fetchedLibs = await (force
           ? api.listLibraries(signal).then((r) => r.libraries)
           : fetchLibrariesDedupe()
@@ -1691,6 +1691,8 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeFailed(HOME_OK);
+    setLibrariesFailed(false);
     setMyListLoaded(false);
     setFavoritesLoaded(false);
     setNotificationsLoaded(false);
@@ -1713,6 +1715,8 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeFailed(HOME_OK);
+    setLibrariesFailed(false);
     setMyListLoaded(false);
     setFavoritesLoaded(false);
     setNotificationsLoaded(false);
@@ -2004,12 +2008,12 @@ export function App() {
     (upNextEntries.length > 0 || watchlistItems.length > 0 || homeShelves.some((sh) => sh.entries.length > 0));
 
   const homePartFailed = homeFailed.upNext || homeFailed.watchlist || homeFailed.shelves.length > 0;
-  const homeAllFailed =
-    libraries.length > 0 &&
-    !showHomeStage &&
-    homeFailed.upNext &&
-    homeFailed.watchlist &&
-    homeFailed.shelves.length === homeShelves.length;
+  const homeAllFailed = allOfHomeFailed(homeFailed, {
+    libraries: libraries.length,
+    librariesFailed,
+    shelves: homeShelves.length,
+    hasTitles: showHomeStage,
+  });
 
   // Nothing appears twice on Home: each row leaves out what the carousel and the rows above it already
   // show, matching episodes to their series as well as items by id.
@@ -2645,7 +2649,7 @@ export function App() {
 
           {view.kind === 'home' && !isSearching && (
             <div className="space-y-10">
-              {homeAllFailed && <LoadError title="Couldn’t load Home" onRetry={retryGrid} />}
+              {homeAllFailed && <LoadError title="Couldn’t load Home" retrying={homeLoading} onRetry={retryGrid} />}
               {!homeAllFailed && homeFailed.upNext && upNextEntries.length === 0 && (
                 <ShelfFailed name="Continue watching" retrying={homeLoading} onRetry={retryGrid} />
               )}
@@ -2682,7 +2686,7 @@ export function App() {
                 </MediaShelf>
               )}
 
-              {libraries.length === 0 ? (
+              {homeAllFailed ? null : libraries.length === 0 ? (
                 !librariesLoaded || homeLoading ? (
                   <HomePageSkeleton />
                 ) : librariesFailed ? (
@@ -2698,7 +2702,7 @@ export function App() {
                 )
               ) : homeShelves.length === 0 && (!homeLoaded || homeLoading) ? (
                 <HomePageSkeleton />
-              ) : homeAllFailed ? null : homeLoaded && !showHomeStage && !homePartFailed ? (
+              ) : homeLoaded && !showHomeStage && !homePartFailed ? (
                 <Suspense fallback={null}>
                   <HomeFilling
                     libraries={libraries}
