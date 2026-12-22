@@ -530,8 +530,8 @@ func BuildRequestSubmittedEvent(req store.MediaRequestWithUser, publicURL string
 	user := requesterName(req)
 	return Event{
 		Type:     EventRequestSubmitted,
-		Title:    fmt.Sprintf("New Request: %s", title),
-		Message:  fmt.Sprintf("%s requested %s %q.", user, strings.ToLower(kind), title),
+		Title:    fmt.Sprintf("New request: %s", title),
+		Message:  fmt.Sprintf("%s asked for %s.", user, title),
 		Severity: SeverityInfo,
 		URL:      joinPublicURL(publicURL, "/console/requests"),
 		ImageURL: tmdbPoster(req.PosterPath),
