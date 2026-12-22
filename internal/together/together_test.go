@@ -709,3 +709,88 @@ func TestInvitesLetPeopleIntoLockedRooms(t *testing.T) {
 		t.Fatal("invite should have expired")
 	}
 }
+
+func TestFailedPlayerDoesNotHoldUpAStartedRoom(t *testing.T) {
+	m, clock := newTestManager(t)
+	host, guest := participant("alex"), participant("sam")
+	snap, _, err := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Join(context.Background(), guest, snap.Code); err != nil {
+		t.Fatal(err)
+	}
+	report := func(p Participant, hb Heartbeat) {
+		t.Helper()
+		if _, err := m.Heartbeat(p.SessionID, snap.ID, hb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failed := func() bool {
+		for _, mb := range mustGet(t, m, host, snap.ID).Members {
+			if mb.DisplayName == "sam" {
+				return mb.PlaybackFailed
+			}
+		}
+		return false
+	}
+
+	ready(t, m, host, snap.ID, 0)
+	report(guest, Heartbeat{Status: StatusLoading, PlaybackFailed: true})
+	if !failed() {
+		t.Fatal("the others should see that sam's player failed")
+	}
+
+	// The lobby still waits for sam's vote, and the host can start without it.
+	if s, err := m.Control(context.Background(), host.SessionID, snap.ID, Control{Action: ActionReady}); err != nil || s.State != StateLobby {
+		t.Fatalf("state %q, err %v; want the lobby to stay open", s.State, err)
+	}
+	if s := startRoom(t, m, host, snap.ID); s.State != StatePlaying {
+		t.Fatalf("state %q, want playing without waiting for sam", s.State)
+	}
+	clock.Advance(leadResume + stallGrace + time.Second)
+	ready(t, m, host, snap.ID, 0)
+	report(guest, Heartbeat{Status: StatusLoading, PlaybackFailed: true})
+	m.Tick()
+	if s := mustGet(t, m, host, snap.ID); s.State != StatePlaying {
+		t.Fatalf("state %q, want the room to play on", s.State)
+	}
+
+	// Sam tries again: the film doesn't stop, and once caught up sam counts again.
+	report(guest, Heartbeat{Status: StatusLoading})
+	clock.Advance(stallGrace + time.Second)
+	ready(t, m, host, snap.ID, 0)
+	report(guest, Heartbeat{Status: StatusLoading})
+	m.Tick()
+	if s := mustGet(t, m, host, snap.ID); s.State != StatePlaying || failed() {
+		t.Fatalf("state %q failed=%v, want playing and not failed", s.State, failed())
+	}
+	ready(t, m, guest, snap.ID, 0)
+	report(guest, Heartbeat{Status: StatusBuffering})
+	clock.Advance(stallGrace + time.Second)
+	ready(t, m, host, snap.ID, 0)
+	m.Tick()
+	if s := mustGet(t, m, host, snap.ID); s.State != StateWaiting {
+		t.Fatalf("state %q, want the room to wait for sam's buffering again", s.State)
+	}
+}
+
+func TestLobbyDoesNotWaitForAHostWhosePlayerFailed(t *testing.T) {
+	m, _ := newTestManager(t)
+	host, guest := participant("alex"), participant("sam")
+	snap, _, err := m.Create(context.Background(), host, CreateOptions{ItemID: movieID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Join(context.Background(), guest, snap.Code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Heartbeat(host.SessionID, snap.ID, Heartbeat{Status: StatusLoading, PlaybackFailed: true}); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, m, guest, snap.ID, 0)
+	s, err := m.Control(context.Background(), guest.SessionID, snap.ID, Control{Action: ActionReady})
+	if err != nil || s.State != StatePlaying {
+		t.Fatalf("state %q, err %v; nobody else could have started it", s.State, err)
+	}
+}

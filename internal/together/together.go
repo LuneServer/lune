@@ -167,9 +167,12 @@ type RoomMember struct {
 	Status      string `json:"status" enum:"loading,ready,buffering,away"`
 	CanWatch    bool   `json:"can_watch"`
 	// StartReady is the member's lobby vote ("ready to start"). Cleared once the room starts.
-	StartReady bool      `json:"start_ready"`
-	PositionMS int64     `json:"position_ms"`
-	JoinedAt   time.Time `json:"joined_at"`
+	StartReady bool `json:"start_ready"`
+	// PlaybackFailed is true while this member's player has given up on the item. A started room
+	// doesn't wait for them.
+	PlaybackFailed bool      `json:"playback_failed,omitempty"`
+	PositionMS     int64     `json:"position_ms"`
+	JoinedAt       time.Time `json:"joined_at"`
 }
 
 // RoomAction describes the most recent change to the room's playback, for "Sam paused" toasts.
@@ -243,6 +246,8 @@ type Heartbeat struct {
 	Status     string
 	PositionMS int64
 	Epoch      uint64
+	// PlaybackFailed says the player has stopped with an error and is not trying any more.
+	PlaybackFailed bool
 }
 
 // HeartbeatAck lets the client estimate clock offset and spot missed updates.
@@ -323,6 +328,7 @@ type member struct {
 	canWatch    bool
 	excused     bool
 	startReady  bool
+	failed      bool
 	// awayShown records that the derived "away" status has been published.
 	awayShown bool
 	conns     int
@@ -856,6 +862,7 @@ func (m *Manager) setItem(ctx context.Context, sessionID, roomID string, c Contr
 		// next item change. Negotiating playback re-checks access anyway.
 		other.canWatch = canWatch[id]
 		other.excused = false
+		other.failed = false
 		other.status = StatusLoading
 		other.statusSince = now
 	}
@@ -886,6 +893,14 @@ func (m *Manager) Heartbeat(sessionID, roomID string, hb Heartbeat) (HeartbeatAc
 	mb.lastSeen = now
 	if hb.PositionMS >= 0 {
 		mb.positionMS = hb.PositionMS
+	}
+	if mb.failed != hb.PlaybackFailed {
+		mb.failed = hb.PlaybackFailed
+		changed = true
+		// Trying again must not stop a film the others are watching: they catch up when ready.
+		if !mb.failed && r.state == StatePlaying {
+			mb.excused = true
+		}
 	}
 	if mb.status != hb.Status || mb.epoch != hb.Epoch {
 		wasReady := r.ready(mb)
@@ -1143,7 +1158,7 @@ func (m *Manager) newCodeLocked() string {
 
 // blocking reports whether the room should wait for mb.
 func (r *room) blocking(mb *member, now time.Time) bool {
-	return mb.canWatch && !mb.excused && now.Sub(mb.lastSeen) <= awayAfter
+	return mb.canWatch && !mb.excused && !mb.failed && now.Sub(mb.lastSeen) <= awayAfter
 }
 
 func (r *room) ready(mb *member) bool {
@@ -1213,11 +1228,13 @@ func (m *Manager) voteLocked(r *room, mb *member, action string, now time.Time) 
 }
 
 // allVotedLocked reports whether every member the lobby waits for has voted to start. Away
-// members and members who can't watch the item don't hold it up.
+// members and members who can't watch the item don't hold it up. Someone whose player failed does,
+// because the others may want to wait while they try again and the host can start without them;
+// a host whose player failed doesn't, because nobody else could start the room.
 func (m *Manager) allVotedLocked(r *room, now time.Time) bool {
 	voters := 0
 	for _, mb := range r.members {
-		if !mb.canWatch || now.Sub(mb.lastSeen) > awayAfter {
+		if !mb.canWatch || now.Sub(mb.lastSeen) > awayAfter || (mb.failed && mb.id == r.hostID) {
 			continue
 		}
 		if !mb.startReady {
@@ -1351,17 +1368,18 @@ func (m *Manager) snapshotLocked(r *room, now time.Time) RoomState {
 			status = StatusLoading
 		}
 		members = append(members, RoomMember{
-			ID:          mb.id,
-			UserID:      mb.p.User.ID,
-			DisplayName: mb.p.User.DisplayName,
-			AvatarURL:   mb.p.AvatarURL,
-			AvatarIcon:  mb.p.User.AvatarIcon,
-			IsHost:      mb.id == r.hostID,
-			Status:      status,
-			CanWatch:    mb.canWatch,
-			StartReady:  mb.startReady,
-			PositionMS:  mb.positionMS,
-			JoinedAt:    mb.joinedAt,
+			ID:             mb.id,
+			UserID:         mb.p.User.ID,
+			DisplayName:    mb.p.User.DisplayName,
+			AvatarURL:      mb.p.AvatarURL,
+			AvatarIcon:     mb.p.User.AvatarIcon,
+			IsHost:         mb.id == r.hostID,
+			Status:         status,
+			CanWatch:       mb.canWatch,
+			StartReady:     mb.startReady,
+			PlaybackFailed: mb.failed,
+			PositionMS:     mb.positionMS,
+			JoinedAt:       mb.joinedAt,
 		})
 	}
 	sort.Slice(members, func(i, j int) bool {
