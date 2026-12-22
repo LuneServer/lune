@@ -1757,12 +1757,14 @@ export function App() {
           onClearInvite={() => {
             setInviteToken(undefined);
             window.history.replaceState({ lune: true }, '', '/');
+            setView({ kind: 'home' });
           }}
           onAuthenticated={(u) => {
             setUser(u);
             setInviteToken(undefined);
             if (window.location.pathname.startsWith('/invite/')) {
               window.history.replaceState({ lune: true }, '', '/');
+              setView({ kind: 'home' });
             }
             setSystemInfo({ ...systemInfo, setup_required: false });
           }}
