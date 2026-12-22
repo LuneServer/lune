@@ -8,7 +8,7 @@ import { AppLink } from '../AppLink';
 import { LuneMark } from '../LuneMark';
 import { AccountMenu } from './AccountMenu';
 import { NotificationsMenu } from './NotificationsMenu';
-import { CONSOLE_GROUPS, type ConsoleBadge } from '../console/sections';
+import { CONSOLE_GROUPS, WARN_BADGE, type ConsoleBadge } from '../console/sections';
 import { CollectionsIcon, isApplePlatform, LibraryIcon, sortLibraries, type ShellNavProps, type ShellTarget } from './nav';
 
 /**
@@ -337,8 +337,8 @@ function SidebarLink({
 function SidebarBadge({ badge }: { badge: ConsoleBadge }) {
   return (
     <span
-      className={`px-1.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums ${
-        badge.tone === 'warn' ? 'bg-warning/15 text-warning' : 'text-ink-muted'
+      className={`inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-xs tabular-nums ${
+        badge.tone === 'warn' ? WARN_BADGE : 'font-medium text-ink-muted'
       }`}
     >
       {badge.text}
