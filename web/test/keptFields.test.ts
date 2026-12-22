@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { joinLabels, keepSummary, lostChanges } from '../src/lib/keptFields.ts';
+import { joinLabels, keepSummary, keptKeys, lostChanges } from '../src/lib/keptFields.ts';
 
 const none = { keeping: [], releasing: [], unprotected: [] };
 
@@ -31,4 +31,11 @@ test('says what leaving throws away', () => {
   assert.equal(lostChanges(['Tagline']), 'Your change to the tagline will be lost.');
   assert.equal(lostChanges(['Tagline', 'Year']), 'Your changes to the tagline and year will be lost.');
   assert.equal(lostChanges(['A', 'B', 'C', 'D']), 'Your 4 changes will be lost.');
+});
+
+test('a changed series field stays kept, and undoing the change brings their choice back', () => {
+  const chosen = new Set(['year']);
+  assert.deepEqual([...keptKeys(chosen, ['overview', 'year'], true)], ['year', 'overview']);
+  assert.deepEqual([...keptKeys(chosen, [], true)], ['year']);
+  assert.deepEqual([...keptKeys(chosen, ['overview'], false)], ['year'], 'a film may keep the change without it');
 });

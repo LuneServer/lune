@@ -394,6 +394,9 @@ func TestWatchTogetherInvitesAndPeople(t *testing.T) {
 	}
 
 	// Jo accepts invites from nobody.
+	if rec := doJSON(t, h, http.MethodPut, "/api/v1/together/settings", map[string]any{"invite_policy": "nobody", "for_user_id": samID}, jo, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("settings meant for sam = %d %s", rec.Code, rec.Body.String())
+	}
 	if rec := doJSON(t, h, http.MethodPut, "/api/v1/together/settings", map[string]any{"invite_policy": "nobody"}, jo, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("jo settings = %d %s", rec.Code, rec.Body.String())
 	}

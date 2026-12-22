@@ -52,7 +52,17 @@ type UpdateSelfProfileInput struct {
 		DisplayName *string                `json:"display_name,omitempty" minLength:"1" maxLength:"64"`
 		AvatarIcon  *string                `json:"avatar_icon,omitempty" maxLength:"32"`
 		Preferences *store.UserPreferences `json:"preferences,omitempty"`
+		ForUserID   string                 `json:"for_user_id,omitempty" maxLength:"64" doc:"Who the change is meant for. When it isn't the signed-in user any more (another tab switched profile), nothing is saved and the answer is 409"`
 	}
+}
+
+// checkForUser refuses a change meant for someone other than the signed-in user. Tabs share one
+// sign-in, so the profile can change between a page reading it and saving to it.
+func checkForUser(forUserID, userID string) error {
+	if forUserID != "" && forUserID != userID {
+		return huma.Error409Conflict("a different profile is signed in now")
+	}
+	return nil
 }
 
 type ChangeOwnPasswordInput struct {
@@ -242,6 +252,9 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 		user, _, ok := currentPrincipal(ctx)
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if err := checkForUser(in.Body.ForUserID, user.ID); err != nil {
+			return nil, err
 		}
 		detail, err := authSvc.UpdateSelfProfile(ctx, user, in.Body.DisplayName, in.Body.AvatarIcon, in.Body.Preferences, clientIPFromContext(ctx))
 		if err != nil {

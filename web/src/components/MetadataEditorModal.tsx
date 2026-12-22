@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ImageIcon, Loader2, Lock, Plus, Trash2, X } from 'lucide-react';
 import type { CastEdit } from '../lib/api';
 import { formatServerError } from '../lib/errorMessage';
-import { joinLabels, keepSummary, lostChanges } from '../lib/keptFields';
-import { guardBack } from '../lib/leaveGuard';
+import { joinLabels, keepSummary, keptKeys, lostChanges } from '../lib/keptFields';
+import { guardLeave } from '../lib/leaveGuard';
 import { useDialogFocus } from '../lib/useDialogFocus';
+import { useWarnBeforeUnload } from '../lib/useWarnBeforeUnload';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormError } from './FormField';
 
@@ -194,8 +195,9 @@ function validate(kind: MetadataFieldKind, label: string, raw: string, required:
 /**
  * Edit details. Changing a field keeps it: scans, refreshes and a new match leave it alone (the
  * server calls this `locked_fields`). A kept field says so, and pressing "Kept" hands it back to
- * Lune. A field can also be kept without changing it, with the Keep button that shows while the
- * field is in use. Closing with unsaved changes asks first.
+ * Lune. A changed series field stays kept until the change is undone, because a series only shows
+ * a change while it is kept. A field can also be kept without changing it, with the Keep button
+ * that shows while the field is in use. Closing with unsaved changes asks first.
  */
 export function MetadataEditorModal<K extends string>({
   heading,
@@ -211,15 +213,15 @@ export function MetadataEditorModal<K extends string>({
 }: Props<K>) {
   const panelRef = useRef<HTMLFormElement>(null);
   const [values, setValues] = useState<Record<K, string>>(initial);
-  const [locked, setLocked] = useState<Set<K>>(() => new Set(initialLocked));
+  const [chosen, setChosen] = useState<Set<K>>(() => new Set(initialLocked));
   const [lockTouched, setLockTouched] = useState<Set<K>>(() => new Set());
   const [checked, setChecked] = useState<Set<K>>(() => new Set());
   const [moreOpen, setMoreOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [focusedList, setFocusedList] = useState<K | null>(null);
-  // What to do if they choose to leave without saving; null while not asking.
-  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  // What to do once they choose, while asking whether to leave without saving.
+  const [leaving, setLeaving] = useState<{ leave: () => void; stay?: () => void } | null>(null);
 
   // A trailing ", " left by a picked suggestion is not a change.
   const norm = (k: K, v: string) =>
@@ -232,6 +234,9 @@ export function MetadataEditorModal<K extends string>({
     return out;
   }, [fields, values, initial]);
 
+  // A change to a series only shows while it is kept, so there it can't be handed back with one.
+  const changesStayKept = noun === 'series';
+  const locked = keptKeys(chosen, Object.keys(changed) as K[], changesStayKept);
   const lockList = fields.map((f) => f.key).filter((k) => locked.has(k));
   const isNewlyKept = (f: MetadataFieldDef<K>) => locked.has(f.key) && !initialLocked.includes(f.key);
   const isReleased = (f: MetadataFieldDef<K>) => !locked.has(f.key) && initialLocked.includes(f.key);
@@ -254,38 +259,46 @@ export function MetadataEditorModal<K extends string>({
   /** Runs `then` (closing, or going to the images), asking first if something would be lost. */
   function leave(then: () => void) {
     if (saving) return;
-    if (dirty) setLeaving(() => then);
+    if (dirty) setLeaving({ leave: then });
     else then();
   }
 
   useDialogFocus(panelRef, { onClose: () => leave(onClose), closeOnEscape: !saving });
 
-  const leaveRef = useRef(leave);
-  leaveRef.current = leave;
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  // The browser's Back button asks too. Reloading or closing the tab gets the browser's own warning.
+  // Everything else that leaves the page asks too: the browser's Back button, search, links.
+  // Reloading or closing the tab gets the browser's own warning.
+  useWarnBeforeUnload(dirty);
   useEffect(() => {
     if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    const stopGuarding = guardBack((goBack) =>
-      leaveRef.current(() => {
-        onCloseRef.current();
-        goBack();
-      }),
-    );
-    return () => {
-      window.removeEventListener('beforeunload', warn);
-      stopGuarding();
-    };
+    return guardLeave((leavePage, stay) => {
+      if (savingRef.current) {
+        stay();
+        return;
+      }
+      setLeaving({
+        leave: () => {
+          onCloseRef.current();
+          leavePage();
+        },
+        stay,
+      });
+    });
   }, [dirty]);
+
+  function keepEditing() {
+    setLeaving(null);
+    leaving?.stay?.();
+  }
 
   function setValue(key: K, v: string) {
     setValues((cur) => ({ ...cur, [key]: v }));
     // Changing a field keeps it, unless they already chose for this field themselves.
     if (!lockTouched.has(key)) {
-      setLocked((cur) => {
+      setChosen((cur) => {
         const next = new Set(cur);
         if (norm(key, v) !== norm(key, initial[key])) next.add(key);
         else if (!initialLocked.includes(key)) next.delete(key);
@@ -296,7 +309,7 @@ export function MetadataEditorModal<K extends string>({
 
   function toggleLock(key: K) {
     setLockTouched((cur) => new Set(cur).add(key));
-    setLocked((cur) => {
+    setChosen((cur) => {
       const next = new Set(cur);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -344,24 +357,31 @@ export function MetadataEditorModal<K extends string>({
           <label htmlFor={f.kind === 'cast' ? undefined : id} className="text-[13px] font-medium text-ink-secondary">
             {f.label}
           </label>
-          <button
-            type="button"
-            onClick={() => toggleLock(f.key)}
-            aria-label={`${isKept ? 'Kept' : 'Keep'}: ${f.label}`}
-            title={
-              isKept
-                ? 'Lune leaves this as it is. Press to let Lune update it again.'
-                : 'Press to stop Lune changing this.'
-            }
-            className={`inline-flex items-center justify-center gap-1.5 h-11 min-w-11 px-3 -mr-3 rounded-full text-[13px] font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-tone/55 ${
-              isKept
-                ? 'text-ink'
-                : 'text-ink-secondary hover:text-ink opacity-0 group-hover/field:opacity-100 group-focus-within/field:opacity-100'
-            }`}
-          >
-            {isKept && <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
-            {isKept ? 'Kept' : 'Keep'}
-          </button>
+          {changesStayKept && f.key in changed ? (
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
+              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              Kept
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => toggleLock(f.key)}
+              aria-label={`${isKept ? 'Kept' : 'Keep'}: ${f.label}`}
+              title={
+                isKept
+                  ? 'Lune leaves this as it is. Press to let Lune update it again.'
+                  : 'Press to stop Lune changing this.'
+              }
+              className={`inline-flex items-center justify-center gap-1.5 h-11 min-w-11 px-3 -mr-3 rounded-full text-[13px] font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-tone/55 ${
+                isKept
+                  ? 'text-ink'
+                  : 'text-ink-secondary hover:text-ink opacity-0 group-hover/field:opacity-100 group-focus-within/field:opacity-100'
+              }`}
+            >
+              {isKept && <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
+              {isKept ? 'Kept' : 'Keep'}
+            </button>
+          )}
         </div>
         {f.kind === 'cast' ? (
           <CastEditor id={id} value={values[f.key]} onChange={(v) => setValue(f.key, v)} />
@@ -544,9 +564,9 @@ export function MetadataEditorModal<K extends string>({
           description={lostChanges(touched.map((f) => f.label))}
           confirmLabel="Keep editing"
           cancelLabel="Leave"
-          onConfirm={() => setLeaving(null)}
-          onClose={() => setLeaving(null)}
-          onCancel={() => leaving?.()}
+          onConfirm={keepEditing}
+          onClose={keepEditing}
+          onCancel={() => leaving?.leave()}
         />
       </div>
     </div>

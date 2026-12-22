@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, withCacheBust, type User } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
 import { loadOwnProfile } from '../../lib/ownProfile';
+import { useWarnBeforeUnload } from '../../lib/useWarnBeforeUnload';
 import { FORM_LINK, FORM_PRIMARY, FormError, PasswordField, TextField } from '../FormField';
 import { ProfileIconPicker } from '../ProfileAvatar';
 import { RECOVERY_INTRO, RecoveryCodes, TwoStepSetup, WRONG_OWN_PASSWORD } from '../TwoStep';
@@ -29,6 +30,7 @@ interface FormProps {
 function useSubmit(userId: string, fallback: string, overrides?: Record<string, string>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useWarnBeforeUnload(busy);
   async function submit(e: FormEvent, action: () => Promise<void>) {
     e.preventDefault();
     if (busy) return;
@@ -66,7 +68,7 @@ export function NameForm({ user, onDone }: FormProps) {
       className="space-y-4"
       onSubmit={(e) =>
         submit(e, async () => {
-          const updated = await api.updateUserProfile({ display_name: name.trim() || user.username });
+          const updated = await api.updateUserProfile({ display_name: name.trim() || user.username, for_user_id: user.id });
           onDone({ display_name: updated.display_name }, 'Saved');
         })
       }
@@ -94,6 +96,7 @@ export function PictureForm({ user, onSaved }: { user: User; onSaved: (changes: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [icon, setIcon] = useState(user.avatar_icon ?? '');
+  useWarnBeforeUnload(busy);
 
   async function run(action: () => Promise<Partial<User>>, fallback: string) {
     setBusy(true);
@@ -117,7 +120,7 @@ export function PictureForm({ user, onSaved }: { user: User; onSaved: (changes: 
       onChange={(next) => {
         setIcon(next);
         void run(async () => {
-          const updated = await api.updateUserProfile({ avatar_icon: next });
+          const updated = await api.updateUserProfile({ avatar_icon: next, for_user_id: user.id });
           return { avatar_icon: updated.avatar_icon };
         }, 'Couldn’t change your picture. Try again.');
       }}
@@ -218,6 +221,7 @@ export function TwoStepOnForm({
           setCodes(next);
           onShowingCodes();
         }}
+        required={user.totp_required === true}
         onAlreadyOn={() => onDone({ totp_enabled: true }, 'Two-step sign-in is on')}
       />
     </>

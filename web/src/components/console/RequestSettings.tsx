@@ -55,7 +55,7 @@ export function RequestSettings({
   const [editing, setEditing] = useState<Editing | null>(null);
   const [dirty, setDirty] = useState(false);
   /** Where to go once the unsaved changes are let go: another line, or out. */
-  const [asking, setAsking] = useState<{ next: Editing | null; leave?: () => void } | null>(null);
+  const [asking, setAsking] = useState<{ next: Editing | null; leave?: () => void; stay?: () => void } | null>(null);
   const [switching, setSwitching] = useState<boolean | null>(null);
   const [switchError, setSwitchError] = useState('');
   const editButtons = useRef<Partial<Record<Editing, HTMLButtonElement | null>>>({});
@@ -134,7 +134,7 @@ export function RequestSettings({
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
-    const stopGuarding = guardLeave((leave) => setAsking({ next: null, leave }));
+    const stopGuarding = guardLeave((leave, stay) => setAsking({ next: null, leave, stay }));
     return () => {
       window.removeEventListener('beforeunload', warn);
       stopGuarding();
@@ -281,7 +281,10 @@ export function RequestSettings({
           close(to?.next ?? null, editing);
           to?.leave?.();
         }}
-        onClose={() => setAsking(null)}
+        onClose={() => {
+          setAsking(null);
+          asking?.stay?.();
+        }}
       />
     </div>
   );

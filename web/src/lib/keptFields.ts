@@ -9,6 +9,11 @@ function capitalised(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : '';
 }
 
+/** The fields kept after saving: those chosen, and every changed one when changes can't go without. */
+export function keptKeys<K>(chosen: ReadonlySet<K>, changed: readonly K[], changesStayKept: boolean): Set<K> {
+  return new Set(changesStayKept ? [...chosen, ...changed] : chosen);
+}
+
 export interface KeepChanges {
   /** Labels of fields Lune will leave alone from now on, because of what was done here. */
   keeping: string[];

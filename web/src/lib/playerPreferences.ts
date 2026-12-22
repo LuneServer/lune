@@ -10,6 +10,7 @@ export async function saveSubtitleStyle(userId: string, changes: Partial<Subtitl
   const { preferences } = await loadOwnProfile(userId);
   const updated = await api.updateUserProfile({
     preferences: { ...preferences, subtitle_style: { ...resolveSubtitleStyle(preferences.subtitle_style), ...changes } },
+    for_user_id: userId,
   });
   return updated.preferences;
 }
