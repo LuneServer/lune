@@ -39,7 +39,6 @@ import {
   type RatingSource,
   type SystemInfo,
   type TogetherInvite,
-  type TogetherRoomResponse,
   type User,
   type UserNotification,
   type InsightSubject,
@@ -633,6 +632,9 @@ export function App() {
     }
   }, []);
 
+  /** Set below, where Watch Together membership lives. */
+  const dropPendingJoinsRef = useRef(() => {});
+
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
   const navigateTo = useCallback((nextView: View) => {
     if (document.fullscreenElement) {
@@ -640,6 +642,8 @@ export function App() {
     }
     const nextPath = viewToPath(nextView);
     const currentPath = window.location.pathname;
+    // Opening the player from another page is a choice to watch that, over any room still being joined.
+    if (nextView.kind === 'watch' && pathToView(currentPath).kind !== 'watch') dropPendingJoinsRef.current();
     scrollPositionsRef.current.set(currentEntryIdRef.current, readScrollTop());
     if (currentPath !== nextPath) {
       const nextEntryId = nextEntryIdRef.current++;
@@ -774,6 +778,7 @@ export function App() {
       currentEntryIdRef.current = targetEntryId;
 
       const popView = pathToView(window.location.pathname);
+      if (popView.kind === 'watch') dropPendingJoinsRef.current();
       preloadRouteChunk(popView);
       const savedY = scrollPositionsRef.current.get(targetEntryId) ?? 0;
       pendingScrollTopRef.current = savedY;
@@ -791,7 +796,7 @@ export function App() {
 
   // Watch Together membership. It lives here, not in TheaterPlayer, because the player remounts
   // whenever the room moves to another item.
-  const { together, togetherRef, enterTogether, resumeTogether, clearTogether, leaveTogether } =
+  const { together, togetherRef, joinTogether, dropPendingJoins, resumeTogether, clearTogether, leaveTogether } =
     useTogetherMembership<WatchTogetherSession>(view.kind);
   const togetherRoom = useTogetherRoom(together);
   const togetherClosed = useTogetherClosed(together);
@@ -801,24 +806,29 @@ export function App() {
     return () => together.stop();
   }, [together]);
   useEffect(() => {
-    if (togetherClosed) clearTogether();
-  }, [togetherClosed, clearTogether]);
+    if (together && togetherClosed) clearTogether(together);
+  }, [together, togetherClosed, clearTogether]);
+  dropPendingJoinsRef.current = dropPendingJoins;
 
-  const joinTogether = useCallback(
-    (res: TogetherRoomResponse) => enterTogether(new WatchTogetherSession(res)),
-    [enterTogether],
+  /** Joins by code from the Watch Together page, which then follows the room into the player. */
+  const joinTogetherByCode = useCallback(
+    (code: string) => joinTogether(async () => new WatchTogetherSession(await api.joinTogetherRoom(code))),
+    [joinTogether],
   );
 
   // Watch Together from a detail page: open a room (in its lobby) and go straight to the player,
   // which loads the title behind the lobby so it's ready when everyone presses Start.
   const startTogether = useCallback(
     async (item: MediaItemSummary, opts: PlaybackLaunchOptions) => {
-      const res = await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 });
-      enterTogether(new WatchTogetherSession(res), () =>
-        navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
+      await joinTogether(
+        async () =>
+          new WatchTogetherSession(
+            await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 }),
+          ),
+        () => navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
       );
     },
-    [enterTogether, navigateTo],
+    [joinTogether, navigateTo],
   );
 
   // Invites waiting for this user, refreshed by the `together.invites` live event.
@@ -834,17 +844,21 @@ export function App() {
 
   const acceptTogetherInvite = useCallback(
     async (invite: TogetherInvite) => {
-      const res = await api.acceptTogetherInvite(invite.room_id);
-      setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
-      enterTogether(new WatchTogetherSession(res), () =>
-        navigateTo({
-          kind: 'watch',
-          itemId: res.room.item_id,
-          launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
-        }),
+      await joinTogether(
+        async () => {
+          const res = await api.acceptTogetherInvite(invite.room_id);
+          setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
+          return new WatchTogetherSession(res);
+        },
+        ({ room }) =>
+          navigateTo({
+            kind: 'watch',
+            itemId: room.item_id,
+            launchOptions: { startPositionMS: Math.floor(expectedPositionMs(room, room.server_time_ms)) },
+          }),
       );
     },
-    [enterTogether, navigateTo],
+    [joinTogether, navigateTo],
   );
   const declineTogetherInvite = useCallback(async (invite: TogetherInvite) => {
     await api.declineTogetherInvite(invite.room_id);
@@ -1041,13 +1055,10 @@ export function App() {
     if (!user || togetherRestoredRef.current) return;
     togetherRestoredRef.current = true;
     if (!window.location.pathname.startsWith('/watch/')) return;
-    api
-      .getTogetherOverview()
-      .then((o) => {
-        const current = o.current;
-        if (current) resumeTogether(new WatchTogetherSession(current));
-      })
-      .catch(() => {});
+    resumeTogether(async () => {
+      const { current } = await api.getTogetherOverview();
+      return current ? new WatchTogetherSession(current) : null;
+    }).catch(() => {});
   }, [user, resumeTogether]);
 
   const loadData = useCallback(
@@ -1683,6 +1694,7 @@ export function App() {
   }
 
   async function handleLogout() {
+    dropPendingJoins();
     await leaveTogether();
     await api.logout().catch(() => {});
     clearAllCaches();
@@ -1705,6 +1717,7 @@ export function App() {
   }
 
   function handleProfileSwitched(nextUser: User) {
+    dropPendingJoins();
     void leaveTogether();
     clearAllCaches();
     librariesRef.current = [];
@@ -2516,7 +2529,7 @@ export function App() {
                           onAccept={acceptTogetherInvite}
                           onDecline={declineTogetherInvite}
                         />
-                        <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+                        <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoin={joinTogetherByCode} />
                       </div>
                     }
                   />
@@ -2527,7 +2540,7 @@ export function App() {
                       onAccept={acceptTogetherInvite}
                       onDecline={declineTogetherInvite}
                     />
-                    <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+                    <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoin={joinTogetherByCode} />
                   </div>
                 )}
               </Suspense>

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Loader2 } from 'lucide-react';
-import { api, type TogetherRoomResponse } from '../lib/api';
 import { formatServerError } from '../lib/errorMessage';
 
 function normalizeCode(raw: string): string {
@@ -17,17 +16,16 @@ function displayCode(code: string): string {
  */
 export function WatchTogetherJoin({
   initialCode,
-  onJoined,
+  onJoin,
 }: {
   initialCode?: string;
-  onJoined: (res: TogetherRoomResponse) => void;
+  /** Joins the room; false if the person chose something else before it answered. */
+  onJoin: (code: string) => Promise<boolean>;
 }) {
   const [code, setCode] = useState(() => normalizeCode(initialCode ?? ''));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const autoJoinedRef = useRef(false);
-  const onJoinedRef = useRef(onJoined);
-  onJoinedRef.current = onJoined;
 
   const join = async (value: string) => {
     const c = normalizeCode(value);
@@ -38,8 +36,7 @@ export function WatchTogetherJoin({
     setBusy(true);
     setErr('');
     try {
-      const res = await api.joinTogetherRoom(c);
-      onJoinedRef.current(res);
+      if (!(await onJoin(c))) setBusy(false);
     } catch (e) {
       setErr(formatServerError(e, 'Couldn’t join that room. Try again.'));
       setBusy(false);
