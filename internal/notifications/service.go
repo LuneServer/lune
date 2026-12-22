@@ -558,7 +558,10 @@ func BuildRequestApprovedEvent(req store.MediaRequestWithUser, reviewer string, 
 	sev := SeveritySuccess
 	if req.Status == store.RequestStatusFailed {
 		sev = SeverityWarning
-		msg = fmt.Sprintf("Request for %q was %s, but dispatch to %s failed: %s", title, verb, req.ExternalService, req.StatusNote)
+		// These channels can be read by anyone the admin shared them with, so Radarr's or Sonarr's own
+		// error stays in the Console.
+		msg = fmt.Sprintf("Request for %s %q (by %s) was %s, but it couldn't be sent to %s. Open Requests in the Console to try again.",
+			strings.ToLower(kind), title, user, verb, downloadApp(req.MediaRequest))
 	}
 	fields := []EventField{
 		{Name: "Title", Value: title},
@@ -666,9 +669,16 @@ func BuildRequestAvailableEvent(req store.MediaRequestWithUser, publicURL string
 	}
 }
 
+// downloadApp names where a request is sent: movies go to Radarr, series to Sonarr.
+func downloadApp(req store.MediaRequest) string {
+	if strings.HasPrefix(req.ExternalService, "radarr") || (req.ExternalService == "" && req.MediaType == "movie") {
+		return "Radarr"
+	}
+	return "Sonarr"
+}
+
 // RequesterMessage is what the person who asked for a title reads in their own inbox about it.
-// The events above are written for admins and outbound channels: they name the requester and carry
-// Radarr's or Sonarr's own error, neither of which belongs here.
+// The events above are written for admins and outbound channels, and name the requester.
 func RequesterMessage(eventType string, req store.MediaRequestWithUser) (title, body string) {
 	name := requestDisplayTitle(req.MediaRequest)
 	switch eventType {
@@ -692,11 +702,7 @@ func RequesterMessage(eventType string, req store.MediaRequestWithUser) (title, 
 
 // RequestFailedMessage tells admins that an approved request couldn't be sent, and why.
 func RequestFailedMessage(req store.MediaRequestWithUser) (title, body string) {
-	service := "Sonarr"
-	if strings.HasPrefix(req.ExternalService, "radarr") {
-		service = "Radarr"
-	}
-	title = fmt.Sprintf("Couldn't send to %s: %s", service, requestDisplayTitle(req.MediaRequest))
+	title = fmt.Sprintf("Couldn't send to %s: %s", downloadApp(req.MediaRequest), requestDisplayTitle(req.MediaRequest))
 	body = fmt.Sprintf("%s asked for this. Open Requests to try again.", requesterName(req))
 	if note := strings.TrimSpace(req.StatusNote); note != "" {
 		body += " Details: " + note
