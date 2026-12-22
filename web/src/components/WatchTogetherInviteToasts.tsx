@@ -40,8 +40,8 @@ export function useInviteItems(invites: TogetherInvite[]): Record<string, MediaI
 
 /**
  * Pops up anywhere in the app when someone invites you to Watch Together. Join takes you
- * straight into the room (even a locked one); Decline tells the server; X just hides it here,
- * leaving it under Join Watch Together.
+ * straight into the room (even a locked one); Not now declines it on the server; X just hides it
+ * here, leaving it on the Watch Together page.
  */
 export function WatchTogetherInviteToasts({
   invites,
@@ -110,7 +110,7 @@ export function WatchTogetherInviteToasts({
                 type="button"
                 onClick={() => setHidden((cur) => new Set(cur).add(`${inv.room_id}:${inv.invited_at}`))}
                 aria-label="Hide invite"
-                title="Hide (you can still join from Join Watch Together)"
+                title="Hide (it stays on the Watch Together page)"
                 className="-mt-2 -mr-2 w-11 h-11 shrink-0 rounded-full grid place-items-center text-ink-secondary hover:text-ink hover:bg-tone/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -133,7 +133,7 @@ export function WatchTogetherInviteToasts({
                 onClick={() => void act(inv, 'decline')}
                 className="flex-1 inline-flex items-center justify-center h-11 rounded-full bg-tone/[0.09] hover:bg-tone/[0.15] text-ink text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
               >
-                Decline
+                Not now
               </button>
             </div>
           </section>

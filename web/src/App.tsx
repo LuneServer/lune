@@ -39,7 +39,6 @@ import {
   type RatingSource,
   type SystemInfo,
   type TogetherInvite,
-  type TogetherRoomResponse,
   type User,
   type UserNotification,
   type InsightSubject,
@@ -75,7 +74,7 @@ import {
   warmChunk,
 } from './lib/prefetch';
 import { mergeByScore } from './lib/searchMerge';
-import { libraryOrHome } from './lib/titleBack';
+import { isLibraryGone, libraryOrHome } from './lib/titleBack';
 import { subscribeServerEvents } from './lib/events';
 import { PosterBadgesContext } from './lib/posterBadges';
 import {
@@ -464,6 +463,8 @@ export function App() {
   const [librariesLoaded, setLibrariesLoaded] = useState<boolean>(() => Boolean(viewCache.getLibraries()));
   const librariesRef = useRef<Library[]>(libraries);
   librariesRef.current = libraries;
+  // The last try at the list failed, so what it lacks may just not have arrived.
+  const [librariesFailed, setLibrariesFailed] = useState(false);
 
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortOption>('title');
@@ -605,17 +606,30 @@ export function App() {
     }
   }, []);
 
+  /** Set below, where Watch Together membership lives. */
+  const dropPendingJoinsRef = useRef(() => {});
+
   // Real browser History API navigation so Back/Forward, trackpad swipe, and refresh work natively.
-  const navigateTo = useCallback((nextView: View) => {
+  const navigateTo = useCallback((nextView: View, { replace = false }: { replace?: boolean } = {}) => {
     setPaletteOpen(false);
-    if (holdLink(() => navigateTo(nextView))) return;
+    if (holdLink(() => navigateTo(nextView, { replace }))) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
     const nextPath = viewToPath(nextView);
     const currentPath = window.location.pathname;
+    // Opening the player from another page is a choice to watch that, over any room still being joined.
+    if (nextView.kind === 'watch' && pathToView(currentPath).kind !== 'watch') dropPendingJoinsRef.current();
     saveEntry();
-    if (currentPath !== nextPath) {
+    if (currentPath !== nextPath && replace) {
+      // A dead link is swapped for where it leads, so Back doesn't return to it.
+      const state = window.history.state as LuneHistoryState | null;
+      window.history.replaceState(
+        { lune: true, entryId: currentEntryIdRef.current, prevPath: state?.prevPath } satisfies LuneHistoryState,
+        '',
+        nextPath,
+      );
+    } else if (currentPath !== nextPath) {
       const nextEntryId = nextEntryIdRef.current++;
       window.history.pushState(
         { lune: true, entryId: nextEntryId, prevPath: currentPath } satisfies LuneHistoryState,
@@ -769,6 +783,7 @@ export function App() {
       currentEntryIdRef.current = targetEntryId;
 
       const popView = pathToView(window.location.pathname);
+      if (popView.kind === 'watch') dropPendingJoinsRef.current();
       preloadRouteChunk(popView);
       const savedY = scrollPositionsRef.current.get(targetEntryId) ?? 0;
       const saved = entryFiltersRef.current.get(targetEntryId);
@@ -789,7 +804,7 @@ export function App() {
 
   // Watch Together membership. It lives here, not in TheaterPlayer, because the player remounts
   // whenever the room moves to another item.
-  const { together, togetherRef, enterTogether, resumeTogether, clearTogether, leaveTogether } =
+  const { together, togetherRef, joinTogether, dropPendingJoins, resumeTogether, clearTogether, leaveTogether } =
     useTogetherMembership<WatchTogetherSession>(view.kind);
   const togetherRoom = useTogetherRoom(together);
   const togetherClosed = useTogetherClosed(together);
@@ -799,24 +814,29 @@ export function App() {
     return () => together.stop();
   }, [together]);
   useEffect(() => {
-    if (togetherClosed) clearTogether();
-  }, [togetherClosed, clearTogether]);
+    if (together && togetherClosed) clearTogether(together);
+  }, [together, togetherClosed, clearTogether]);
+  dropPendingJoinsRef.current = dropPendingJoins;
 
-  const joinTogether = useCallback(
-    (res: TogetherRoomResponse) => enterTogether(new WatchTogetherSession(res)),
-    [enterTogether],
+  /** Joins by code from the Watch Together page, which then follows the room into the player. */
+  const joinTogetherByCode = useCallback(
+    (code: string) => joinTogether(async () => new WatchTogetherSession(await api.joinTogetherRoom(code))),
+    [joinTogether],
   );
 
   // Watch Together from a detail page: open a room (in its lobby) and go straight to the player,
   // which loads the title behind the lobby so it's ready when everyone presses Start.
   const startTogether = useCallback(
     async (item: MediaItemSummary, opts: PlaybackLaunchOptions) => {
-      const res = await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 });
-      enterTogether(new WatchTogetherSession(res), () =>
-        navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
+      await joinTogether(
+        async () =>
+          new WatchTogetherSession(
+            await api.createTogetherRoom({ item_id: item.id, start_position_ms: opts.startPositionMS ?? 0 }),
+          ),
+        () => navigateTo({ kind: 'watch', itemId: item.id, initialItem: item, launchOptions: opts }),
       );
     },
-    [enterTogether, navigateTo],
+    [joinTogether, navigateTo],
   );
 
   // Invites waiting for this user, refreshed by the `together.invites` live event.
@@ -832,17 +852,21 @@ export function App() {
 
   const acceptTogetherInvite = useCallback(
     async (invite: TogetherInvite) => {
-      const res = await api.acceptTogetherInvite(invite.room_id);
-      setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
-      enterTogether(new WatchTogetherSession(res), () =>
-        navigateTo({
-          kind: 'watch',
-          itemId: res.room.item_id,
-          launchOptions: { startPositionMS: Math.floor(expectedPositionMs(res.room, res.room.server_time_ms)) },
-        }),
+      await joinTogether(
+        async () => {
+          const res = await api.acceptTogetherInvite(invite.room_id);
+          setTogetherInvites((cur) => cur.filter((i) => i.room_id !== invite.room_id));
+          return new WatchTogetherSession(res);
+        },
+        ({ room }) =>
+          navigateTo({
+            kind: 'watch',
+            itemId: room.item_id,
+            launchOptions: { startPositionMS: Math.floor(expectedPositionMs(room, room.server_time_ms)) },
+          }),
       );
     },
-    [enterTogether, navigateTo],
+    [joinTogether, navigateTo],
   );
   const declineTogetherInvite = useCallback(async (invite: TogetherInvite) => {
     await api.declineTogetherInvite(invite.room_id);
@@ -1039,13 +1063,10 @@ export function App() {
     if (!user || togetherRestoredRef.current) return;
     togetherRestoredRef.current = true;
     if (!window.location.pathname.startsWith('/watch/')) return;
-    api
-      .getTogetherOverview()
-      .then((o) => {
-        const current = o.current;
-        if (current) resumeTogether(new WatchTogetherSession(current));
-      })
-      .catch(() => {});
+    resumeTogether(async () => {
+      const { current } = await api.getTogetherOverview();
+      return current ? new WatchTogetherSession(current) : null;
+    }).catch(() => {});
   }, [user, resumeTogether]);
 
   // The grid on screen. A refresh can answer after the sort, filter or page has changed: its reply is
@@ -1110,10 +1131,20 @@ export function App() {
 
       // Avoid blocking every navigation behind /api/v1/libraries when libraries are already loaded.
       let libs = librariesRef.current;
+      const libraryId = view.kind === 'library' || view.kind === 'recent' ? view.libraryId : undefined;
+      // A library the held list lacks may be new: ask again before calling it gone.
+      const unlisted = libraryId !== undefined && !libs.some((l) => l.id === libraryId);
       const needsBlockingLibs =
-        (force || libs.length === 0) &&
-        (view.kind === 'home' || view.kind === 'library' || view.kind === 'recent' || view.kind === 'console');
+        unlisted ||
+        ((force || libs.length === 0) &&
+          (view.kind === 'home' || view.kind === 'library' || view.kind === 'recent' || view.kind === 'console'));
+      const leaveIfGone = (fetched: Library[] | null) => {
+        if (libraryId === undefined || !isLibraryGone(libraryId, fetched)) return false;
+        navigateTo({ kind: 'home' }, { replace: true });
+        return true;
+      };
       if (needsBlockingLibs) {
+        setLibrariesFailed(false);
         const fetchedLibs = await (force
           ? api.listLibraries(signal).then((r) => r.libraries)
           : fetchLibrariesDedupe()
@@ -1125,6 +1156,8 @@ export function App() {
           setLibraries(libs);
         }
         setLibrariesLoaded(true);
+        setLibrariesFailed(!fetchedLibs);
+        if (leaveIfGone(fetchedLibs) || (unlisted && !fetchedLibs)) return;
       } else if (force || !viewCache.isLibrariesFresh() || libs.length === 0) {
         (force ? api.listLibraries(signal).then((r) => r.libraries) : fetchLibrariesDedupe())
           .then((fetchedLibs) => {
@@ -1132,19 +1165,14 @@ export function App() {
             viewCache.setLibraries(fetchedLibs, epoch);
             setLibraries(fetchedLibs);
             setLibrariesLoaded(true);
+            setLibrariesFailed(false);
+            leaveIfGone(fetchedLibs);
           })
           .catch(() => {
-            if (!isStale()) setLibrariesLoaded(true);
+            if (isStale()) return;
+            setLibrariesLoaded(true);
+            setLibrariesFailed(true);
           });
-      }
-
-      if (
-        (view.kind === 'library' || view.kind === 'recent') &&
-        libs.length > 0 &&
-        !libs.some((l) => l.id === view.libraryId)
-      ) {
-        navigateTo({ kind: 'home' });
-        return;
       }
 
       // Detail, watch, requests & pairing views fetch their own data; don't run unnecessary catalog fetches here.
@@ -1634,6 +1662,7 @@ export function App() {
   }
 
   async function handleLogout() {
+    dropPendingJoins();
     await leaveTogether();
     await api.logout().catch(() => {});
     clearAllCaches();
@@ -1656,6 +1685,7 @@ export function App() {
   }
 
   function handleProfileSwitched(nextUser: User) {
+    dropPendingJoins();
     void leaveTogether();
     clearAllCaches();
     librariesRef.current = [];
@@ -1734,6 +1764,12 @@ export function App() {
   const gridReady = Boolean(activeGridKey && (gridState.key === activeGridKey || cachedGrid));
   const gridFailed = Boolean(activeGridKey && gridError?.key === activeGridKey && !gridReady);
   const retryGrid = () => void loadData({ force: true });
+  // A library page whose library isn't in hand: the list is still coming, or it failed to load.
+  const awaitingLibrary = librariesFailed ? (
+    <LoadError title="Couldn’t load this library" onRetry={retryGrid} />
+  ) : (
+    <LibraryPageSkeleton />
+  );
   // When changing filters or sort inside the same library, keep the previous wall visible (dimmed)
   // while the new query loads instead of flashing a skeleton or empty state. Not once it has failed:
   // the old titles would pass for the new result.
@@ -1990,7 +2026,7 @@ export function App() {
     view.kind === 'item'
       ? { kind: 'home' }
       : view.kind === 'series'
-        ? libraryOrHome(view.libraryId, libraries, librariesLoaded)
+        ? libraryOrHome(view.libraryId, libraries, librariesLoaded && !librariesFailed)
         : view.kind === 'collection'
           ? { kind: 'collections' }
           : null;
@@ -2450,37 +2486,37 @@ export function App() {
           )}
 
           {view.kind === 'together' && (
-            <div className="relative space-y-7">
+            <div className="relative space-y-6">
               <header className="min-w-0">
                 <h1 className="text-[34px] sm:text-[44px] font-bold tracking-[-0.04em] leading-none text-ink">
                   Watch Together
                 </h1>
-                <p className="mt-2 text-[15px] text-ink-secondary">
-                  Watch in sync with friends and family, or join a room with a code.
+                <p className="mt-2 text-[15px] text-ink-secondary text-balance">
+                  Press play at the same moment, wherever you both are.
                 </p>
               </header>
               <Suspense fallback={<RouteFallback />}>
                 {systemInfo.watch_together_enabled !== false ? (
                   <WatchTogetherPeople
                     lead={
-                      <>
+                      <div className="space-y-4">
                         <WatchTogetherPendingInvites
                           invites={togetherInvites}
                           onAccept={acceptTogetherInvite}
                           onDecline={declineTogetherInvite}
                         />
-                        <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
-                      </>
+                        <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoin={joinTogetherByCode} />
+                      </div>
                     }
                   />
                 ) : (
-                  <div className="max-w-xl space-y-6">
+                  <div className="max-w-xl space-y-4">
                     <WatchTogetherPendingInvites
                       invites={togetherInvites}
                       onAccept={acceptTogetherInvite}
                       onDecline={declineTogetherInvite}
                     />
-                    <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoined={joinTogether} />
+                    <WatchTogetherJoin key={view.code ?? ''} initialCode={view.code} onJoin={joinTogetherByCode} />
                   </div>
                 )}
               </Suspense>
@@ -2676,7 +2712,7 @@ export function App() {
             );
           })()}
 
-          {view.kind === 'recent' && !recentLibrary && !librariesLoaded && <LibraryPageSkeleton />}
+          {view.kind === 'recent' && !recentLibrary && awaitingLibrary}
 
           {view.kind === 'recent' && recentLibrary && (
             <div className="relative">
@@ -2793,9 +2829,7 @@ export function App() {
             );
           })()}
 
-          {view.kind === 'library' && !activeLibrary && !isSearching && !librariesLoaded && (
-            <LibraryPageSkeleton />
-          )}
+          {view.kind === 'library' && !activeLibrary && !isSearching && awaitingLibrary}
 
           {view.kind === 'library' && activeLibrary && !isSearching && (() => {
             const wall =
@@ -2937,8 +2971,9 @@ export function App() {
             animeLibraryIds={new Set(libraries.filter((l) => l.kind === 'anime').map((l) => l.id))}
             launchOptions={view.launchOptions}
             userPreferences={user.preferences}
+            userId={user.id}
             onPreferencesSaved={(preferences) =>
-              setUser((prev) => (prev ? { ...prev, preferences } : prev))
+              setUser((prev) => (prev?.id === user.id ? { ...prev, preferences } : prev))
             }
             onClose={() => {
               setDetailRefreshKey((k) => k + 1);
@@ -2961,6 +2996,7 @@ export function App() {
             together={together}
             publicUrl={systemInfo.public_url}
             onLeaveTogether={() => void leaveTogether()}
+            isAdmin={user.role === 'admin'}
           />
           </Suspense>
         </ChunkErrorBoundary>

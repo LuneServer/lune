@@ -21,7 +21,7 @@ import {
 import { dedupeInFlight, getCacheEpoch, getCollectionsVersion, viewCache } from '../lib/cache';
 import { artworkThumbUrl } from '../lib/prefetch';
 import { useDialogFocus } from '../lib/useDialogFocus';
-import { formatServerError } from '../lib/errorMessage';
+import { actionErrorMessage, formatServerError } from '../lib/errorMessage';
 import { ConfirmDialog } from './ConfirmDialog';
 import { LoadError } from './library/GridPage';
 import { Ambient } from './detail/Ambient';
@@ -74,6 +74,11 @@ export function CollectionDetailPage({
   const [detail, setDetail] = useState<CollectionDetail | null>(cachedDetail);
   const [loading, setLoading] = useState(!cachedDetail);
   const [error, setError] = useState('');
+  const errorRef = useRef<HTMLDivElement>(null);
+  // It sits above the grid, which may be scrolled well past when a title fails to leave.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -123,6 +128,7 @@ export function CollectionDetailPage({
 
   async function handleRemoveItem(item: MediaItemSummary) {
     if (!detail) return;
+    setError('');
     try {
       await api.removeCollectionItem(detail.id, item.id);
       const next: CollectionDetail = {
@@ -133,7 +139,7 @@ export function CollectionDetailPage({
       setDetail(next);
       viewCache.upsertCollectionDetail(next);
     } catch (err) {
-      setError(formatServerError(err, 'Couldn’t remove that. Try again.'));
+      setError(actionErrorMessage(`Couldn’t remove ${item.title} from this collection.`, err));
     }
   }
 
@@ -146,7 +152,7 @@ export function CollectionDetailPage({
       viewCache.deleteCollection(detail.id);
       onDeleted();
     } catch (err) {
-      setDeleteError(formatServerError(err instanceof ApiError ? err : '', 'Couldn’t delete this collection. Try again.'));
+      setDeleteError(actionErrorMessage('Couldn’t delete this collection.', err));
       setDeleting(false);
     }
   }
@@ -166,6 +172,7 @@ export function CollectionDetailPage({
   async function saveOrder() {
     if (!detail || savingOrder) return;
     setSavingOrder(true);
+    setError('');
     try {
       const updated = await api.reorderCollectionItems(
         detail.id,
@@ -175,7 +182,7 @@ export function CollectionDetailPage({
       viewCache.upsertCollectionDetail(updated);
       setReordering(false);
     } catch (err) {
-      setError(formatServerError(err, 'Couldn’t save the new order. Try again.'));
+      setError(actionErrorMessage('Couldn’t save the new order.', err));
     } finally {
       setSavingOrder(false);
     }
@@ -349,7 +356,11 @@ export function CollectionDetailPage({
         />
 
         {error && (
-          <div role="alert" className="max-w-xl rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger">
+          <div
+            ref={errorRef}
+            role="alert"
+            className="scroll-mt-20 scroll-mb-28 max-w-xl rounded-2xl bg-danger/10 border border-danger/25 px-4 py-3 text-sm text-danger"
+          >
             {error}
           </div>
         )}
@@ -470,7 +481,7 @@ function EditCollectionModal({
       });
       onSaved(updated);
     } catch (error) {
-      setErr(formatServerError(error, 'Couldn’t save this collection. Try again.'));
+      setErr(actionErrorMessage('Couldn’t save this collection.', error));
     } finally {
       setSaving(false);
     }
@@ -627,7 +638,7 @@ function AddCollectionItemsModal({
       const updated = await api.addCollectionItems(collectionId, [item.id]);
       onAdded(updated);
     } catch (error) {
-      setErr(formatServerError(error, 'Couldn’t add that. Try again.'));
+      setErr(actionErrorMessage(`Couldn’t add ${item.title}.`, error));
     } finally {
       setAddingId('');
     }

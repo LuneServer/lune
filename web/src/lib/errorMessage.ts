@@ -3,6 +3,8 @@ const DEAD_INVITE =
   'This invitation doesn’t work any more. Ask the person who sent it for a new one.';
 const CODE_MISMATCH = 'That code didn’t work. Codes change every 30 seconds, so try the newest one.';
 const NOT_ALLOWED = 'You don’t have permission to do that.';
+const SIGNED_OUT = 'You’ve been signed out. Reload the page to sign in again.';
+const SERVER_FAULT = 'Something went wrong on the server. Try again.';
 
 const KNOWN_MESSAGES: Record<string, string> = {
   'invalid username or password': WRONG_LOGIN,
@@ -50,10 +52,10 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'access_denied': 'That sign-in was turned down.',
   'account is disabled': 'This account has been turned off. Ask the person who runs this server.',
   'user is disabled': 'This account has been turned off. Ask the person who runs this server.',
-  'authentication required': 'You’ve been signed out. Reload the page to sign in again.',
-  'unauthorized': 'You’ve been signed out. Reload the page to sign in again.',
+  'authentication required': SIGNED_OUT,
+  'unauthorized': SIGNED_OUT,
   'server is busy; try again shortly': 'The server is busy. Try again in a moment.',
-  'internal authentication error': 'Something went wrong on the server. Try again.',
+  'internal authentication error': SERVER_FAULT,
   'access to this library is restricted': 'You don’t have access to this library.',
   'forbidden': NOT_ALLOWED,
   'insufficient permissions': NOT_ALLOWED,
@@ -75,9 +77,10 @@ const KNOWN_MESSAGES: Record<string, string> = {
   'only the host can do that': 'Only the host can do that.',
   'the room changed; try again': 'The room changed just now. Try again.',
   'this room is full': 'This room is full.',
-  'the host has locked this room': 'The host has locked this room, so no one else can join.',
+  'the host has locked this room': 'The host has locked this room. Ask them to invite you.',
   'too many watch together rooms are active': 'There are too many rooms open on this server. Try again later.',
   "this title isn't available to your profile": 'You don’t have access to this title.',
+  'watch together error': 'Something went wrong. Try again.',
   'invalid watch together request': 'That didn’t work. Try again.',
   "there's no one with that username you can add": 'There’s no one with that username you can add.',
   'that invite has expired': 'That invitation has expired.',
@@ -218,7 +221,29 @@ export function formatServerError(err: unknown, fallback: string, overrides?: Re
   return text[0].toUpperCase() + text.slice(1);
 }
 
-/** What a title page says when a watched mark couldn't be saved. */
-export function watchedErrorMessage(what: 'this' | 'the season' | 'the series', watched: boolean): string {
-  return `Couldn’t mark ${what} as ${watched ? 'watched' : 'unwatched'}. Try again.`;
+/**
+ * What a title page says when an action fails: what didn't happen, then why. Being offline or signed
+ * out is said as such; a fault on the server's side is not quoted at the reader.
+ */
+export function actionErrorMessage(
+  failed: string,
+  err: unknown,
+  online = typeof navigator === 'undefined' || navigator.onLine !== false,
+): string {
+  const status = err instanceof Error && 'status' in err ? Number(err.status) : 0;
+  let why: string;
+  if (status === 401) why = SIGNED_OUT;
+  // A fault's own wording is for the server log, unless it is one there's a sentence for.
+  else if (status >= 500) why = KNOWN_MESSAGES[(err as Error).message.toLowerCase()] ?? SERVER_FAULT;
+  else if (!status && !online) why = 'You’re offline. Check your connection and try again.';
+  else why = formatServerError(err, 'Try again.');
+  return `${failed} ${/[.!?]$/.test(why) ? why : `${why}.`}`;
+}
+
+export function watchedErrorMessage(
+  what: 'this' | 'the season' | 'the series',
+  watched: boolean,
+  err?: unknown,
+): string {
+  return actionErrorMessage(`Couldn’t mark ${what} as ${watched ? 'watched' : 'unwatched'}.`, err);
 }

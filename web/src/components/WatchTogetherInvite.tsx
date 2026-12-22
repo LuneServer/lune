@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Check, Loader2, Send, Star, Users } from 'lucide-react';
 import {
   api,
-  ApiError,
   type TogetherInviteResult,
   type TogetherPeople,
   type TogetherPerson,
   type TogetherRoom,
 } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import type { WatchTogetherSession } from '../lib/watchTogether';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -58,7 +58,7 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
       if (res.some((r) => r.status === 'invited')) loadPeople();
       return res;
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Couldn’t send invites. Try again.');
+      setErr(formatServerError(e, 'Couldn’t send the invite. Try again.'));
       return null;
     } finally {
       setBusy(null);
@@ -87,7 +87,10 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
     return <p className="px-3 text-xs text-white/70">The host has locked this room, so only they can invite people.</p>;
   }
 
-  const sortedPeople = people?.people ?? [];
+  // Anyone already watching is listed under Watching (or in the lobby), so not again here.
+  const others = (people?.people ?? []).filter((p) => !here.has(p.user_id));
+  // Someone another member invited may not be among this viewer's people.
+  const invitedByOthers = room.invited.filter((i) => !others.some((p) => p.user_id === i.user_id));
 
   return (
     <div className="space-y-1">
@@ -135,7 +138,7 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
 
       {people && people.groups.length > 0 && (
         <>
-          <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">Groups</div>
+          <div className="px-3 pt-4 pb-1 text-[13px] font-semibold text-white/70">Groups</div>
           <ul>
             {people.groups.map((g) => {
               const pending = g.members.filter((m) => !here.has(m.user_id) && !invited.has(m.user_id));
@@ -166,12 +169,11 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
       {people === null ? (
         <div className="px-3 pt-4 text-xs text-white/70">Loading your people…</div>
       ) : (
-        sortedPeople.length > 0 && (
+        others.length + invitedByOthers.length > 0 && (
           <>
-            <div className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-white/70">People</div>
+            <div className="px-3 pt-4 pb-1 text-[13px] font-semibold text-white/70">People</div>
             <ul>
-              {sortedPeople.map((p) => {
-                const isHere = here.has(p.user_id);
+              {others.map((p) => {
                 const isInvited = invited.has(p.user_id);
                 return (
                   <li key={p.user_id} className="flex items-center gap-3 min-h-12 px-3 py-1.5">
@@ -200,19 +202,31 @@ export function WatchTogetherInvite({ session, room }: { session: WatchTogetherS
                     >
                       <Star className={`w-4 h-4 ${p.favourite ? 'fill-current' : ''}`} aria-hidden="true" />
                     </button>
-                    {isHere ? (
-                      <span className="w-[84px] text-right text-xs text-white/70">Here</span>
-                    ) : (
-                      <InviteButton
-                        done={isInvited}
-                        busy={busy === `p:${p.user_id}`}
-                        disabled={busy !== null}
-                        onClick={() => void send(`p:${p.user_id}`, { user_ids: [p.user_id] })}
-                      />
-                    )}
+                    <InviteButton
+                      done={isInvited}
+                      busy={busy === `p:${p.user_id}`}
+                      disabled={busy !== null}
+                      onClick={() => void send(`p:${p.user_id}`, { user_ids: [p.user_id] })}
+                    />
                   </li>
                 );
               })}
+              {invitedByOthers.map((i) => (
+                <li key={i.user_id} className="flex items-center gap-3 min-h-12 px-3 py-1.5">
+                  <ProfileAvatar
+                    size="sm"
+                    displayName={i.display_name}
+                    avatarUrl={i.avatar_url}
+                    avatarIcon={i.avatar_icon}
+                    decorative
+                  />
+                  <span className="flex flex-col min-w-0 flex-1">
+                    <span className="text-sm font-medium truncate">{i.display_name}</span>
+                    <span className="text-xs text-white/70 truncate">Invited by {i.invited_by}</span>
+                  </span>
+                  <InviteButton done busy={false} disabled onClick={() => {}} />
+                </li>
+              ))}
             </ul>
           </>
         )
