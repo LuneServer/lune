@@ -91,6 +91,16 @@ func TestAdminMaintenanceEndpoints(t *testing.T) {
 		t.Fatalf("unexpected run report: %+v", stAfterRun.LastRun)
 	}
 
+	// The activity log names the task and counts its errors.
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/maintenance/run?task=optimize_db", nil, adminCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST single task status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/audit", nil, adminCookie, "")
+	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "task=optimize_db outcome=completed") || !strings.Contains(body, "errors=0") {
+		t.Fatalf("audit status = %d body=%s", rec.Code, body)
+	}
+
 	// Unauthenticated -> 401
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/maintenance", nil, nil, "")
 	if rec.Code != http.StatusUnauthorized {

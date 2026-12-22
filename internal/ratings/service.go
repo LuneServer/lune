@@ -48,10 +48,16 @@ func (r RatingsSyncReport) Err() error {
 	if r.MDBListError != "" {
 		errs = append(errs, errors.New("mdblist: "+r.MDBListError))
 	}
-	if r.MDBListRateLimited {
-		errs = append(errs, ErrMDBListRateLimited)
-	}
 	return errors.Join(errs...)
+}
+
+// refreshed reports whether the sync worked. Stopping at MDBList's daily limit is normal on a free
+// key and is not a failure, but a sync that the limit left with nothing done did not refresh anything.
+func (r RatingsSyncReport) refreshed() bool {
+	if r.Err() != nil {
+		return false
+	}
+	return !r.MDBListRateLimited || r.MDBListFetched > 0 || r.IMDbMatched > 0 || r.IMDbDownloaded || r.IMDbNotModified
 }
 
 // RatingsStatus is returned by GET /api/v1/admin/ratings and PUT /api/v1/admin/ratings/config.
@@ -130,7 +136,7 @@ func (s *Service) Status(ctx context.Context) RatingsStatus {
 
 	lastSync := s.loadLastSync(ctx)
 	lastSuccess := s.loadLastSuccessAt(ctx)
-	if lastSuccess == nil && lastSync != nil && lastSync.Err() == nil && !lastSync.FinishedAt.IsZero() {
+	if lastSuccess == nil && lastSync != nil && lastSync.refreshed() && !lastSync.FinishedAt.IsZero() {
 		t := lastSync.FinishedAt.UTC()
 		lastSuccess = &t
 	}
@@ -226,7 +232,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (RatingsSyncReport, erro
 	rep.FinishedAt = time.Now().UTC()
 	rep.DurationMS = rep.FinishedAt.Sub(started).Milliseconds()
 	s.saveLastSync(ctx, rep)
-	if rep.Err() == nil && (cfg.IMDbEnabled || strings.TrimSpace(cfg.MDBListAPIKey) != "") {
+	if rep.refreshed() && (cfg.IMDbEnabled || strings.TrimSpace(cfg.MDBListAPIKey) != "") {
 		s.saveLastSuccessAt(ctx, rep.FinishedAt)
 	}
 

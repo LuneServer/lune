@@ -390,3 +390,45 @@ func TestLastSuccessfulAtPreservedWhenLaterSyncFails(t *testing.T) {
 		t.Fatalf("expected LastSync to keep latest error, got %+v", stAfterLaterFail.LastSync)
 	}
 }
+
+func TestMDBListDailyLimitIsNotAFailure(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedLibraryAndItems(t, st)
+	dataset := gzipTSV(t, "tconst\taverageRating\tnumVotes\ntt1375666\t8.8\t2500000\n")
+	svc := NewService(st, Options{
+		DataDir:        t.TempDir(),
+		IMDbDatasetURL: "http://imdb.test/title.ratings.tsv.gz",
+		MDBListBaseURL: "http://mdblist.test",
+		HTTPClient: &http.Client{Transport: handlerTransport{handler: func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Host == "mdblist.test" {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			_, _ = w.Write(dataset)
+		}}},
+	})
+
+	// With IMDb off, the limit left nothing refreshed: no failure, but no success to report either.
+	if _, err := svc.UpdateConfig(ctx, UpdateRatingsConfig{MDBListAPIKey: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := svc.Sync(ctx, true)
+	if err != nil || rep.Err() != nil || !rep.MDBListRateLimited {
+		t.Fatalf("limited sync: err=%v report=%+v", err, rep)
+	}
+	if got := svc.Status(ctx).LastSuccessfulAt; got != nil {
+		t.Fatalf("LastSuccessfulAt = %v, want nil", got)
+	}
+
+	if _, err := svc.UpdateConfig(ctx, UpdateRatingsConfig{IMDbEnabled: true, MDBListAPIKey: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = svc.Sync(ctx, true)
+	if err != nil || rep.Err() != nil || !rep.MDBListRateLimited {
+		t.Fatalf("sync with IMDb: err=%v report=%+v", err, rep)
+	}
+	if got := svc.Status(ctx).LastSuccessfulAt; got == nil || !got.Equal(rep.FinishedAt) {
+		t.Fatalf("LastSuccessfulAt = %v, want %v", got, rep.FinishedAt)
+	}
+}
