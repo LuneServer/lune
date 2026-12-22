@@ -63,6 +63,7 @@ import { useLibraryPages } from './lib/useLibraryPages';
 import {
   chunkLoaders,
   fetchLibrariesDedupe,
+  fetchMyList,
   prefetchCollectionDetail,
   prefetchCollectionsView,
   prefetchConsoleView,
@@ -516,6 +517,8 @@ export function App() {
   const [homeLoaded, setHomeLoaded] = useState<boolean>(() => Boolean(viewCache.getHome()));
   const [myListLoaded, setMyListLoaded] = useState<boolean>(() => Boolean(viewCache.getMyList()));
   const [favoritesLoaded, setFavoritesLoaded] = useState<boolean>(() => Boolean(viewCache.getFavorites()));
+  /** Which of the saved lists couldn't be loaded last time. */
+  const [myListFailed, setMyListFailed] = useState({ watchlist: false, favorites: false });
   const [homeLoading, setHomeLoading] = useState(false);
   /** The parts of Home that couldn't be loaded last time; `shelves` holds library ids. */
   const [homeFailed, setHomeFailed] = useState<{ upNext: boolean; watchlist: boolean; shelves: string[] }>(HOME_OK);
@@ -1327,22 +1330,13 @@ export function App() {
           }
           return;
         }
-        const data = await (force
-          ? Promise.all([
-              api.listWatchlist(200, signal).catch(() => ({ items: [], total: 0 })),
-              api.listFavorites(200, signal).catch(() => ({ items: [], total: 0 })),
-            ]).then(([wlRes, favRes]) => ({ watchlistItems: wlRes.items, favoriteItems: favRes.items }))
-          : dedupeInFlight('mylist', async () => {
-              const [wlRes, favRes] = await Promise.all([
-                api.listWatchlist(200).catch(() => ({ items: [], total: 0 })),
-                api.listFavorites(200).catch(() => ({ items: [], total: 0 })),
-              ]);
-              return { watchlistItems: wlRes.items, favoriteItems: favRes.items };
-            }));
+        const { watchlist, favorites } = await (force
+          ? fetchMyList(epoch, signal)
+          : dedupeInFlight('mylist', () => fetchMyList(epoch)));
         if (isStale()) return;
-        viewCache.setMyList(data, epoch);
-        setWatchlistItems(data.watchlistItems);
-        setFavoriteItems(data.favoriteItems);
+        setMyListFailed({ watchlist: !watchlist, favorites: !favorites });
+        if (watchlist) setWatchlistItems(watchlist.items);
+        if (favorites) setFavoriteItems(favorites.items);
         setMyListLoaded(true);
         setFavoritesLoaded(true);
         return;
@@ -2760,6 +2754,10 @@ export function App() {
               view.tab === 'favorites'
                 ? !favoritesLoaded && favoriteItems.length === 0
                 : !myListLoaded && watchlistItems.length === 0;
+            const listFailed =
+              view.tab === 'favorites'
+                ? myListFailed.favorites && favoriteItems.length === 0
+                : myListFailed.watchlist && watchlistItems.length === 0;
             return (
               <Suspense fallback={<PosterGridSkeleton count={10} />}>
                 <MyListPage
@@ -2768,6 +2766,8 @@ export function App() {
                   watchlistItems={watchlistItems}
                   favoriteItems={favoriteItems}
                   loading={listLoading}
+                  failed={listFailed}
+                  onRetry={retryGrid}
                   viewMode={viewMode}
                   onViewModeChange={setViewMode}
                   onSelectItem={(it) => navigateTo({ kind: 'item', itemId: it.id, initialItem: it })}

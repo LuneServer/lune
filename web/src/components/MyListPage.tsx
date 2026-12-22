@@ -5,6 +5,7 @@ import { Ambient } from './detail/Ambient';
 import { BAR_PILL } from './detail/DetailTabs';
 import { MediaCard } from './MediaCard';
 import { MediaListRow } from './MediaListRow';
+import { LoadError } from './library/GridPage';
 import { ListRowsSkeleton, PosterGridSkeleton } from './LoadingSkeleton';
 
 interface Props {
@@ -20,6 +21,9 @@ interface Props {
   browseLabel?: string;
   onBrowse?: () => void;
   loading?: boolean;
+  /** The list on show couldn't be loaded. */
+  failed?: boolean;
+  onRetry: () => void;
 }
 
 /**
@@ -39,6 +43,8 @@ export function MyListPage({
   browseLabel,
   onBrowse,
   loading = false,
+  failed = false,
+  onRetry,
 }: Props) {
   const items = tab === 'favorites' ? favoriteItems : watchlistItems;
   const [tintItem, setTintItem] = useState<MediaItemSummary | null>(null);
@@ -71,6 +77,8 @@ export function MyListPage({
   const subtitle =
     loading && count === 0
       ? 'Loading…'
+      : failed
+        ? ''
       : tab === 'favorites'
         ? count === 0
           ? 'No favourites saved yet'
@@ -205,6 +213,11 @@ export function MyListPage({
       >
         {loading && items.length === 0 ? (
           viewMode === 'list' ? <ListRowsSkeleton count={6} /> : <PosterGridSkeleton count={10} />
+        ) : failed ? (
+          <LoadError
+            title={tab === 'favorites' ? 'Couldn’t load your favourites' : 'Couldn’t load your watchlist'}
+            onRetry={onRetry}
+          />
         ) : items.length === 0 ? (
           <div className="py-20 flex flex-col items-center text-center">
             <div className="w-12 h-12 rounded-full bg-tone/[0.07] border border-tone/[0.08] grid place-items-center text-ink-secondary mb-4">

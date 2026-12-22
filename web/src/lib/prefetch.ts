@@ -170,19 +170,26 @@ export function prefetchLibraryView(lib: Library, sort: SortOption, ratingSource
     .catch(() => {});
 }
 
+/**
+ * Both saved lists, null for one that couldn't be loaded. Only a complete pair is kept, so the next
+ * visit asks again for what is missing.
+ */
+export async function fetchMyList(epoch: number, signal?: AbortSignal) {
+  const [watchlist, favorites] = await Promise.all([
+    api.listWatchlist(200, signal).catch(() => null),
+    api.listFavorites(200, signal).catch(() => null),
+  ]);
+  if (watchlist && favorites) {
+    viewCache.setMyList({ watchlistItems: watchlist.items, favoriteItems: favorites.items }, epoch);
+  }
+  return { watchlist, favorites };
+}
+
 export function prefetchMyListView(): void {
   warmChunk(chunkLoaders.myListPage);
   if (viewCache.isMyListFresh()) return;
   const epoch = getCacheEpoch();
-  void dedupeInFlight('mylist', async () => {
-    const [wlRes, favRes] = await Promise.all([
-      api.listWatchlist(200).catch(() => ({ items: [], total: 0 })),
-      api.listFavorites(200).catch(() => ({ items: [], total: 0 })),
-    ]);
-    const data = { watchlistItems: wlRes.items, favoriteItems: favRes.items };
-    viewCache.setMyList(data, epoch);
-    return data;
-  }).catch(() => {});
+  void dedupeInFlight('mylist', () => fetchMyList(epoch)).catch(() => {});
 }
 
 export function prefetchCollectionsView(): void {
