@@ -133,6 +133,9 @@ type PlaybackPlan struct {
 	// LimitedBy names the limit that lowered quality below the source: "client", "auto",
 	// "auto_step_down", "user_cap" or "budget". Empty when the source plays as is.
 	LimitedBy string `json:"limited_by,omitempty" enum:"client,auto,auto_step_down,user_cap,budget"`
+	// FileIncomplete is true when the file describes more data than it has, so it breaks off part way.
+	// Absent when it is whole or that can't be told.
+	FileIncomplete bool `json:"file_incomplete,omitempty"`
 }
 
 // ActiveStream represents a currently active playback session visible to admins.
@@ -873,6 +876,7 @@ func (s *Service) Negotiate(ctx context.Context, user store.User, itemID string,
 		CanTranscode:          canTranscode,
 		LimitBitrate:          effectiveCaps.MaxBitrate,
 		LimitedBy:             limitedBy,
+		FileIncomplete:        isCutOff(item.FilePath),
 	}, nil
 }
 
@@ -1236,7 +1240,7 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 			http.Error(w, "ffmpeg unavailable for transcoding", http.StatusNotImplemented)
 			return
 		}
-		s.writeStreamFailure(r.Context(), w, claims.UserID, item.FilePath, err)
+		s.writeStreamFailure(r.Context(), w, claims, item.FilePath, opts, fileName, err)
 		return
 	}
 	// Reflect actual runtime HWAccel, target codec, and HDR state on ActiveStream in case EnsureSession fell back.
@@ -1266,8 +1270,14 @@ func (s *Service) ServeHLS(w http.ResponseWriter, r *http.Request, token, fileNa
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
 	if isEmptySegment(filePath, fileName) {
-		w.Header().Set(StreamFailureHeader, failureUnreadable)
+		kind, stderr, ended := s.transcoder.explainEmptySegment(r.Context(), claims.SessionID, item.FilePath, opts, fileName, filePath)
+		s.setFailureHeaders(r.Context(), w, claims.UserID, kind, stderr, ended)
 		w.Header().Set("Cache-Control", "no-store")
+		if !ended && kind != failureUnreadable {
+			// It may still come out: a 502 is what players already ask again after.
+			http.Error(w, "stream unavailable", http.StatusBadGateway)
+			return
+		}
 	}
 	http.ServeFile(w, r, filePath)
 }

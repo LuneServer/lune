@@ -1,6 +1,8 @@
 package stream
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,29 +10,56 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/LuneServer/lune/internal/store"
 )
 
-func TestFFmpegExitFailureKind(t *testing.T) {
-	onDisk := filepath.Join(t.TempDir(), "film.mp4")
-	if err := os.WriteFile(onDisk, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+func TestVerdict(t *testing.T) {
+	const path = "/films/Permission Denied (1999)/Stale.mkv"
+	killed := func() *processExit {
+		cmd := exec.Command("sleep", "30")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.Process.Kill()
+		return &processExit{waitErr: cmd.Wait()}
+	}()
+	failed := &processExit{waitErr: errors.New("exit status 1")}
+	clean := &processExit{}
+	complete := mediaExtent{shape: shapeComplete, firstVideo: 0, endSec: map[int]float64{0: 60, 1: 60}}
+	cut := mediaExtent{shape: shapeCutOff, firstVideo: 0, endSec: map[int]float64{0: 100}}
+
 	for _, tc := range []struct {
-		name, input string
-		err         ffmpegExitError
-		want        string
+		name      string
+		ev        failureEvidence
+		want      string
+		wantEnded bool
 	}{
-		{"no index", onDisk, ffmpegExitError{"index.m3u8", "[mov @ 0x1] moov atom not found\nError opening input"}, failureUnreadable},
-		{"past the end of a cut-off file", onDisk, ffmpegExitError{"seg_00030.m4s", ""}, failureUnreadable},
-		{"encoder", onDisk, ffmpegExitError{"index.m3u8", "[h264_nvenc @ 0x1] No capable devices found"}, failureConversion},
-		{"disk full", onDisk, ffmpegExitError{"seg_00003.m4s", "av_interleaved_write_frame(): No space left on device"}, failureConversion},
-		{"gone", onDisk + ".gone", ffmpegExitError{"index.m3u8", "Error opening input: No such file or directory"}, failureMissing},
+		{"no index", failureEvidence{stderr: "[mov @ 0x1] moov atom not found\nError opening input", exit: failed, atStart: true}, failureUnreadable, false},
+		{"not a video", failureEvidence{stderr: "[in#0 @ 0x1] Error opening input: Invalid data found when processing input", exit: failed, atStart: true}, failureUnreadable, false},
+		{"not a video, older FFmpeg", failureEvidence{stderr: path + ": Invalid data found when processing input", exit: failed, atStart: true}, failureUnreadable, false},
+		{"gone", failureEvidence{readErr: fs.ErrNotExist, stderr: "No such file or directory", exit: failed}, failureMissing, false},
+		{"drive can't be read", failureEvidence{readErr: syscall.EIO, stderr: "moov atom not found", exit: failed}, failureServer, false},
+		{"permission", failureEvidence{stderr: "Error opening input: Permission denied", exit: failed, atStart: true}, failureServer, false},
+		{"read error", failureEvidence{stderr: "Error opening input: Input/output error", exit: failed, atStart: true}, failureServer, false},
+		{"stale share", failureEvidence{stderr: "Error opening input: Stale NFS file handle", exit: failed, atStart: true}, failureServer, false},
+		{"read error part way, FFmpeg carries on to a clean exit", failureEvidence{stderr: path + ": Input/output error", exit: clean, extent: complete, startSec: 30, durationSec: 60}, failureServer, false},
+		{"disk full", failureEvidence{stderr: "Error while decoding: Invalid data found when processing input\nNo space left on device", exit: failed}, failureServer, false},
+		{"disk full while repackaging", failureEvidence{exit: &processExit{segErr: &fs.PathError{Op: "write", Err: syscall.ENOSPC}, waitErr: killed.waitErr}, extent: complete, startSec: 30, durationSec: 60}, failureServer, false},
+		{"FFmpeg killed", failureEvidence{exit: killed, extent: complete, startSec: 30, durationSec: 60}, failureServer, false},
+		{"FFmpeg killed near the end of a cut-off file", failureEvidence{exit: killed, extent: cut, startSec: 60, durationSec: 100}, failureServer, false},
+		{"encoder", failureEvidence{stderr: "[h264_nvenc @ 0x1] No capable devices found", exit: failed, atStart: true}, failureConversion, false},
+		{"words in the title", failureEvidence{stderr: path + ": Unknown encoder", exit: failed, atStart: true}, failureConversion, false},
+		{"no output, no reason", failureEvidence{exit: clean, extent: complete, startSec: 30, durationSec: 60}, failureInterrupted, false},
+		{"cut off", failureEvidence{exit: clean, extent: cut, startSec: 60, durationSec: 100}, failureUnreadable, false},
+		{"over before the stated length", failureEvidence{exit: clean, extent: complete, startSec: 60, durationSec: 100}, "", true},
+		{"crash past the end is still a crash", failureEvidence{stderr: "Conversion failed!", exit: failed, extent: complete, startSec: 60, durationSec: 100}, failureConversion, false},
 	} {
-		if got := tc.err.failureKind(tc.input); got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		tc.ev.inputPath = path
+		if got, ended := tc.ev.verdict(); got != tc.want || ended != tc.wantEnded {
+			t.Errorf("%s: got %q ended=%v, want %q ended=%v", tc.name, got, ended, tc.want, tc.wantEnded)
 		}
 	}
 }
@@ -105,5 +134,28 @@ func TestIsEmptySegment(t *testing.T) {
 	}
 	if isEmptySegment(write("index.m3u8", 24), "index.m3u8") {
 		t.Error("playlists are not segments")
+	}
+}
+
+func TestCanWriteTo(t *testing.T) {
+	dir := t.TempDir()
+	if !canWriteTo(dir) {
+		t.Fatal("a writable folder was reported as full")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("the check left %d files behind", len(left))
+	}
+	if !canWriteTo(filepath.Join(dir, "gone")) {
+		t.Fatal("a removed session folder says nothing about the disk")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if canWriteTo(dir) {
+		t.Fatal("a read-only folder was reported as writable")
 	}
 }
