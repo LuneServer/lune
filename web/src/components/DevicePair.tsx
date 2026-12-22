@@ -2,11 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Tv, Check, CheckCircle2, Copy, AlertTriangle, Shield, Trash2 } from 'lucide-react';
 import {
   api,
-  ApiError,
   type AirlockDevice,
   type AirlockPairWindow,
   type PendingDevice,
 } from '../lib/api';
+import { formatServerError } from '../lib/errorMessage';
 import { copyText } from '../lib/clipboard';
 
 interface DevicePairProps {
@@ -55,7 +55,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
 
   function fail(err: unknown, fallback: string) {
     setStatus('err');
-    setMessage(err instanceof ApiError ? err.message : fallback);
+    setMessage(formatServerError(err, fallback, { 'resource not found': 'That code isn’t right, or it has run out. Check the code on your device.' }));
   }
 
   async function handleLookup(e: FormEvent) {
@@ -66,7 +66,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
     try {
       setDevice(await api.lookupDevice(code));
     } catch (err) {
-      fail(err, 'Invalid or expired code');
+      fail(err, 'Couldn’t check that code. Try again.');
     } finally {
       setBusy(false);
     }
@@ -88,7 +88,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
       setDevice(null);
       setCode('');
     } catch (err) {
-      fail(err, approve ? 'Could not authorize the device' : 'Could not deny the request');
+      fail(err, approve ? 'Couldn’t sign the device in. Try again.' : 'Couldn’t turn the request down. Try again.');
       setDevice(null);
     } finally {
       setBusy(false);
@@ -104,7 +104,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
       setPairWindow(win);
       setPairLabel('');
     } catch (err) {
-      setAirlockErr(err instanceof ApiError ? err.message : 'Failed to generate Airlock pairing code');
+      setAirlockErr(formatServerError(err, 'Couldn’t make a pairing code. Try again.'));
     } finally {
       setAirlockBusy(false);
     }
@@ -116,7 +116,7 @@ export function DevicePair({ publicUrl }: DevicePairProps) {
       await api.revokeMyAirlockDevice(id);
       await refreshAirlock();
     } catch (err) {
-      setAirlockErr(err instanceof ApiError ? err.message : 'Failed to revoke device');
+      setAirlockErr(formatServerError(err, 'Couldn’t remove this device. Try again.'));
     }
   }
 

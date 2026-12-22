@@ -15,6 +15,8 @@ interface Props {
   error?: string;
   onConfirm: () => void;
   onClose: () => void;
+  /** The cancel button, when it does something other than close (Escape and a click outside still close). */
+  onCancel?: () => void;
 }
 
 /**
@@ -35,6 +37,7 @@ export function ConfirmDialog({
   error,
   onConfirm,
   onClose,
+  onCancel = onClose,
 }: Props) {
   const titleId = useId();
   const descId = useId();
@@ -97,7 +100,7 @@ export function ConfirmDialog({
             ref={cancelRef}
             type="button"
             aria-disabled={busy || undefined}
-            onClick={busy ? undefined : onClose}
+            onClick={busy ? undefined : onCancel}
             className="h-11 rounded-full px-5 text-sm font-medium text-ink-secondary hover:text-ink hover:bg-tone/10 transition-colors cursor-pointer aria-disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
           >
             {cancelLabel}

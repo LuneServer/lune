@@ -420,6 +420,39 @@ func totpCodeNow(t *testing.T, secret string) string {
 	return fmt.Sprintf("%06d", v%1_000_000)
 }
 
+// Starting set-up again always makes a new secret, even for the same session, and says that the
+// earlier one is dead so the page can tell people to remove it from their app.
+func TestTOTPSetupAgainReplacesTheSecretAndSaysSo(t *testing.T) {
+	e := newHardeningEnv(t, config.Config{})
+	cookie := e.setupAdmin("owner", "owner-password-1")
+	type setup struct {
+		Secret           string `json:"secret"`
+		ReplacesPrevious bool   `json:"replaces_previous"`
+	}
+	begin := func() (s setup) {
+		rec := e.call(http.MethodPost, "/api/v1/users/me/totp/setup", nil, "127.0.0.1:5000", cookie, "")
+		if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil || s.Secret == "" {
+			t.Fatalf("totp setup status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		return s
+	}
+	first, second := begin(), begin()
+	if first.ReplacesPrevious || !second.ReplacesPrevious || first.Secret == second.Secret {
+		t.Fatalf("first replaces=%t, second replaces=%t, same secret=%t; want false, true, false",
+			first.ReplacesPrevious, second.ReplacesPrevious, first.Secret == second.Secret)
+	}
+	enable := func(secret string) int {
+		return e.call(http.MethodPost, "/api/v1/users/me/totp/enable",
+			map[string]any{"password": "owner-password-1", "code": totpCodeNow(t, secret)}, "127.0.0.1:5000", cookie, "").Code
+	}
+	if code := enable(first.Secret); code == http.StatusOK {
+		t.Fatal("the replaced secret still turned two-factor on")
+	}
+	if code := enable(second.Secret); code != http.StatusOK {
+		t.Fatalf("enable with the newest secret status=%d", code)
+	}
+}
+
 func TestTOTPCodeCannotBeReplayed(t *testing.T) {
 	e := newHardeningEnv(t, config.Config{})
 	cookie := e.setupAdmin("owner", "owner-password-1")

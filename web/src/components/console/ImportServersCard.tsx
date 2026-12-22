@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus, Server, Trash2 } from 'lucide-react';
-import { api, ApiError, type ImportServer } from '../../lib/api';
+import { api, type ImportServer } from '../../lib/api';
 import { formatServerError } from '../../lib/errorMessage';
 import { FormDialog } from './FormDialog';
 import { PANEL, TONAL_PILL } from './ui';
@@ -38,13 +38,7 @@ export function ImportServersCard() {
     api
       .adminGetImportServers()
       .then((res) => setServers(res.servers))
-      .catch((err) =>
-        setError(
-          err instanceof ApiError
-            ? formatServerError(err.message, 'Couldn’t load approved servers.')
-            : 'Couldn’t load approved servers.',
-        ),
-      )
+      .catch((err) => setError(formatServerError(err, 'Couldn’t load the servers. Reload the page to try again.')))
       .finally(() => setLoading(false));
   }, []);
 
@@ -65,10 +59,7 @@ export function ImportServersCard() {
       setServers(res.servers);
       return true;
     } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? formatServerError(err.message, 'Couldn’t save approved servers.')
-          : 'Couldn’t save approved servers.';
+      const msg = formatServerError(err, 'Couldn’t save that. Try again.');
       if (target === 'form') setFormErr(msg);
       else setError(msg);
       return false;
@@ -112,9 +103,9 @@ export function ImportServersCard() {
     <div className={`${PANEL} p-5 sm:p-6 space-y-4`}>
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Approved import servers</h3>
+          <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Servers people can import from</h3>
           <p className="text-sm text-ink-secondary mt-0.5">
-            Let members import what they’ve watched from a Plex, Jellyfin, or Emby server you trust.
+            People can bring in what they’ve watched from these Plex, Jellyfin or Emby servers, with their own sign-in.
           </p>
         </div>
         <button
@@ -135,8 +126,7 @@ export function ImportServersCard() {
         <p className="text-sm text-ink-secondary">Loading…</p>
       ) : servers.length === 0 ? (
         <p className="text-sm text-ink-secondary">
-          No servers approved yet. Members can still import a Lune JSON file, and you can import for them from their
-          account above.
+          None yet. People can still import a file saved from Lune, and you can import for them from their account.
         </p>
       ) : (
         <ul className="divide-y divide-tone/[0.08]">

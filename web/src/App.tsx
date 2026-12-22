@@ -1,7 +1,6 @@
 import { Fragment, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FolderKanban,
-  FolderOpen,
   Home,
   Smartphone,
   ChevronRight,
@@ -44,6 +43,8 @@ import {
   type UserNotification,
   type InsightSubject,
 } from './lib/api';
+import { formatServerError } from './lib/errorMessage';
+import { holdBack } from './lib/leaveGuard';
 import { WatchTogetherSession, expectedPositionMs, useTogetherClosed, useTogetherRoom } from './lib/watchTogether';
 import { useTogetherMembership } from './lib/useTogetherMembership';
 import {
@@ -130,6 +131,8 @@ const WatchTogetherPendingInvites = lazy(() =>
 const WatchTogetherInviteToasts = lazy(() =>
   import('./components/WatchTogetherInviteToasts').then((m) => ({ default: m.WatchTogetherInviteToasts })),
 );
+const HomeStart = lazy(() => import('./components/home/HomeStart').then((m) => ({ default: m.HomeStart })));
+const HomeFilling = lazy(() => import('./components/home/HomeStart').then((m) => ({ default: m.HomeFilling })));
 const PreferencesModal = lazy(() =>
   chunkLoaders.preferencesModal().then((m) => ({ default: m.PreferencesModal })),
 );
@@ -724,6 +727,7 @@ export function App() {
   // Sync view when user clicks browser Back/Forward or swipes back.
   useEffect(() => {
     const onPopState = (e: PopStateEvent) => {
+      if (holdBack()) return;
       saveEntry();
       const state = (e.state ?? window.history.state) as LuneHistoryState | null;
       let targetEntryId = typeof state?.entryId === 'number' ? state.entryId : undefined;
@@ -1145,7 +1149,7 @@ export function App() {
           setGridState({ key: gKey, series: sRes.series, items });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
         return;
       }
@@ -1265,7 +1269,7 @@ export function App() {
           setGridState({ key: gKey, series: [], items: [], recent: res.items });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
         return;
       }
@@ -1295,7 +1299,7 @@ export function App() {
           setGridState({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
         return;
       }
@@ -1321,7 +1325,7 @@ export function App() {
           setGridState({ key: gKey, ...grid });
         } catch (err) {
           if (isStale()) return;
-          setGridError({ key: gKey, message: err instanceof Error ? err.message : '' });
+          setGridError({ key: gKey, message: formatServerError(err, '') });
         }
       }
     },
@@ -1658,12 +1662,14 @@ export function App() {
           onClearInvite={() => {
             setInviteToken(undefined);
             window.history.replaceState({ lune: true }, '', '/');
+            setView({ kind: 'home' });
           }}
           onAuthenticated={(u) => {
             setUser(u);
             setInviteToken(undefined);
             if (window.location.pathname.startsWith('/invite/')) {
               window.history.replaceState({ lune: true }, '', '/');
+              setView({ kind: 'home' });
             }
             setSystemInfo({ ...systemInfo, setup_required: false });
           }}
@@ -2549,27 +2555,25 @@ export function App() {
                 !librariesLoaded || homeLoading ? (
                   <HomePageSkeleton />
                 ) : (
-                  <div className="rounded-2xl bg-surface/60 border border-tone/[0.08] p-12 text-center flex flex-col items-center">
-                    <div className="w-12 h-12 rounded-2xl bg-elevated flex items-center justify-center text-ink mb-4">
-                      <FolderOpen className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-base font-semibold text-ink">Your universe is ready</h3>
-                    <p className="text-xs text-ink-secondary mt-1 max-w-sm">
-                      Register a media folder in the Console to scan your movies, shows, anime, or music.
-                    </p>
-                    {user.role === 'admin' && (
-                      <button
-                        type="button"
-                        onClick={() => navigateTo({ kind: 'console', section: 'libraries' })}
-                        className="mt-5 rounded-lg bg-accent hover:bg-accent-hover text-on-accent font-semibold text-xs px-4 py-2 transition-colors cursor-pointer"
-                      >
-                        Configure libraries
-                      </button>
-                    )}
-                  </div>
+                  <Suspense fallback={null}>
+                    <HomeStart
+                      isAdmin={user.role === 'admin'}
+                      onChanged={handleCatalogMutated}
+                      onOpenConsole={() => navigateTo({ kind: 'console', section: 'libraries' })}
+                    />
+                  </Suspense>
                 )
               ) : homeShelves.length === 0 && (!homeLoaded || homeLoading) ? (
                 <HomePageSkeleton />
+              ) : homeLoaded && !showHomeStage ? (
+                <Suspense fallback={null}>
+                  <HomeFilling
+                    libraries={libraries}
+                    isAdmin={user.role === 'admin'}
+                    onChanged={handleCatalogMutated}
+                    onOpenConsole={() => navigateTo({ kind: 'console', section: 'libraries' })}
+                  />
+                </Suspense>
               ) : (
                 homeRows.recent.map(({ library, entries }) => {
                   const count = entries.length;
@@ -2919,21 +2923,11 @@ export function App() {
         <ChunkErrorBoundary resetKey="prefs" compact>
           <Suspense fallback={null}>
           <PreferencesModal
-            displayName={user.display_name}
-            username={user.username}
-            avatarUrl={user.avatar_url}
-            avatarIcon={user.avatar_icon}
-            initialPrefs={user.preferences}
-            isManaged={Boolean(user.is_managed)}
+            user={user}
             serverVersion={systemInfo.version}
             tagline={systemInfo.tagline}
             onClose={() => setShowPrefs(false)}
-            onSaved={(displayName, preferences) =>
-              setUser((prev) => (prev ? { ...prev, display_name: displayName, preferences } : prev))
-            }
-            onAvatarChanged={({ avatar_url, avatar_icon }) =>
-              setUser((prev) => (prev ? { ...prev, avatar_url, avatar_icon } : prev))
-            }
+            onUserChanged={(changes) => setUser((prev) => (prev?.id === user.id ? { ...prev, ...changes } : prev))}
             onWatchStateImported={() => {
               handleCatalogMutated();
               setDetailRefreshKey((k) => k + 1);

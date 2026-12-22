@@ -88,6 +88,8 @@ type TOTPSetupResponse struct {
 		OTPAuthURL string `json:"otpauth_url"`
 		Issuer     string `json:"issuer"`
 		Account    string `json:"account"`
+		// ReplacesPrevious tells the page to say that an entry already in an authenticator app is dead.
+		ReplacesPrevious bool `json:"replaces_previous" doc:"An earlier secret that was never confirmed has stopped working"`
 	}
 }
 
@@ -307,6 +309,7 @@ func registerUserRoutes(r chi.Router, api huma.API, st *store.Store, authSvc *au
 		out.Body.OTPAuthURL = res.OTPAuthURL
 		out.Body.Issuer = res.Issuer
 		out.Body.Account = res.Account
+		out.Body.ReplacesPrevious = res.ReplacesPrevious
 		return out, nil
 	})
 

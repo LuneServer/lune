@@ -824,13 +824,53 @@ body {
   );
 }
 
-/* Navigation glass (floating sidebar, phone tab bar): a touch more opaque than control glass so
+/* Navigation glass (floating sidebar): a touch more opaque than control glass so
    labels stay legible over any artwork, with a deeper float shadow. */
 .lune-rail {
   background: color-mix(in srgb, var(--lune-bg-surface) 58%, transparent);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent),
     0 18px 40px -16px rgba(0, 0, 0, 0.5);
+}
+
+/* Phone tab bar: dense, and with less colour boost than other glass, so its labels stay readable over any
+   poster. `.lune-glass` comes earlier in this file, so these win. */
+.lune-tab-bar {
+  background: color-mix(in srgb, var(--lune-bg-surface) 84%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lune-tone) 10%, transparent),
+    0 18px 40px -16px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+}
+
+/* A list that scrolls inside a panel fades at the edge where there is more (`useEdgeFade`). */
+.lune-edge-fade {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  scroll-padding-block: 32px;
+}
+.lune-edge-fade[data-fade-top] {
+  --fade-top: 32px;
+}
+.lune-edge-fade[data-fade-bottom] {
+  --fade-bottom: 32px;
+}
+.lune-edge-fade:is([data-fade-top], [data-fade-bottom]) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
 }
 
 /* Floating menus and popovers portaled over artwork/posters: denser frost for crisp legibility. */
@@ -887,6 +927,12 @@ body {
 }
 
 @media (min-width: 1024px) {
+  .lune-detail-art {
+    --cx: 256px;
+  }
+}
+
+@media (min-width: 1280px) {
   .lune-detail-art {
     --cx: 304px;
   }
