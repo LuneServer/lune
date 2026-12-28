@@ -778,3 +778,52 @@ func TestEdgeGuardSingleBanLogInFullHandler(t *testing.T) {
 		t.Fatalf("expected authoritative log with duration and permanent fields, got:\n%s", logs)
 	}
 }
+
+func TestPairRedeemSkipsCookieClearAndRenewalAndRevokedExtendFails(t *testing.T) {
+	e := newHardeningEnv(t, config.Config{})
+	e.setupAdmin("owner", "owner-password-1")
+
+	loginRec := e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "owner", "password": "owner-password-1", "client_kind": "web",
+	}, "192.168.0.160:1000", nil, "")
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login status=%d", loginRec.Code)
+	}
+	var loginBody struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &loginBody)
+	cookie := findCookie(loginRec, sessionCookieName)
+	if cookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	// Near-expiry cookie (<7d remaining) sent to POST /api/v1/auth/pair/redeem must not emit a
+	// renewal Set-Cookie that could collide with the newly issued session cookie.
+	nearExp := time.Now().UTC().Add(3 * 24 * time.Hour)
+	if err := e.db.ExtendSession(context.Background(), loginBody.SessionID, "192.168.0.160", nearExp); err != nil {
+		t.Fatalf("ExtendSession nearExp: %v", err)
+	}
+	redeemNear := e.call(http.MethodPost, "/api/v1/auth/pair/redeem", map[string]any{"code": "ABCD-1234", "client_kind": "web"}, "192.168.0.160:1000", cookie, "")
+	if findCookie(redeemNear, sessionCookieName) != nil {
+		t.Fatalf("POST /api/v1/auth/pair/redeem with near-expiry cookie unexpectedly set lune_session cookie")
+	}
+
+	// Expired cookie sent to POST /api/v1/auth/pair/redeem must not emit a Max-Age=-1 cookie clear.
+	past := time.Now().UTC().Add(-time.Hour)
+	if err := e.db.ExtendSession(context.Background(), loginBody.SessionID, "192.168.0.160", past); err != nil {
+		t.Fatalf("ExtendSession past: %v", err)
+	}
+	redeemExp := e.call(http.MethodPost, "/api/v1/auth/pair/redeem", map[string]any{"code": "ABCD-1234", "client_kind": "web"}, "192.168.0.160:1000", cookie, "")
+	if findCookie(redeemExp, sessionCookieName) != nil {
+		t.Fatalf("POST /api/v1/auth/pair/redeem with expired cookie unexpectedly emitted Set-Cookie")
+	}
+
+	// Extending a revoked session must return store.ErrNotFound.
+	if err := e.db.RevokeSession(context.Background(), loginBody.SessionID); err != nil {
+		t.Fatalf("RevokeSession: %v", err)
+	}
+	if err := e.db.ExtendSession(context.Background(), loginBody.SessionID, "192.168.0.160", time.Now().UTC().Add(14*24*time.Hour)); err != store.ErrNotFound {
+		t.Fatalf("ExtendSession on revoked session = %v, want store.ErrNotFound", err)
+	}
+}

@@ -1623,7 +1623,7 @@ export function App() {
           }
           triggerRefresh();
         },
-        verifySession: () => verifySessionOnResume(() => api.getMe()).then((status) => status === 'ok'),
+        verifySession: () => verifySessionOnResume(() => api.getMe()),
         onVisibilityResume: () => {
           if (watchTogetherBootEnabled) refreshTogetherInvitesRef.current();
           if (notificationsEnabledRef.current) {
@@ -1710,6 +1710,7 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeLoading(false);
     setHomeFailed(HOME_OK);
     setLibrariesFailed(false);
     setMyListLoaded(false);
@@ -1745,6 +1746,7 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeLoading(false);
     setHomeFailed(HOME_OK);
     setLibrariesFailed(false);
     setMyListLoaded(false);
@@ -1769,6 +1771,7 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeLoading(false);
     setHomeFailed(HOME_OK);
     setLibrariesFailed(false);
     setMyListLoaded(false);

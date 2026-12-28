@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { api, ApiError } from '../src/lib/api.ts';
+import { subscribeServerEvents } from '../src/lib/events.ts';
 import {
   formatBootstrapError,
   isSessionExpiredUnauthorized,
@@ -10,6 +11,7 @@ import {
   resetUnauthorizedNotice,
   setOnUnauthorized,
   verifySessionOnResume,
+  type ResumeSessionStatus,
 } from '../src/lib/sessionAuth.ts';
 
 function headersOf(entries: Record<string, string> = {}): Headers {
@@ -223,5 +225,138 @@ test('api request() triggers global sign-out once on 401 session expiry, never o
   } finally {
     globalThis.fetch = origFetch;
     setOnUnauthorized(null);
+  }
+});
+
+test('subscribeServerEvents retries after transient visibility-resume failure and reconnects on ok or online', async () => {
+  const g = globalThis as Record<string, unknown>;
+  const origWindow = g.window;
+  const origDocument = g.document;
+  const origEventSource = g.EventSource;
+
+  const winListeners = new Map<string, Set<() => void>>();
+  const docListeners = new Map<string, Set<() => void>>();
+  let hidden = false;
+  let openedStreams = 0;
+  let closedStreams = 0;
+
+  class FakeEventSource {
+    static CLOSED = 2;
+    readyState = 1;
+    onerror: (() => void) | null = null;
+    constructor() {
+      openedStreams += 1;
+    }
+    addEventListener() {}
+    removeEventListener() {}
+    close() {
+      closedStreams += 1;
+    }
+  }
+
+  g.window = {
+    addEventListener(type: string, fn: () => void) {
+      let set = winListeners.get(type);
+      if (!set) {
+        set = new Set();
+        winListeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      winListeners.get(type)?.delete(fn);
+    },
+  };
+  g.document = {
+    get hidden() {
+      return hidden;
+    },
+    addEventListener(type: string, fn: () => void) {
+      let set = docListeners.get(type);
+      if (!set) {
+        set = new Set();
+        docListeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      docListeners.get(type)?.delete(fn);
+    },
+  };
+  g.EventSource = FakeEventSource;
+
+  const fireVisibility = (nextHidden: boolean) => {
+    hidden = nextHidden;
+    for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+  };
+  const fireOnline = () => {
+    for (const fn of [...(winListeners.get('online') ?? [])]) fn();
+  };
+
+  try {
+    // 1. Timer retry recovers after transient 'retry' -> 'ok'.
+    const results: ResumeSessionStatus[] = ['retry', 'ok'];
+    let verifyCalls = 0;
+    let resumed = 0;
+    const unsub = subscribeServerEvents({
+      onEvent: () => {},
+      onVisibilityResume: () => {
+        resumed += 1;
+      },
+      verifySession: async () => {
+        verifyCalls += 1;
+        return results.shift() ?? 'ok';
+      },
+      resumeThresholdMs: 0,
+      retryDelayMs: 15,
+    });
+
+    assert.equal(openedStreams, 1);
+    fireVisibility(true);
+    assert.equal(closedStreams, 1);
+    fireVisibility(false);
+
+    // Wait one microtask: first check returns 'retry', so SSE stays closed and retry timer is scheduled.
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(verifyCalls, 1);
+    assert.equal(openedStreams, 1);
+    assert.equal(resumed, 0);
+    assert.equal(winListeners.get('online')?.size ?? 0, 1);
+
+    // Wait for retry timer to fire -> returns 'ok' -> SSE reopens and onVisibilityResume fires.
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(verifyCalls, 2);
+    assert.equal(openedStreams, 2);
+    assert.equal(resumed, 1);
+    assert.equal(winListeners.get('online')?.size ?? 0, 0);
+
+    // 2. 'online' event triggers immediate recovery without waiting for backoff timer.
+    results.push('retry', 'ok');
+    fireVisibility(true);
+    fireVisibility(false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(verifyCalls, 3);
+    assert.equal(openedStreams, 2);
+    fireOnline();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(verifyCalls, 4);
+    assert.equal(openedStreams, 3);
+    assert.equal(resumed, 2);
+
+    // 3. 'expired' leaves SSE closed and cleans up any online listener.
+    results.push('expired');
+    fireVisibility(true);
+    fireVisibility(false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(verifyCalls, 5);
+    assert.equal(openedStreams, 3);
+    assert.equal(resumed, 2);
+    assert.equal(winListeners.get('online')?.size ?? 0, 0);
+
+    unsub();
+  } finally {
+    g.window = origWindow;
+    g.document = origDocument;
+    g.EventSource = origEventSource;
   }
 });

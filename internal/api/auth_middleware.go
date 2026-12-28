@@ -533,11 +533,15 @@ func isPublicSessionIssuingRoute(method, reqPath string) bool {
 	}
 	segs := splitPathSegments(reqPath)
 	return matchSegments(segs, "api", "v1", "auth", "login") ||
+		matchSegments(segs, "api", "v1", "auth", "pair", "redeem") ||
 		matchSegments(segs, "api", "v1", "setup") ||
 		matchSegments(segs, "api", "v1", "invites", "*", "accept")
 }
 
 func isSessionCookieMutatingRoute(method, reqPath string) bool {
+	if isPublicSessionIssuingRoute(method, reqPath) {
+		return true
+	}
 	if method != http.MethodPost {
 		return false
 	}

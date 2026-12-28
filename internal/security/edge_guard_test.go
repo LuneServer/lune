@@ -386,12 +386,20 @@ func TestEdgeGuardExpiredSessionDoesNotAccrueStrikes(t *testing.T) {
 	resolver := NewClientIPResolver(nil)
 
 	mw := EdgeGuardMiddleware(guard, resolver, nil, nil)
-	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/missing" {
+			http.NotFound(w, r)
+			return
+		}
 		http.Error(w, "authentication required", http.StatusUnauthorized)
 	}))
 
-	// Repeated 401s marked with WithExpiredSession must never accrue strikes or ban the IP.
-	for i := 0; i < 25; i++ {
+	// (a) A burst of 401s marked with WithExpiredSession up to expiredSessionGraceLimit (50)
+	// must never accrue strikes or ban the IP.
+	for i := 0; i < expiredSessionGraceLimit; i++ {
+		if i > 0 && i%20 == 0 {
+			now = now.Add(2 * time.Second) // stay within public token bucket while inside strikeWindow
+		}
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
 		req = req.WithContext(WithExpiredSession(req.Context()))
 		req.RemoteAddr = "192.168.0.198:12345"
@@ -402,10 +410,43 @@ func TestEdgeGuardExpiredSessionDoesNotAccrueStrikes(t *testing.T) {
 		}
 	}
 	if blocked, _, _ := guard.IsBlocked(netip.MustParseAddr("192.168.0.198")); blocked {
-		t.Fatal("IP with recognized expired session was unexpectedly banned")
+		t.Fatal("IP within expired-session 401 grace budget was unexpectedly banned")
 	}
 
-	// Unmarked (unknown/forged/missing) credentials still accrue strikes and auto-ban at 15.
+	// (b) Sustained replay of a dead token past the grace budget resumes accruing strikes and bans at 15.
+	now = now.Add(2 * time.Second)
+	for i := 0; i < strikeBanLimit; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+		req = req.WithContext(WithExpiredSession(req.Context()))
+		req.RemoteAddr = "192.168.0.198:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("post-grace replay %d: got %d, want 401 before ban", i, rec.Code)
+		}
+	}
+	if blocked, status, _ := guard.IsBlocked(netip.MustParseAddr("192.168.0.198")); !blocked || status != http.StatusTooManyRequests {
+		t.Fatalf("expected IP to be banned after replaying expired session past grace budget, got blocked=%v status=%d", blocked, status)
+	}
+
+	// (c) Expired session + 404 probing is NEVER exempt and still bans after 15 strikes.
+	banned404 := false
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/missing", nil)
+		req = req.WithContext(WithExpiredSession(req.Context()))
+		req.RemoteAddr = "192.168.0.200:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			banned404 = true
+			break
+		}
+	}
+	if !banned404 {
+		t.Fatal("expected expired session + /api/ 404 probing to still trigger auto-ban")
+	}
+
+	// (d) Unmarked (unknown/forged/missing) credentials still accrue strikes immediately and ban at 15.
 	banned := false
 	for i := 0; i < 20; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
@@ -497,20 +538,22 @@ func TestEdgeBanMiddlewareHTMLVsJSON429(t *testing.T) {
 		t.Fatalf("HEAD nav: status=%d bodyLen=%d, want 429 with empty body", headRec.Code, headRec.Body.Len())
 	}
 
-	// API requests always get JSON, even when Accept mentions text/html.
-	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
-	apiReq.RemoteAddr = "192.168.0.198:5000"
-	apiReq.Header.Set("Accept", "text/html,application/json")
-	apiRec := httptest.NewRecorder()
-	h.ServeHTTP(apiRec, apiReq)
-	if apiRec.Code != http.StatusTooManyRequests {
-		t.Fatalf("API req status = %d, want 429", apiRec.Code)
-	}
-	if ct := apiRec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Fatalf("API req Content-Type = %q, want application/json", ct)
-	}
-	if !strings.Contains(apiRec.Body.String(), `"rate limit exceeded"`) {
-		t.Fatalf("API req body = %q", apiRec.Body.String())
+	// API requests (including bare /api) always get JSON, even when Accept mentions text/html.
+	for _, apiPath := range []string{"/api", "/api/v1/libraries"} {
+		apiReq := httptest.NewRequest(http.MethodGet, apiPath, nil)
+		apiReq.RemoteAddr = "192.168.0.198:5000"
+		apiReq.Header.Set("Accept", "text/html,application/json")
+		apiRec := httptest.NewRecorder()
+		h.ServeHTTP(apiRec, apiReq)
+		if apiRec.Code != http.StatusTooManyRequests {
+			t.Fatalf("API req %s status = %d, want 429", apiPath, apiRec.Code)
+		}
+		if ct := apiRec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Fatalf("API req %s Content-Type = %q, want application/json", apiPath, ct)
+		}
+		if !strings.Contains(apiRec.Body.String(), `"rate limit exceeded"`) {
+			t.Fatalf("API req %s body = %q", apiPath, apiRec.Body.String())
+		}
 	}
 
 	// Non-HTML navigation (Accept: application/json) gets JSON.

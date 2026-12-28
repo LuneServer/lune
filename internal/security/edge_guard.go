@@ -16,16 +16,17 @@ import (
 )
 
 const (
-	guardShards      = 64
-	guardMaxPerShard = 256 // 64 * 256 = 16,384 tracked IPs max
-	strikeWindow     = 10 * time.Minute
-	strikeBanLimit   = 15
-	baseAutoBanTTL   = 15 * time.Minute
-	maxAutoBanTTL    = 24 * time.Hour
-	publicRatePerSec = 15.0
-	publicBurst      = 30.0
-	authedRatePerSec = 60.0
-	authedBurst      = 150.0
+	guardShards              = 64
+	guardMaxPerShard         = 256 // 64 * 256 = 16,384 tracked IPs max
+	strikeWindow             = 10 * time.Minute
+	strikeBanLimit           = 15
+	expiredSessionGraceLimit = 50
+	baseAutoBanTTL           = 15 * time.Minute
+	maxAutoBanTTL            = 24 * time.Hour
+	publicRatePerSec         = 15.0
+	publicBurst              = 30.0
+	authedRatePerSec         = 60.0
+	authedBurst              = 150.0
 )
 
 // IPBan describes an active automatic or manual IP ban.
@@ -65,16 +66,18 @@ type ipEntry struct {
 	// Anonymous and signed-in requests from one address have separate allowances. Sharing one
 	// meant a page load before sign-in left the new session with at most the anonymous burst, so
 	// the first screen of posters was refused, and any anonymous request cut it back again.
-	public      tokenBucket
-	authed      tokenBucket
-	strikes     int
-	firstStrike time.Time
-	banCount    int
-	bannedAt    time.Time
-	bannedTill  time.Time
-	permanent   bool
-	banReason   string
-	lastSeen    time.Time
+	public            tokenBucket
+	authed            tokenBucket
+	strikes           int
+	firstStrike       time.Time
+	expiredGrace      int
+	firstExpiredGrace time.Time
+	banCount          int
+	bannedAt          time.Time
+	bannedTill        time.Time
+	permanent         bool
+	banReason         string
+	lastSeen          time.Time
 }
 
 type guardShard struct {
@@ -425,6 +428,8 @@ func (g *EdgeGuard) UnbanIP(ip string) bool {
 		e.bannedTill = time.Time{}
 		e.banReason = ""
 		e.strikes = 0
+		e.expiredGrace = 0
+		e.firstExpiredGrace = time.Time{}
 		e.banCount = 0
 	}
 	sh.mu.Unlock()
@@ -483,6 +488,48 @@ func (g *EdgeGuard) hasOnBan() bool {
 	has := g.onBan != nil
 	g.onBanMu.RUnlock()
 	return has
+}
+
+// allowExpiredSessionGrace consumes one unit from ip's per-window grace budget for recognized
+// expired/revoked session 401s. It returns true while within expiredSessionGraceLimit so waking
+// multi-tab browsers are never auto-banned, then false if a client keeps replaying a dead token
+// past the burst so abuse strikes resume.
+func (g *EdgeGuard) allowExpiredSessionGrace(ip string) bool {
+	if ip == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if g.IsAllowlisted(addr) || addr.IsLoopback() {
+		return true
+	}
+	ipStr := addr.String()
+	sh := g.shardFor(ipStr)
+	now := g.now()
+
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	e, ok := sh.entries[ipStr]
+	if !ok {
+		if len(sh.entries) >= guardMaxPerShard {
+			evictOldestEntryLocked(sh.entries, now)
+		}
+		e = &ipEntry{lastSeen: now}
+		sh.entries[ipStr] = e
+	}
+	e.lastSeen = now
+	if e.firstExpiredGrace.IsZero() || now.Sub(e.firstExpiredGrace) > strikeWindow {
+		e.expiredGrace = 0
+		e.firstExpiredGrace = now
+	}
+	if e.expiredGrace >= expiredSessionGraceLimit {
+		return false
+	}
+	e.expiredGrace++
+	return true
 }
 
 func (g *EdgeGuard) shardFor(ip string) *guardShard {
@@ -628,7 +675,7 @@ func wantsHTMLRejection(r *http.Request) bool {
 		return false
 	}
 	p := r.URL.Path
-	if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/stream/") ||
+	if p == "/api" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/stream/") ||
 		strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/_internal/") ||
 		strings.HasPrefix(p, "/_airlock/") || p == "/healthz" || strings.HasPrefix(p, "/openapi.") {
 		return false
@@ -752,9 +799,12 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 						logger.Warn("security.ip_banned", "ip", ipStr, "reason", "invalid stream token")
 					}
 				} else if !hasCreds && strings.HasPrefix(path, "/api/") && (code == http.StatusNotFound || code == http.StatusUnauthorized) {
-					// Ignore normal initial session check (/api/v1/auth/me) which returns 401 before login,
-					// and recognized expired/revoked sessions (stale tabs waking up after session expiry).
-					if path != "/api/v1/auth/me" && !IsExpiredSession(r.Context()) {
+					// Only 401s can be excused as normal sign-in/expiry traffic; 404 probing is never exempt.
+					// Ignore the initial session probe (/api/v1/auth/me) and a bounded per-window burst of
+					// 401s from recognized expired/revoked sessions (stale tabs waking up after expiry).
+					exempt := code == http.StatusUnauthorized &&
+						(path == "/api/v1/auth/me" || (IsExpiredSession(r.Context()) && guard.allowExpiredSessionGrace(ipStr)))
+					if !exempt {
 						if guard.RecordAbuse(ipStr, "unauthenticated api probing", 1) && logBan {
 							logger.Warn("security.ip_banned", "ip", ipStr, "reason", "unauthenticated api probing")
 						}
