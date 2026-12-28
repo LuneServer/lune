@@ -22,6 +22,7 @@ import { LibraryIcon, sortLibraries, type ShellNavProps, type ShellTarget } from
 import { CONSOLE_SECTIONS, type ConsoleBadges, type ConsoleSection } from './components/console/sections';
 import {
   api,
+  ApiError,
   type ContinueWatchingItem,
   type DiscoverFilter,
   type DiscoverFilterKind,
@@ -79,6 +80,12 @@ import {
 import { mergeByScore } from './lib/searchMerge';
 import { isLibraryGone, libraryOrHome } from './lib/titleBack';
 import { subscribeServerEvents } from './lib/events';
+import {
+  formatBootstrapError,
+  resetUnauthorizedNotice,
+  setOnUnauthorized,
+  verifySessionOnResume,
+} from './lib/sessionAuth';
 import { PosterBadgesContext } from './lib/posterBadges';
 import {
   DEFAULT_AVAILABLE_RATING_SOURCES,
@@ -106,8 +113,8 @@ import {
   RouteFallback,
 } from './components/LoadingSkeleton';
 import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
+import { AuthScreen } from './components/AuthScreen';
 
-const AuthScreen = lazy(() => chunkLoaders.authScreen().then((m) => ({ default: m.AuthScreen })));
 const TotpEnrollmentScreen = lazy(() =>
   chunkLoaders.totpScreen().then((m) => ({ default: m.TotpEnrollmentScreen })),
 );
@@ -455,8 +462,11 @@ interface LuneHistoryState {
 export function App() {
   useTheme();
   const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState<{ title: string; message: string } | null>(null);
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
 
   const [view, setView] = useState<View>(() => pathToView(window.location.pathname));
   const [inviteToken, setInviteToken] = useState<string | undefined>(() =>
@@ -983,6 +993,8 @@ export function App() {
     // Start downloading the active route's code chunk right away (public static asset, no auth needed)
     // so JS downloads in parallel with /system/info and /auth/me.
     preloadRouteChunk(initialView);
+    setBootError(null);
+    setBooting(true);
     try {
       // Fetch both at once: /auth/me simply fails (401) while setup is required or signed out.
       const mePromise = api.getMe().catch(() => null);
@@ -1061,6 +1073,8 @@ export function App() {
         }
         setUser(me?.user ?? null);
       }
+    } catch (err) {
+      setBootError(formatBootstrapError(err));
     } finally {
       setBooting(false);
     }
@@ -1165,11 +1179,15 @@ export function App() {
       if (needsBlockingLibs) {
         // Home keeps saying what failed until the new try has an answer.
         if (view.kind !== 'home') setLibrariesFailed(false);
+        let libsUnauthorized = false;
         const fetchedLibs = await (force
           ? api.listLibraries(signal).then((r) => r.libraries)
           : fetchLibrariesDedupe()
-        ).catch(() => null);
-        if (isStale()) return;
+        ).catch((err) => {
+          if (err instanceof ApiError && err.status === 401) libsUnauthorized = true;
+          return null;
+        });
+        if (isStale() || libsUnauthorized) return;
         if (fetchedLibs) {
           libs = fetchedLibs;
           viewCache.setLibraries(libs, epoch);
@@ -1605,6 +1623,7 @@ export function App() {
           }
           triggerRefresh();
         },
+        verifySession: () => verifySessionOnResume(() => api.getMe()),
         onVisibilityResume: () => {
           if (watchTogetherBootEnabled) refreshTogetherInvitesRef.current();
           if (notificationsEnabledRef.current) {
@@ -1682,6 +1701,42 @@ export function App() {
     }
   }
 
+  const handleSessionExpired = useCallback(() => {
+    if (!userRef.current) return;
+    dropPendingJoins();
+    if (togetherRef.current) clearTogether(togetherRef.current);
+    clearAllCaches();
+    librariesRef.current = [];
+    setLibraries([]);
+    setLibrariesLoaded(false);
+    setHomeLoaded(false);
+    setHomeLoading(false);
+    setHomeFailed(HOME_OK);
+    setLibrariesFailed(false);
+    setMyListLoaded(false);
+    setFavoritesLoaded(false);
+    setNotificationsLoaded(false);
+    setContinueItems([]);
+    setNextUpItems([]);
+    setWatchlistItems([]);
+    setFavoriteItems([]);
+    setHomeShelves([]);
+    setGridState({ key: '', series: [], items: [] });
+    setFacetsState({ libraryId: '', facets: null });
+    setTogetherInvites([]);
+    setUserNotifications([]);
+    setUnreadNotificationsCount(0);
+    setShowPrefs(false);
+    setShowProfileSwitcher(false);
+    setPaletteOpen(false);
+    setUser(null);
+  }, [dropPendingJoins, togetherRef, clearTogether]);
+
+  useEffect(() => {
+    setOnUnauthorized(handleSessionExpired);
+    return () => setOnUnauthorized(null);
+  }, [handleSessionExpired]);
+
   async function handleLogout() {
     dropPendingJoins();
     await leaveTogether();
@@ -1691,6 +1746,7 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeLoading(false);
     setHomeFailed(HOME_OK);
     setLibrariesFailed(false);
     setMyListLoaded(false);
@@ -1715,6 +1771,7 @@ export function App() {
     setLibraries([]);
     setLibrariesLoaded(false);
     setHomeLoaded(false);
+    setHomeLoading(false);
     setHomeFailed(HOME_OK);
     setLibrariesFailed(false);
     setMyListLoaded(false);
@@ -1736,6 +1793,27 @@ export function App() {
     navigateTo({ kind: 'home' });
   }
 
+  if (bootError && !systemInfo) {
+    return (
+      <div className="lune-backdrop min-h-screen flex items-center justify-center px-6">
+        <div role="alert" className="max-w-sm w-full text-center space-y-4">
+          <LuneMark alt="Lune" className="w-8 h-8 mx-auto" />
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-semibold tracking-[-0.02em] text-ink">{bootError.title}</h1>
+            <p className="text-sm text-ink-secondary leading-relaxed">{bootError.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void bootstrap()}
+            className="inline-flex items-center justify-center h-10 px-5 rounded-full bg-accent hover:bg-accent-hover text-on-accent font-semibold text-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tone/55"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (booting || !systemInfo) {
     return (
       <div className="lune-backdrop min-h-screen flex items-center justify-center">
@@ -1749,32 +1827,37 @@ export function App() {
 
   if (!user) {
     return (
-      <Suspense fallback={<div className="lune-backdrop min-h-screen" />}>
-        <AuthScreen
-          systemInfo={systemInfo}
-          inviteToken={inviteToken}
-          onClearInvite={() => {
-            setInviteToken(undefined);
+      <AuthScreen
+        systemInfo={systemInfo}
+        inviteToken={inviteToken}
+        onClearInvite={() => {
+          setInviteToken(undefined);
+          window.history.replaceState({ lune: true }, '', '/');
+          setView({ kind: 'home' });
+        }}
+        onAuthenticated={(u) => {
+          resetUnauthorizedNotice();
+          setUser(u);
+          setInviteToken(undefined);
+          if (window.location.pathname.startsWith('/invite/')) {
             window.history.replaceState({ lune: true }, '', '/');
             setView({ kind: 'home' });
-          }}
-          onAuthenticated={(u) => {
-            setUser(u);
-            setInviteToken(undefined);
-            if (window.location.pathname.startsWith('/invite/')) {
-              window.history.replaceState({ lune: true }, '', '/');
-              setView({ kind: 'home' });
-            }
-            setSystemInfo({ ...systemInfo, setup_required: false });
-          }}
-        />
-      </Suspense>
+          }
+          setSystemInfo({ ...systemInfo, setup_required: false });
+        }}
+      />
     );
   }
 
   if (user.totp_required && !user.totp_enabled) {
     return (
-      <Suspense fallback={<div className="lune-backdrop min-h-screen" />}>
+      <Suspense
+        fallback={
+          <div className="lune-backdrop min-h-screen flex items-center justify-center">
+            <LuneMark alt="Lune" className="w-7 h-7 animate-pulse" />
+          </div>
+        }
+      >
         <TotpEnrollmentScreen
           user={user}
           onCompleted={() => setUser({ ...user, totp_enabled: true })}

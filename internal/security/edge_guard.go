@@ -16,16 +16,17 @@ import (
 )
 
 const (
-	guardShards      = 64
-	guardMaxPerShard = 256 // 64 * 256 = 16,384 tracked IPs max
-	strikeWindow     = 10 * time.Minute
-	strikeBanLimit   = 15
-	baseAutoBanTTL   = 15 * time.Minute
-	maxAutoBanTTL    = 24 * time.Hour
-	publicRatePerSec = 15.0
-	publicBurst      = 30.0
-	authedRatePerSec = 60.0
-	authedBurst      = 150.0
+	guardShards              = 64
+	guardMaxPerShard         = 256 // 64 * 256 = 16,384 tracked IPs max
+	strikeWindow             = 10 * time.Minute
+	strikeBanLimit           = 15
+	expiredSessionGraceLimit = 50
+	baseAutoBanTTL           = 15 * time.Minute
+	maxAutoBanTTL            = 24 * time.Hour
+	publicRatePerSec         = 15.0
+	publicBurst              = 30.0
+	authedRatePerSec         = 60.0
+	authedBurst              = 150.0
 )
 
 // IPBan describes an active automatic or manual IP ban.
@@ -65,16 +66,18 @@ type ipEntry struct {
 	// Anonymous and signed-in requests from one address have separate allowances. Sharing one
 	// meant a page load before sign-in left the new session with at most the anonymous burst, so
 	// the first screen of posters was refused, and any anonymous request cut it back again.
-	public      tokenBucket
-	authed      tokenBucket
-	strikes     int
-	firstStrike time.Time
-	banCount    int
-	bannedAt    time.Time
-	bannedTill  time.Time
-	permanent   bool
-	banReason   string
-	lastSeen    time.Time
+	public            tokenBucket
+	authed            tokenBucket
+	strikes           int
+	firstStrike       time.Time
+	expiredGrace      int
+	firstExpiredGrace time.Time
+	banCount          int
+	bannedAt          time.Time
+	bannedTill        time.Time
+	permanent         bool
+	banReason         string
+	lastSeen          time.Time
 }
 
 type guardShard struct {
@@ -425,6 +428,8 @@ func (g *EdgeGuard) UnbanIP(ip string) bool {
 		e.bannedTill = time.Time{}
 		e.banReason = ""
 		e.strikes = 0
+		e.expiredGrace = 0
+		e.firstExpiredGrace = time.Time{}
 		e.banCount = 0
 	}
 	sh.mu.Unlock()
@@ -476,6 +481,55 @@ func (g *EdgeGuard) notifyBan(ip, reason string, dur time.Duration, permanent bo
 	if fn != nil {
 		fn(ip, reason, dur, permanent)
 	}
+}
+
+func (g *EdgeGuard) hasOnBan() bool {
+	g.onBanMu.RLock()
+	has := g.onBan != nil
+	g.onBanMu.RUnlock()
+	return has
+}
+
+// allowExpiredSessionGrace consumes one unit from ip's per-window grace budget for recognized
+// expired/revoked session 401s. It returns true while within expiredSessionGraceLimit so waking
+// multi-tab browsers are never auto-banned, then false if a client keeps replaying a dead token
+// past the burst so abuse strikes resume.
+func (g *EdgeGuard) allowExpiredSessionGrace(ip string) bool {
+	if ip == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if g.IsAllowlisted(addr) || addr.IsLoopback() {
+		return true
+	}
+	ipStr := addr.String()
+	sh := g.shardFor(ipStr)
+	now := g.now()
+
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	e, ok := sh.entries[ipStr]
+	if !ok {
+		if len(sh.entries) >= guardMaxPerShard {
+			evictOldestEntryLocked(sh.entries, now)
+		}
+		e = &ipEntry{lastSeen: now}
+		sh.entries[ipStr] = e
+	}
+	e.lastSeen = now
+	if e.firstExpiredGrace.IsZero() || now.Sub(e.firstExpiredGrace) > strikeWindow {
+		e.expiredGrace = 0
+		e.firstExpiredGrace = now
+	}
+	if e.expiredGrace >= expiredSessionGraceLimit {
+		return false
+	}
+	e.expiredGrace++
+	return true
 }
 
 func (g *EdgeGuard) shardFor(ip string) *guardShard {
@@ -539,6 +593,7 @@ func IsPrivateOrLocalIP(addr netip.Addr) bool {
 }
 
 type staleSessionKey struct{}
+type expiredSessionKey struct{}
 
 // MarkStaleStreamSession tells EdgeGuardMiddleware that a 401/403 on a /stream/ request came
 // from a validly signed token whose playback session was stopped or replaced (for example by a
@@ -548,6 +603,20 @@ func MarkStaleStreamSession(r *http.Request) {
 	if flag, ok := r.Context().Value(staleSessionKey{}).(*atomic.Bool); ok {
 		flag.Store(true)
 	}
+}
+
+// WithExpiredSession marks ctx as carrying a recognized expired or revoked session token
+// (as opposed to an unknown, forged, or missing credential). EdgeGuardMiddleware skips
+// unauthenticated API probing strikes for such requests so a stale browser tab waking up
+// after session expiry cannot auto-ban its user's IP.
+func WithExpiredSession(ctx context.Context) context.Context {
+	return context.WithValue(ctx, expiredSessionKey{}, true)
+}
+
+// IsExpiredSession reports whether ctx was marked with WithExpiredSession.
+func IsExpiredSession(ctx context.Context) bool {
+	v, _ := ctx.Value(expiredSessionKey{}).(bool)
+	return v
 }
 
 type statusCaptureWriter struct {
@@ -601,13 +670,64 @@ func (g *EdgeGuard) IsBlocked(addr netip.Addr) (bool, int, time.Duration) {
 	return false, 0, 0
 }
 
-func writeGuardRejection(w http.ResponseWriter, status int, retryAfter time.Duration) {
+func wantsHTMLRejection(r *http.Request) bool {
+	if r == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return false
+	}
+	p := r.URL.Path
+	if p == "/api" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/stream/") ||
+		strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/_internal/") ||
+		strings.HasPrefix(p, "/_airlock/") || p == "/healthz" || strings.HasPrefix(p, "/openapi.") {
+		return false
+	}
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+}
+
+func formatRetryWait(d time.Duration) string {
+	secs := int(d.Seconds())
+	if secs <= 0 {
+		return "a moment"
+	}
+	if secs < 60 {
+		if secs == 1 {
+			return "1 second"
+		}
+		return fmt.Sprintf("%d seconds", secs)
+	}
+	mins := (secs + 59) / 60
+	if mins < 60 {
+		if mins == 1 {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", mins)
+	}
+	hours := (mins + 59) / 60
+	if hours == 1 {
+		return "1 hour"
+	}
+	return fmt.Sprintf("%d hours", hours)
+}
+
+// Generic, unbranded HTML 429 page for browser navigations. Intentionally omits any server name,
+// branding, or internal details so error responses never fingerprint the host.
+const rateLimitHTMLTemplate = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Too Many Requests</title><style>:root{color-scheme:dark light;--bg:#09090b;--card:#141417;--border:rgba(255,255,255,.1);--fg:#f5f5f7;--muted:#a1a1a6}@media(prefers-color-scheme:light){:root{--bg:#f5f5f7;--card:#fff;--border:rgba(0,0,0,.1);--fg:#1d1d1f;--muted:#515154}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}.c{width:100%%;max-width:400px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:28px 24px;text-align:center}h1{margin:0 0 8px;font-size:18px;font-weight:600;letter-spacing:-.01em}p{margin:0;font-size:14px;line-height:1.5;color:var(--muted)}</style></head><body><main class="c"><h1>Too many requests</h1><p>Please wait %s and try again.</p></main></body></html>`
+
+func writeGuardRejection(w http.ResponseWriter, r *http.Request, status int, retryAfter time.Duration) {
 	if retryAfter > 0 {
 		secs := int(retryAfter.Seconds())
 		if secs < 1 {
 			secs = 1
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
+	if status == http.StatusTooManyRequests && wantsHTMLRejection(r) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		if r.Method != http.MethodHead {
+			_, _ = fmt.Fprintf(w, rateLimitHTMLTemplate, formatRetryWait(retryAfter))
+		}
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -627,7 +747,7 @@ func EdgeBanMiddleware(guard *EdgeGuard, resolver *ClientIPResolver) func(http.H
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if blocked, status, retryAfter := guard.IsBlocked(resolver.Resolve(r)); blocked {
-				writeGuardRejection(w, status, retryAfter)
+				writeGuardRejection(w, r, status, retryAfter)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -656,7 +776,7 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 
 			allowed, status, retryAfter := guard.CheckRequest(addr, hasCreds, isStream)
 			if !allowed {
-				writeGuardRejection(w, status, retryAfter)
+				writeGuardRejection(w, r, status, retryAfter)
 				return
 			}
 
@@ -673,19 +793,24 @@ func EdgeGuardMiddleware(guard *EdgeGuard, resolver *ClientIPResolver, logger *s
 			// Accrue abuse strikes for forged stream tokens or unauthenticated API/asset scanning.
 			if addr.IsValid() {
 				ipStr := addr.Unmap().String()
+				logBan := logger != nil && !guard.hasOnBan()
 				if isStream && (code == http.StatusUnauthorized || code == http.StatusForbidden) && !staleSession.Load() {
-					if guard.RecordAbuse(ipStr, "invalid stream token", 3) && logger != nil {
+					if guard.RecordAbuse(ipStr, "invalid stream token", 3) && logBan {
 						logger.Warn("security.ip_banned", "ip", ipStr, "reason", "invalid stream token")
 					}
 				} else if !hasCreds && strings.HasPrefix(path, "/api/") && (code == http.StatusNotFound || code == http.StatusUnauthorized) {
-					// Ignore normal initial session check (/api/v1/auth/me) which returns 401 before login.
-					if path != "/api/v1/auth/me" {
-						if guard.RecordAbuse(ipStr, "unauthenticated api probing", 1) && logger != nil {
+					// Only 401s can be excused as normal sign-in/expiry traffic; 404 probing is never exempt.
+					// Ignore the initial session probe (/api/v1/auth/me) and a bounded per-window burst of
+					// 401s from recognized expired/revoked sessions (stale tabs waking up after expiry).
+					exempt := code == http.StatusUnauthorized &&
+						(path == "/api/v1/auth/me" || (IsExpiredSession(r.Context()) && guard.allowExpiredSessionGrace(ipStr)))
+					if !exempt {
+						if guard.RecordAbuse(ipStr, "unauthenticated api probing", 1) && logBan {
 							logger.Warn("security.ip_banned", "ip", ipStr, "reason", "unauthenticated api probing")
 						}
 					}
 				} else if !hasCreds && isAsset && code == http.StatusNotFound {
-					if guard.RecordAbuse(ipStr, "unauthenticated asset probing", 1) && logger != nil {
+					if guard.RecordAbuse(ipStr, "unauthenticated asset probing", 1) && logBan {
 						logger.Warn("security.ip_banned", "ip", ipStr, "reason", "unauthenticated asset probing")
 					}
 				}

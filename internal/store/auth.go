@@ -770,6 +770,23 @@ func (s *Store) TouchSession(ctx context.Context, id, ip string) error {
 	return err
 }
 
+// ExtendSession slides an active session's expiration forward alongside its last_seen timestamp.
+func (s *Store) ExtendSession(ctx context.Context, id, ip string, expiresAt time.Time) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE sessions
+		SET expires_at = ?, last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ip_address = ?
+		WHERE id = ? AND revoked_at IS NULL
+	`, formatTime(expiresAt), ip, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) CreateDeviceCode(ctx context.Context, dc DeviceCode) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO device_codes (device_code_hash, user_code, client_name, client_ip, status, expires_at)

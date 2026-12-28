@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -100,16 +101,40 @@ func optionalAuthMiddleware(authSvc *auth.Service, runtimeNet *runtimeNetwork, r
 				return
 			}
 
-			rawToken := extractToken(r)
+			rawToken, fromCookie := extractToken(r)
 			if rawToken != "" {
-				user, sess, err := authSvc.Authenticate(r.Context(), rawToken, clientIPFromContext(r.Context()))
+				user, sess, renewed, err := authSvc.AuthenticateSession(r.Context(), rawToken, clientIPFromContext(r.Context()))
 				if err == nil {
 					if user.Role == "admin" && !adminAllowedFrom(runtimeNet, resolver, guard, r) {
 						user.Role = "member"
 					}
+					if renewed && fromCookie && !isSessionCookieMutatingRoute(r.Method, r.URL.Path) {
+						http.SetCookie(w, &http.Cookie{
+							Name:     sessionCookieName,
+							Value:    rawToken,
+							Path:     "/",
+							HttpOnly: true,
+							Secure:   useSecureCookie(r.Context(), runtimeNet),
+							SameSite: http.SameSiteLaxMode,
+							Expires:  sess.ExpiresAt,
+						})
+					}
 					ctx := context.WithValue(r.Context(), ctxKeyUser, user)
 					ctx = context.WithValue(ctx, ctxKeySession, sess)
 					r = r.WithContext(ctx)
+				} else if errors.Is(err, auth.ErrSessionExpired) {
+					r = r.WithContext(security.WithExpiredSession(r.Context()))
+					if fromCookie && !isPublicSessionIssuingRoute(r.Method, r.URL.Path) {
+						http.SetCookie(w, &http.Cookie{
+							Name:     sessionCookieName,
+							Value:    "",
+							Path:     "/",
+							HttpOnly: true,
+							Secure:   useSecureCookie(r.Context(), runtimeNet),
+							SameSite: http.SameSiteLaxMode,
+							MaxAge:   -1,
+						})
+					}
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -502,16 +527,39 @@ func extractScopedToken(r *http.Request) (string, bool) {
 	return "", false
 }
 
-func extractToken(r *http.Request) string {
+func isPublicSessionIssuingRoute(method, reqPath string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	segs := splitPathSegments(reqPath)
+	return matchSegments(segs, "api", "v1", "auth", "login") ||
+		matchSegments(segs, "api", "v1", "auth", "pair", "redeem") ||
+		matchSegments(segs, "api", "v1", "setup") ||
+		matchSegments(segs, "api", "v1", "invites", "*", "accept")
+}
+
+func isSessionCookieMutatingRoute(method, reqPath string) bool {
+	if isPublicSessionIssuingRoute(method, reqPath) {
+		return true
+	}
+	if method != http.MethodPost {
+		return false
+	}
+	segs := splitPathSegments(reqPath)
+	return matchSegments(segs, "api", "v1", "auth", "logout") ||
+		matchSegments(segs, "api", "v1", "profiles", "switch")
+}
+
+func extractToken(r *http.Request) (string, bool) {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		if tok := strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")); tok != "" {
-			return tok
+			return tok, false
 		}
 	}
 	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
-		return c.Value
+		return c.Value, true
 	}
-	return ""
+	return "", false
 }
 
 func clientIPFromContext(ctx context.Context) string {
