@@ -1,8 +1,10 @@
 package security
 
 import (
+	"bytes"
 	"compress/gzip"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -375,5 +377,149 @@ func TestEdgeGuardBanAppliesToBothAllowances(t *testing.T) {
 		if ok, _, _ := guard.CheckRequest(ip, signedIn, false); !ok {
 			t.Fatalf("signedIn=%v: refused after the ban was lifted", signedIn)
 		}
+	}
+}
+
+func TestEdgeGuardExpiredSessionDoesNotAccrueStrikes(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 40, 0, 0, time.UTC)
+	guard := NewEdgeGuardWithClock(func() time.Time { return now })
+	resolver := NewClientIPResolver(nil)
+
+	mw := EdgeGuardMiddleware(guard, resolver, nil, nil)
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+	}))
+
+	// Repeated 401s marked with WithExpiredSession must never accrue strikes or ban the IP.
+	for i := 0; i < 25; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+		req = req.WithContext(WithExpiredSession(req.Context()))
+		req.RemoteAddr = "192.168.0.198:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expired session request %d: got %d, want 401", i, rec.Code)
+		}
+	}
+	if blocked, _, _ := guard.IsBlocked(netip.MustParseAddr("192.168.0.198")); blocked {
+		t.Fatal("IP with recognized expired session was unexpectedly banned")
+	}
+
+	// Unmarked (unknown/forged/missing) credentials still accrue strikes and auto-ban at 15.
+	banned := false
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+		req.RemoteAddr = "192.168.0.199:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			banned = true
+			break
+		}
+	}
+	if !banned {
+		t.Fatal("expected unmarked unauthenticated /api/ 401s to trigger auto-ban")
+	}
+}
+
+func TestEdgeGuardNoDuplicateBanLogWhenOnBanRegistered(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 40, 0, 0, time.UTC)
+
+	run := func(withCallback bool) int {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		guard := NewEdgeGuardWithClock(func() time.Time { return now })
+		if withCallback {
+			guard.SetOnBan(func(ip, reason string, dur time.Duration, permanent bool) {
+				logger.Warn("security.ip_banned", "ip", ip, "reason", reason, "duration", dur.String(), "permanent", permanent)
+			})
+		}
+		h := EdgeGuardMiddleware(guard, NewClientIPResolver(nil), logger, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+		}))
+		for i := 0; i < strikeBanLimit; i++ {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+			req.RemoteAddr = "203.0.113.95:12345"
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+		}
+		return strings.Count(buf.String(), `"security.ip_banned"`)
+	}
+
+	if got := run(true); got != 1 {
+		t.Fatalf("with onBan callback: logged security.ip_banned %d times, want 1", got)
+	}
+	if got := run(false); got != 1 {
+		t.Fatalf("without onBan callback: logged security.ip_banned %d times, want 1", got)
+	}
+}
+
+func TestEdgeBanMiddlewareHTMLVsJSON429(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 40, 0, 0, time.UTC)
+	guard := NewEdgeGuardWithClock(func() time.Time { return now })
+	if err := guard.BanIP("192.168.0.198", "unauthenticated api probing", 15*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	h := EdgeBanMiddleware(guard, NewClientIPResolver(nil))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Browser HTML navigation gets a generic, unbranded HTML 429 page.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "192.168.0.198:5000"
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("HTML nav status = %d, want 429", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("HTML nav Content-Type = %q, want text/html", ct)
+	}
+	if rec.Header().Get("Retry-After") != "900" {
+		t.Fatalf("HTML nav Retry-After = %q, want 900", rec.Header().Get("Retry-After"))
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Too many requests") || !strings.Contains(body, "15 minutes") || !strings.Contains(body, "noindex,nofollow") {
+		t.Fatalf("unexpected HTML 429 body: %s", body)
+	}
+	if strings.Contains(strings.ToLower(body), "lune") {
+		t.Fatalf("HTML 429 body must remain unbranded, got: %s", body)
+	}
+
+	// HEAD navigation sends HTML headers with an empty body.
+	headReq := httptest.NewRequest(http.MethodHead, "/", nil)
+	headReq.RemoteAddr = "192.168.0.198:5000"
+	headReq.Header.Set("Accept", "text/html")
+	headRec := httptest.NewRecorder()
+	h.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusTooManyRequests || headRec.Body.Len() != 0 {
+		t.Fatalf("HEAD nav: status=%d bodyLen=%d, want 429 with empty body", headRec.Code, headRec.Body.Len())
+	}
+
+	// API requests always get JSON, even when Accept mentions text/html.
+	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+	apiReq.RemoteAddr = "192.168.0.198:5000"
+	apiReq.Header.Set("Accept", "text/html,application/json")
+	apiRec := httptest.NewRecorder()
+	h.ServeHTTP(apiRec, apiReq)
+	if apiRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("API req status = %d, want 429", apiRec.Code)
+	}
+	if ct := apiRec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("API req Content-Type = %q, want application/json", ct)
+	}
+	if !strings.Contains(apiRec.Body.String(), `"rate limit exceeded"`) {
+		t.Fatalf("API req body = %q", apiRec.Body.String())
+	}
+
+	// Non-HTML navigation (Accept: application/json) gets JSON.
+	jsonReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	jsonReq.RemoteAddr = "192.168.0.198:5000"
+	jsonReq.Header.Set("Accept", "application/json")
+	jsonRec := httptest.NewRecorder()
+	h.ServeHTTP(jsonRec, jsonReq)
+	if ct := jsonRec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("non-HTML req Content-Type = %q, want application/json", ct)
 	}
 }

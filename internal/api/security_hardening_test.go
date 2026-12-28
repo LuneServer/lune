@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -555,5 +556,225 @@ func TestOwnerPINLockoutCoversEveryTarget(t *testing.T) {
 	rec = e.call(http.MethodPost, "/api/v1/profiles/switch", map[string]any{"profile_id": targets[2], "pin": "2468"}, "192.168.1.120:1000", kidCookie, "")
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("correct owner PIN during lockout status=%d, want 429", rec.Code)
+	}
+}
+
+func TestExpiredAndRevokedSessionsDoNotBanIPAndClearCookie(t *testing.T) {
+	e := newHardeningEnv(t, config.Config{})
+	e.setupAdmin("owner", "owner-password-1")
+
+	webLogin := func(remote string) (*http.Cookie, string) {
+		rec := e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+			"username": "owner", "password": "owner-password-1", "client_kind": "web",
+		}, remote, nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("web login status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		c := findCookie(rec, sessionCookieName)
+		if c == nil || body.SessionID == "" {
+			t.Fatalf("web login missing cookie or session_id")
+		}
+		return c, body.SessionID
+	}
+
+	// 1. Expired web session: 25 API calls must stay 401 (never ban) and clear the dead cookie.
+	expCookie, expSessID := webLogin("192.168.0.198:1000")
+	past := time.Now().UTC().Add(-time.Hour)
+	if err := e.db.ExtendSession(context.Background(), expSessID, "192.168.0.198", past); err != nil {
+		t.Fatalf("backdate session: %v", err)
+	}
+	for i := 0; i < 25; i++ {
+		rec := e.call(http.MethodGet, "/api/v1/libraries", nil, "192.168.0.198:1000", expCookie, "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expired session request %d: status=%d, want 401 (must not auto-ban)", i, rec.Code)
+		}
+		cleared := findCookie(rec, sessionCookieName)
+		if cleared == nil || cleared.MaxAge >= 0 || cleared.Value != "" {
+			t.Fatalf("expired session request %d: expected lune_session cookie to be cleared, got %+v", i, cleared)
+		}
+	}
+
+	// Re-logging in while presenting the expired cookie must still issue the new valid cookie cleanly.
+	loginRec := e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "owner", "password": "owner-password-1", "client_kind": "web",
+	}, "192.168.0.198:1000", expCookie, "")
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("re-login with expired cookie status=%d body=%s", loginRec.Code, loginRec.Body.String())
+	}
+	var setCookies []*http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			setCookies = append(setCookies, c)
+		}
+	}
+	if len(setCookies) != 1 || setCookies[0].Value == "" || setCookies[0].MaxAge < 0 {
+		t.Fatalf("expected exactly one fresh lune_session cookie on login, got %+v", setCookies)
+	}
+
+	// 2. Revoked web session: 25 API calls must also stay 401 (never ban) and clear the dead cookie.
+	revCookie, revSessID := webLogin("192.168.0.197:1000")
+	if err := e.db.RevokeSession(context.Background(), revSessID); err != nil {
+		t.Fatalf("RevokeSession: %v", err)
+	}
+	for i := 0; i < 25; i++ {
+		rec := e.call(http.MethodGet, "/api/v1/libraries", nil, "192.168.0.197:1000", revCookie, "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("revoked session request %d: status=%d, want 401", i, rec.Code)
+		}
+		cleared := findCookie(rec, sessionCookieName)
+		if cleared == nil || cleared.MaxAge >= 0 {
+			t.Fatalf("revoked session request %d: expected cookie clear, got %+v", i, cleared)
+		}
+	}
+
+	// 3. Forged cookie: must NOT set any cookie header and MUST still auto-ban after 15 strikes.
+	forgedCookie := &http.Cookie{Name: sessionCookieName, Value: "not-a-real-session-token"}
+	forgedBanned := false
+	for i := 0; i < 20; i++ {
+		rec := e.call(http.MethodGet, "/api/v1/libraries", nil, "203.0.113.81:1000", forgedCookie, "")
+		if findCookie(rec, sessionCookieName) != nil {
+			t.Fatalf("forged cookie request %d unexpectedly emitted Set-Cookie", i)
+		}
+		if rec.Code == http.StatusTooManyRequests {
+			forgedBanned = true
+			break
+		}
+	}
+	if !forgedBanned {
+		t.Fatal("expected forged lune_session cookie to accrue strikes and trigger auto-ban")
+	}
+
+	// 4. Missing credentials: must still auto-ban after 15 strikes.
+	missingBanned := false
+	for i := 0; i < 20; i++ {
+		rec := e.call(http.MethodGet, "/api/v1/libraries", nil, "203.0.113.82:1000", nil, "")
+		if rec.Code == http.StatusTooManyRequests {
+			missingBanned = true
+			break
+		}
+	}
+	if !missingBanned {
+		t.Fatal("expected missing credentials to accrue strikes and trigger auto-ban")
+	}
+}
+
+func TestSlidingWebSessionRenewal(t *testing.T) {
+	e := newHardeningEnv(t, config.Config{})
+	e.setupAdmin("owner", "owner-password-1")
+
+	loginRec := e.call(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "owner", "password": "owner-password-1", "client_kind": "web",
+	}, "192.168.0.150:1000", nil, "")
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login status=%d", loginRec.Code)
+	}
+	var loginBody struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &loginBody)
+	cookie := findCookie(loginRec, sessionCookieName)
+	if cookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	// Fresh 14-day session (>7d remaining) must not reissue Set-Cookie on normal requests.
+	freshRec := e.call(http.MethodGet, "/api/v1/auth/me", nil, "192.168.0.150:1000", cookie, "")
+	if freshRec.Code != http.StatusOK {
+		t.Fatalf("fresh /auth/me status=%d", freshRec.Code)
+	}
+	if findCookie(freshRec, sessionCookieName) != nil {
+		t.Fatal("fresh web session (>7d remaining) should not reissue Set-Cookie")
+	}
+
+	// Move expiry to 3 days from now (below the 7-day renewal window): next request extends to ~14d and reissues cookie.
+	nearExp := time.Now().UTC().Add(3 * 24 * time.Hour)
+	if err := e.db.ExtendSession(context.Background(), loginBody.SessionID, "192.168.0.150", nearExp); err != nil {
+		t.Fatalf("ExtendSession: %v", err)
+	}
+	renewedRec := e.call(http.MethodGet, "/api/v1/auth/me", nil, "192.168.0.150:1000", cookie, "")
+	if renewedRec.Code != http.StatusOK {
+		t.Fatalf("renewed /auth/me status=%d", renewedRec.Code)
+	}
+	reissued := findCookie(renewedRec, sessionCookieName)
+	if reissued == nil || reissued.Value != cookie.Value {
+		t.Fatalf("expected reissued lune_session cookie, got %+v", reissued)
+	}
+	if time.Until(reissued.Expires) < 13*24*time.Hour {
+		t.Fatalf("expected reissued cookie Expires ~14d out, got %v", reissued.Expires)
+	}
+	sess, err := e.db.GetSessionByID(context.Background(), loginBody.SessionID)
+	if err != nil {
+		t.Fatalf("GetSessionByID: %v", err)
+	}
+	if time.Until(sess.ExpiresAt) < 13*24*time.Hour {
+		t.Fatalf("expected DB session expires_at ~14d out, got %v", sess.ExpiresAt)
+	}
+
+	// Immediately following request must not reissue again (throttled until <7d remaining).
+	againRec := e.call(http.MethodGet, "/api/v1/auth/me", nil, "192.168.0.150:1000", reissued, "")
+	if againRec.Code != http.StatusOK {
+		t.Fatalf("second /auth/me status=%d", againRec.Code)
+	}
+	if findCookie(againRec, sessionCookieName) != nil {
+		t.Fatal("recently renewed web session should not reissue Set-Cookie again")
+	}
+
+	// Native app sessions must keep their short 1h access TTL (never slid to 14d).
+	appToks, code := e.appLogin("owner", "owner-password-1", "", "192.168.0.151:1000")
+	if code != http.StatusOK {
+		t.Fatalf("app login status=%d", code)
+	}
+	appMe := e.call(http.MethodGet, "/api/v1/auth/me", nil, "192.168.0.151:1000", nil, appToks.AccessToken)
+	if appMe.Code != http.StatusOK {
+		t.Fatalf("app /auth/me status=%d", appMe.Code)
+	}
+	if findCookie(appMe, sessionCookieName) != nil {
+		t.Fatal("app bearer request must not emit lune_session cookie")
+	}
+	var appMeBody struct {
+		Session SessionDTO `json:"session"`
+	}
+	_ = json.Unmarshal(appMe.Body.Bytes(), &appMeBody)
+	if time.Until(appMeBody.Session.ExpiresAt) > 2*time.Hour {
+		t.Fatalf("app access token unexpectedly extended to %v", appMeBody.Session.ExpiresAt)
+	}
+}
+
+func TestEdgeGuardSingleBanLogInFullHandler(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	db, err := store.Open(ctx, filepath.Join(dataDir, "lune.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	h := NewHandler(Dependencies{
+		Config:    config.Config{EdgeMode: config.EdgeModeLocal, DataDir: dataDir},
+		Store:     db,
+		Auth:      auth.NewService(db, nil),
+		Logger:    logger,
+		StartedAt: time.Now(),
+	})
+
+	for i := 0; i < 16; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+		req.RemoteAddr = "203.0.113.85:1000"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+	}
+
+	logs := logBuf.String()
+	if got := strings.Count(logs, `"security.ip_banned"`); got != 1 {
+		t.Fatalf("expected exactly 1 security.ip_banned log line, got %d:\n%s", got, logs)
+	}
+	if !strings.Contains(logs, `"duration":"15m0s"`) || !strings.Contains(logs, `"permanent":false`) {
+		t.Fatalf("expected authoritative log with duration and permanent fields, got:\n%s", logs)
 	}
 }

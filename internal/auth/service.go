@@ -20,11 +20,12 @@ import (
 )
 
 const (
-	webSessionTTL      = 14 * 24 * time.Hour
-	appAccessTokenTTL  = 1 * time.Hour
-	appRefreshTokenTTL = 90 * 24 * time.Hour
-	deviceCodeTTL      = 10 * time.Minute
-	devicePollInterval = 5 // seconds
+	webSessionTTL         = 14 * 24 * time.Hour
+	webSessionRenewWindow = webSessionTTL / 2 // 7 days: slide active web sessions once past halfway
+	appAccessTokenTTL     = 1 * time.Hour
+	appRefreshTokenTTL    = 90 * 24 * time.Hour
+	deviceCodeTTL         = 10 * time.Minute
+	devicePollInterval    = 5 // seconds
 )
 
 var (
@@ -45,17 +46,20 @@ var (
 	ErrAccountDisabled        = errors.New("account is disabled")
 	ErrSetupCompleted         = errors.New("initial setup already completed")
 	ErrUnauthorized           = errors.New("unauthorized")
-	ErrForbidden              = errors.New("forbidden")
-	ErrNotFound               = errors.New("not found")
-	ErrConflict               = errors.New("conflict")
-	ErrDevicePending          = errors.New("authorization pending")
-	ErrDeviceExpired          = errors.New("device code expired")
-	ErrDeviceDenied           = errors.New("device authorization denied")
-	ErrInviteExpired          = errors.New("invite expired")
-	ErrInviteRevoked          = errors.New("invite revoked")
-	ErrInviteExhausted        = errors.New("invite has reached its maximum uses")
-	ErrPayloadTooLarge        = errors.New("payload too large")
-	ErrValidation             = errors.New("validation error")
+	// ErrSessionExpired wraps ErrUnauthorized when a presented token matches a real session
+	// row that has expired or been revoked (as opposed to an unknown or forged token).
+	ErrSessionExpired  = fmt.Errorf("%w: session expired or revoked", ErrUnauthorized)
+	ErrForbidden       = errors.New("forbidden")
+	ErrNotFound        = errors.New("not found")
+	ErrConflict        = errors.New("conflict")
+	ErrDevicePending   = errors.New("authorization pending")
+	ErrDeviceExpired   = errors.New("device code expired")
+	ErrDeviceDenied    = errors.New("device authorization denied")
+	ErrInviteExpired   = errors.New("invite expired")
+	ErrInviteRevoked   = errors.New("invite revoked")
+	ErrInviteExhausted = errors.New("invite has reached its maximum uses")
+	ErrPayloadTooLarge = errors.New("payload too large")
+	ErrValidation      = errors.New("validation error")
 	// ErrSetupTokenRequired / ErrInvalidSetupToken: first-run setup from a remote address must
 	// present the one-time setup code printed in the server log.
 	ErrSetupTokenRequired = errors.New("setup code required")
@@ -606,36 +610,52 @@ func (s *Service) AdminResetTOTP(ctx context.Context, actor store.User, targetUs
 
 // Authenticate validates an opaque access/session token and returns its user & session.
 func (s *Service) Authenticate(ctx context.Context, rawToken, clientIP string) (store.User, store.Session, error) {
+	user, sess, _, err := s.AuthenticateSession(ctx, rawToken, clientIP)
+	return user, sess, err
+}
+
+// AuthenticateSession validates an opaque access/session token, returning whether an active
+// web session's expiry was slid forward so callers can reissue the session cookie.
+// If the token matches a known session that has expired or been revoked, ErrSessionExpired
+// (which wraps ErrUnauthorized) is returned.
+func (s *Service) AuthenticateSession(ctx context.Context, rawToken, clientIP string) (store.User, store.Session, bool, error) {
 	if rawToken == "" {
-		return store.User{}, store.Session{}, ErrUnauthorized
+		return store.User{}, store.Session{}, false, ErrUnauthorized
 	}
 
 	sess, err := s.store.GetSessionByTokenHash(ctx, hashOpaqueToken(rawToken))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return store.User{}, store.Session{}, ErrUnauthorized
+			return store.User{}, store.Session{}, false, ErrUnauthorized
 		}
-		return store.User{}, store.Session{}, err
+		return store.User{}, store.Session{}, false, err
 	}
 
 	now := s.now().UTC()
 	if sess.RevokedAt != nil || !sess.ExpiresAt.After(now) {
-		return store.User{}, store.Session{}, ErrUnauthorized
+		return store.User{}, store.Session{}, false, ErrSessionExpired
 	}
 
 	user, err := s.store.GetUserByID(ctx, sess.UserID)
 	if err != nil || user.Disabled {
-		return store.User{}, store.Session{}, ErrUnauthorized
+		return store.User{}, store.Session{}, false, ErrUnauthorized
 	}
 	user, err = s.enforceManagedProfileOwner(ctx, user)
 	if err != nil {
-		return store.User{}, store.Session{}, ErrUnauthorized
+		return store.User{}, store.Session{}, false, ErrUnauthorized
 	}
 
-	if now.Sub(sess.LastSeenAt) > time.Minute {
+	renewed := false
+	if sess.ClientKind == "web" && sess.ExpiresAt.Sub(now) < webSessionRenewWindow {
+		newExp := now.Add(webSessionTTL)
+		if err := s.store.ExtendSession(ctx, sess.ID, clientIP, newExp); err == nil {
+			sess.ExpiresAt = newExp
+			renewed = true
+		}
+	} else if now.Sub(sess.LastSeenAt) > time.Minute {
 		_ = s.store.TouchSession(ctx, sess.ID, clientIP)
 	}
-	return user, sess, nil
+	return user, sess, renewed, nil
 }
 
 // ReloadUser reads a signed-in user again, for a connection that stays open while an admin may change
