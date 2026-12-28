@@ -34,6 +34,8 @@ const EVENT_TYPES: readonly ServerEventType[] = [
 export function subscribeServerEvents(opts: {
   onEvent: (event: ServerEvent) => void;
   onVisibilityResume?: () => void;
+  /** Optional session check run before reconnecting SSE and firing onVisibilityResume after long hides. */
+  verifySession?: () => Promise<boolean>;
   resumeThresholdMs?: number;
 }): () => void {
   if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
@@ -90,6 +92,14 @@ export function subscribeServerEvents(opts: {
     } else {
       const wasHiddenFor = hiddenAt !== null ? Date.now() - hiddenAt : 0;
       hiddenAt = null;
+      if (wasHiddenFor >= resumeThresholdMs && opts.verifySession) {
+        void opts.verifySession().then((ok) => {
+          if (!ok || disposed || document.hidden) return;
+          openStream();
+          opts.onVisibilityResume?.();
+        });
+        return;
+      }
       openStream();
       if (wasHiddenFor >= resumeThresholdMs) {
         opts.onVisibilityResume?.();

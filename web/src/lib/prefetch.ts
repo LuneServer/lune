@@ -16,7 +16,6 @@ export { artworkSrcSet, artworkThumbUrl, tmdbSrcSet, type ArtworkWidth } from '.
  * warm the exact same chunks without duplicating import paths.
  */
 export const chunkLoaders = {
-  authScreen: () => import('../components/AuthScreen'),
   totpScreen: () => import('../components/TotpEnrollmentScreen'),
   libraryPage: () => import('../components/library/LibraryPage'),
   myListPage: () => import('../components/MyListPage'),

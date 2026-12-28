@@ -1,3 +1,10 @@
+import {
+  isSessionExpiredUnauthorized,
+  notifyUnauthorized,
+  parseRetryAfterSeconds,
+  resetUnauthorizedNotice,
+} from './sessionAuth.ts';
+
 export interface SystemInfo {
   brand: string;
   tagline: string;
@@ -2045,18 +2052,22 @@ export class ApiError extends Error {
   profileAuthError?: ProfileAuthError;
   /** First-run setup was refused because the one-time setup code is missing. */
   setupTokenRequired: boolean;
+  /** Parsed HTTP Retry-After duration in seconds, when present (e.g. 429 / 503). */
+  retryAfterSeconds?: number;
   constructor(
     status: number,
     message: string,
     totpRequired = false,
     profileAuthError?: ProfileAuthError,
     setupTokenRequired = false,
+    retryAfterSeconds?: number,
   ) {
     super(message);
     this.status = status;
     this.totpRequired = totpRequired;
     this.profileAuthError = profileAuthError;
     this.setupTokenRequired = setupTokenRequired;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -2071,6 +2082,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (res.status === 204) {
+    resetUnauthorizedNotice();
     return undefined as T;
   }
 
@@ -2107,7 +2119,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const totpRequired = res.headers.get('X-Lune-TOTP-Required') === 'true';
     const profileAuthError = (res.headers.get('X-Lune-Profile-Auth-Error') || undefined) as ProfileAuthError | undefined;
     const setupTokenRequired = res.headers.get('X-Lune-Setup-Token-Required') === 'true';
-    throw new ApiError(res.status, msg, totpRequired, profileAuthError, setupTokenRequired);
+    const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'));
+    if (isSessionExpiredUnauthorized(path, res.status, res.headers, msg)) {
+      notifyUnauthorized();
+    }
+    throw new ApiError(res.status, msg, totpRequired, profileAuthError, setupTokenRequired, retryAfterSeconds);
+  }
+  const pathname = path.split('?')[0];
+  if (pathname !== '/api/v1/system/info' && pathname !== '/healthz') {
+    resetUnauthorizedNotice();
   }
   return data as T;
 }

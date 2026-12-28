@@ -30,6 +30,7 @@ import {
 import { AutoSaver, type AutoSaverState } from '../lib/autoSaver';
 import { formatServerError } from '../lib/errorMessage';
 import { loadOwnProfile, saveOwnPreferences } from '../lib/ownProfile';
+import { verifySessionOnResume } from '../lib/sessionAuth';
 import { POSTER_BADGE_OPTIONS } from '../lib/posterBadges';
 import {
   activeRatingSources,
@@ -305,10 +306,18 @@ export function PreferencesModal({
         .catch(() => {}); // Each save checks again and says what is wrong.
     };
     refresh();
-    document.addEventListener('visibilitychange', refresh);
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      void verifySessionOnResume(() => api.getMe()).then((status) => {
+        if (!cancelled && document.visibilityState === 'visible' && status === 'ok') {
+          refresh();
+        }
+      });
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [userId, prefsSaver]);
 

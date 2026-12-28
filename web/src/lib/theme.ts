@@ -38,6 +38,7 @@ export function resolveTheme(pref: ThemePreference): ResolvedTheme {
 export function applyThemePreference(pref: ThemePreference): ResolvedTheme {
   const resolved = resolveTheme(pref);
   document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.backgroundColor = THEME_COLORS[resolved];
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
     meta.setAttribute('content', THEME_COLORS[resolved]);

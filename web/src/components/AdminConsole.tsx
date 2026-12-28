@@ -17,6 +17,7 @@ import {
   type PlaybackHistoryEntry,
 } from '../lib/api';
 import { getCacheEpoch, viewCache } from '../lib/cache';
+import { verifySessionOnResume } from '../lib/sessionAuth';
 import { chunkLoaders } from '../lib/prefetch';
 import { ConsoleOverview } from './console/ConsoleOverview';
 import { buildConsoleAlerts } from './console/auditUtils';
@@ -305,11 +306,18 @@ export function AdminConsole({
         })
         .catch(() => {});
     }, 3_000);
+    let active = true;
     const onVisible = () => {
-      if (!document.hidden) refreshTelemetry();
+      if (document.hidden) return;
+      void verifySessionOnResume(() => api.getMe()).then((status) => {
+        if (active && !document.hidden && status === 'ok') {
+          void refreshTelemetry();
+        }
+      });
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      active = false;
       window.clearInterval(full);
       window.clearInterval(live);
       document.removeEventListener('visibilitychange', onVisible);
